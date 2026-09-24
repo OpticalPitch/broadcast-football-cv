@@ -40,7 +40,8 @@ def test_valid_outputs_construct() -> None:
     dets = _detections()
     tracks = Tracks(detections=dets, track_id=np.array([1, 1, 2], dtype=np.int64))
     assert len(dets) == len(tracks) == 3
-    assert len(TeamLabels(team=np.array([0, 1, -1], dtype=np.int64))) == 3
+    labels = TeamLabels(team=np.array([0, 1, -1], dtype=np.int64), features=np.zeros((3, 3)))
+    assert len(labels) == 3
     assert len(_homographies()) == 2
 
 
@@ -62,6 +63,11 @@ def test_detections_reject_length_mismatch() -> None:
             score=np.ones(2),
             class_id=np.zeros(3, dtype=np.int64),
         )
+
+
+def test_team_labels_reject_feature_length_mismatch() -> None:
+    with pytest.raises(ValueError, match="features"):
+        TeamLabels(team=np.zeros(3, dtype=np.int64), features=np.zeros((2, 3)))
 
 
 def test_tracks_reject_length_mismatch() -> None:
@@ -96,13 +102,19 @@ class _Detector:
 
 
 class _Tracker:
-    def track(self, detections: Detections) -> Tracks:
+    def reset(self) -> None:
+        pass
+
+    def update(self, image: Image, frame_idx: int) -> Tracks:
+        detections = _detections()
         return Tracks(detections, np.zeros(len(detections), dtype=np.int64))
 
 
 class _TeamAssigner:
     def assign(self, tracks: Tracks, images: Mapping[int, Image]) -> TeamLabels:
-        return TeamLabels(np.full(len(tracks), -1, dtype=np.int64))
+        return TeamLabels(
+            np.full(len(tracks), -1, dtype=np.int64), np.full((len(tracks), 3), np.nan)
+        )
 
 
 class _BallTracker:

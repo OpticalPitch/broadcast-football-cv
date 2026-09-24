@@ -91,13 +91,18 @@ class TeamLabels:
 
     Attributes:
         team: (N,) int64, row-aligned with the ``Tracks`` it was assigned from.
-            0 and 1 are the two teams, -1 means unassigned.
+            A cluster id in ``0..k-1``, -1 means unassigned. Two teams means k=2;
+            the thesis port clusters with k=3, so it also emits 2.
+        features: (N, D) float64, the appearance feature each row was clustered
+            on, NaN where none could be extracted (thesis: mean torso HSV, D=3).
     """
 
     team: NDArray[np.int64]
+    features: NDArray[np.float64]
 
     def __post_init__(self) -> None:
         _check_shape("team", self.team, (None,))
+        _check_shape("features", self.features, (len(self.team), None))
 
     def __len__(self) -> int:
         return len(self.team)
@@ -165,8 +170,18 @@ class Detector(Protocol):
 
 @runtime_checkable
 class Tracker(Protocol):
-    def track(self, detections: Detections) -> Tracks:
-        """Assign track ids to all detections of one clip."""
+    """Online tracker, fed one frame at a time in frame order.
+
+    Detection may be fused into the tracker, as in the thesis Ultralytics adapter,
+    where ByteTrack runs inside the detector call and returns tracker-state boxes.
+    """
+
+    def reset(self) -> None:
+        """Forget all tracks, and restart track ids, before a new clip."""
+        ...
+
+    def update(self, image: Image, frame_idx: int) -> Tracks:
+        """Track one (H, W, 3) BGR frame. Untracked rows have ``track_id = -1``."""
         ...
 
 

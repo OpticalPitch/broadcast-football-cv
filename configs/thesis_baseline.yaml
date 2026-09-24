@@ -65,3 +65,17 @@ pitch_control:  # Shaw / Spearman time-to-intercept model, players at rest
   max_speed: 5.0  # m/s
   reaction_time: 0.7  # s
   sigma: 0.45  # s, logistic spread over the time-to-intercept difference
+
+outputs:  # pipeline outputs `eval` reads; thesis_baseline reads the goldens `run` reproduces
+  detections: data/golden/detections_soccana_tvcalib.parquet
+  ball_positions: data/golden/ball_positions.parquet
+  pitch_control: data/golden/pitch_control_soccana_tvcalib.parquet
+
+eval:
+  # Cohort for ball coverage: the homography cache has a row per frame of all 33
+  # discovered set-piece clips. GT detections cover only 32 (SNGS-125 has no GT in
+  # frames 1 to 31), and setpieces.parquet is the StatsBomb Euro 2024 context table.
+  cohort: data/golden/homographies_tvcalib.parquet
+  gt_pitch_control: data/reference/pitch_control_gt_full.parquet
+  gt_ball: data/reference/gt_ball_positions.parquet  # per frame, pitch metres
+  results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run

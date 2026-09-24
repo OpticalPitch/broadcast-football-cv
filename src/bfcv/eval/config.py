@@ -1,0 +1,61 @@
+"""Eval settings, read from the ``outputs`` and ``eval`` sections of an experiment config."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from bfcv.pitch_control import PitchControlConfig
+
+
+@dataclass(frozen=True)
+class EvalConfig:
+    """What ``bfcv eval <config>`` reads and where it writes. Paths are relative to the repo root.
+
+    Attributes:
+        name: config name (file stem).
+        detections: pipeline ``detections_soccana_tvcalib.parquet``.
+        ball_positions: pipeline ``ball_positions.parquet``, one row per clip.
+        pitch_control: pipeline per-frame pitch control.
+        cohort: table with a ``split, clip_id`` row for every clip of the cohort,
+            the denominator of ball coverage.
+        gt_pitch_control: per-frame GT pitch control reference.
+        gt_ball: per-frame GT ball, ``split, clip_id, frame_idx, ball_x_m, ball_y_m``.
+        results_dir: directory of the per-run results tables.
+        pitch_control_model: pitch control settings, for GT substitution reruns.
+    """
+
+    name: str
+    detections: Path
+    ball_positions: Path
+    pitch_control: Path
+    cohort: Path
+    gt_pitch_control: Path
+    gt_ball: Path
+    results_dir: Path
+    pitch_control_model: PitchControlConfig
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> EvalConfig:
+        outputs, ev = d["outputs"], d["eval"]
+        return cls(
+            name=name,
+            detections=Path(outputs["detections"]),
+            ball_positions=Path(outputs["ball_positions"]),
+            pitch_control=Path(outputs["pitch_control"]),
+            cohort=Path(ev["cohort"]),
+            gt_pitch_control=Path(ev["gt_pitch_control"]),
+            gt_ball=Path(ev["gt_ball"]),
+            results_dir=Path(ev["results_dir"]),
+            pitch_control_model=PitchControlConfig.from_dict(d["pitch_control"]),
+        )
+
+
+def load_eval_config(path: Path) -> EvalConfig:
+    """Read the eval settings of an experiment config YAML."""
+    with open(path) as f:
+        return EvalConfig.from_dict(path.stem, yaml.safe_load(f))

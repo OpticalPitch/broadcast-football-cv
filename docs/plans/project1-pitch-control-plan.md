@@ -24,7 +24,7 @@ Continuation of the MSc thesis pipeline as a lean, practical tool. The thesis re
 
 ## Step 0: Repo setup and migration
 
-- [ ] Tag thesis repo `v1.0-thesis`, add a pointer to the new repo in its README header
+- [x] Tag thesis repo `v1.0-thesis`, add a pointer to the new repo in its README header
 - [x] Correct the thesis README headline: ICC describes within-clip dependence, not pipeline vs GT agreement
 - [x] Create new repo with this structure:
 

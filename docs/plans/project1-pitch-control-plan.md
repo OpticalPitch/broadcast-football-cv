@@ -25,7 +25,7 @@ Continuation of the MSc thesis pipeline as a lean, practical tool. The thesis re
 ## Step 0: Repo setup and migration
 
 - [ ] Tag thesis repo `v1.0-thesis`, add a pointer to the new repo in its README header
-- [ ] Correct the thesis README headline: ICC describes within-clip dependence, not pipeline vs GT agreement
+- [x] Correct the thesis README headline: ICC describes within-clip dependence, not pipeline vs GT agreement
 - [x] Create new repo with this structure:
 
 ```
@@ -49,7 +49,7 @@ Continuation of the MSc thesis pipeline as a lean, practical tool. The thesis re
 
 - [ ] Port `_pipeline_core.py` stage by stage behind simple interfaces (`Detector`, `Tracker`, `TeamAssigner`, `BallTracker`, `Calibrator`)
 - [ ] Regression check per ported stage: new output matches thesis output on the 33 clips
-- [ ] Keep uv, lockfile, fixed seeds, pytest
+- [x] Keep uv, lockfile, fixed seeds, pytest
 
 ## Eval (build right after Step 0)
 
@@ -87,17 +87,27 @@ One command, `cli eval <config-name>`, writes one results table per run.
 - [ ] Extend time-to-intercept with velocity (Spearman et al. 2017; Fernandez & Bornn 2018)
 - [ ] Compare against zero-velocity config through eval, keep whichever ranks better
 
-## A4: Ranking test and new footage
+## A4: Ranking test
 
 - [ ] Ranking test: sets of 10 set pieces, predicted vs GT ranking; this is the check that decides whether the tool is useful to a coach
-- [ ] Record one amateur or academy match with club permission (wide-angle or broadcast-like), annotate a handful of set pieces, run unchanged
-- [ ] Note what breaks on new footage; that list defines the next iteration
+
+## A5: Video-agnostic pipeline (after Project 2)
+
+Goal: run on any football video, not only SoccerNet clips. Most of the pipeline already qualifies (detection, tracking, TVCalib, team assignment, the Shaw model are all generic); what is actually SoccerNet-bound is training data, validation, and a few hardcoded assumptions.
+
+- [ ] Replace the fixed 250-frame window and frame-1 ball-priority assumption with config values, so the pipeline runs on open play and on clips of arbitrary length, not only on 31-frame set pieces
+- [ ] Confirm no other stage silently assumes SoccerNet's coordinate convention, resolution, or frame rate; parameterise what is found
+- [ ] Reuse the clip annotator from Project 2 (B1) to hand-label a small ground-truth set on non-SoccerNet footage; without GSR labels this is the only way to validate
+- [ ] Domain-shift test: record one or two matches on different footage (own amateur or academy recording with permission, or wide-angle tactical footage), run the unchanged pipeline, compare detection recall, calibration success rate, and Pitch Control error against the SoccerNet-validated numbers
+- [ ] Document what breaks (likely candidates: detection recall on unfamiliar camera angles, calibration failure on non-standard pitch markings); decide whether Soccana needs fine-tuning on the new domain or whether errors are acceptable
+- [ ] Done when the pipeline runs end to end on at least one non-SoccerNet source with a documented, measured error profile
 
 ## Milestones
 
 - **M1:** Step 0, Eval, A1. Penalty box fixed and measured
 - **M2:** A2, A3. Ball tracker and velocity stable. **Project 2 can start**
-- **M3:** A4. Ranking test result and first non-SoccerNet footage
+- **M3:** A4. Ranking test result
+- **M4:** A5. Pipeline confirmed to run on non-SoccerNet footage, with a measured error profile. Runs after Project 2, not blocking it
 
 ## Handover to Project 2
 

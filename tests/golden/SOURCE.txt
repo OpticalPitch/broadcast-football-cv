@@ -1,1 +1,1 @@
-Source: soccernet-setpiece-vision @ v1.0-thesis (), copied 2026-09-24
+Source: soccernet-setpiece-vision @ v1.0-thesis (8612380), copied 2026-09-24

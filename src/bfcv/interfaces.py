@@ -7,10 +7,12 @@ Conventions used in all shapes below:
 
 - ``N``: number of detections in a clip (rows across all frames).
 - ``T``: number of frames in a clip.
-- ``frame_idx``: 0-based frame index within the clip. Never seconds.
+- ``frame_idx``: 1-based SoccerNet frame number within the clip, as in
+  ``img1/000001.jpg``. Never seconds.
 - ``_px`` suffix: image pixels, origin top-left, x right, y down.
-- ``_m`` suffix: pitch metres in the calibrator's pitch frame. Origin and axis
-  orientation are pinned when calibration (cut point 1) is ported.
+- ``_m`` suffix: pitch metres, origin at the top-left pitch corner, x along the
+  touchline in [0, 105], y along the goal line in [0, 68] (TVCalib axes shifted
+  from the centre spot by ``bfcv.calibration.T_CENTRED_TO_TOPLEFT``).
 - Images are ``uint8`` arrays of shape ``(H, W, 3)`` in BGR channel order.
 
 These are a first draft; each porting cut point may refine them.
@@ -109,7 +111,8 @@ class Homographies:
         clip_id: clip identifier.
         frame_idx: (T,) int64, frame index of each homography.
         H: (T, 3, 3) float64, maps homogeneous pixel coordinates to pitch metres.
-        valid: (T,) bool, False where calibration failed and ``H`` must not be used.
+        valid: (T,) bool, False where calibration failed (non-finite or singular
+            matrix). ``H`` is NaN there and must not be used.
     """
 
     clip_id: str

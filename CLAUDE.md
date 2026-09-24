@@ -27,7 +27,7 @@ Continuation of the MSc thesis repo `soccernet-setpiece-vision` (frozen at tag `
   2. Detection + tracking + team + projection: `detections_soccana_tvcalib.parquet` (`track_id`, `team_kmeans`, `x_m`, `y_m`, ...)
   3. Ball: `ball_positions.parquet` (one resting position per clip, not a per-frame track)
   4. Pitch Control: `pitch_control_soccana_tvcalib.parquet`
-- Ground truth for eval lives in `data/reference/` (gitignored): `setpieces.parquet` (33-clip cohort), `detections_gt_full.parquet`, `gt_ball_positions.parquet`, `pitch_control_gt_full.parquet`. `data/golden/clip_level_validation.parquet` is the thesis eval baseline that `eval` must reproduce before any fix.
+- Ground truth for eval lives in `data/reference/` (gitignored): `detections_gt_full.parquet` (32 clips, SNGS-125 has no GT in frames 1 to 31), `gt_ball_positions.parquet`, `pitch_control_gt_full.parquet`. `setpieces.parquet` is the thesis StatsBomb Euro 2024 context table (706 rows), not the SoccerNet cohort. The 33-clip cohort comes from `data/golden/homographies_tvcalib.parquet`. `data/golden/clip_level_validation.parquet` is the thesis eval baseline that `eval` must reproduce before any fix.
 - Raw SoccerNet GSR video stays outside the repo; its path comes from `SOCCERNET_LOCAL_DIR` in `.env`.
 - Thesis runs are bit-reproducible on CPU with fixed seeds, so the regression tests use exact equality on CPU. Any tolerance must be explicit in the test and never loosened silently.
 - Regression tests are marked `@pytest.mark.golden` and skip when `data/golden/` is missing (CI has no goldens).

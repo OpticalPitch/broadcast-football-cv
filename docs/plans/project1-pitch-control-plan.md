@@ -47,8 +47,8 @@ Continuation of the MSc thesis pipeline as a lean, practical tool. The thesis re
 └── README.md              # what it does, current results, one quickstart
 ```
 
-- [ ] Port `_pipeline_core.py` stage by stage behind simple interfaces (`Detector`, `Tracker`, `TeamAssigner`, `BallTracker`, `Calibrator`)
-- [ ] Regression check per ported stage: new output matches thesis output on the 33 clips
+- [x] Port `_pipeline_core.py` stage by stage behind simple interfaces (`Detector`, `Tracker`, `TeamAssigner`, `BallTracker`, `Calibrator`)
+- [x] Regression check per ported stage: new output matches thesis output on the 33 clips
 - [x] Keep uv, lockfile, fixed seeds, pytest
 
 ## Eval (build right after Step 0)

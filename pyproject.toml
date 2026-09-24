@@ -11,6 +11,18 @@ dependencies = [
     "numpy==2.1.1",
     "pandas==3.0.3",
     "pyarrow==24.0.0",
+    # Detection, tracking and team goldens (cut point 2) are compared bit for bit
+    # too: detector, tracker, JPEG decoding and KMeans stay on the thesis versions.
+    "ultralytics==8.3.107",
+    "torch==2.12.0",
+    "torchvision==0.27.0",
+    "lap==0.5.13",
+    "opencv-python==4.13.0.92",
+    "scikit-learn==1.8.0",
+    "scipy==1.17.1",
+    "huggingface-hub==1.17.0",
+    "python-dotenv==1.2.2",
+    "pyyaml==6.0.3",
 ]
 
 [project.scripts]
@@ -19,6 +31,45 @@ bfcv = "bfcv.cli:main"
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12"]
 build-backend = "uv_build"
+
+[tool.uv]
+# Transitive packages held at the thesis uv.lock versions, so the golden runs use
+# the same environment as the thesis runs and a package drift is never a suspect.
+constraint-dependencies = [
+    "annotated-doc==0.0.4",
+    "anyio==4.13.0",
+    "certifi==2026.5.20",
+    "charset-normalizer==3.4.7",
+    "click==8.4.1",
+    "filelock==3.29.0",
+    "fonttools==4.63.0",
+    "fsspec==2026.4.0",
+    "hf-xet==1.5.0",
+    "idna==3.17",
+    "joblib==1.5.3",
+    "kiwisolver==1.5.0",
+    "matplotlib==3.10.9",
+    "packaging==26.2",
+    "pillow==12.2.0",
+    "pygments==2.20.0",
+    "pyparsing==3.3.2",
+    "threadpoolctl==3.6.0",
+    "tqdm==4.67.3",
+    "typing-extensions==4.15.0",
+    "ultralytics-thop==2.0.19",
+    "urllib3==2.7.0",
+]
+
+# CI runs on Linux and never runs goldens: CPU wheels there avoid pulling CUDA.
+# macOS resolves torch from PyPI, the same build as the thesis.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [dependency-groups]
 dev = [
@@ -31,6 +82,7 @@ testpaths = ["tests"]
 addopts = "--strict-markers"
 markers = [
     "golden: regression test against data/golden, skipped when data/golden is missing",
+    "slow: runs model inference over raw SoccerNet frames (minutes to hours on CPU)",
 ]
 
 [tool.ruff]

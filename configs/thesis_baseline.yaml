@@ -1,0 +1,54 @@
+# Thesis baseline: reproduces soccernet-setpiece-vision @ v1.0-thesis bit for bit on CPU.
+# Every value here is a thesis value; change none of them in this file.
+seed: 10  # random, numpy, torch; same as the TVCalib seed
+device: cpu  # mps/cuda float reductions are not bit-deterministic
+
+paths:
+  homographies: data/golden/homographies_tvcalib.parquet  # cached TVCalib, never recomputed
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+windows:
+  frame_window: 15  # pitch control window: frames 1..31 (centre 16, +-15)
+  fitting_window: 250  # frames tracked and used to fit team clusters
+
+weights:
+  repo_id: Adit-jain/soccana
+  filename: Model/weights/best.pt
+  revision: 305936007fe7d19ea528d73d08ccd7e70d088adf  # main @ 2025-08-30
+
+player_class: 0
+referee_class: 2
+
+player_tracker:
+  classes: [0, 2]
+  conf: 0.25
+  imgsz: 1280  # Soccana training resolution
+  augment: true  # TTA: player recall 0.94 vs 0.90 without
+  agnostic_nms: true  # merge overlapping player/referee boxes
+  tracker: bytetrack.yaml  # ultralytics 8.3.107 package defaults
+
+ball_tracker:
+  classes: [1]
+  conf: 0.15
+  imgsz: 1280
+  augment: false  # ultralytics default, the thesis did not pass it
+  agnostic_nms: false  # ultralytics default, the thesis did not pass it
+  tracker: bytetrack.yaml
+
+team:
+  crop:  # torso band of the box, fractions of width (x) and height (y)
+    x_lo: 0.25
+    x_hi: 0.75
+    y_lo: 0.15
+    y_hi: 0.45
+  kmeans:
+    n_clusters: 3  # k; drops to the number of tracks when there are fewer
+    n_init: 10
+    random_state: 42
+    init: k-means++  # sklearn 1.8.0 default
+    max_iter: 300  # sklearn 1.8.0 default
+    tol: 1.0e-4  # sklearn 1.8.0 default
+    algorithm: lloyd  # sklearn 1.8.0 default

@@ -63,8 +63,8 @@ One command, `cli eval <config-name>`, writes one results table per run.
 | How many clips run without help? | Autonomous ball coverage, fallback rate |
 | Where does the error come from? | GT substitution: rerun with GT positions / GT teams / GT ball / GT homography, compare MAE |
 
-- [ ] Implement the five checks above, nothing more for now
-- [ ] Store run results with config name and commit hash for comparison
+- [ ] Implement the five checks above, nothing more for now (checks 1 to 4 and GT ball substitution done; GT positions, GT teams and GT homography substitution pending)
+- [x] Store run results with config name and commit hash for comparison
 - [ ] Thesis-grade statistics (ICC, Bland-Altman, bootstrap) only when publishing a result, not per run
 
 ## A1: Team assignment in the box

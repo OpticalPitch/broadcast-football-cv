@@ -24,7 +24,7 @@ Continuation of the MSc thesis repo `soccernet-setpiece-vision` (frozen at tag `
 - Port `scripts/_pipeline_core.py` and `scripts/run_optimized_pipeline.py` from the thesis repo one cut point at a time. One cut point per PR.
 - Golden outputs live in `data/golden/` (gitignored, video-derived, never commit). Checksums are in `tests/golden/MANIFEST.sha256`. Cut points:
   1. Calibration: `homographies_tvcalib.parquet` (loaded from cache, not recomputed)
-  2. Detection + tracking + team + projection: `detections_soccana_tvcalib.parquet` (`track_id`, `team_kmeans`, `x_pitch`, `y_pitch`, ...)
+  2. Detection + tracking + team + projection: `detections_soccana_tvcalib.parquet` (`track_id`, `team_kmeans`, `x_m`, `y_m`, ...)
   3. Ball: `ball_positions.parquet` (one resting position per clip, not a per-frame track)
   4. Pitch Control: `pitch_control_soccana_tvcalib.parquet`
 - Ground truth for eval lives in `data/reference/` (gitignored): `setpieces.parquet` (33-clip cohort), `detections_gt_full.parquet`, `gt_ball_positions.parquet`, `pitch_control_gt_full.parquet`. `data/golden/clip_level_validation.parquet` is the thesis eval baseline that `eval` must reproduce before any fix.

@@ -1,0 +1,161 @@
+"""End to end against the thesis ``run_optimized_clip``, with scripted detectors.
+
+The same fake YOLO output goes through the verbatim thesis code and through the
+port. Everything after the detector (tracking output handling, HSV, KMeans,
+consensus, projection, row building, frame and homography skips) must agree
+exactly.
+"""
+
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+import pytest
+from fake_yolo import FakeYolo
+from thesis_ref.calibration import load_tvcalib_lookup
+from thesis_ref.run_optimized_pipeline import run_optimized_clip
+from ultralytics.cfg import get_cfg
+
+from bfcv.calibration import TVCalibCache
+from bfcv.detection import UltralyticsTracker
+from bfcv.io import ClipInfo
+from bfcv.pipeline import PipelineConfig, Stages, load_config, run_clip_detections
+from bfcv.team import HsvKMeansTeamAssigner
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIG = REPO_ROOT / "configs" / "thesis_baseline.yaml"
+WIDTH, HEIGHT = 320, 240
+H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
+
+
+def _world_to_image(rng: np.random.Generator) -> np.ndarray:
+    """Inverse of a pixel -> centred-pitch map that roughly fills the pitch."""
+    image_to_world = np.array(
+        [
+            [105 / WIDTH * rng.uniform(0.9, 1.1), rng.uniform(-0.01, 0.01), -52.5],
+            [rng.uniform(-0.01, 0.01), 68 / HEIGHT * rng.uniform(0.9, 1.1), -34.0],
+            [rng.uniform(-1e-4, 1e-4), rng.uniform(-1e-4, 1e-4), 1.0],
+        ]
+    )
+    return np.linalg.inv(image_to_world)
+
+
+def _make_clip(root: Path, n_frames: int, seed: int) -> tuple[ClipInfo, Path]:
+    """A clip with gaps: no label entry, no JPEG, no homography, a NaN homography."""
+    rng = np.random.default_rng(seed)
+    clip_path = root / "valid" / f"SNGS-{seed:03d}"
+    (clip_path / "img1").mkdir(parents=True)
+    images = []
+    for frame in range(1, n_frames + 1):
+        if frame != 5:
+            images.append({"file_name": f"{frame:06d}.jpg", "image_id": f"{seed}{frame:06d}"})
+        if frame != 7:
+            image = np.zeros((HEIGHT, WIDTH, 3), dtype=np.uint8)
+            for _ in range(12):  # colour blocks so KMeans has structure
+                x, y = rng.integers(0, WIDTH), rng.integers(0, HEIGHT)
+                image[y : y + 60, x : x + 40] = rng.integers(0, 256, 3)
+            image += rng.integers(0, 20, size=image.shape, dtype=np.uint8)
+            cv2.imwrite(str(clip_path / "img1" / f"{frame:06d}.jpg"), image)
+    labels = {"info": {"action_class": "Corner"}, "images": images}
+    (clip_path / "Labels-GameState.json").write_text(json.dumps(labels))
+
+    rows = []
+    for frame in range(1, n_frames + 1):
+        if frame == 9:
+            continue
+        H = np.full((3, 3), np.nan) if frame == 11 else _world_to_image(rng)
+        rows.append(
+            {"split": "valid", "clip_id": clip_path.name, "frame_idx": frame}
+            | dict(zip(H_COLUMNS, H.ravel(), strict=True))
+        )
+    cache_dir = root / f"cache-{seed}"
+    cache_dir.mkdir()
+    pd.DataFrame(rows).to_parquet(cache_dir / "homographies_tvcalib.parquet", index=False)
+
+    clip = ClipInfo("valid", clip_path.name, clip_path, "Corner", 375)
+    return clip, cache_dir
+
+
+def _stages(cfg: PipelineConfig, cache_dir: Path, seed: int) -> tuple[Stages, FakeYolo, FakeYolo]:
+    player_model = FakeYolo(seed, WIDTH, HEIGHT)
+    ball_model = FakeYolo(seed + 1000, WIDTH, HEIGHT)
+    stages = Stages(
+        calibrator=TVCalibCache(cache_dir / "homographies_tvcalib.parquet"),
+        player=UltralyticsTracker(player_model, cfg.player_tracker),
+        ball=UltralyticsTracker(ball_model, cfg.ball_tracker),
+        teams=HsvKMeansTeamAssigner(cfg.team),
+    )
+    return stages, player_model, ball_model
+
+
+@pytest.mark.parametrize(("seed", "n_frames"), [(1, 45), (2, 60), (3, 12)])
+def test_clip_rows_match_thesis(tmp_path: Path, seed: int, n_frames: int) -> None:
+    cfg = load_config(CONFIG)
+    clip, cache_dir = _make_clip(tmp_path, n_frames, seed)
+
+    thesis_player = FakeYolo(seed, WIDTH, HEIGHT)
+    thesis_ball = FakeYolo(seed + 1000, WIDTH, HEIGHT)
+    clip_series = pd.Series(
+        {
+            "split": clip.split,
+            "clip_id": clip.clip_id,
+            "clip_path": str(clip.clip_path),
+            "action_class": clip.action_class,
+        }
+    )
+    expected_rows, _ball, reason = run_optimized_clip(
+        clip_series, thesis_player, thesis_ball, load_tvcalib_lookup(cache_dir)
+    )
+    assert reason is None
+    expected = pd.DataFrame(expected_rows)
+
+    stages, player_model, ball_model = _stages(cfg, cache_dir, seed)
+    actual, reason = run_clip_detections(clip, stages, cfg)
+    assert reason is None
+
+    assert len(expected) > 5
+    assert set(expected["team_kmeans"]) >= {0, 1, -1}
+    pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+
+    # Same detector calls, same arguments. The port also passes augment and
+    # agnostic_nms to the ball model; those must be the ultralytics defaults.
+    assert player_model.calls == thesis_player.calls
+    defaults = get_cfg()
+    assert len(ball_model.calls) == len(thesis_ball.calls)
+    for ours, theirs in zip(ball_model.calls, thesis_ball.calls, strict=True):
+        extra = {k: v for k, v in ours.items() if k not in theirs}
+        assert {k: v for k, v in ours.items() if k in theirs} == theirs
+        assert extra == {"augment": defaults.augment, "agnostic_nms": defaults.agnostic_nms}
+
+
+def test_clip_without_homographies_is_skipped_like_thesis(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG)
+    clip, _ = _make_clip(tmp_path, 20, seed=4)
+    _other, cache_dir = _make_clip(tmp_path, 5, seed=5)  # cache without this clip
+    clip_series = pd.Series(
+        {"split": clip.split, "clip_id": clip.clip_id, "clip_path": str(clip.clip_path)}
+    )
+    _rows, _ball, expected_reason = run_optimized_clip(
+        clip_series,
+        FakeYolo(4, WIDTH, HEIGHT),
+        FakeYolo(1004, WIDTH, HEIGHT),
+        load_tvcalib_lookup(cache_dir),
+    )
+    stages, _, _ = _stages(cfg, cache_dir, 4)
+    rows, reason = run_clip_detections(clip, stages, cfg)
+    assert rows.empty
+    assert reason == expected_reason == "no valid PC frames (homog_fail=17)"
+
+
+def test_config_is_thesis_baseline() -> None:
+    cfg = load_config(CONFIG)
+    assert cfg.name == "thesis_baseline"
+    assert cfg.player_tracker.classes == (0, 2)
+    assert (cfg.player_tracker.conf, cfg.player_tracker.imgsz) == (0.25, 1280)
+    assert cfg.player_tracker.augment and cfg.player_tracker.agnostic_nms
+    assert (cfg.ball_tracker.classes, cfg.ball_tracker.conf) == ((1,), 0.15)
+    assert cfg.weights.revision == "305936007fe7d19ea528d73d08ccd7e70d088adf"
+    km = cfg.team.kmeans
+    assert (km.n_clusters, km.n_init, km.random_state) == (3, 10, 42)

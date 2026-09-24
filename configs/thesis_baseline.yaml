@@ -57,3 +57,11 @@ ball:  # resting ball position, all in frames
   max_interp_gap: 5  # fill gaps of up to 5 missing frames linearly
   rest_frame: 1  # take this frame's detection as is when there is one
   rest_window_end: 5  # else median of frames rest_frame..5, else median of all
+
+pitch_control:  # Shaw / Spearman time-to-intercept model, players at rest
+  track: soccana_tvcalib  # output `track` column: detector + calibration source
+  grid_nx: 60  # grid points along the pitch length
+  grid_ny: 40  # grid points along the pitch width
+  max_speed: 5.0  # m/s
+  reaction_time: 0.7  # s
+  sigma: 0.45  # s, logistic spread over the time-to-intercept difference

@@ -1,4 +1,5 @@
-"""End to end against the thesis ``run_optimized_clip``, with scripted detectors.
+"""End to end against the thesis ``run_optimized_clip`` and ``run_pc_soccana_tvcalib``,
+with scripted detectors.
 
 The same fake YOLO output goes through the verbatim thesis code and through the
 port. Everything after the detector (tracking output handling, HSV, KMeans,
@@ -16,6 +17,7 @@ import pytest
 from fake_yolo import FakeYolo
 from thesis_ref.calibration import load_tvcalib_lookup
 from thesis_ref.run_optimized_pipeline import run_optimized_clip
+from thesis_ref.run_pc_soccana_tvcalib import pitch_control_table
 from ultralytics.cfg import get_cfg
 
 from bfcv.ball import ThesisBallLocator
@@ -125,6 +127,10 @@ def test_clip_rows_match_thesis(tmp_path: Path, seed: int, n_frames: int) -> Non
     assert expected_ball["n_raw_detections"].item() > 1
     pd.testing.assert_frame_equal(run.ball, expected_ball, check_exact=True)
 
+    expected_pc = pitch_control_table(expected, expected_ball)
+    assert len(expected_pc) > 0
+    pd.testing.assert_frame_equal(run.pitch_control, expected_pc, check_exact=True)
+
     # Same detector calls, same arguments. The port also passes augment and
     # agnostic_nms to the ball model; those must be the ultralytics defaults.
     assert player_model.calls == thesis_player.calls
@@ -151,7 +157,7 @@ def test_clip_without_homographies_is_skipped_like_thesis(tmp_path: Path) -> Non
     )
     stages, _, _ = _stages(cfg, cache_dir, 4)
     run = run_clip(clip, stages, cfg)
-    assert run.detections.empty and run.ball.empty
+    assert run.detections.empty and run.ball.empty and run.pitch_control.empty
     assert run.skip_reason == expected_reason == "no valid PC frames (homog_fail=17)"
 
 
@@ -166,3 +172,6 @@ def test_config_is_thesis_baseline() -> None:
     km = cfg.team.kmeans
     assert (km.n_clusters, km.n_init, km.random_state) == (3, 10, 42)
     assert (cfg.ball.max_interp_gap, cfg.ball.rest_frame, cfg.ball.rest_window_end) == (5, 1, 5)
+    pc = cfg.pitch_control
+    assert (pc.track, pc.grid_nx, pc.grid_ny) == ("soccana_tvcalib", 60, 40)
+    assert (pc.max_speed, pc.reaction_time, pc.sigma) == (5.0, 0.7, 0.45)

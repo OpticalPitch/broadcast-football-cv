@@ -1,10 +1,11 @@
-"""Frozen thesis reference for cut point 2. Regression oracle only, do not edit.
+"""Frozen thesis reference for cut points 2 to 4. Regression oracle only, do not edit.
 
-Verbatim copy of the helpers that ``run_optimized_clip`` uses, from
-``soccernet-setpiece-vision`` @ ``v1.0-thesis`` (8612380), ``scripts/_pipeline_core.py``
-lines 7-20, 22-43, 74, 77-97, 136-175, 221-255, 336-380, 383-413, 416-458, 461-493,
-496-543, 546-589, 662-682, 685-703, 706-711, 725-729 and 732-837. Nothing was changed
-inside the copied ranges.
+Verbatim copy of the helpers that ``run_optimized_clip`` and
+``scripts/run_pc_soccana_tvcalib.py`` use, from ``soccernet-setpiece-vision`` @
+``v1.0-thesis`` (8612380), ``scripts/_pipeline_core.py`` lines 7-20, 22-43, 74, 77-97,
+136-175, 221-255, 336-380, 383-413, 416-458, 461-493, 496-543, 546-589, 662-682,
+685-703, 706-711, 725-729, 732-837 and 1060-1285. Nothing was changed inside the
+copied ranges.
 """
 
 from __future__ import annotations
@@ -573,5 +574,229 @@ def build_detection_rows(
     return rows
 
 
+# ---------- Pitch Control (Laurie Shaw / Spearman model) ----------
+
+GRID_NX = 60
+GRID_NY = 40
+MAX_SPEED = 5.0
+REACTION_TIME = 0.7
+SIGMA = 0.45
+TIME_TO_INTERCEPT_SIGMOID_K = np.pi / (np.sqrt(3.0) * SIGMA)
+
+# Pre-computed grid and pitch-zone masks (static — do not recompute per frame)
+_PC_XS = np.linspace(0.0, PITCH_LENGTH_M, GRID_NX)
+_PC_YS = np.linspace(0.0, PITCH_WIDTH_M, GRID_NY)
+_PC_XX, _PC_YY = np.meshgrid(_PC_XS, _PC_YS)
+_PC_GRID = np.column_stack([_PC_XX.ravel(), _PC_YY.ravel()])  # (GRID_NX*GRID_NY, 2)
+_PEN_LEFT = (_PC_XX <= 16.5) & (_PC_YY >= 13.84) & (_PC_YY <= 54.16)
+_PEN_RIGHT = (_PC_XX >= PITCH_LENGTH_M - 16.5) & (_PC_YY >= 13.84) & (_PC_YY <= 54.16)
+_THIRD_LEFT = _PC_XX <= PITCH_LENGTH_M / 3
+_THIRD_RIGHT = _PC_XX >= 2 * PITCH_LENGTH_M / 3
 
 
+def time_to_intercept(player_xy: np.ndarray, target_xy: np.ndarray) -> np.ndarray:
+    """Compute time-to-intercept under the zero-velocity (static) assumption.
+
+    TTI = REACTION_TIME + distance / MAX_SPEED, following Shaw (2020).
+    Under zero velocity, all players are treated as stationary.
+
+    Parameters
+    ----------
+    player_xy : np.ndarray
+        Shape (P, 2): player pitch coordinates in metres.
+    target_xy : np.ndarray
+        Shape (G, 2): grid cell centres in metres.
+
+    Returns
+    -------
+    np.ndarray
+        Shape (P, G): TTI in seconds for each player-cell pair.
+    """
+    dist = cdist(player_xy, target_xy)
+    return REACTION_TIME + dist / MAX_SPEED
+
+
+def pitch_control_surface(
+    att_xy: np.ndarray, def_xy: np.ndarray, ball_xy: tuple, nx: int = GRID_NX, ny: int = GRID_NY
+) -> np.ndarray:
+    """Compute a Pitch Control surface using the Laurie Shaw TTI sigmoid model.
+
+    For each grid cell the attacking control probability is the logistic sigmoid
+    applied to (TTI_att - TTI_def), where TTI is the minimum time-to-intercept
+    across all players of that team. Returns 0.5 everywhere if either team has
+    no players.
+
+    Parameters
+    ----------
+    att_xy : np.ndarray
+        Shape (A, 2): attacking player positions in pitch metres.
+    def_xy : np.ndarray
+        Shape (D, 2): defending player positions in pitch metres.
+    ball_xy : tuple
+        (x, y) ball position in pitch metres (unused in the surface computation
+        itself, present for interface consistency).
+    nx : int
+        Grid resolution along the pitch length (default GRID_NX=60).
+    ny : int
+        Grid resolution along the pitch width (default GRID_NY=40).
+
+    Returns
+    -------
+    np.ndarray
+        Shape (ny, nx): attacking team control probability per cell in [0, 1].
+    """
+    if len(att_xy) == 0 or len(def_xy) == 0:
+        return np.full((ny, nx), 0.5)
+    grid = _PC_GRID
+    tti_att = time_to_intercept(att_xy, grid).min(axis=0)
+    tti_def = time_to_intercept(def_xy, grid).min(axis=0)
+    delta = tti_att - tti_def
+    exponent = np.clip(TIME_TO_INTERCEPT_SIGMOID_K * delta, -500, 500)
+    return (1.0 / (1.0 + np.exp(exponent))).reshape(ny, nx)
+
+
+def split_attack_defend(
+    players_xy: np.ndarray, team_labels: np.ndarray, ball_xy: tuple
+) -> tuple[np.ndarray, np.ndarray, object]:
+    """Split players into attacking and defending teams by nearest-to-ball rule.
+
+    The attacking team is whichever team has the player with the smallest
+    Euclidean distance to ball_xy. If fewer than two teams are present, all
+    players are assigned to attack and defend is empty.
+
+    Parameters
+    ----------
+    players_xy : np.ndarray
+        Shape (N, 2): player pitch positions in metres.
+    team_labels : np.ndarray
+        Shape (N,): integer team label per player (-1 = referee, excluded).
+    ball_xy : tuple
+        (x, y) ball position in pitch metres.
+
+    Returns
+    -------
+    att_xy : np.ndarray
+        Positions of attacking players.
+    def_xy : np.ndarray
+        Positions of defending players.
+    att_team : object
+        Team label of the attacking team.
+    """
+    bx, by = ball_xy
+    teams = [
+        t for t in np.unique(team_labels) if t is not None and t != -1 and not (isinstance(t, float) and np.isnan(t))
+    ]
+    if len(teams) < 2:
+        return players_xy, np.zeros((0, 2)), teams[0] if teams else None
+    min_d: dict = {}
+    for t in teams:
+        mask = team_labels == t
+        if mask.sum() == 0:
+            continue
+        d = np.linalg.norm(players_xy[mask] - np.array([bx, by]), axis=1)
+        min_d[t] = d.min()
+    att_team = min(min_d, key=min_d.get)
+    def_team = [t for t in min_d if t != att_team][0]
+    return players_xy[team_labels == att_team], players_xy[team_labels == def_team], att_team
+
+
+def summarise_surface(pc: np.ndarray, ball_xy: tuple) -> dict:
+    """Compute the five PC summary metrics from a Pitch Control surface.
+
+    The attacking third and penalty box are determined by ball position:
+    if ball_x < 52.5 m the attacking direction is left (x <= 35 m), otherwise
+    right (x >= 70 m). The relevant penalty box is the one in the attacking
+    direction (standard 16.5 m × 40.32 m box).
+
+    Parameters
+    ----------
+    pc : np.ndarray
+        Shape (ny, nx): attacking team control probability per cell.
+    ball_xy : tuple
+        (x, y) ball position in pitch metres (top-left origin).
+
+    Returns
+    -------
+    dict
+        Keys: pc_mean, pc_at_ball, pc_in_box, pc_in_third, pc_area_gt_0p5.
+        pc_in_box and pc_in_third are NaN if no grid cells fall in the region.
+    """
+    bx, by = ball_xy
+    ny, nx = pc.shape
+    ix = int(np.clip(round((bx / PITCH_LENGTH_M) * (nx - 1)), 0, nx - 1))
+    iy = int(np.clip(round((by / PITCH_WIDTH_M) * (ny - 1)), 0, ny - 1))
+    pc_at_ball = float(pc[iy, ix])
+    if (ny, nx) == _PC_XX.shape:
+        pen_left, pen_right = _PEN_LEFT, _PEN_RIGHT
+        third_left, third_right = _THIRD_LEFT, _THIRD_RIGHT
+    else:
+        # Non-default grid (e.g. a 1x1 cell): masks must match pc.shape, so
+        # rebuild them for this resolution rather than index with the static masks.
+        xs = np.linspace(0.0, PITCH_LENGTH_M, nx)
+        ys = np.linspace(0.0, PITCH_WIDTH_M, ny)
+        xx, yy = np.meshgrid(xs, ys)
+        pen_left = (xx <= 16.5) & (yy >= 13.84) & (yy <= 54.16)
+        pen_right = (xx >= PITCH_LENGTH_M - 16.5) & (yy >= 13.84) & (yy <= 54.16)
+        third_left = xx <= PITCH_LENGTH_M / 3
+        third_right = xx >= 2 * PITCH_LENGTH_M / 3
+    if bx < PITCH_LENGTH_M / 2:
+        att_third = third_left
+        att_box = pen_left
+    else:
+        att_third = third_right
+        att_box = pen_right
+    return {
+        "pc_mean": float(pc.mean()),
+        "pc_at_ball": pc_at_ball,
+        "pc_in_box": float(pc[att_box].mean()) if att_box.any() else np.nan,
+        "pc_in_third": float(pc[att_third].mean()) if att_third.any() else np.nan,
+        "pc_area_gt_0p5": float((pc > 0.5).mean()),
+    }
+
+
+def expand_balls_to_frames(balls: pd.DataFrame, det: pd.DataFrame) -> pd.DataFrame:
+    """Expand per-clip ball positions to per-frame rows matching process_track schema.
+
+    Handles both schemas:
+    - Old: already has frame_idx + ball_x_m + ball_y_m columns → returned as-is.
+    - New: one row per clip with x_pitch + y_pitch → broadcast to every frame in det.
+    """
+    if "frame_idx" in balls.columns and "ball_x_m" in balls.columns:
+        return balls
+    frames = det[["split", "clip_id", "frame_idx"]].drop_duplicates()
+    renamed = balls.rename(columns={"x_pitch": "ball_x_m", "y_pitch": "ball_y_m"})
+    renamed = renamed[["split", "clip_id", "ball_x_m", "ball_y_m"]]
+    return frames.merge(renamed, on=["split", "clip_id"], how="inner")
+
+
+def process_track(df: pd.DataFrame, track_name: str, team_col: str, balls: pd.DataFrame) -> pd.DataFrame:
+    """Compute pitch control for each frame in a detection DataFrame."""
+    out = []
+    for (split, clip_id, frame_idx), g in df.groupby(["split", "clip_id", "frame_idx"]):
+        ball_row = balls[(balls["split"] == split) & (balls["clip_id"] == clip_id) & (balls["frame_idx"] == frame_idx)]
+        if ball_row.empty or ball_row["ball_x_m"].isna().any():
+            continue
+        ball_xy = (float(ball_row["ball_x_m"].iloc[0]), float(ball_row["ball_y_m"].iloc[0]))
+        players_xy = g[["x_m", "y_m"]].to_numpy()
+        teams = g[team_col].to_numpy()
+        att_xy, def_xy, _ = split_attack_defend(players_xy, teams, ball_xy)
+        if len(att_xy) == 0 or len(def_xy) == 0:
+            continue
+        pc = pitch_control_surface(att_xy, def_xy, ball_xy)
+        m = summarise_surface(pc, ball_xy)
+        action_class = g["action_class"].iloc[0] if "action_class" in g.columns else None
+        out.append(
+            {
+                "split": split,
+                "clip_id": clip_id,
+                "frame_idx": int(frame_idx),
+                "track": track_name,
+                "action_class": action_class,
+                "n_attackers": int(len(att_xy)),
+                "n_defenders": int(len(def_xy)),
+                "ball_x_m": ball_xy[0],
+                "ball_y_m": ball_xy[1],
+                **m,
+            }
+        )
+    return pd.DataFrame(out)

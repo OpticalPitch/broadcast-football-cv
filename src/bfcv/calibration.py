@@ -54,6 +54,38 @@ def image_to_pitch(H_world_to_image: NDArray[np.float64]) -> NDArray[np.float64]
     return T_CENTRED_TO_TOPLEFT @ H_image_to_world
 
 
+def project_points(H: NDArray[np.float64], pts_xy: NDArray[np.floating]) -> NDArray[np.float64]:
+    """Project image points to the pitch with one homography.
+
+    Port of the thesis ``project_points``. Float32 input is upcast to float64 by the
+    homogeneous stack, as in the thesis. Project all points of a frame in one call:
+    the matmul result can depend on how many columns go through it at once.
+
+    Args:
+        H: (3, 3) float64, image pixels to pitch metres.
+        pts_xy: (N, 2) points in pixels.
+
+    Returns:
+        (N, 2) float64 pitch metres, or ``pts_xy`` unchanged when N is 0.
+    """
+    if len(pts_xy) == 0:
+        return pts_xy
+    homo = np.column_stack([pts_xy, np.ones(len(pts_xy))])
+    out = (H @ homo.T).T
+    return out[:, :2] / out[:, 2:3]
+
+
+def valid_by_frame(homographies: Homographies) -> dict[int, NDArray[np.float64]]:
+    """Map frame_idx to its (3, 3) homography, for valid frames only."""
+    return {
+        int(frame): H
+        for frame, H, ok in zip(
+            homographies.frame_idx, homographies.H, homographies.valid, strict=True
+        )
+        if ok
+    }
+
+
 class TVCalibCache:
     """Calibrator that serves homographies from a cached TVCalib parquet.
 

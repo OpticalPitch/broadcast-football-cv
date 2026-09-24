@@ -3,9 +3,14 @@ name = "bfcv"
 version = "0.1.0"
 description = "Broadcast pitch control and ball-touch detection from SoccerNet GSR clips"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.14"
 dependencies = [
-    "numpy>=1.26",
+    # Pinned to the thesis uv.lock: homographies and every downstream golden are
+    # compared bit for bit, and a different numpy/LAPACK build can change the last
+    # bits of np.linalg.inv.
+    "numpy==2.1.1",
+    "pandas==3.0.3",
+    "pyarrow==24.0.0",
 ]
 
 [project.scripts]

@@ -18,10 +18,11 @@ from thesis_ref.calibration import load_tvcalib_lookup
 from thesis_ref.run_optimized_pipeline import run_optimized_clip
 from ultralytics.cfg import get_cfg
 
+from bfcv.ball import ThesisBallLocator
 from bfcv.calibration import TVCalibCache
 from bfcv.detection import UltralyticsTracker
 from bfcv.io import ClipInfo
-from bfcv.pipeline import PipelineConfig, Stages, load_config, run_clip_detections
+from bfcv.pipeline import PipelineConfig, Stages, load_config, run_clip
 from bfcv.team import HsvKMeansTeamAssigner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -86,6 +87,7 @@ def _stages(cfg: PipelineConfig, cache_dir: Path, seed: int) -> tuple[Stages, Fa
         player=UltralyticsTracker(player_model, cfg.player_tracker),
         ball=UltralyticsTracker(ball_model, cfg.ball_tracker),
         teams=HsvKMeansTeamAssigner(cfg.team),
+        ball_locator=ThesisBallLocator(cfg.ball),
     )
     return stages, player_model, ball_model
 
@@ -105,19 +107,23 @@ def test_clip_rows_match_thesis(tmp_path: Path, seed: int, n_frames: int) -> Non
             "action_class": clip.action_class,
         }
     )
-    expected_rows, _ball, reason = run_optimized_clip(
+    expected_rows, expected_ball, reason = run_optimized_clip(
         clip_series, thesis_player, thesis_ball, load_tvcalib_lookup(cache_dir)
     )
     assert reason is None
     expected = pd.DataFrame(expected_rows)
 
     stages, player_model, ball_model = _stages(cfg, cache_dir, seed)
-    actual, reason = run_clip_detections(clip, stages, cfg)
-    assert reason is None
+    run = run_clip(clip, stages, cfg)
+    assert run.skip_reason is None
 
     assert len(expected) > 5
     assert set(expected["team_kmeans"]) >= {0, 1, -1}
-    pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+    pd.testing.assert_frame_equal(run.detections, expected, check_exact=True)
+
+    assert len(expected_ball) == 1
+    assert expected_ball["n_raw_detections"].item() > 1
+    pd.testing.assert_frame_equal(run.ball, expected_ball, check_exact=True)
 
     # Same detector calls, same arguments. The port also passes augment and
     # agnostic_nms to the ball model; those must be the ultralytics defaults.
@@ -144,9 +150,9 @@ def test_clip_without_homographies_is_skipped_like_thesis(tmp_path: Path) -> Non
         load_tvcalib_lookup(cache_dir),
     )
     stages, _, _ = _stages(cfg, cache_dir, 4)
-    rows, reason = run_clip_detections(clip, stages, cfg)
-    assert rows.empty
-    assert reason == expected_reason == "no valid PC frames (homog_fail=17)"
+    run = run_clip(clip, stages, cfg)
+    assert run.detections.empty and run.ball.empty
+    assert run.skip_reason == expected_reason == "no valid PC frames (homog_fail=17)"
 
 
 def test_config_is_thesis_baseline() -> None:
@@ -159,3 +165,4 @@ def test_config_is_thesis_baseline() -> None:
     assert cfg.weights.revision == "305936007fe7d19ea528d73d08ccd7e70d088adf"
     km = cfg.team.kmeans
     assert (km.n_clusters, km.n_init, km.random_state) == (3, 10, 42)
+    assert (cfg.ball.max_interp_gap, cfg.ball.rest_frame, cfg.ball.rest_window_end) == (5, 1, 5)

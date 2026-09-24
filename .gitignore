@@ -179,3 +179,14 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+
+#Claude AI settings
+.claude/
+
+# Data, weights, outputs (SoccerNet-derived, never commit)
+data/
+weights/
+outputs/
+*.pt
+*.onnx
+.DS_Store

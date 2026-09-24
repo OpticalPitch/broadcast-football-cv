@@ -156,6 +156,7 @@ class ThesisBallLocator:
             return None
         ball = interpolate_gaps(pd.DataFrame(raw), self._config.max_interp_gap)
         x_m, y_m = resting_position(ball, self._config)
+        # No frame_idx: the position is often a median over frames, not a real frame.
         return BallPosition(
             clip_id=clip_id,
             x_m=x_m,

@@ -1,0 +1,79 @@
+# Project 2: Ball-Touch Detection
+
+Detect the frame a player touches the ball and attribute it to player and body part. Lives in the same repo as Project 1 (`src/<pkg>/touch/`) and reuses its ball tracker, velocity and eval command. Differentiator: measured accuracy, not a clip reel.
+
+## Start condition
+
+Project 1 at M2 (ball tracker with velocity and acceleration stable).
+
+## Constraints
+
+- Same rules as Project 1.
+- Pose and depth models must be permissively licensed (rtmlib/RTMPose, Depth Anything V2 Small, both Apache 2.0).
+
+## Eval additions
+
+| Question | Metric |
+|---|---|
+| Does it find the touch? | Precision and recall at ±2 and ±5 frames |
+| Does it pick the right player? | Attribution accuracy |
+| Is the error from contact logic or tracking? | Same run on GT positions vs pipeline positions |
+
+## B1: Labels
+
+- [ ] Annotate touch frame and player ID on the 33 GSR clips with a simple clip annotator
+- [ ] Request SoccerNet Ball Action Spotting labels for comparison with published results (optional, later)
+
+## B2: Pose
+
+- [ ] rtmlib (RTMPose via ONNX Runtime), only for the 2 to 3 players nearest the ball
+- [ ] Keypoint-based player height instead of bounding box height
+
+## B3: Rule-based contact v1
+
+- [ ] Foot-to-ball distance normalised by player height (image)
+- [ ] Ground-plane distance via homography
+- [ ] Ball trajectory change (direction and speed) from the Project 1 ball tracker
+- [ ] Touch = peak of trajectory change while a foot is within threshold; attribute to nearest player and foot
+- [ ] First numbers through eval
+
+## B4: Depth check
+
+```python
+BALL_DIAMETER_M = 0.22
+
+
+def depth_consistency(ball_diam_px: float, player_height_px: float, player_height_m: float = 1.80) -> float:
+    """Near 1.0: ball and player at similar camera depth.
+
+    Below 1.0: ball further from camera. Above 1.0: ball closer to camera.
+    Noisy for small balls (1 px is about 10% at 10 px diameter).
+    """
+    expected = BALL_DIAMETER_M / player_height_m
+    observed = ball_diam_px / player_height_px
+    return observed / expected
+```
+
+- [ ] Compare: rules only / + size ratio / + Depth Anything. Keep only what improves eval
+
+## B5: Learned classifier (only if rules plateau)
+
+- [ ] LightGBM on windowed rule features
+- [ ] Small temporal model (1D CNN or GRU) if LightGBM plateaus
+
+## B6: Body part
+
+- [ ] Foot / head / other from keypoint proximity
+
+## Applications
+
+- [ ] First contact at corners and free kicks: who wins it, where, with what Pitch Control
+- [ ] Pitch Control at pass reception
+- [ ] Pressure at receipt: nearest opponent distance and closing speed
+- [ ] Streamlit demo with pitch-view output
+
+## Milestones
+
+- **P2-M1:** B1 to B3, first measured numbers
+- **P2-M2:** B4, depth comparison
+- **P2-M3:** Applications and demo; B5 and B6 only if needed

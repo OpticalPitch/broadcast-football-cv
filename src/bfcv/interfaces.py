@@ -1,0 +1,183 @@
+"""Stage interfaces and their outputs.
+
+Every pipeline stage is a Protocol here. Concrete implementations (Ultralytics YOLO,
+TVCalib, ...) live in the stage modules as adapters and are never imported elsewhere.
+
+Conventions used in all shapes below:
+
+- ``N``: number of detections in a clip (rows across all frames).
+- ``T``: number of frames in a clip.
+- ``frame_idx``: 0-based frame index within the clip. Never seconds.
+- ``_px`` suffix: image pixels, origin top-left, x right, y down.
+- ``_m`` suffix: pitch metres in the calibrator's pitch frame. Origin and axis
+  orientation are pinned when calibration (cut point 1) is ported.
+- Images are ``uint8`` arrays of shape ``(H, W, 3)`` in BGR channel order.
+
+These are a first draft; each porting cut point may refine them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
+
+import numpy as np
+from numpy.typing import NDArray
+
+Image = NDArray[np.uint8]
+
+
+def _check_shape(name: str, array: np.ndarray, shape: tuple[int | None, ...]) -> None:
+    """Raise ValueError unless ``array`` matches ``shape`` (None matches any length)."""
+    ok = array.ndim == len(shape) and all(
+        want is None or got == want for got, want in zip(array.shape, shape, strict=True)
+    )
+    if not ok:
+        raise ValueError(f"{name}: expected shape {shape}, got {array.shape}")
+
+
+@dataclass(frozen=True)
+class Detections:
+    """Bounding boxes for one clip.
+
+    Attributes:
+        frame_idx: (N,) int64, frame index of each detection.
+        bbox_xyxy_px: (N, 4) float64, boxes as (x1, y1, x2, y2) in pixels.
+        score: (N,) float64, detector confidence in [0, 1].
+        class_id: (N,) int64, detector class id.
+    """
+
+    frame_idx: NDArray[np.int64]
+    bbox_xyxy_px: NDArray[np.float64]
+    score: NDArray[np.float64]
+    class_id: NDArray[np.int64]
+
+    def __post_init__(self) -> None:
+        n = len(self.frame_idx)
+        _check_shape("frame_idx", self.frame_idx, (n,))
+        _check_shape("bbox_xyxy_px", self.bbox_xyxy_px, (n, 4))
+        _check_shape("score", self.score, (n,))
+        _check_shape("class_id", self.class_id, (n,))
+
+    def __len__(self) -> int:
+        return len(self.frame_idx)
+
+
+@dataclass(frozen=True)
+class Tracks:
+    """Detections with a track identity.
+
+    Attributes:
+        detections: the N tracked detections.
+        track_id: (N,) int64, track id per detection row, stable within a clip.
+    """
+
+    detections: Detections
+    track_id: NDArray[np.int64]
+
+    def __post_init__(self) -> None:
+        _check_shape("track_id", self.track_id, (len(self.detections),))
+
+    def __len__(self) -> int:
+        return len(self.track_id)
+
+
+@dataclass(frozen=True)
+class TeamLabels:
+    """Team label per track row.
+
+    Attributes:
+        team: (N,) int64, row-aligned with the ``Tracks`` it was assigned from.
+            0 and 1 are the two teams, -1 means unassigned.
+    """
+
+    team: NDArray[np.int64]
+
+    def __post_init__(self) -> None:
+        _check_shape("team", self.team, (None,))
+
+    def __len__(self) -> int:
+        return len(self.team)
+
+
+@dataclass(frozen=True)
+class Homographies:
+    """Per-frame image-to-pitch homographies for one clip.
+
+    Attributes:
+        clip_id: clip identifier.
+        frame_idx: (T,) int64, frame index of each homography.
+        H: (T, 3, 3) float64, maps homogeneous pixel coordinates to pitch metres.
+        valid: (T,) bool, False where calibration failed and ``H`` must not be used.
+    """
+
+    clip_id: str
+    frame_idx: NDArray[np.int64]
+    H: NDArray[np.float64]
+    valid: NDArray[np.bool_]
+
+    def __post_init__(self) -> None:
+        t = len(self.frame_idx)
+        _check_shape("frame_idx", self.frame_idx, (t,))
+        _check_shape("H", self.H, (t, 3, 3))
+        _check_shape("valid", self.valid, (t,))
+
+    def __len__(self) -> int:
+        return len(self.frame_idx)
+
+
+@dataclass(frozen=True)
+class BallPosition:
+    """One resting ball position per clip (set piece), in pitch metres.
+
+    Attributes:
+        clip_id: clip identifier.
+        frame_idx: frame the position was taken from.
+        x_m: x in pitch metres.
+        y_m: y in pitch metres.
+        autonomous: True if found without fallback or manual input.
+    """
+
+    clip_id: str
+    frame_idx: int
+    x_m: float
+    y_m: float
+    autonomous: bool
+
+
+@runtime_checkable
+class Calibrator(Protocol):
+    def homographies(self, clip_id: str) -> Homographies:
+        """Return homographies for a clip, loaded from cache where available."""
+        ...
+
+
+@runtime_checkable
+class Detector(Protocol):
+    def detect(self, image: Image, frame_idx: int) -> Detections:
+        """Detect objects in one (H, W, 3) BGR frame."""
+        ...
+
+
+@runtime_checkable
+class Tracker(Protocol):
+    def track(self, detections: Detections) -> Tracks:
+        """Assign track ids to all detections of one clip."""
+        ...
+
+
+@runtime_checkable
+class TeamAssigner(Protocol):
+    def assign(self, tracks: Tracks, images: Mapping[int, Image]) -> TeamLabels:
+        """Label each track row with a team. ``images`` maps frame_idx to frame."""
+        ...
+
+
+@runtime_checkable
+class BallTracker(Protocol):
+    def locate(
+        self, clip_id: str, detections: Detections, homographies: Homographies
+    ) -> BallPosition | None:
+        """Return the resting ball position, or None if a fallback is needed."""
+        ...

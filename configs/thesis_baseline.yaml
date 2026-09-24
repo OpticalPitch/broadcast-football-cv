@@ -52,3 +52,8 @@ team:
     max_iter: 300  # sklearn 1.8.0 default
     tol: 1.0e-4  # sklearn 1.8.0 default
     algorithm: lloyd  # sklearn 1.8.0 default
+
+ball:  # resting ball position, all in frames
+  max_interp_gap: 5  # fill gaps of up to 5 missing frames linearly
+  rest_frame: 1  # take this frame's detection as is when there is one
+  rest_window_end: 5  # else median of frames rest_frame..5, else median of all

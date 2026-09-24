@@ -31,6 +31,11 @@ T_CENTRED_TO_TOPLEFT = np.array(
 _H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
 
 
+def on_pitch(x_m: float, y_m: float) -> bool:
+    """True if a point in pitch metres lies in [0, 105] x [0, 68], edges included."""
+    return 0 <= x_m <= PITCH_LENGTH_M and 0 <= y_m <= PITCH_WIDTH_M
+
+
 def image_to_pitch(H_world_to_image: NDArray[np.float64]) -> NDArray[np.float64] | None:
     """Turn one cached TVCalib matrix into an image-pixel to pitch-metre homography.
 

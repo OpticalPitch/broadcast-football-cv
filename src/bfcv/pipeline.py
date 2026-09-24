@@ -1,10 +1,10 @@
-"""Stage wiring: config loading and the per-clip detection run.
+"""Stage wiring: config loading and the per-clip run.
 
-``run_clip_detections`` is the port of phases 1 to 3 of the thesis
-``run_optimized_clip`` (``scripts/run_optimized_pipeline.py`` @ ``v1.0-thesis``),
-together with ``build_detection_rows`` (``scripts/_pipeline_core.py``). It yields the
-rows of ``detections_soccana_tvcalib.parquet`` for one clip. Phase 4 (ball position)
-is cut point 3.
+``run_clip`` is the port of the thesis ``run_optimized_clip``
+(``scripts/run_optimized_pipeline.py`` @ ``v1.0-thesis``), together with
+``build_detection_rows`` (``scripts/_pipeline_core.py``). For one clip it yields the
+rows of ``detections_soccana_tvcalib.parquet`` (phases 1 to 3, cut point 2) and of
+``ball_positions.parquet`` (phase 4, cut point 3).
 """
 
 from __future__ import annotations
@@ -18,15 +18,19 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv.calibration import (
-    PITCH_LENGTH_M,
-    PITCH_WIDTH_M,
-    TVCalibCache,
-    project_points,
-    valid_by_frame,
-)
+from bfcv.ball import BallConfig, ThesisBallLocator
+from bfcv.calibration import TVCalibCache, on_pitch, project_points, valid_by_frame
 from bfcv.detection import SoccanaWeights, UltralyticsTracker, YoloTrackConfig, resolve_weights
-from bfcv.interfaces import Calibrator, Detections, TeamAssigner, Tracker, Tracks
+from bfcv.interfaces import (
+    BallPosition,
+    BallTracker,
+    Calibrator,
+    Detections,
+    Homographies,
+    TeamAssigner,
+    Tracker,
+    Tracks,
+)
 from bfcv.io import ClipFrames, ClipInfo, frame_image_ids, load_frame, load_labels
 from bfcv.team import HsvKMeansConfig, HsvKMeansTeamAssigner, thesis_xywh
 
@@ -51,6 +55,7 @@ class PipelineConfig:
         player_tracker: tracker arguments for players and referees.
         ball_tracker: tracker arguments for the ball.
         team: team assignment settings.
+        ball: resting ball position rules.
     """
 
     name: str
@@ -66,6 +71,7 @@ class PipelineConfig:
     player_tracker: YoloTrackConfig
     ball_tracker: YoloTrackConfig
     team: HsvKMeansConfig
+    ball: BallConfig
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PipelineConfig:
@@ -84,6 +90,7 @@ class PipelineConfig:
             player_tracker=YoloTrackConfig.from_dict(d["player_tracker"], device),
             ball_tracker=YoloTrackConfig.from_dict(d["ball_tracker"], device),
             team=HsvKMeansConfig.from_dict(d["team"]),
+            ball=BallConfig.from_dict(d["ball"]),
         )
         if cfg.player_tracker.classes != (cfg.player_class, cfg.referee_class):
             raise ValueError("player_tracker.classes must be [player_class, referee_class]")
@@ -100,14 +107,15 @@ def load_config(path: Path) -> PipelineConfig:
 class Stages:
     """Stage instances for one run.
 
-    ``ball`` runs on every frame in cut point 2 only to keep the shared ByteTrack id
-    counter in step with the thesis; its output is used from cut point 3 on.
+    ``ball`` detects ball boxes on every tracked frame; ``ball_locator`` turns them
+    into one resting position per clip.
     """
 
     calibrator: Calibrator
     player: Tracker
     ball: Tracker
     teams: TeamAssigner
+    ball_locator: BallTracker
 
 
 def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool = False) -> Stages:
@@ -118,7 +126,23 @@ def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool
         player=UltralyticsTracker.from_weights(weights_path, cfg.player_tracker),
         ball=UltralyticsTracker.from_weights(weights_path, cfg.ball_tracker),
         teams=HsvKMeansTeamAssigner(cfg.team),
+        ball_locator=ThesisBallLocator(cfg.ball),
     )
+
+
+@dataclass(frozen=True)
+class ClipRun:
+    """Pipeline output for one clip.
+
+    Attributes:
+        detections: rows of ``detections_soccana_tvcalib.parquet``.
+        ball: the clip's row of ``ball_positions.parquet``, empty if no ball was found.
+        skip_reason: None on success, else both tables are empty and this says why.
+    """
+
+    detections: pd.DataFrame
+    ball: pd.DataFrame
+    skip_reason: str | None
 
 
 def _concat(parts: Sequence[Tracks]) -> Tracks:
@@ -151,30 +175,39 @@ def _feet(xywh: np.ndarray) -> np.ndarray:
     return np.column_stack([xywh[:, 0] + xywh[:, 2] / 2, xywh[:, 1] + xywh[:, 3]])
 
 
-def _on_pitch(x_m: float, y_m: float) -> bool:
-    return 0 <= x_m <= PITCH_LENGTH_M and 0 <= y_m <= PITCH_WIDTH_M
+def _ball_row(clip: ClipInfo, ball: BallPosition | None) -> pd.DataFrame:
+    """The clip's row of ``ball_positions.parquet``, or an empty frame."""
+    if ball is None:
+        return pd.DataFrame()
+    return pd.DataFrame(
+        [
+            {
+                "split": clip.split,
+                "clip_id": clip.clip_id,
+                "action_class": clip.action_class,
+                "x_pitch": ball.x_m,
+                "y_pitch": ball.y_m,
+                "n_raw_detections": ball.n_raw_detections,
+                "n_interpolated": ball.n_interpolated,
+            }
+        ]
+    )
 
 
-def run_clip_detections(
-    clip: ClipInfo, stages: Stages, cfg: PipelineConfig
-) -> tuple[pd.DataFrame, str | None]:
-    """Detect, track, team-assign and project one clip.
+def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
+    """Detect, track, team-assign and project one clip, then locate the ball.
 
     Frames ``1..min(n_frames, fitting_window)`` are tracked (frames without an
     ``image_id`` or JPEG are skipped and do not advance the trackers). Rows are kept
     for the pitch control window, frames with a valid homography only: players with
     a team label whose foot point lands on the pitch, then referees (``track_id=-2``,
-    ``team_kmeans=-1``, HSV NaN).
-
-    Returns:
-        ``(rows, skip_reason)``. ``rows`` has the columns of
-        ``detections_soccana_tvcalib.parquet``; ``skip_reason`` is None on success,
-        else rows is empty and the reason says why.
+    ``team_kmeans=-1``, HSV NaN). The ball is located from the ball boxes of every
+    tracked frame with a valid homography, not only the pitch control window.
     """
     try:
         labels = load_labels(clip.clip_path)
     except Exception as e:
-        return pd.DataFrame(), f"labels: {e}"
+        return ClipRun(pd.DataFrame(), pd.DataFrame(), f"labels: {e}")
 
     n_frames = len(labels["images"])
     pc_centre = min(cfg.frame_window + 1, n_frames)
@@ -186,12 +219,15 @@ def run_clip_detections(
     stages.ball.reset()
 
     image_ids = frame_image_ids(labels)
+    homographies: Homographies | None
     try:
-        H_by_frame = valid_by_frame(stages.calibrator.homographies(clip.clip_id))
+        homographies = stages.calibrator.homographies(clip.clip_id)
+        H_by_frame = valid_by_frame(homographies)
     except KeyError:
-        H_by_frame = {}
+        homographies, H_by_frame = None, {}
 
     fitted: list[Tracks] = []
+    balls: list[Tracks] = []
     pc_frames: list[int] = []
     n_homog_fail = 0
     for frame_idx in range(1, fit_hi + 1):
@@ -201,16 +237,18 @@ def run_clip_detections(
         if image is None:
             continue
         tracks = stages.player.update(image, frame_idx)
-        stages.ball.update(image, frame_idx)  # id counter parity, see Stages
+        ball = stages.ball.update(image, frame_idx)
         if frame_idx not in H_by_frame:
             n_homog_fail += 1
             continue
         fitted.append(tracks)
+        balls.append(ball)
         if pc_lo <= frame_idx <= pc_hi:
             pc_frames.append(frame_idx)
 
-    if not pc_frames:
-        return pd.DataFrame(), f"no valid PC frames (homog_fail={n_homog_fail})"
+    if not pc_frames or homographies is None:
+        reason = f"no valid PC frames (homog_fail={n_homog_fail})"
+        return ClipRun(pd.DataFrame(), pd.DataFrame(), reason)
 
     all_tracks = _concat(fitted)
     players = _take(all_tracks, all_tracks.detections.class_id == cfg.player_class)
@@ -233,7 +271,7 @@ def run_clip_detections(
                 if team < 0:
                     continue
                 x_m, y_m = float(pitch_xy[j, 0]), float(pitch_xy[j, 1])
-                if not _on_pitch(x_m, y_m):
+                if not on_pitch(x_m, y_m):
                     continue
                 x, y, w, h = player_xywh[k]
                 rows.append(
@@ -261,7 +299,7 @@ def run_clip_detections(
             pitch_xy = project_points(H, _feet(referee_xywh[idx]))
             for j, k in enumerate(idx):
                 x_m, y_m = float(pitch_xy[j, 0]), float(pitch_xy[j, 1])
-                if not _on_pitch(x_m, y_m):
+                if not on_pitch(x_m, y_m):
                     continue
                 x, y, w, h = referee_xywh[k]
                 rows.append(
@@ -283,4 +321,6 @@ def run_clip_detections(
                         "y2_px": float(y + h),
                     }
                 )
-    return pd.DataFrame(rows), None
+
+    ball = stages.ball_locator.locate(clip.clip_id, _concat(balls).detections, homographies)
+    return ClipRun(pd.DataFrame(rows), _ball_row(clip, ball), None)

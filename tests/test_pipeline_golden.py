@@ -1,5 +1,5 @@
-"""Cut points 2 and 3 regression: detections and the ball position must equal the
-thesis goldens, column by column. One pipeline run per clip checks both.
+"""Cut points 2 to 4 regression: detections, the ball position and pitch control must
+equal the thesis goldens, column by column. One pipeline run per clip checks all three.
 
 Needs raw SoccerNet GSR frames (``SOCCERNET_LOCAL_DIR`` in ``.env``) and the Soccana
 weights in the Hugging Face cache; skips otherwise. Never downloads anything.
@@ -24,6 +24,7 @@ from bfcv.pipeline import Stages, build_stages, load_config, run_clip
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_PARQUET = REPO_ROOT / "data" / "golden" / "detections_soccana_tvcalib.parquet"
 GOLDEN_BALL_PARQUET = REPO_ROOT / "data" / "golden" / "ball_positions.parquet"
+GOLDEN_PC_PARQUET = REPO_ROOT / "data" / "golden" / "pitch_control_soccana_tvcalib.parquet"
 CONFIG = REPO_ROOT / "configs" / "thesis_baseline.yaml"
 ENV_FILE = REPO_ROOT / ".env"
 COHORT_SIZE = 33
@@ -71,6 +72,11 @@ def golden_ball() -> pd.DataFrame:
     return pd.read_parquet(GOLDEN_BALL_PARQUET)
 
 
+@pytest.fixture(scope="module")
+def golden_pc() -> pd.DataFrame:
+    return pd.read_parquet(GOLDEN_PC_PARQUET)
+
+
 def test_cohort_matches_golden(clips: dict[str, ClipInfo]) -> None:
     assert len(clips) == COHORT_SIZE
     missing = sorted(set(_golden_clip_ids()) - set(clips))
@@ -84,13 +90,17 @@ def test_clip_matches_golden(
     stages: Stages,
     golden: pd.DataFrame,
     golden_ball: pd.DataFrame,
+    golden_pc: pd.DataFrame,
     tmp_path: Path,
 ) -> None:
     cfg = load_config(CONFIG)
     start = time.perf_counter()
     run = run_clip(clips[clip_id], stages, cfg)
     elapsed = time.perf_counter() - start
-    print(f"\n{clip_id}: {len(run.detections)} rows, {len(run.ball)} ball in {elapsed:.0f} s")
+    print(
+        f"\n{clip_id}: {len(run.detections)} rows, {len(run.ball)} ball, "
+        f"{len(run.pitch_control)} pc in {elapsed:.0f} s"
+    )
     assert run.skip_reason is None, f"{clip_id} skipped: {run.skip_reason}"
 
     # Ball first: its diff is small and readable. Round trip through parquet, as
@@ -113,3 +123,11 @@ def test_clip_matches_golden(
     assert len(actual) == len(expected) and np.array_equal(
         actual.columns.to_numpy(), expected.columns.to_numpy()
     )
+
+    expected_pc = golden_pc[golden_pc["clip_id"] == clip_id].reset_index(drop=True)
+    if expected_pc.empty:
+        assert run.pitch_control.empty, f"{clip_id}: pitch control rows, thesis has none"
+    else:
+        path = tmp_path / "pitch_control.parquet"
+        run.pitch_control.to_parquet(path, engine="pyarrow", index=False)
+        pd.testing.assert_frame_equal(pd.read_parquet(path), expected_pc, check_exact=True)

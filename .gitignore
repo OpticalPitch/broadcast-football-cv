@@ -182,6 +182,7 @@ cython_debug/
 
 #Claude AI settings
 .claude/
+CLAUDE.local.md
 
 # Data, weights, outputs (SoccerNet-derived, never commit)
 data/

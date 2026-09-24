@@ -26,7 +26,7 @@ Continuation of the MSc thesis pipeline as a lean, practical tool. The thesis re
 
 - [ ] Tag thesis repo `v1.0-thesis`, add a pointer to the new repo in its README header
 - [ ] Correct the thesis README headline: ICC describes within-clip dependence, not pipeline vs GT agreement
-- [ ] Create new repo with this structure:
+- [x] Create new repo with this structure:
 
 ```
 <repo>/

@@ -32,5 +32,9 @@ markers = [
 target-version = "py311"
 line-length = 100
 
+[tool.ruff.format]
+# Code snippets in the plan docs are sketches, not package code.
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

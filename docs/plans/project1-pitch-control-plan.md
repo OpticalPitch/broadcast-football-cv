@@ -102,6 +102,17 @@ Goal: run on any football video, not only SoccerNet clips. Most of the pipeline 
 - [ ] Document what breaks (likely candidates: detection recall on unfamiliar camera angles, calibration failure on non-standard pitch markings); decide whether Soccana needs fine-tuning on the new domain or whether errors are acceptable
 - [ ] Done when the pipeline runs end to end on at least one non-SoccerNet source with a documented, measured error profile
 
+## L1: Commercial licensing (gate before any customer work)
+
+Licensing homework only, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts.
+
+- [ ] Detector: Soccana weights (hf.co/Adit-jain/soccana) declare no licence and are fine-tuned partly on SoccerNet-derived data, so they are out for commercial use. Ultralytics code and YOLO11 base weights are AGPL-3.0. Options, no decision yet:
+  - Ultralytics Enterprise licence
+  - a different, permissively licensed detector (e.g. a permissive YOLO fork) behind `Detector`
+  - a fresh model trained on footage we own or have licensed
+- [ ] Calibration: TVCalib code (github.com/MM4SPA/tvcalib) is MIT. Its line segmentation submodule (github.com/jtheiner/sn-calibration-segmentation, fork of github.com/SoccerNet/sn-calibration) declares no licence, and the checkpoint it runs with (`train_59.pt`, a torchvision DeepLabV3-ResNet101) is trained on SoccerNet-Calibration, so the calibration stage as run in the thesis is not commercially clean. The MIT optimiser is reusable with a replacement line segmenter trained on clean data.
+- [ ] Training data dependency: A5's own amateur or academy recordings (with permission) are the plausible source of commercially clean detector training data. Do not start collecting for this yet.
+
 ## Milestones
 
 - **M1:** Step 0, Eval, A1. Penalty box fixed and measured

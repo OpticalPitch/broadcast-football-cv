@@ -86,7 +86,9 @@ def test_homographies_reject_bad_matrix_shape() -> None:
 
 
 def test_outputs_are_frozen() -> None:
-    ball = BallPosition(clip_id="clip", frame_idx=0, x_m=0.0, y_m=0.0, autonomous=True)
+    ball = BallPosition(
+        clip_id="clip", x_m=0.0, y_m=0.0, n_raw_detections=1, n_interpolated=0, autonomous=True
+    )
     with pytest.raises(AttributeError):
         ball.x_m = 1.0  # type: ignore[misc]
 

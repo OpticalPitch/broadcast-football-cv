@@ -141,16 +141,18 @@ class BallPosition:
 
     Attributes:
         clip_id: clip identifier.
-        frame_idx: frame the position was taken from.
         x_m: x in pitch metres.
         y_m: y in pitch metres.
+        n_raw_detections: frames with a detected ball on the pitch.
+        n_interpolated: frames filled by gap interpolation.
         autonomous: True if found without fallback or manual input.
     """
 
     clip_id: str
-    frame_idx: int
     x_m: float
     y_m: float
+    n_raw_detections: int
+    n_interpolated: int
     autonomous: bool
 
 

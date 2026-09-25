@@ -80,6 +80,8 @@ One command, `cli eval <config-name>`, writes one results table per run.
 
 ## A2: Ball coverage
 
+Finding from A1 (thesis goldens, GT players and GT teams, frames 1 to 31): the pipeline resting ball is a median 1.0 m from the GT ball, but in 5 of the 21 paired clips (SNGS-199, 050, 193, 075, 040) it is 20 to 44 m off. The half is always right, so the box side is right, but the attacking team (nearest player to the ball) flips in 68 to 100% of those clips' frames, which inverts `pc_in_box` there. This is the other ~+0.10 of the bias that teams cannot fix (GT players with the pipeline ball give +0.100). Both sides are needed: with pipeline teams the GT ball alone does not lower the bias (+0.218), and with GT teams the bias stays near +0.097 either way. First step: find out which object the ball stage picks in those 5 clips and whether gating would reject it.
+
 - [ ] Ball-only detector at 1280 input with SAHI tiling; compare TrackNet or WASB if recall stays low
 - [ ] Kalman ball tracker with gating, gap interpolation, `ball_lost` flag, per-frame velocity and acceleration
 - [ ] Fallback: analyst clicks the ball position once, rest stays automated

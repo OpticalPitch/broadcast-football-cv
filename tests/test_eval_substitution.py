@@ -4,7 +4,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from bfcv.eval.substitution import with_gt_ball, with_gt_teams, with_pipeline_ball
+from bfcv.eval.substitution import (
+    with_gt_ball,
+    with_gt_positions,
+    with_gt_teams,
+    with_pipeline_ball,
+)
 from bfcv.pipeline import load_config
 from bfcv.pitch_control import pitch_control_rows
 
@@ -132,3 +137,22 @@ def test_gt_teams_without_matches_leaves_no_team() -> None:
     det, matches = _team_scene()
     out = with_gt_teams(det, matches.iloc[0:0])
     assert set(out["team_kmeans"]) == {-1}
+
+
+def test_gt_positions_moves_matched_rows_only() -> None:
+    det, _ = _team_scene()
+    matches = pd.DataFrame({"det_row": [0, 4], "gt_x_m": [50.0, 60.0], "gt_y_m": [5.0, 6.0]})
+    before = det.copy()
+    out = with_gt_positions(det, matches)
+    pd.testing.assert_frame_equal(det, before)
+    assert list(out.loc[[0, 4], "x_m"]) == [50.0, 60.0]
+    assert list(out.loc[[0, 4], "y_m"]) == [5.0, 6.0]
+    rest = out.index.difference([0, 4])
+    pd.testing.assert_frame_equal(out.loc[rest], det.loc[rest])
+    pd.testing.assert_series_equal(out["team_kmeans"], det["team_kmeans"])
+
+
+def test_gt_positions_without_matches_is_unchanged() -> None:
+    det, _ = _team_scene()
+    matches = pd.DataFrame({"det_row": [], "gt_x_m": [], "gt_y_m": []})
+    pd.testing.assert_frame_equal(with_gt_positions(det, matches), det)

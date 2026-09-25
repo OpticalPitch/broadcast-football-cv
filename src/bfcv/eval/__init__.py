@@ -5,9 +5,9 @@
 3. ``spearman``: rank correlation of pipeline and GT clip means per metric.
 4. ``ball_coverage``: autonomous ball coverage and fallback rate over the cohort.
 5. ``gt_substitution``: clip-level MAE with one input replaced by GT, next to the
-   plain pipeline MAE on the same clips. So far the GT ball and the GT teams; the
-   GT teams rows also carry the player matching diagnostics. Check 1 is repeated
-   for every substitution variant.
+   plain pipeline MAE on the same clips: GT ball, GT teams, GT positions. The GT
+   teams and GT positions rows also carry the player matching diagnostics. Check 1
+   is repeated for every substitution variant.
 """
 
 from __future__ import annotations
@@ -20,7 +20,12 @@ from bfcv.eval.clip_level import CLIP_KEYS, clip_level_table
 from bfcv.eval.config import EvalConfig
 from bfcv.eval.coverage import ball_coverage
 from bfcv.eval.matching import match_players, match_stats
-from bfcv.eval.substitution import with_gt_ball, with_gt_teams, with_pipeline_ball
+from bfcv.eval.substitution import (
+    with_gt_ball,
+    with_gt_positions,
+    with_gt_teams,
+    with_pipeline_ball,
+)
 
 Row = dict[str, object]
 
@@ -65,6 +70,7 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
     substituted = {
         "gt_ball": with_gt_ball(detections, gt_ball, pcm),
         "gt_teams": with_pipeline_ball(with_gt_teams(detections, matches), balls, pcm),
+        "gt_positions": with_pipeline_ball(with_gt_positions(detections, matches), balls, pcm),
     }
     rows += _substitution_rows("pipeline", pipeline)
     for variant, pc in substituted.items():
@@ -73,7 +79,8 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
         rows.append(_row("pc_in_box_bias", variant, "pc_in_box", bias))
         rows += _substitution_rows(variant, table)
     stats = match_stats(matches, detections, gt_detections)
-    rows += [_row("gt_substitution", "gt_teams", k, v) for k, v in stats.items()]
+    for variant in ["gt_teams", "gt_positions"]:
+        rows += [_row("gt_substitution", variant, k, v) for k, v in stats.items()]
     return rows
 
 

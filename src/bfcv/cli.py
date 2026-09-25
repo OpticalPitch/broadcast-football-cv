@@ -6,11 +6,18 @@ import argparse
 import sys
 from pathlib import Path
 
+import yaml
+
+from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
 from bfcv.eval.results import git_revision, results_table, write_results
+from bfcv.io import ClipInfo, OutputPaths, discover_setpiece_clips, gsr_root
+from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# Thesis reference outputs: `run` never writes here.
+GOLDEN_DIR = Path("data") / "golden"
 
 COMMANDS = {
     "run": "Run the pipeline for an experiment config.",
@@ -28,10 +35,62 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _eval(config: str) -> int:
+def _config_path(command: str, config: str) -> Path | None:
     path = REPO_ROOT / "configs" / f"{config}.yaml"
     if not path.is_file():
-        print(f"bfcv eval: config not found: {path}", file=sys.stderr)
+        print(f"bfcv {command}: config not found: {path}", file=sys.stderr)
+        return None
+    return path
+
+
+def _print_clip(i: int, clip: ClipInfo, run: ClipRun) -> None:
+    if run.skip_reason:
+        status = f"skipped: {run.skip_reason}"
+    else:
+        status = f"{len(run.detections)} det rows, ball={'yes' if not run.ball.empty else 'no'}"
+    print(f"  [{i + 1}] {clip.split}/{clip.clip_id}: {status}", flush=True)
+
+
+def _run(config: str) -> int:
+    path = _config_path("run", config)
+    if path is None:
+        return 1
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    cfg = PipelineConfig.from_dict(path.stem, raw)
+    outputs = OutputPaths.from_dict(raw["outputs"])
+    golden = (REPO_ROOT / GOLDEN_DIR).resolve()
+    protected = [p for p in outputs.all() if (REPO_ROOT / p).resolve().is_relative_to(golden)]
+    if protected:
+        print(
+            f"bfcv run: outputs point into {GOLDEN_DIR}, which holds the thesis goldens "
+            f"and is never overwritten: {', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+
+    set_deterministic(cfg.seed)
+    stages = build_stages(cfg, REPO_ROOT)
+    clips = discover_setpiece_clips(root, cfg.splits, cfg.actions)
+    print(f"config {cfg.name}  clips {len(clips)}", flush=True)
+    run = run_pipeline(clips, stages, cfg, on_clip=_print_clip)
+    for out in write_run(run, outputs, REPO_ROOT):
+        print(f"wrote: {out}")
+    print(
+        f"detections {len(run.detections)} rows, ball {len(run.ball)} clips, "
+        f"pitch control {len(run.pitch_control)} rows, skipped {len(run.skipped)} clips"
+    )
+    return 0
+
+
+def _eval(config: str) -> int:
+    path = _config_path("eval", config)
+    if path is None:
         return 1
     cfg = load_eval_config(path)
     try:
@@ -51,6 +110,8 @@ def _eval(config: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "run":
+        return _run(args.config)
     if args.command == "eval":
         return _eval(args.config)
     print(f"bfcv {args.command}: not implemented yet (config={args.config})", file=sys.stderr)

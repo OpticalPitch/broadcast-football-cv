@@ -11,8 +11,8 @@ cut point 4).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +33,27 @@ from bfcv.interfaces import (
     Tracker,
     Tracks,
 )
-from bfcv.io import ClipFrames, ClipInfo, frame_image_ids, load_frame, load_labels
+from bfcv.io import (
+    ClipFrames,
+    ClipInfo,
+    OutputPaths,
+    frame_image_ids,
+    load_frame,
+    load_labels,
+)
 from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
 from bfcv.team import HsvKMeansConfig, HsvKMeansTeamAssigner, thesis_xywh
+
+# Columns of ``ball_positions.parquet``, also written when no clip has a ball.
+BALL_COLUMNS = [
+    "split",
+    "clip_id",
+    "action_class",
+    "x_pitch",
+    "y_pitch",
+    "n_raw_detections",
+    "n_interpolated",
+]
 
 
 @dataclass(frozen=True)
@@ -337,3 +355,78 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     ball_xy = None if ball is None else (ball.x_m, ball.y_m)
     pitch_control = pitch_control_rows(detections, ball_xy, cfg.pitch_control)
     return ClipRun(detections, _ball_row(clip, ball), pitch_control, None)
+
+
+@dataclass(frozen=True)
+class PipelineRun:
+    """Pipeline output for a whole cohort, as the thesis wrote it.
+
+    Attributes:
+        detections: ``detections_soccana_tvcalib.parquet``, clips in discovery order.
+        ball: ``ball_positions.parquet``, one row per clip with a ball, discovery order.
+        pitch_control: ``pitch_control_soccana_tvcalib.parquet``, sorted by
+            ``split, clip_id, frame_idx`` (thesis ``run_pc_soccana_tvcalib.py``).
+        skipped: ``(clip_id, reason)`` of every skipped clip.
+    """
+
+    detections: pd.DataFrame
+    ball: pd.DataFrame
+    pitch_control: pd.DataFrame
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+
+
+def _stack(parts: Sequence[pd.DataFrame], columns: list[str] | None = None) -> pd.DataFrame:
+    parts = [p for p in parts if not p.empty]
+    if not parts:
+        return pd.DataFrame(columns=columns)
+    return pd.concat(parts, ignore_index=True)
+
+
+def run_pipeline(
+    clips: Sequence[ClipInfo],
+    stages: Stages,
+    cfg: PipelineConfig,
+    on_clip: Callable[[int, ClipInfo, ClipRun], None] | None = None,
+) -> PipelineRun:
+    """Run every clip and combine the per-clip tables, as thesis ``main`` did.
+
+    Args:
+        clips: the cohort in discovery order.
+        stages: stage instances, shared across clips.
+        cfg: experiment config.
+        on_clip: called after each clip with its position, info and result.
+    """
+    runs: list[ClipRun] = []
+    skipped: list[tuple[str, str]] = []
+    for i, clip in enumerate(clips):
+        run = run_clip(clip, stages, cfg)
+        if on_clip is not None:
+            on_clip(i, clip, run)
+        if run.skip_reason is not None:
+            skipped.append((clip.clip_id, run.skip_reason))
+            continue
+        runs.append(run)
+
+    pitch_control = _stack([r.pitch_control for r in runs])
+    if not pitch_control.empty:
+        pitch_control = pitch_control.sort_values(["split", "clip_id", "frame_idx"])
+        pitch_control = pitch_control.reset_index(drop=True)
+    return PipelineRun(
+        detections=_stack([r.detections for r in runs]),
+        ball=_stack([r.ball for r in runs], BALL_COLUMNS),
+        pitch_control=pitch_control,
+        skipped=skipped,
+    )
+
+
+def write_run(run: PipelineRun, outputs: OutputPaths, repo_root: Path) -> list[Path]:
+    """Write the three tables to their ``outputs`` paths; returns the files written."""
+    written = []
+    for table, rel in zip(
+        [run.detections, run.ball, run.pitch_control], outputs.all(), strict=True
+    ):
+        path = repo_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        table.to_parquet(path, engine="pyarrow", index=False)
+        written.append(path)
+    return written

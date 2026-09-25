@@ -5,22 +5,21 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import cli, pipeline
 from bfcv.cli import main
 from bfcv.eval.clip_level import METRICS
 from bfcv.eval.gt_homography import GT_H_COLUMNS
 from bfcv.eval.results import RESULT_COLUMNS, Revision
+from bfcv.io import ClipInfo
+from bfcv.pipeline import ClipRun
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHA = "fedcba9876543210fedcba9876543210fedcba98"
 
 
-@pytest.mark.parametrize("command", ["run", "render"])
-def test_stub_commands_report_not_implemented(
-    command: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main([command, "baseline"]) == 1
-    assert f"bfcv {command}: not implemented yet (config=baseline)" in capsys.readouterr().err
+def test_render_reports_not_implemented(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["render", "baseline"]) == 1
+    assert "bfcv render: not implemented yet (config=baseline)" in capsys.readouterr().err
 
 
 def test_missing_config_is_a_usage_error() -> None:
@@ -145,3 +144,70 @@ def test_eval_missing_input_returns_1(fake_repo: Path, capsys: pytest.CaptureFix
     (fake_repo / "in" / "gt_ball.parquet").unlink()
     assert main(["eval", "tiny"]) == 1
     assert "gt_ball.parquet" in capsys.readouterr().err
+
+
+def _fake_clip_run(clip: ClipInfo, stages: object, cfg: object) -> ClipRun:
+    if clip.clip_id == "SNGS-2":
+        return ClipRun(pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), "labels: broken")
+    key = {"split": clip.split, "clip_id": clip.clip_id, "frame_idx": 1}
+    return ClipRun(
+        pd.DataFrame([key | {"x_m": 1.0}]),
+        pd.DataFrame([{"split": clip.split, "clip_id": clip.clip_id, "x_pitch": 50.0}]),
+        pd.DataFrame([key | {"pc_mean": 0.5}]),
+        None,
+    )
+
+
+@pytest.fixture
+def run_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repo root with a config writing under out/, stages and clips faked."""
+    with open(REPO_ROOT / "configs" / "thesis_baseline.yaml") as f:
+        config = yaml.safe_load(f)
+    config["outputs"] = {k: f"out/tiny/{k}.parquet" for k in config["outputs"]}
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "tiny.yaml").write_text(yaml.safe_dump(config))
+    config["outputs"]["pitch_control"] = "data/golden/pitch_control.parquet"
+    (tmp_path / "configs" / "golden.yaml").write_text(yaml.safe_dump(config))
+
+    clips = [ClipInfo("train", f"SNGS-{i}", tmp_path / f"SNGS-{i}", "Corner", 375) for i in (1, 2)]
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
+    monkeypatch.setattr(cli, "build_stages", lambda cfg, root: None)
+    monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
+    monkeypatch.setattr(pipeline, "run_clip", _fake_clip_run)
+    return tmp_path
+
+
+def test_run_writes_the_three_outputs(run_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "tiny"]) == 0
+    out = run_repo / "out" / "tiny"
+    assert list(pd.read_parquet(out / "detections.parquet")["clip_id"]) == ["SNGS-1"]
+    assert list(pd.read_parquet(out / "ball_positions.parquet")["clip_id"]) == ["SNGS-1"]
+    assert list(pd.read_parquet(out / "pitch_control.parquet")["clip_id"]) == ["SNGS-1"]
+    printed = capsys.readouterr().out
+    assert "SNGS-2: skipped: labels: broken" in printed
+    assert "skipped 1 clips" in printed
+
+
+def test_run_refuses_to_write_into_goldens(
+    run_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["run", "golden"]) == 1
+    assert "data/golden" in capsys.readouterr().err
+    assert not (run_repo / "data").exists()
+
+
+def test_run_without_soccernet_data_returns_1(
+    run_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def missing(env_file: Path) -> Path:
+        raise RuntimeError("SOCCERNET_LOCAL_DIR is not set; add it to .env")
+
+    monkeypatch.setattr(cli, "gsr_root", missing)
+    assert main(["run", "tiny"]) == 1
+    assert "SOCCERNET_LOCAL_DIR" in capsys.readouterr().err
+
+
+def test_run_missing_config_returns_1(run_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "nope"]) == 1
+    assert "nope.yaml" in capsys.readouterr().err

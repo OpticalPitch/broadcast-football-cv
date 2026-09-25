@@ -39,7 +39,7 @@ ball_tracker:
   tracker: bytetrack.yaml
 
 team:
-  method: hsv_kmeans  # thesis torso HSV + KMeans; a1_siglip_teams uses siglip_kmeans
+  method: hsv_kmeans  # thesis torso HSV + KMeans; the A1 configs use embedding_kmeans
   crop:  # torso band of the box, fractions of width (x) and height (y)
     x_lo: 0.25
     x_hi: 0.75

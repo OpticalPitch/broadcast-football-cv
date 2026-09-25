@@ -43,7 +43,7 @@ from bfcv.io import (
 )
 from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
 from bfcv.team import HsvKMeansConfig, HsvKMeansTeamAssigner, thesis_xywh
-from bfcv.team_embedding import EmbeddingKMeansTeamAssigner, EmbeddingTeamConfig, SiglipEmbedder
+from bfcv.team_embedding import EmbeddingKMeansTeamAssigner, EmbeddingTeamConfig, HfImageEmbedder
 
 # Columns of ``ball_positions.parquet``, also written when no clip has a ball.
 BALL_COLUMNS = [
@@ -77,7 +77,7 @@ class PipelineConfig:
         player_tracker: tracker arguments for players and referees.
         ball_tracker: tracker arguments for the ball.
         team: team assignment settings; the ``team.method`` key picks the assigner,
-            ``hsv_kmeans`` (thesis) or ``siglip_kmeans`` (A1).
+            ``hsv_kmeans`` (thesis) or ``embedding_kmeans`` (A1).
         ball: resting ball position rules.
         pitch_control: pitch control model settings.
     """
@@ -127,9 +127,9 @@ def _team_config(d: Mapping[str, Any]) -> HsvKMeansConfig | EmbeddingTeamConfig:
     method = d["method"]
     if method == "hsv_kmeans":
         return HsvKMeansConfig.from_dict(d)
-    if method == "siglip_kmeans":
+    if method == "embedding_kmeans":
         return EmbeddingTeamConfig.from_dict(d)
-    raise ValueError(f"unknown team.method {method!r}; use hsv_kmeans or siglip_kmeans")
+    raise ValueError(f"unknown team.method {method!r}; use hsv_kmeans or embedding_kmeans")
 
 
 def _team_assigner(
@@ -137,7 +137,7 @@ def _team_assigner(
 ) -> TeamAssigner:
     if isinstance(cfg, HsvKMeansConfig):
         return HsvKMeansTeamAssigner(cfg)
-    embedder = SiglipEmbedder(cfg.model, cfg.batch_size, local_files_only=local_files_only)
+    embedder = HfImageEmbedder(cfg.model, local_files_only=local_files_only)
     return EmbeddingKMeansTeamAssigner(cfg, embedder)
 
 

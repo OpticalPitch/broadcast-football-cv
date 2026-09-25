@@ -1,5 +1,7 @@
-# A1: team assignment from SigLIP appearance embeddings (KMeans k=2 over per-track
-# mean embeddings) instead of torso HSV with k=3. Everything else is thesis_baseline.
+# A1: team assignment from SigLIP appearance embeddings (full-box crops, KMeans k=2
+# over per-track mean embeddings) instead of torso HSV with k=3. Everything else is
+# thesis_baseline. Kept as a recorded negative result: pc_in_box bias +0.311 against
+# the thesis +0.204, cluster purity 0.70 (see the A1 section of the plan).
 seed: 10  # random, numpy, torch; same as the TVCalib seed
 device: cpu  # mps/cuda float reductions are not bit-deterministic
 
@@ -39,7 +41,7 @@ ball_tracker:
   tracker: bytetrack.yaml
 
 team:
-  method: siglip_kmeans
+  method: embedding_kmeans
   model:  # Apache 2.0
     repo_id: google/siglip-base-patch16-224
     revision: 7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed  # main @ 2024-09-26

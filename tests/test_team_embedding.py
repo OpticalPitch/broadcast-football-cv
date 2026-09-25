@@ -7,8 +7,13 @@ import pytest
 
 from bfcv.interfaces import Detections, Image, TeamAssigner, Tracks
 from bfcv.team_embedding import (
+    CropBand,
     EmbeddingKMeansTeamAssigner,
     EmbeddingTeamConfig,
+    HfModel,
+    UmapParams,
+    crop_box,
+    reduce_dims,
     sample_rows,
 )
 
@@ -50,7 +55,7 @@ class CountingFrames(Mapping[int, Image]):
 
 CONFIG = EmbeddingTeamConfig.from_dict(
     {
-        "method": "siglip_kmeans",
+        "method": "embedding_kmeans",
         "model": {"repo_id": "google/siglip-base-patch16-224", "revision": "abc"},
         "crops_per_track": 3,
         "batch_size": 4,
@@ -148,21 +153,58 @@ def test_config_reads_model_and_kmeans() -> None:
     assert CONFIG.kmeans.n_clusters == 2
 
 
-def test_siglip_embedder_on_cached_model() -> None:
+def test_config_defaults_to_full_box_and_no_umap() -> None:
+    assert CONFIG.crop == CropBand(0.0, 1.0, 0.0, 1.0)
+    assert CONFIG.umap is None
+
+
+def test_crop_band_cuts_from_the_clipped_box() -> None:
+    image = np.arange(100 * 200 * 3, dtype=np.uint32).reshape(100, 200, 3).astype(np.uint8)
+    box = np.array([10, 20, 40, 60], dtype=np.float32)  # x, y, w, h
+    torso = crop_box(image, box, CropBand(0.25, 0.75, 0.15, 0.45))
+    np.testing.assert_array_equal(torso, image[20 + 9 : 20 + 27, 10 + 10 : 10 + 30])
+    assert crop_box(image, box, CropBand()).shape == (60, 40, 3)
+    # A box sticking out of the image is clipped before the band is cut.
+    edge = crop_box(image, np.array([190, 90, 20, 20], dtype=np.float32), CropBand(0, 0.5, 0, 0.5))
+    assert edge.shape == (5, 5, 3)
+    assert crop_box(image, np.array([250, 0, 5, 5], dtype=np.float32), CropBand()) is None
+
+
+UMAP = UmapParams(n_components=3, n_neighbors=15, random_state=42, min_tracks=6)
+
+
+def test_reduce_dims_skips_small_clips_and_none() -> None:
+    vectors = np.random.default_rng(0).normal(size=(5, 8))
+    assert reduce_dims(vectors, UMAP) is vectors
+    assert reduce_dims(vectors, None) is vectors
+
+
+def test_reduce_dims_is_deterministic() -> None:
+    rng = np.random.default_rng(0)
+    vectors = np.vstack([rng.normal(0, 0.1, (6, 8)), rng.normal(3, 0.1, (6, 8))])
+    first = reduce_dims(vectors, UMAP)
+    assert first.shape == (12, 3)
+    np.testing.assert_array_equal(reduce_dims(vectors, UMAP), first)
+
+
+@pytest.mark.parametrize(
+    ("repo_id", "revision", "dim"),
+    [
+        ("google/siglip-base-patch16-224", "7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed", 768),
+        ("facebook/dinov2-small", "ed25f3a31f01632728cabb09d1542f84ab7b0056", 384),
+    ],
+)
+def test_hf_embedder_on_cached_model(repo_id: str, revision: str, dim: int) -> None:
     from huggingface_hub.errors import LocalEntryNotFoundError
 
-    from bfcv.team_embedding import SiglipEmbedder
+    from bfcv.team_embedding import HfImageEmbedder
 
-    real = CONFIG.model.__class__(
-        repo_id="google/siglip-base-patch16-224",
-        revision="7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed",
-    )
     try:
-        embedder = SiglipEmbedder(real, batch_size=2, local_files_only=True)
+        embedder = HfImageEmbedder(HfModel(repo_id, revision), local_files_only=True)
     except (LocalEntryNotFoundError, OSError):
-        pytest.skip("SigLIP is not in the Hugging Face cache")
+        pytest.skip(f"{repo_id} @ {revision[:7]} is not in the Hugging Face cache")
     crops = [np.full((40, 20, 3), c, dtype=np.uint8) for c in (30, 120, 220)]
     out = embedder.embed(crops)
-    assert out.shape == (3, 768) and out.dtype == np.float64
+    assert out.shape == (3, dim) and out.dtype == np.float64
     np.testing.assert_allclose(np.linalg.norm(out, axis=1), 1.0, rtol=1e-6)
     np.testing.assert_array_equal(embedder.embed(crops), out)

@@ -1,14 +1,15 @@
 """Team assignment from appearance embeddings, behind `bfcv.interfaces.TeamAssigner`.
 
-A1 replacement for the thesis HSV/KMeans assigner: a few full-box crops per track
-go through an image encoder, each track gets the mean of its crop embeddings, and
-KMeans with k=2 splits the tracks into the two teams. The recipe follows the
-roboflow/sports ``TeamClassifier`` (MIT, SigLIP embeddings then KMeans k=2,
+A1 replacement for the thesis HSV/KMeans assigner: a few crops per track (full box
+or a band of it) go through an image encoder, each track gets the mean of its crop
+embeddings, optionally UMAP reduces them per clip, and KMeans with k=2 splits the
+tracks into the two teams. The recipe follows the roboflow/sports
+``TeamClassifier`` (MIT, SigLIP embeddings, UMAP, KMeans k=2,
 https://github.com/roboflow/sports); no code is taken from it.
 
-The encoder is an adapter behind ``CropEmbedder``. ``SiglipEmbedder`` runs
-``google/siglip-base-patch16-224`` (Apache 2.0) through ``transformers``, which is
-imported only there.
+The encoder is an adapter behind ``CropEmbedder``. ``HfImageEmbedder`` runs a
+Hugging Face vision encoder (SigLIP or DINOv2, both Apache 2.0) through
+``transformers``, which is imported only there.
 """
 
 from __future__ import annotations
@@ -40,28 +41,62 @@ class HfModel:
 
 
 @dataclass(frozen=True)
+class CropBand:
+    """Part of the box that is embedded, as fractions of its width (x) and height (y)."""
+
+    x_lo: float = 0.0
+    x_hi: float = 1.0
+    y_lo: float = 0.0
+    y_hi: float = 1.0
+
+
+@dataclass(frozen=True)
+class UmapParams:
+    """UMAP of the track embeddings of one clip before KMeans.
+
+    Attributes:
+        n_components: output dimensions.
+        n_neighbors: neighbourhood size, capped at the number of tracks minus one.
+        random_state: seed; with it UMAP runs single-threaded and is deterministic.
+        min_tracks: clips with fewer tracks skip UMAP.
+    """
+
+    n_components: int
+    n_neighbors: int
+    random_state: int
+    min_tracks: int
+
+
+@dataclass(frozen=True)
 class EmbeddingTeamConfig:
-    """Settings of ``EmbeddingKMeansTeamAssigner`` (``team`` section, ``method: siglip_kmeans``).
+    """Settings of ``EmbeddingKMeansTeamAssigner`` (``team`` section, ``method: embedding_kmeans``).
 
     Attributes:
         model: image encoder weights.
+        crop: band of the box that is embedded; the full box by default.
         crops_per_track: most crops embedded per track, evenly spaced over its rows.
         batch_size: crops per encoder forward pass.
+        umap: reduction before KMeans, or None for KMeans on the embeddings.
         kmeans: clustering of the track embeddings; ``n_clusters`` is 2 for two teams.
     """
 
     model: HfModel
+    crop: CropBand
     crops_per_track: int
     batch_size: int
+    umap: UmapParams | None
     kmeans: KMeansParams
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> EmbeddingTeamConfig:
         km = d["kmeans"]
+        um = d.get("umap")
         return cls(
             model=HfModel(repo_id=str(d["model"]["repo_id"]), revision=str(d["model"]["revision"])),
+            crop=CropBand(**{k: float(v) for k, v in (d.get("crop") or {}).items()}),
             crops_per_track=int(d["crops_per_track"]),
             batch_size=int(d["batch_size"]),
+            umap=None if um is None else UmapParams(**{k: int(v) for k, v in um.items()}),
             kmeans=KMeansParams(
                 n_clusters=int(km["n_clusters"]),
                 n_init=int(km["n_init"]),
@@ -81,14 +116,34 @@ def sample_rows(rows: NDArray[np.intp], n: int) -> NDArray[np.intp]:
     return rows[np.linspace(0, len(rows) - 1, n).round().astype(np.intp)]
 
 
-def crop_box(image: Image, bbox_xywh: NDArray[np.float32]) -> Image | None:
-    """The full box, clipped to the image, or None if nothing is left."""
+def crop_box(image: Image, bbox_xywh: NDArray[np.float32], band: CropBand) -> Image | None:
+    """``band`` of the box, clipped to the image, or None if the box has no area.
+
+    The band is cut from the clipped box and keeps at least one pixel per side.
+    """
     x, y, w, h = bbox_xywh
     x1, y1 = max(0, int(x)), max(0, int(y))
     x2, y2 = min(image.shape[1], int(x + w)), min(image.shape[0], int(y + h))
     if x2 <= x1 or y2 <= y1:
         return None
-    return image[y1:y2, x1:x2]
+    box = image[y1:y2, x1:x2]
+    bh, bw = box.shape[:2]
+    r0, c0 = int(band.y_lo * bh), int(band.x_lo * bw)
+    return box[r0 : max(int(band.y_hi * bh), r0 + 1), c0 : max(int(band.x_hi * bw), c0 + 1)]
+
+
+def reduce_dims(vectors: NDArray[np.float64], params: UmapParams | None) -> NDArray[np.float64]:
+    """UMAP of one clip's track embeddings, or the embeddings unchanged."""
+    if params is None or len(vectors) < params.min_tracks:
+        return vectors
+    import umap
+
+    reducer = umap.UMAP(
+        n_components=params.n_components,
+        n_neighbors=min(params.n_neighbors, len(vectors) - 1),
+        random_state=params.random_state,
+    )
+    return reducer.fit_transform(vectors).astype(np.float64)
 
 
 class EmbeddingKMeansTeamAssigner:
@@ -122,7 +177,7 @@ class EmbeddingKMeansTeamAssigner:
         for frame in dict.fromkeys(frame_idx[all_rows].tolist()):
             image = images[frame]
             for k in all_rows[frame_idx[all_rows] == frame]:
-                crop = crop_box(image, xywh[k])
+                crop = crop_box(image, xywh[k], self._config.crop)
                 if crop is not None:
                     crops[int(k)] = crop
 
@@ -140,7 +195,8 @@ class EmbeddingKMeansTeamAssigner:
                 tids.append(tid)
                 means.append(mean / np.linalg.norm(mean))
         k = min(len(means), self._config.kmeans.n_clusters)
-        labels = self._config.kmeans.build(k).fit_predict(np.array(means))
+        points = reduce_dims(np.array(means), self._config.umap)
+        labels = self._config.kmeans.build(k).fit_predict(points)
         for tid, label in zip(tids, labels, strict=True):
             team[track_id == tid] = int(label)
         return TeamLabels(team=team, features=features)
@@ -151,22 +207,24 @@ class EmbeddingKMeansTeamAssigner:
         return np.concatenate(parts)
 
 
-class SiglipEmbedder:
-    """``CropEmbedder`` adapter for a SigLIP vision encoder on CPU.
+class HfImageEmbedder:
+    """``CropEmbedder`` adapter for a Hugging Face vision encoder on CPU.
 
-    Crops are converted BGR to RGB, preprocessed by the model's image processor
-    (resize to 224, normalise) and embedded with the pooled output, L2-normalised.
+    SigLIP checkpoints load their vision tower only; other models (DINOv2) load
+    with ``AutoModel``. Crops are converted BGR to RGB, preprocessed by the model's
+    image processor and embedded with the pooled output, L2-normalised.
     """
 
-    def __init__(self, model: HfModel, batch_size: int, *, local_files_only: bool = False) -> None:
+    def __init__(self, model: HfModel, *, local_files_only: bool = False) -> None:
         import torch
-        from transformers import AutoImageProcessor, SiglipVisionModel
+        from transformers import AutoConfig, AutoImageProcessor, AutoModel, SiglipVisionModel
 
         kwargs = {"revision": model.revision, "local_files_only": local_files_only}
+        model_type = AutoConfig.from_pretrained(model.repo_id, **kwargs).model_type
+        loader = SiglipVisionModel if model_type == "siglip" else AutoModel
         self._torch = torch
         self._processor = AutoImageProcessor.from_pretrained(model.repo_id, **kwargs)
-        self._model = SiglipVisionModel.from_pretrained(model.repo_id, **kwargs).eval()
-        self._batch_size = batch_size
+        self._model = loader.from_pretrained(model.repo_id, **kwargs).eval()
 
     def embed(self, crops: list[Image]) -> NDArray[np.float64]:
         rgb = [cv2.cvtColor(c, cv2.COLOR_BGR2RGB) for c in crops]

@@ -73,10 +73,10 @@ One command, `cli eval <config-name>`, writes one results table per run.
 
 ## A1: Team assignment in the box
 
-- [ ] GT substitution first: does `pc_in_box` bias disappear with GT team labels? If not, the problem is elsewhere
-- [ ] Assign team per tracklet (majority vote) instead of per frame; cheapest fix, try first
-- [ ] Replace HSV/KMeans with appearance embeddings (OSNet or ResNet crops), clustering in embedding space
-- [ ] Done when the `pc_in_box` sign inversion is gone at clip level
+- [x] GT substitution first: does `pc_in_box` bias disappear with GT team labels? If not, the problem is elsewhere. It halves (+0.204 to +0.097, box MAE 0.250 to 0.117) but does not disappear. GT players with the pipeline resting ball alone give +0.100, so the other half sits on the ball / attack direction side
+- [x] Assign team per tracklet (majority vote) instead of per frame; cheapest fix, try first. Already the case in the thesis port: KMeans clusters per-track mean HSV, 0 of 1065 tracks carry more than one label. The team error is HSV purity plus the k=3 rule (third cluster ignored: 20% of player rows; defence on the attack's side in 14% of frames)
+- [ ] Replace HSV/KMeans with appearance embeddings, clustering in embedding space. SigLIP (`google/siglip-base-patch16-224`, Apache 2.0) instead of OSNet/ResNet, whose re-ID or ImageNet weights are not commercially clean; config `a1_siglip_teams`
+- [ ] Done when `pc_in_box` bias and box MAE reach the GT-teams bound (+0.097 / 0.117 on the thesis cohort). The remaining ~+0.10 comes from the ball / attack direction side, outside A1
 
 ## A2: Ball coverage
 

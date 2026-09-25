@@ -175,3 +175,36 @@ def test_config_is_thesis_baseline() -> None:
     pc = cfg.pitch_control
     assert (pc.track, pc.grid_nx, pc.grid_ny) == ("soccana_tvcalib", 60, 40)
     assert (pc.max_speed, pc.reaction_time, pc.sigma) == (5.0, 0.7, 0.45)
+
+
+def test_team_method_picks_the_config() -> None:
+    from bfcv.team import HsvKMeansConfig
+    from bfcv.team_embedding import EmbeddingTeamConfig
+
+    assert isinstance(load_config(CONFIG).team, HsvKMeansConfig)
+    for name in ("a1_siglip_teams", "a1_dinov2_teams"):
+        a1 = load_config(REPO_ROOT / "configs" / f"{name}.yaml")
+        assert isinstance(a1.team, EmbeddingTeamConfig)
+        assert a1.team.kmeans.n_clusters == 2
+
+
+def test_unknown_team_method_raises() -> None:
+    import yaml
+
+    with open(CONFIG) as f:
+        d = yaml.safe_load(f)
+    d["team"]["method"] = "jersey_numbers"
+    with pytest.raises(ValueError, match="team.method"):
+        PipelineConfig.from_dict("x", d)
+
+
+@pytest.mark.parametrize("name", ["a1_siglip_teams", "a1_dinov2_teams"])
+def test_a1_config_differs_from_thesis_only_in_team_and_outputs(name: str) -> None:
+    import yaml
+
+    with open(CONFIG) as f:
+        thesis = yaml.safe_load(f)
+    with open(REPO_ROOT / "configs" / f"{name}.yaml") as f:
+        a1 = yaml.safe_load(f)
+    changed = {k for k in thesis.keys() | a1.keys() if thesis.get(k) != a1.get(k)}
+    assert changed == {"team", "outputs"}

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -7,6 +8,7 @@ import yaml
 from bfcv import cli
 from bfcv.cli import main
 from bfcv.eval.clip_level import METRICS
+from bfcv.eval.gt_homography import GT_H_COLUMNS
 from bfcv.eval.results import RESULT_COLUMNS, Revision
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +70,10 @@ def fake_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 "y_m": 30.0,
                 "team_kmeans": t,
                 "is_referee": False,
+                # Pixels equal metres under the identity GT homography below.
+                "x1_px": x + 3 * i - 1.0,
+                "x2_px": x + 3 * i + 1.0,
+                "y2_px": 30.0,
             }
             for i, c in enumerate(["a", "b", "c"])
             for x, t in [(80.0, 0), (95.0, 1)]
@@ -78,6 +84,10 @@ def fake_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     det.assign(team=det["team_kmeans"].map({0: "right", 1: "left"}))[
         ["split", "clip_id", "frame_idx", "x_m", "y_m", "team"]
     ].to_parquet(data / "gt_detections.parquet")
+    pd.DataFrame(
+        [["train", c, 1, *np.eye(3).ravel()] for c in ["a", "b", "c"]],
+        columns=["split", "clip_id", "frame_idx", *GT_H_COLUMNS],
+    ).to_parquet(data / "gt_homographies.parquet")
     pd.DataFrame(
         {"split": ["train"] * 2, "clip_id": ["a", "b"], "x_pitch": [90.0] * 2, "y_pitch": 34.0}
     ).to_parquet(data / "ball_positions.parquet")
@@ -114,8 +124,9 @@ def test_eval_writes_one_results_table(fake_repo: Path, capsys: pytest.CaptureFi
     assert values["gt_substitution", "gt_teams", "median_match_m"] == 0.0
     assert values["gt_substitution", "gt_positions", "n_clips"] == 2
     assert values["gt_substitution", "gt_positions", "match_rate_gt"] == 1.0
+    assert values["gt_substitution", "gt_homography", "n_clips"] == 2
     variants = set(df.loc[df["check"] == "pc_in_box_bias", "variant"])
-    assert variants == {"pipeline", "gt_ball", "gt_teams", "gt_positions"}
+    assert variants == {"pipeline", "gt_ball", "gt_teams", "gt_positions", "gt_homography"}
     assert set(df["check"]) == {
         "pc_in_box_bias",
         "clip_mae",

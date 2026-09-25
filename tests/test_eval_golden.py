@@ -17,7 +17,12 @@ from bfcv.eval.clip_level import clip_level_table
 from bfcv.eval.config import load_eval_config
 from bfcv.eval.coverage import ball_coverage
 from bfcv.eval.matching import match_players
-from bfcv.eval.substitution import with_gt_positions, with_gt_teams, with_pipeline_ball
+from bfcv.eval.substitution import (
+    with_gt_homography,
+    with_gt_positions,
+    with_gt_teams,
+    with_pipeline_ball,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_DIR = REPO_ROOT / "data" / "golden"
@@ -85,6 +90,18 @@ def test_player_rungs_pair_21_clips(
     gt_det = pd.read_parquet(REFERENCE_DIR / "detections_gt_full.parquet")
     matches = match_players(detections, gt_det, CONFIG.match_gate_m)
     pc = with_pipeline_ball(substitute(detections, matches), balls, CONFIG.pitch_control_model)
+    gt = pd.read_parquet(REFERENCE_DIR / "pitch_control_gt_full.parquet")
+    pipe_clips = pd.read_parquet(GOLDEN_DIR / "pitch_control_soccana_tvcalib.parquet")
+    pc = pc.merge(pipe_clips[COHORT_COLUMNS].drop_duplicates(), on=COHORT_COLUMNS)
+    assert set(clip_level_table(pc, gt)["n_clips"]) == {21}
+
+
+def test_gt_homography_rung_pairs_21_clips(detections: pd.DataFrame, balls: pd.DataFrame) -> None:
+    path = REPO_ROOT / CONFIG.gt_homographies
+    if not path.is_file():
+        pytest.skip(f"{path.relative_to(REPO_ROOT)} is not built yet (first bfcv eval builds it)")
+    det = with_gt_homography(detections, pd.read_parquet(path))
+    pc = with_pipeline_ball(det, balls, CONFIG.pitch_control_model)
     gt = pd.read_parquet(REFERENCE_DIR / "pitch_control_gt_full.parquet")
     pipe_clips = pd.read_parquet(GOLDEN_DIR / "pitch_control_soccana_tvcalib.parquet")
     pc = pc.merge(pipe_clips[COHORT_COLUMNS].drop_duplicates(), on=COHORT_COLUMNS)

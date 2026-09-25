@@ -5,7 +5,8 @@
 3. ``spearman``: rank correlation of pipeline and GT clip means per metric.
 4. ``ball_coverage``: autonomous ball coverage and fallback rate over the cohort.
 5. ``gt_substitution``: clip-level MAE with one input replaced by GT, next to the
-   plain pipeline MAE on the same clips: GT ball, GT teams, GT positions. The GT
+   plain pipeline MAE on the same clips: GT ball, GT teams, GT positions, GT
+   homography. The GT
    teams and GT positions rows also carry the player matching diagnostics. Check 1
    is repeated for every substitution variant.
 """
@@ -19,9 +20,11 @@ import pandas as pd
 from bfcv.eval.clip_level import CLIP_KEYS, clip_level_table
 from bfcv.eval.config import EvalConfig
 from bfcv.eval.coverage import ball_coverage
+from bfcv.eval.gt_homography import fit_cohort_from_labels, load_gt_homographies
 from bfcv.eval.matching import match_players, match_stats
 from bfcv.eval.substitution import (
     with_gt_ball,
+    with_gt_homography,
     with_gt_positions,
     with_gt_teams,
     with_pipeline_ball,
@@ -55,6 +58,10 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
     gt_ball = pd.read_parquet(repo_root / cfg.gt_ball)
     gt_detections = pd.read_parquet(repo_root / cfg.gt_detections)
     cohort = pd.read_parquet(repo_root / cfg.cohort, columns=CLIP_KEYS)
+    gt_homographies = load_gt_homographies(
+        repo_root / cfg.gt_homographies,
+        lambda: fit_cohort_from_labels(cohort, repo_root / ".env"),
+    )
 
     rows: list[Row] = []
     pipeline = clip_level_table(pipe_pc, gt_pc)
@@ -71,6 +78,9 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
         "gt_ball": with_gt_ball(detections, gt_ball, pcm),
         "gt_teams": with_pipeline_ball(with_gt_teams(detections, matches), balls, pcm),
         "gt_positions": with_pipeline_ball(with_gt_positions(detections, matches), balls, pcm),
+        "gt_homography": with_pipeline_ball(
+            with_gt_homography(detections, gt_homographies), balls, pcm
+        ),
     }
     rows += _substitution_rows("pipeline", pipeline)
     for variant, pc in substituted.items():

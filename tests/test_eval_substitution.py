@@ -2,10 +2,14 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
+from bfcv.calibration import project_points
+from bfcv.eval.gt_homography import GT_H_COLUMNS
 from bfcv.eval.substitution import (
     with_gt_ball,
+    with_gt_homography,
     with_gt_positions,
     with_gt_teams,
     with_pipeline_ball,
@@ -156,3 +160,40 @@ def test_gt_positions_without_matches_is_unchanged() -> None:
     det, _ = _team_scene()
     matches = pd.DataFrame({"det_row": [], "gt_x_m": [], "gt_y_m": []})
     pd.testing.assert_frame_equal(with_gt_positions(det, matches), det)
+
+
+def _pixel_detections() -> pd.DataFrame:
+    det = _detections().query("frame_idx < 3").reset_index(drop=True)
+    return det.assign(
+        x1_px=det.index * 100.0, x2_px=det.index * 100.0 + 40.0, y1_px=300.0, y2_px=500.0
+    )
+
+
+def _gt_h(H: np.ndarray) -> pd.DataFrame:
+    # Frame 2 of clip b has no GT homography.
+    keys = [("train", "a", 1), ("train", "a", 2), ("train", "b", 1)]
+    return pd.DataFrame(
+        [[*k, *H.ravel()] for k in keys], columns=["split", "clip_id", "frame_idx", *GT_H_COLUMNS]
+    )
+
+
+def test_gt_homography_reprojects_foot_points() -> None:
+    H = np.array([[0.05, 0.0, 1.0], [0.0, 0.1, -10.0], [0.0, 0.0001, 1.0]])
+    det = _pixel_detections()
+    out = with_gt_homography(det, _gt_h(H))
+    feet = np.column_stack([(out["x1_px"] + out["x2_px"]) / 2, out["y2_px"]])
+    np.testing.assert_allclose(out[["x_m", "y_m"]].to_numpy(), project_points(H, feet))
+
+
+def test_gt_homography_drops_frames_without_h_and_keeps_teams() -> None:
+    det = _pixel_detections()
+    out = with_gt_homography(det, _gt_h(np.eye(3)))
+    keep = ~((det["clip_id"] == "b") & (det["frame_idx"] == 2))
+    pd.testing.assert_frame_equal(
+        out.drop(columns=["x_m", "y_m"]), det[keep].drop(columns=["x_m", "y_m"])
+    )
+
+
+def test_gt_homography_without_any_h_is_empty() -> None:
+    det = _pixel_detections()
+    assert with_gt_homography(det, _gt_h(np.eye(3)).iloc[0:0]).empty

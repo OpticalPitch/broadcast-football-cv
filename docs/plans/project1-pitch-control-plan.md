@@ -63,10 +63,10 @@ One command, `cli eval <config-name>`, writes one results table per run.
 | How many clips run without help? | Autonomous ball coverage, fallback rate |
 | Where does the error come from? | GT substitution: rerun with GT positions / GT teams / GT ball / GT homography, compare MAE |
 
-- [ ] Implement the five checks above, nothing more for now (checks 1 to 4 and GT ball, GT teams, GT positions substitution done; GT homography substitution pending)
+- [x] Implement the five checks above, nothing more for now
   - [x] GT teams and GT positions substitution. Per-frame Hungarian matching in pitch metres, gate `eval.match_gate_m` (5 m, measured). The player set stays the pipeline's: GT teams gives matched rows their GT side and the rest their cluster's majority side; GT positions moves matched rows to GT and adds no missed players
-  - [ ] GT homography substitution. `detections_gt_full.parquet` has no pixel boxes, so a per-frame H has to be fitted from the GSR labels (`bbox_image` to `bbox_pitch` of GT players), which needs the label JSON from `SOCCERNET_LOCAL_DIR` in eval. The pipeline ball cannot be reprojected under GT H because the ball table stores no pixel box: decide whether to keep the pipeline ball or store the ball box in `run`
-  - [ ] Start in plan mode; one PR per substitution, same as the Step 0 cut points
+  - [x] GT homography substitution. Per-frame H fitted from the label box bottoms (`bbox_image` to `bbox_pitch_raw`), cached in `eval.gt_homographies` on the first eval run (needs `SOCCERNET_LOCAL_DIR` once). Pipeline feet reprojected under GT H; the pipeline resting ball is kept
+  - [x] Start in plan mode; one PR per substitution, same as the Step 0 cut points
 - [ ] Wire `bfcv run <config>` to write the stage outputs to the config's `outputs:` paths (today `eval` reads the goldens for `thesis_baseline`); needed before A1 so a changed config can be run and then evaluated
 - [x] Store run results with config name and commit hash for comparison
 - [ ] Thesis-grade statistics (ICC, Bland-Altman, bootstrap) only when publishing a result, not per run

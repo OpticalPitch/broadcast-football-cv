@@ -1,8 +1,8 @@
 """GT substitution: rerun pitch control with one pipeline input replaced by GT.
 
 Comparing the clip-level MAE of each substituted run with the plain pipeline run
-shows how much of the error that input causes: the GT ball, the GT teams and the
-GT positions.
+shows how much of the error that input causes: the GT ball, the GT teams, the
+GT positions and the GT homography.
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from bfcv.calibration import project_points
+from bfcv.eval.gt_homography import GT_H_COLUMNS
 from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
 
 CLIP_KEYS = ["split", "clip_id"]
@@ -131,3 +133,38 @@ def with_gt_positions(detections: pd.DataFrame, matches: pd.DataFrame) -> pd.Dat
         values[det_rows] = matches[gt_col].to_numpy()
         out[col] = values
     return out
+
+
+def with_gt_homography(detections: pd.DataFrame, gt_homographies: pd.DataFrame) -> pd.DataFrame:
+    """Detections re-projected to the pitch with the GT homography of their frame.
+
+    Every row's foot point (bottom centre of its pixel box) is projected with the
+    frame's GT homography, all rows of a frame in one call as the pipeline does.
+    Frames without a GT homography are dropped. Teams and the rows of a frame are
+    unchanged; rows that now land off the pitch are kept.
+
+    Args:
+        detections: rows of ``detections_soccana_tvcalib.parquet``, with
+            ``x1_px, x2_px, y2_px`` in pixels.
+        gt_homographies: ``split, clip_id, frame_idx, h00..h22``, image pixels to
+            pitch metres.
+    """
+    H_by_frame = {
+        key: H.reshape(3, 3)
+        for key, H in zip(
+            gt_homographies[FRAME_KEYS].itertuples(index=False, name=None),
+            gt_homographies[GT_H_COLUMNS].to_numpy(dtype=np.float64),
+            strict=True,
+        )
+    }
+    parts = []
+    for key, frame in detections.groupby(FRAME_KEYS, sort=False):
+        H = H_by_frame.get(key)
+        if H is None:
+            continue
+        feet = np.column_stack([(frame["x1_px"] + frame["x2_px"]) / 2, frame["y2_px"]])
+        xy = project_points(H, feet)
+        parts.append(frame.assign(x_m=xy[:, 0], y_m=xy[:, 1]))
+    if not parts:
+        return detections.iloc[0:0]
+    return pd.concat(parts).sort_index()

@@ -43,6 +43,7 @@ from bfcv.io import (
 )
 from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
 from bfcv.team import HsvKMeansConfig, HsvKMeansTeamAssigner, thesis_xywh
+from bfcv.team_embedding import EmbeddingKMeansTeamAssigner, EmbeddingTeamConfig, SiglipEmbedder
 
 # Columns of ``ball_positions.parquet``, also written when no clip has a ball.
 BALL_COLUMNS = [
@@ -75,7 +76,8 @@ class PipelineConfig:
         referee_class: detector class id of referees.
         player_tracker: tracker arguments for players and referees.
         ball_tracker: tracker arguments for the ball.
-        team: team assignment settings.
+        team: team assignment settings; the ``team.method`` key picks the assigner,
+            ``hsv_kmeans`` (thesis) or ``siglip_kmeans`` (A1).
         ball: resting ball position rules.
         pitch_control: pitch control model settings.
     """
@@ -92,7 +94,7 @@ class PipelineConfig:
     referee_class: int
     player_tracker: YoloTrackConfig
     ball_tracker: YoloTrackConfig
-    team: HsvKMeansConfig
+    team: HsvKMeansConfig | EmbeddingTeamConfig
     ball: BallConfig
     pitch_control: PitchControlConfig
 
@@ -112,13 +114,31 @@ class PipelineConfig:
             referee_class=int(d["referee_class"]),
             player_tracker=YoloTrackConfig.from_dict(d["player_tracker"], device),
             ball_tracker=YoloTrackConfig.from_dict(d["ball_tracker"], device),
-            team=HsvKMeansConfig.from_dict(d["team"]),
+            team=_team_config(d["team"]),
             ball=BallConfig.from_dict(d["ball"]),
             pitch_control=PitchControlConfig.from_dict(d["pitch_control"]),
         )
         if cfg.player_tracker.classes != (cfg.player_class, cfg.referee_class):
             raise ValueError("player_tracker.classes must be [player_class, referee_class]")
         return cfg
+
+
+def _team_config(d: Mapping[str, Any]) -> HsvKMeansConfig | EmbeddingTeamConfig:
+    method = d["method"]
+    if method == "hsv_kmeans":
+        return HsvKMeansConfig.from_dict(d)
+    if method == "siglip_kmeans":
+        return EmbeddingTeamConfig.from_dict(d)
+    raise ValueError(f"unknown team.method {method!r}; use hsv_kmeans or siglip_kmeans")
+
+
+def _team_assigner(
+    cfg: HsvKMeansConfig | EmbeddingTeamConfig, *, local_files_only: bool
+) -> TeamAssigner:
+    if isinstance(cfg, HsvKMeansConfig):
+        return HsvKMeansTeamAssigner(cfg)
+    embedder = SiglipEmbedder(cfg.model, cfg.batch_size, local_files_only=local_files_only)
+    return EmbeddingKMeansTeamAssigner(cfg, embedder)
 
 
 def load_config(path: Path) -> PipelineConfig:
@@ -149,7 +169,7 @@ def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool
         calibrator=TVCalibCache(repo_root / cfg.homographies),
         player=UltralyticsTracker.from_weights(weights_path, cfg.player_tracker),
         ball=UltralyticsTracker.from_weights(weights_path, cfg.ball_tracker),
-        teams=HsvKMeansTeamAssigner(cfg.team),
+        teams=_team_assigner(cfg.team, local_files_only=local_files_only),
         ball_locator=ThesisBallLocator(cfg.ball),
     )
 
@@ -283,6 +303,8 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     referees = _take(all_tracks, all_tracks.detections.class_id == cfg.referee_class)
     teams = stages.teams.assign(players, ClipFrames(clip.clip_path))
 
+    # HSV columns hold the thesis features; other assigners leave them NaN.
+    hsv = teams.features if teams.features.shape[1] == 3 else np.full((len(players), 3), np.nan)
     player_xywh = thesis_xywh(players.detections.bbox_xyxy_px)
     referee_xywh = thesis_xywh(referees.detections.bbox_xyxy_px)
     meta = {"split": clip.split, "clip_id": clip.clip_id, "action_class": clip.action_class}
@@ -312,9 +334,9 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
                         "team_kmeans": team,
                         "is_referee": False,
                         "conf": float(players.detections.score[k]),
-                        "hsv_h": float(teams.features[k, 0]),
-                        "hsv_s": float(teams.features[k, 1]),
-                        "hsv_v": float(teams.features[k, 2]),
+                        "hsv_h": float(hsv[k, 0]),
+                        "hsv_s": float(hsv[k, 1]),
+                        "hsv_v": float(hsv[k, 2]),
                         "x1_px": float(x),
                         "y1_px": float(y),
                         "x2_px": float(x + w),

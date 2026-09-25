@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from bfcv.eval.substitution import with_gt_ball
+from bfcv.eval.substitution import with_gt_ball, with_gt_teams, with_pipeline_ball
 from bfcv.pipeline import load_config
 from bfcv.pitch_control import pitch_control_rows
 
@@ -66,3 +66,69 @@ def test_rows_equal_pitch_control_of_the_frame_with_that_ball() -> None:
 def test_no_matching_ball_gives_empty_table() -> None:
     gt_ball = _gt_ball().assign(split="test")
     assert with_gt_ball(_detections(), gt_ball, PC_CONFIG).empty
+
+
+def _balls() -> pd.DataFrame:
+    return pd.DataFrame(
+        {"split": ["train"], "clip_id": ["a"], "x_pitch": [100.0], "y_pitch": [34.0]}
+    )
+
+
+def test_pipeline_ball_rerun_uses_each_clips_resting_ball() -> None:
+    det = _detections()
+    pc = with_pipeline_ball(det, _balls(), PC_CONFIG)
+    # Clip b has no ball row, so it gives no pitch control, as in the pipeline.
+    expected = pitch_control_rows(det[det["clip_id"] == "a"], (100.0, 34.0), PC_CONFIG)
+    pd.testing.assert_frame_equal(pc, expected, check_exact=True)
+
+
+def _team_scene() -> tuple[pd.DataFrame, pd.DataFrame]:
+    det = pd.DataFrame(
+        [
+            ("train", "a", 1, 0, False),  # matched, GT right
+            ("train", "a", 1, 0, False),  # matched, GT right
+            ("train", "a", 1, 0, False),  # matched, GT left: cluster 0 majority is right
+            ("train", "a", 2, 0, False),  # unmatched: takes cluster 0 side (right)
+            ("train", "a", 1, 1, False),  # matched, GT left
+            ("train", "a", 2, 1, False),  # matched, GT None: takes cluster 1 side (left)
+            ("train", "a", 1, 2, False),  # matched, GT left: tie in cluster 2
+            ("train", "a", 2, 2, False),  # matched, GT right: tie in cluster 2
+            ("train", "a", 3, 2, False),  # unmatched, cluster 2 tie gives -1
+            ("train", "b", 1, 0, False),  # clip without matches: -1
+            ("train", "a", 1, -1, True),  # referee stays -1
+        ],
+        columns=["split", "clip_id", "frame_idx", "team_kmeans", "is_referee"],
+    ).assign(x_m=lambda d: d.index * 1.0, y_m=30.0)
+    matches = pd.DataFrame({"det_row": [0, 1, 2, 4, 5, 6, 7], "gt_side": [1, 1, 0, 0, -1, 0, 1]})
+    return det, matches
+
+
+def test_gt_teams_matched_rows_take_their_gt_side() -> None:
+    det, matches = _team_scene()
+    out = with_gt_teams(det, matches)
+    assert list(out.loc[[0, 1, 2, 4, 6, 7], "team_kmeans"]) == [1, 1, 0, 0, 0, 1]
+
+
+def test_gt_teams_unmatched_rows_take_their_clusters_majority_side() -> None:
+    det, matches = _team_scene()
+    out = with_gt_teams(det, matches)
+    assert out.at[3, "team_kmeans"] == 1  # cluster 0: two right, one left
+    assert out.at[5, "team_kmeans"] == 0  # GT side None falls back to cluster 1: left
+    assert out.at[8, "team_kmeans"] == -1  # cluster 2 is a tie
+    assert out.at[9, "team_kmeans"] == -1  # clip b has no matched rows
+
+
+def test_gt_teams_keeps_positions_referees_and_input() -> None:
+    det, matches = _team_scene()
+    before = det.copy()
+    out = with_gt_teams(det, matches)
+    pd.testing.assert_frame_equal(det, before)
+    assert out.at[10, "team_kmeans"] == -1
+    pd.testing.assert_frame_equal(out.drop(columns="team_kmeans"), det.drop(columns="team_kmeans"))
+    assert out["team_kmeans"].dtype == det["team_kmeans"].dtype
+
+
+def test_gt_teams_without_matches_leaves_no_team() -> None:
+    det, matches = _team_scene()
+    out = with_gt_teams(det, matches.iloc[0:0])
+    assert set(out["team_kmeans"]) == {-1}

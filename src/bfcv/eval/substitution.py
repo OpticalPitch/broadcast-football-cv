@@ -1,15 +1,18 @@
 """GT substitution: rerun pitch control with one pipeline input replaced by GT.
 
 Comparing the clip-level MAE of each substituted run with the plain pipeline run
-shows how much of the error that input causes. Implemented so far: the GT ball.
+shows how much of the error that input causes. Implemented so far: the GT ball
+and the GT teams.
 """
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
 
+CLIP_KEYS = ["split", "clip_id"]
 FRAME_KEYS = ["split", "clip_id", "frame_idx"]
 
 
@@ -38,3 +41,72 @@ def with_gt_ball(
     if not parts:
         return pd.DataFrame()
     return pd.concat(parts, ignore_index=True)
+
+
+def with_pipeline_ball(
+    detections: pd.DataFrame, balls: pd.DataFrame, cfg: PitchControlConfig
+) -> pd.DataFrame:
+    """Pitch control of ``detections`` with each clip's resting pipeline ball.
+
+    The pipeline's own pitch control step, for reruns on substituted detections.
+    On unchanged detections it reproduces ``pitch_control_soccana_tvcalib.parquet``.
+    Clips without a ball row give no rows.
+
+    Args:
+        detections: rows of ``detections_soccana_tvcalib.parquet``, possibly substituted.
+        balls: rows of ``ball_positions.parquet``, ``x_pitch, y_pitch`` in pitch metres.
+        cfg: pitch control settings.
+    """
+    ball_by_clip = balls.set_index(CLIP_KEYS)[["x_pitch", "y_pitch"]]
+    parts = []
+    for key, clip in detections.groupby(CLIP_KEYS):
+        if key not in ball_by_clip.index:
+            continue
+        bx, by = ball_by_clip.loc[key]
+        parts.append(pitch_control_rows(clip, (float(bx), float(by)), cfg))
+    parts = [p for p in parts if not p.empty]
+    if not parts:
+        return pd.DataFrame()
+    return pd.concat(parts, ignore_index=True)
+
+
+def _majority_side(counts: pd.Series) -> int:
+    """The side with the most matched rows, -1 on a tie."""
+    winners = counts.index[counts == counts.max()]
+    return int(winners[0]) if len(winners) == 1 else -1
+
+
+def with_gt_teams(detections: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFrame:
+    """Detections with GT team labels; positions and the player set unchanged.
+
+    Matched player rows take their GT side. Every other player row (unmatched, or
+    matched to a GT row without a side) takes the side its KMeans cluster is
+    matched to most often within the clip, or -1 when that is a tie or the
+    cluster has no matched rows. Referee rows stay -1.
+
+    Args:
+        detections: rows of ``detections_soccana_tvcalib.parquet``.
+        matches: ``match_players`` output for ``detections``, with ``det_row``
+            (row position in ``detections``) and ``gt_side``.
+    """
+    out = detections.reset_index(drop=True)
+    team = out["team_kmeans"].to_numpy().copy()
+    players = ~out["is_referee"].astype(bool).to_numpy()
+    known = matches[matches["gt_side"] >= 0]
+    det_rows = known["det_row"].to_numpy(dtype=np.intp)
+
+    labelled = out.loc[det_rows, [*CLIP_KEYS, "team_kmeans"]].assign(
+        gt_side=known["gt_side"].to_numpy()
+    )
+    counts = labelled.groupby([*CLIP_KEYS, "team_kmeans", "gt_side"]).size()
+    if counts.empty:
+        cluster_side = pd.Series(dtype=np.int64)
+    else:
+        cluster_side = counts.unstack("gt_side", fill_value=0).apply(_majority_side, axis=1)
+
+    keys = pd.MultiIndex.from_frame(out.loc[players, [*CLIP_KEYS, "team_kmeans"]])
+    team[players] = cluster_side.reindex(keys, fill_value=-1).to_numpy()
+    team[det_rows] = known["gt_side"].to_numpy()
+    out["team_kmeans"] = team.astype(detections["team_kmeans"].dtype)
+    out.index = detections.index
+    return out

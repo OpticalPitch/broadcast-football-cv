@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from bfcv.io import OutputPaths
 from bfcv.pitch_control import PitchControlConfig
 
 
@@ -49,12 +50,12 @@ class EvalConfig:
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> EvalConfig:
-        outputs, ev = d["outputs"], d["eval"]
+        outputs, ev = OutputPaths.from_dict(d["outputs"]), d["eval"]
         return cls(
             name=name,
-            detections=Path(outputs["detections"]),
-            ball_positions=Path(outputs["ball_positions"]),
-            pitch_control=Path(outputs["pitch_control"]),
+            detections=outputs.detections,
+            ball_positions=outputs.ball_positions,
+            pitch_control=outputs.pitch_control,
             cohort=Path(ev["cohort"]),
             gt_pitch_control=Path(ev["gt_pitch_control"]),
             gt_ball=Path(ev["gt_ball"]),

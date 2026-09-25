@@ -28,6 +28,28 @@ ENV_VAR = "SOCCERNET_LOCAL_DIR"
 
 
 @dataclass(frozen=True)
+class OutputPaths:
+    """Where ``run`` writes the stage outputs and ``eval`` reads them, relative to the
+    repo root. Read from the ``outputs`` section of an experiment config.
+    """
+
+    detections: Path
+    ball_positions: Path
+    pitch_control: Path
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> OutputPaths:
+        return cls(
+            detections=Path(d["detections"]),
+            ball_positions=Path(d["ball_positions"]),
+            pitch_control=Path(d["pitch_control"]),
+        )
+
+    def all(self) -> list[Path]:
+        return [self.detections, self.ball_positions, self.pitch_control]
+
+
+@dataclass(frozen=True)
 class ClipInfo:
     """One SoccerNet GSR clip.
 

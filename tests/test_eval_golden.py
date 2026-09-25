@@ -13,12 +13,16 @@ import pandas as pd
 import pytest
 
 from bfcv.eval.clip_level import clip_level_table
+from bfcv.eval.config import load_eval_config
 from bfcv.eval.coverage import ball_coverage
+from bfcv.eval.matching import match_players
+from bfcv.eval.substitution import with_gt_teams, with_pipeline_ball
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_DIR = REPO_ROOT / "data" / "golden"
 REFERENCE_DIR = REPO_ROOT / "data" / "reference"
 COHORT_COLUMNS = ["split", "clip_id"]
+CONFIG = load_eval_config(REPO_ROOT / "configs" / "thesis_baseline.yaml")
 SHARED_COLUMNS = ["metric", "n_clips", "mean_pipe", "mean_gt", "bias", "spearman"]
 
 pytestmark = pytest.mark.golden
@@ -47,3 +51,35 @@ def test_ball_coverage_is_21_of_33() -> None:
     balls = pd.read_parquet(GOLDEN_DIR / "ball_positions.parquet")
     cov = ball_coverage(cohort, balls)
     assert (cov["n_autonomous"], cov["n_cohort"], cov["n_fallback"]) == (21, 33, 0)
+
+
+@pytest.fixture(scope="module")
+def detections() -> pd.DataFrame:
+    return pd.read_parquet(GOLDEN_DIR / "detections_soccana_tvcalib.parquet")
+
+
+@pytest.fixture(scope="module")
+def balls() -> pd.DataFrame:
+    return pd.read_parquet(GOLDEN_DIR / "ball_positions.parquet")
+
+
+def test_pipeline_ball_rerun_reproduces_golden_pitch_control(
+    detections: pd.DataFrame, balls: pd.DataFrame, tmp_path: Path
+) -> None:
+    """Substituted runs differ from the pipeline only by the substituted input."""
+    pc = with_pipeline_ball(detections, balls, CONFIG.pitch_control_model)
+    # Round trip through parquet, as the golden was written and read back.
+    path = tmp_path / "pc.parquet"
+    pc.to_parquet(path, engine="pyarrow", index=False)
+    golden = pd.read_parquet(GOLDEN_DIR / "pitch_control_soccana_tvcalib.parquet")
+    pd.testing.assert_frame_equal(pd.read_parquet(path), golden, check_exact=True)
+
+
+def test_gt_teams_rung_pairs_21_clips(detections: pd.DataFrame, balls: pd.DataFrame) -> None:
+    gt_det = pd.read_parquet(REFERENCE_DIR / "detections_gt_full.parquet")
+    matches = match_players(detections, gt_det, CONFIG.match_gate_m)
+    pc = with_pipeline_ball(with_gt_teams(detections, matches), balls, CONFIG.pitch_control_model)
+    gt = pd.read_parquet(REFERENCE_DIR / "pitch_control_gt_full.parquet")
+    pipe_clips = pd.read_parquet(GOLDEN_DIR / "pitch_control_soccana_tvcalib.parquet")
+    pc = pc.merge(pipe_clips[COHORT_COLUMNS].drop_duplicates(), on=COHORT_COLUMNS)
+    assert set(clip_level_table(pc, gt)["n_clips"]) == {21}

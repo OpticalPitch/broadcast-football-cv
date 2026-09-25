@@ -25,6 +25,9 @@ class EvalConfig:
             the denominator of ball coverage.
         gt_pitch_control: per-frame GT pitch control reference.
         gt_ball: per-frame GT ball, ``split, clip_id, frame_idx, ball_x_m, ball_y_m``.
+        gt_detections: per-frame GT players, ``x_m, y_m`` and ``team`` side.
+        match_gate_m: largest distance in pitch metres at which a pipeline player
+            and a GT player are matched, for the GT teams substitution.
         results_dir: directory of the per-run results tables.
         pitch_control_model: pitch control settings, for GT substitution reruns.
     """
@@ -36,6 +39,8 @@ class EvalConfig:
     cohort: Path
     gt_pitch_control: Path
     gt_ball: Path
+    gt_detections: Path
+    match_gate_m: float
     results_dir: Path
     pitch_control_model: PitchControlConfig
 
@@ -50,6 +55,8 @@ class EvalConfig:
             cohort=Path(ev["cohort"]),
             gt_pitch_control=Path(ev["gt_pitch_control"]),
             gt_ball=Path(ev["gt_ball"]),
+            gt_detections=Path(ev["gt_detections"]),
+            match_gate_m=float(ev["match_gate_m"]),
             results_dir=Path(ev["results_dir"]),
             pitch_control_model=PitchControlConfig.from_dict(d["pitch_control"]),
         )

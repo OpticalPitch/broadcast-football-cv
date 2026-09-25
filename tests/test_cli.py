@@ -50,7 +50,10 @@ def fake_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     data = tmp_path / "in"
     data.mkdir()
     config["outputs"] = {k: f"in/{k}.parquet" for k in config["outputs"]}
-    config["eval"] = {k: f"in/{k}.parquet" for k in config["eval"]} | {"results_dir": "out"}
+    config["eval"] = {k: f"in/{k}.parquet" for k in config["eval"] if k != "match_gate_m"} | {
+        "results_dir": "out",
+        "match_gate_m": 5.0,
+    }
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "tiny.yaml").write_text(yaml.safe_dump(config))
 
@@ -64,15 +67,20 @@ def fake_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 "x_m": x + 3 * i,
                 "y_m": 30.0,
                 "team_kmeans": t,
+                "is_referee": False,
             }
             for i, c in enumerate(["a", "b", "c"])
             for x, t in [(80.0, 0), (95.0, 1)]
         ]
     )
     det.to_parquet(data / "detections.parquet")
-    pd.DataFrame({"split": ["train"] * 2, "clip_id": ["a", "b"]}).to_parquet(
-        data / "ball_positions.parquet"
-    )
+    # GT sees the same players with the teams swapped.
+    det.assign(team=det["team_kmeans"].map({0: "right", 1: "left"}))[
+        ["split", "clip_id", "frame_idx", "x_m", "y_m", "team"]
+    ].to_parquet(data / "gt_detections.parquet")
+    pd.DataFrame(
+        {"split": ["train"] * 2, "clip_id": ["a", "b"], "x_pitch": [90.0] * 2, "y_pitch": 34.0}
+    ).to_parquet(data / "ball_positions.parquet")
     _pc(["a", "b"], 0.3).to_parquet(data / "pitch_control.parquet")
     _pc(["a", "b", "c"], 0.1).to_parquet(data / "gt_pitch_control.parquet")
     pd.DataFrame(
@@ -101,6 +109,10 @@ def test_eval_writes_one_results_table(fake_repo: Path, capsys: pytest.CaptureFi
     assert values["ball_coverage", "pipeline", "autonomous_coverage"] == pytest.approx(0.5)
     # GT ball substitution is scored on the pipeline's clips only.
     assert values["gt_substitution", "gt_ball", "n_clips"] == 2
+    assert values["gt_substitution", "gt_teams", "n_clips"] == 2
+    assert values["gt_substitution", "gt_teams", "match_rate_pipe"] == 1.0
+    assert values["gt_substitution", "gt_teams", "median_match_m"] == 0.0
+    assert {"gt_ball", "gt_teams"} <= set(df.loc[df["check"] == "pc_in_box_bias", "variant"])
     assert set(df["check"]) == {
         "pc_in_box_bias",
         "clip_mae",

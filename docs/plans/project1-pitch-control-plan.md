@@ -63,7 +63,7 @@ One command, `cli eval <config-name>`, writes one results table per run.
 | How many clips run without help? | Autonomous ball coverage, fallback rate |
 | Where does the error come from? | GT substitution: rerun with GT positions / GT teams / GT ball / GT homography, compare MAE |
 
-- [ ] Implement the five checks above, nothing more for now (checks 1 to 4 and GT ball substitution done; GT positions, GT teams and GT homography substitution pending)
+- [ ] Implement the five checks above, nothing more for now (checks 1 to 4, GT ball and GT teams substitution done; GT positions and GT homography substitution pending)
   - [ ] GT teams and GT positions substitution. Open decision: how to match pipeline players to GT identities per frame (e.g. Hungarian assignment in pitch metres with a distance gate from config), and what happens to unmatched players on either side. GT team labels are `left`/`right` strings and need mapping to team ids
   - [ ] GT homography substitution. `detections_gt_full.parquet` has no pixel boxes, so a per-frame H has to be fitted from the GSR labels (`bbox_image` to `bbox_pitch` of GT players), which needs the label JSON from `SOCCERNET_LOCAL_DIR` in eval. The pipeline ball cannot be reprojected under GT H because the ball table stores no pixel box: decide whether to keep the pipeline ball or store the ball box in `run`
   - [ ] Start in plan mode; one PR per substitution, same as the Step 0 cut points

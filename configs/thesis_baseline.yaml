@@ -78,4 +78,9 @@ eval:
   cohort: data/golden/homographies_tvcalib.parquet
   gt_pitch_control: data/reference/pitch_control_gt_full.parquet
   gt_ball: data/reference/gt_ball_positions.parquet  # per frame, pitch metres
+  gt_detections: data/reference/detections_gt_full.parquet  # per frame GT players, side labels
+  # Hungarian pairs of pipeline and GT players count up to this distance. Measured on
+  # the goldens without a gate: p50 0.80 m, p90 1.96 m, p95 3.07 m; beyond ~5 m the
+  # pair density falls to the flat tail of random pairs.
+  match_gate_m: 5.0
   results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run

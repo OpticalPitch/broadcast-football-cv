@@ -5,7 +5,9 @@
 3. ``spearman``: rank correlation of pipeline and GT clip means per metric.
 4. ``ball_coverage``: autonomous ball coverage and fallback rate over the cohort.
 5. ``gt_substitution``: clip-level MAE with one input replaced by GT, next to the
-   plain pipeline MAE on the same clips. So far only the GT ball.
+   plain pipeline MAE on the same clips. So far the GT ball and the GT teams; the
+   GT teams rows also carry the player matching diagnostics. Check 1 is repeated
+   for every substitution variant.
 """
 
 from __future__ import annotations
@@ -17,7 +19,8 @@ import pandas as pd
 from bfcv.eval.clip_level import CLIP_KEYS, clip_level_table
 from bfcv.eval.config import EvalConfig
 from bfcv.eval.coverage import ball_coverage
-from bfcv.eval.substitution import with_gt_ball
+from bfcv.eval.matching import match_players, match_stats
+from bfcv.eval.substitution import with_gt_ball, with_gt_teams, with_pipeline_ball
 
 Row = dict[str, object]
 
@@ -45,6 +48,7 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
     detections = pd.read_parquet(repo_root / cfg.detections)
     balls = pd.read_parquet(repo_root / cfg.ball_positions)
     gt_ball = pd.read_parquet(repo_root / cfg.gt_ball)
+    gt_detections = pd.read_parquet(repo_root / cfg.gt_detections)
     cohort = pd.read_parquet(repo_root / cfg.cohort, columns=CLIP_KEYS)
 
     rows: list[Row] = []
@@ -56,11 +60,28 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
     coverage = ball_coverage(cohort, balls)
     rows += [_row("ball_coverage", "pipeline", k, v) for k, v in coverage.items()]
 
-    sub_pc = _on_clips(with_gt_ball(detections, gt_ball, cfg.pitch_control_model), pipe_pc)
-    for variant, table in [("pipeline", pipeline), ("gt_ball", clip_level_table(sub_pc, gt_pc))]:
-        rows.append(_row("gt_substitution", variant, "n_clips", table["n_clips"].iloc[0]))
-        rows += [
-            _row("gt_substitution", variant, m, v)
-            for m, v in zip(table["metric"], table["mae"], strict=True)
-        ]
+    pcm = cfg.pitch_control_model
+    matches = match_players(detections, gt_detections, cfg.match_gate_m)
+    substituted = {
+        "gt_ball": with_gt_ball(detections, gt_ball, pcm),
+        "gt_teams": with_pipeline_ball(with_gt_teams(detections, matches), balls, pcm),
+    }
+    rows += _substitution_rows("pipeline", pipeline)
+    for variant, pc in substituted.items():
+        table = clip_level_table(_on_clips(pc, pipe_pc), gt_pc)
+        bias = table.set_index("metric").at["pc_in_box", "bias"]
+        rows.append(_row("pc_in_box_bias", variant, "pc_in_box", bias))
+        rows += _substitution_rows(variant, table)
+    stats = match_stats(matches, detections, gt_detections)
+    rows += [_row("gt_substitution", "gt_teams", k, v) for k, v in stats.items()]
+    return rows
+
+
+def _substitution_rows(variant: str, table: pd.DataFrame) -> list[Row]:
+    """``n_clips`` and the MAE per metric of one variant's clip-level table."""
+    rows = [_row("gt_substitution", variant, "n_clips", table["n_clips"].iloc[0])]
+    rows += [
+        _row("gt_substitution", variant, m, v)
+        for m, v in zip(table["metric"], table["mae"], strict=True)
+    ]
     return rows

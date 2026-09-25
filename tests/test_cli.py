@@ -112,7 +112,10 @@ def test_eval_writes_one_results_table(fake_repo: Path, capsys: pytest.CaptureFi
     assert values["gt_substitution", "gt_teams", "n_clips"] == 2
     assert values["gt_substitution", "gt_teams", "match_rate_pipe"] == 1.0
     assert values["gt_substitution", "gt_teams", "median_match_m"] == 0.0
-    assert {"gt_ball", "gt_teams"} <= set(df.loc[df["check"] == "pc_in_box_bias", "variant"])
+    assert values["gt_substitution", "gt_positions", "n_clips"] == 2
+    assert values["gt_substitution", "gt_positions", "match_rate_gt"] == 1.0
+    variants = set(df.loc[df["check"] == "pc_in_box_bias", "variant"])
+    assert variants == {"pipeline", "gt_ball", "gt_teams", "gt_positions"}
     assert set(df["check"]) == {
         "pc_in_box_bias",
         "clip_mae",

@@ -1,8 +1,8 @@
 """GT substitution: rerun pitch control with one pipeline input replaced by GT.
 
 Comparing the clip-level MAE of each substituted run with the plain pipeline run
-shows how much of the error that input causes. Implemented so far: the GT ball
-and the GT teams.
+shows how much of the error that input causes: the GT ball, the GT teams and the
+GT positions.
 """
 
 from __future__ import annotations
@@ -109,4 +109,25 @@ def with_gt_teams(detections: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFra
     team[det_rows] = known["gt_side"].to_numpy()
     out["team_kmeans"] = team.astype(detections["team_kmeans"].dtype)
     out.index = detections.index
+    return out
+
+
+def with_gt_positions(detections: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFrame:
+    """Detections with GT positions; teams and the player set unchanged.
+
+    Matched player rows take their GT ``x_m, y_m``. Unmatched rows and referees
+    keep the pipeline position, and GT players the pipeline missed are not added,
+    so the rung measures localisation error only, not detection recall.
+
+    Args:
+        detections: rows of ``detections_soccana_tvcalib.parquet``.
+        matches: ``match_players`` output for ``detections``, with ``det_row``
+            (row position in ``detections``), ``gt_x_m`` and ``gt_y_m``.
+    """
+    out = detections.copy()
+    det_rows = matches["det_row"].to_numpy(dtype=np.intp)
+    for col, gt_col in [("x_m", "gt_x_m"), ("y_m", "gt_y_m")]:
+        values = out[col].to_numpy().copy()
+        values[det_rows] = matches[gt_col].to_numpy()
+        out[col] = values
     return out

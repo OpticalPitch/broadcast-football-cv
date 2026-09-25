@@ -67,7 +67,7 @@ One command, `cli eval <config-name>`, writes one results table per run.
   - [x] GT teams and GT positions substitution. Per-frame Hungarian matching in pitch metres, gate `eval.match_gate_m` (5 m, measured). The player set stays the pipeline's: GT teams gives matched rows their GT side and the rest their cluster's majority side; GT positions moves matched rows to GT and adds no missed players
   - [x] GT homography substitution. Per-frame H fitted from the label box bottoms (`bbox_image` to `bbox_pitch_raw`), cached in `eval.gt_homographies` on the first eval run (needs `SOCCERNET_LOCAL_DIR` once). Pipeline feet reprojected under GT H; the pipeline resting ball is kept
   - [x] Start in plan mode; one PR per substitution, same as the Step 0 cut points
-- [ ] Wire `bfcv run <config>` to write the stage outputs to the config's `outputs:` paths (today `eval` reads the goldens for `thesis_baseline`); needed before A1 so a changed config can be run and then evaluated
+- [x] Wire `bfcv run <config>` to write the stage outputs to the config's `outputs:` paths; needed before A1 so a changed config can be run and then evaluated. Verified end to end: all three tables equal the goldens exactly (33 clips, 44 min CPU). `run` refuses outputs under `data/golden/`, so `thesis_baseline` keeps reading the goldens and new configs write to `outputs/<name>/`
 - [x] Store run results with config name and commit hash for comparison
 - [ ] Thesis-grade statistics (ICC, Bland-Altman, bootstrap) only when publishing a result, not per run
 

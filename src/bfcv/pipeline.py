@@ -133,6 +133,8 @@ class PipelineConfig:
         weights: detector weights.
         player_class: detector class id of players.
         referee_class: detector class id of referees.
+        player_pitch_margin_m: player rows are kept if their foot point lands at
+            most this far outside the pitch (thesis 0). Referee rows stay strict.
         player_tracker: tracker arguments for players and referees.
         ball_tracker: thesis ball stage, ByteTrack arguments for the ball. Exactly
             one of ``ball_tracker`` and ``ball_detector`` is set.
@@ -153,6 +155,7 @@ class PipelineConfig:
     weights: SoccanaWeights
     player_class: int
     referee_class: int
+    player_pitch_margin_m: float
     player_tracker: YoloTrackConfig
     ball_tracker: YoloTrackConfig | None
     ball_detector: BallDetectorConfig | None
@@ -174,6 +177,7 @@ class PipelineConfig:
             weights=SoccanaWeights(**d["weights"]),
             player_class=int(d["player_class"]),
             referee_class=int(d["referee_class"]),
+            player_pitch_margin_m=float(d["player_pitch_margin_m"]),
             player_tracker=YoloTrackConfig.from_dict(d["player_tracker"], device),
             ball_tracker=(
                 YoloTrackConfig.from_dict(d["ball_tracker"], device)
@@ -443,7 +447,7 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
                 if team < 0:
                     continue
                 x_m, y_m = float(pitch_xy[j, 0]), float(pitch_xy[j, 1])
-                if not on_pitch(x_m, y_m):
+                if not on_pitch(x_m, y_m, cfg.player_pitch_margin_m):
                     continue
                 x, y, w, h = player_xywh[k]
                 rows.append(

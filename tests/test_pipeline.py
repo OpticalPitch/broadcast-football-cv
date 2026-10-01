@@ -314,3 +314,42 @@ def test_bad_ball_stage_config_raises(edit, match: str) -> None:
     edit(d)
     with pytest.raises(ValueError, match=match):
         PipelineConfig.from_dict("x", d)
+
+
+def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) -> None:
+    import dataclasses
+
+    strict_cfg = load_config(CONFIG)
+    assert strict_cfg.player_pitch_margin_m == 0.0
+    wide_cfg = dataclasses.replace(strict_cfg, player_pitch_margin_m=20.0)
+    clip, cache_dir = _make_clip(tmp_path, 30, seed=7)
+
+    strict = run_clip(clip, _stages(strict_cfg, cache_dir, 7)[0], strict_cfg).detections
+    wide = run_clip(clip, _stages(wide_cfg, cache_dir, 7)[0], wide_cfg).detections
+
+    key = ["frame_idx", "x1_px", "y1_px", "x2_px", "y2_px", "is_referee"]
+    merged = wide.merge(strict, on=key, how="left", indicator=True, suffixes=("", "_strict"))
+    assert len(merged) == len(wide)
+    assert (merged["_merge"] == "both").sum() == len(strict)  # strict rows are a subset
+    extra = merged[merged["_merge"] == "left_only"]
+    assert len(extra) > 0 and not extra["is_referee"].any()
+    x, y = extra["x_m"], extra["y_m"]
+    off = (x < 0) | (x > 105) | (y < 0) | (y > 68)
+    inside = x.between(-20, 125) & y.between(-20, 88)
+    assert off.all() and inside.all()
+    pd.testing.assert_frame_equal(
+        wide[wide["is_referee"]].reset_index(drop=True),
+        strict[strict["is_referee"]].reset_index(drop=True),
+    )
+
+
+def test_every_config_sets_the_player_margin() -> None:
+    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+        margin = load_config(path).player_pitch_margin_m
+        assert margin == (2.0 if path.stem == "a2_player_margin" else 0.0), path.stem
+
+
+def test_a2_player_margin_differs_from_corner_tiles_only_in_margin_and_outputs() -> None:
+    base, margin = _raw_config("a2_corner_tiles"), _raw_config("a2_player_margin")
+    changed = {k for k in base.keys() | margin.keys() if base.get(k) != margin.get(k)}
+    assert changed == {"player_pitch_margin_m", "outputs"}

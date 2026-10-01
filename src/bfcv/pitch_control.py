@@ -8,10 +8,12 @@ Ported in Step 0, cut point 4, from the pitch control section of the thesis
 ``pitch_control_soccana_tvcalib.parquet``. The thesis behaviour is kept as is,
 including the attack direction taken from the ball half, which drives the known
 ``pc_in_box`` sign inversion (fixed later in A1, measured through eval).
+``attack_team: clip`` (A2) departs from the thesis per-frame attacking team.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +30,9 @@ BOX_DEPTH_M = 16.5
 BOX_Y_LO_M = 13.84
 BOX_Y_HI_M = 54.16
 
+# How the attacking team is chosen: per frame (thesis) or once per clip by vote.
+ATTACK_TEAM_MODES = ("frame", "clip")
+
 
 @dataclass(frozen=True)
 class PitchControlConfig:
@@ -41,6 +46,11 @@ class PitchControlConfig:
         max_speed: player speed in m/s, the same for everyone.
         reaction_time: seconds before a player starts moving.
         sigma: seconds, spread of the logistic over the time-to-intercept difference.
+        attack_team: ``"frame"``, the team of the player nearest the ball attacks
+            in each frame (thesis); or ``"clip"``, one attacking team per clip by
+            vote (``clip_attacking_team``), the per-frame rule only as fallback.
+        attack_gate_m: metres, a frame votes only if its nearest player is at most
+            this far from the ball. Set exactly when ``attack_team`` is ``"clip"``.
     """
 
     track: str
@@ -49,9 +59,20 @@ class PitchControlConfig:
     max_speed: float
     reaction_time: float
     sigma: float
+    attack_team: str = "frame"
+    attack_gate_m: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.attack_team not in ATTACK_TEAM_MODES:
+            raise ValueError(
+                f"attack_team must be one of {ATTACK_TEAM_MODES}: {self.attack_team!r}"
+            )
+        if (self.attack_team == "clip") != (self.attack_gate_m is not None):
+            raise ValueError("attack_gate_m is set exactly when attack_team is 'clip'")
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> PitchControlConfig:
+        gate = d.get("attack_gate_m")
         return cls(
             track=str(d["track"]),
             grid_nx=int(d["grid_nx"]),
@@ -59,6 +80,8 @@ class PitchControlConfig:
             max_speed=float(d["max_speed"]),
             reaction_time=float(d["reaction_time"]),
             sigma=float(d["sigma"]),
+            attack_team=str(d["attack_team"]),
+            attack_gate_m=None if gate is None else float(gate),
         )
 
 
@@ -141,7 +164,10 @@ def control_surface(
 
 
 def split_attack_defend(
-    players_xy: NDArray[np.float64], team: NDArray[np.int64], ball_xy: tuple[float, float]
+    players_xy: NDArray[np.float64],
+    team: NDArray[np.int64],
+    ball_xy: tuple[float, float],
+    att_team: int | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], int | None]:
     """Split players into attack and defence by the player nearest the ball.
 
@@ -150,15 +176,24 @@ def split_attack_defend(
     With three clusters (the thesis KMeans runs with k=3), defence is the first
     remaining team in sorted order and the third cluster is ignored.
 
+    A given ``att_team`` (the clip's vote) attacks instead of the nearest
+    player's team, even when it has no rows in this frame (then attack is
+    empty); defence is the first other team in sorted order, as above.
+
     Args:
         players_xy: (N, 2) positions in pitch metres.
         team: (N,) team label per row.
         ball_xy: ball position in pitch metres.
+        att_team: attacking team fixed for the clip, or None for the thesis rule.
 
     Returns:
         ``(att_xy, def_xy, att_team)``.
     """
     teams = [int(t) for t in np.unique(team) if t != -1]
+    if att_team is not None:
+        others = [t for t in teams if t != att_team]
+        def_xy = players_xy[team == others[0]] if others else np.zeros((0, 2))
+        return players_xy[team == att_team], def_xy, att_team
     if len(teams) < 2:
         return players_xy, np.zeros((0, 2)), teams[0] if teams else None
     ball = np.array(ball_xy)
@@ -166,6 +201,45 @@ def split_attack_defend(
     att_team = min(min_d, key=min_d.__getitem__)
     def_team = next(t for t in min_d if t != att_team)
     return players_xy[team == att_team], players_xy[team == def_team], att_team
+
+
+def clip_attacking_team(
+    detections: pd.DataFrame,
+    ball_by_frame: Mapping[int, tuple[float, float]],
+    gate_m: float,
+) -> int | None:
+    """The clip's attacking team: majority vote of the frames with a player at the ball.
+
+    In each frame the player nearest the ball (team -1 left out) votes for his
+    team if he is at most ``gate_m`` from the ball. At a set piece that is the
+    taker; frames where the taker is missing (not detected, or dropped off the
+    pitch) have their nearest player far away and do not vote, so they no longer
+    flip the attacking team as the per-frame rule does.
+
+    Args:
+        detections: one clip's rows with ``frame_idx, x_m, y_m, team_kmeans``.
+        ball_by_frame: ball position in pitch metres per ``frame_idx``; frames
+            without one do not vote.
+        gate_m: largest nearest-player distance in metres that still votes.
+
+    Returns:
+        The team with the most votes, or None on a tie or without votes.
+    """
+    votes: Counter[int] = Counter()
+    for frame_idx, g in detections.groupby("frame_idx"):
+        ball = ball_by_frame.get(int(frame_idx))
+        team = g["team_kmeans"].to_numpy()
+        keep = team != -1
+        if ball is None or not keep.any():
+            continue
+        dist = np.linalg.norm(g[["x_m", "y_m"]].to_numpy()[keep] - np.asarray(ball), axis=1)
+        nearest = int(np.argmin(dist))
+        if dist[nearest] <= gate_m:
+            votes[int(team[keep][nearest])] += 1
+    ranked = votes.most_common(2)
+    if not ranked or (len(ranked) == 2 and ranked[0][1] == ranked[1][1]):
+        return None
+    return ranked[0][0]
 
 
 def summarise_surface(
@@ -201,29 +275,45 @@ def summarise_surface(
 
 
 def pitch_control_rows(
-    detections: pd.DataFrame, ball_xy: tuple[float, float] | None, cfg: PitchControlConfig
+    detections: pd.DataFrame,
+    ball_xy: tuple[float, float] | None,
+    cfg: PitchControlConfig,
+    *,
+    att_team: int | None = None,
 ) -> pd.DataFrame:
     """Rows of ``pitch_control_soccana_tvcalib.parquet`` for one clip.
 
     One row per frame of ``detections``, using the clip's resting ball position
     for every frame. Frames without an attacker or a defender give no row, and
-    neither does a clip without a ball position.
+    neither does a clip without a ball position. With ``cfg.attack_team ==
+    "clip"`` the attacking team is the clip's vote over these frames, the
+    per-frame rule when the vote has no winner.
 
     Args:
         detections: the clip's rows of ``detections_soccana_tvcalib.parquet``
             (``split, clip_id, frame_idx, action_class, x_m, y_m, team_kmeans``).
         ball_xy: the clip's resting ball position in pitch metres, or None.
         cfg: model settings.
+        att_team: attacking team decided by the caller (a vote over more frames
+            than ``detections`` holds); None lets ``cfg.attack_team`` decide.
     """
     if detections.empty or ball_xy is None or np.isnan(ball_xy).any():
         return pd.DataFrame()
     grid = PitchGrid.build(cfg.grid_nx, cfg.grid_ny)
     bx, by = float(ball_xy[0]), float(ball_xy[1])
+    if att_team is None and cfg.attack_team == "clip":
+        assert cfg.attack_gate_m is not None
+        frames = detections["frame_idx"].unique()
+        att_team = clip_attacking_team(
+            detections, {int(f): (bx, by) for f in frames}, cfg.attack_gate_m
+        )
 
     out: list[dict[str, Any]] = []
     for (split, clip_id, frame_idx), g in detections.groupby(["split", "clip_id", "frame_idx"]):
         players_xy = g[["x_m", "y_m"]].to_numpy()
-        att_xy, def_xy, _ = split_attack_defend(players_xy, g["team_kmeans"].to_numpy(), (bx, by))
+        att_xy, def_xy, _ = split_attack_defend(
+            players_xy, g["team_kmeans"].to_numpy(), (bx, by), att_team
+        )
         if len(att_xy) == 0 or len(def_xy) == 0:
             continue
         pc = control_surface(att_xy, def_xy, grid, cfg)

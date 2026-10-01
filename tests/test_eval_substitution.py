@@ -1,5 +1,6 @@
 """GT substitution: pipeline players and teams with the per-frame GT ball."""
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -70,6 +71,27 @@ def test_rows_equal_pitch_control_of_the_frame_with_that_ball() -> None:
     expected = pitch_control_rows(frame, (95.0, 34.0), PC_CONFIG)
     actual = pc[(pc["clip_id"] == "a") & (pc["frame_idx"] == 3)].reset_index(drop=True)
     pd.testing.assert_frame_equal(actual, expected, check_exact=True)
+
+
+def test_clip_mode_votes_one_attacker_per_clip_with_the_gt_balls() -> None:
+    det = _detections()
+    # Players sit at (80 + f, 30) team 0, (90 + f, 35) and (70 + f, 40) team 1.
+    gt_ball = pd.DataFrame(
+        {
+            "split": ["train"] * 5,
+            "clip_id": ["a", "a", "a", "b", "b"],
+            "frame_idx": [1, 2, 3, 1, 2],
+            "ball_x_m": [84.0, 84.0, 94.0, 82.0, 65.0],
+            "ball_y_m": [30.0, 30.0, 35.0, 30.0, 45.0],
+        }
+    )
+    clip_cfg = dataclasses.replace(PC_CONFIG, attack_team="clip", attack_gate_m=5.0)
+    per_frame = with_gt_ball(det, gt_ball, PC_CONFIG)
+    per_clip = with_gt_ball(det, gt_ball, clip_cfg)
+    # a: frames 1 and 2 vote team 0, frame 3 team 1, so team 0 (1 player) attacks all.
+    # b: frame 1 votes team 0 (1.0 m); frame 2's nearest (team 1) is 8.6 m away, no vote.
+    assert list(per_clip["n_attackers"]) == [1, 1, 1, 1, 1]
+    assert list(per_frame["n_attackers"]) == [1, 1, 2, 1, 2]
 
 
 def test_no_matching_ball_gives_empty_table() -> None:

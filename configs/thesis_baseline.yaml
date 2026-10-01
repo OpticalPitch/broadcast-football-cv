@@ -67,6 +67,7 @@ pitch_control:  # Shaw / Spearman time-to-intercept model, players at rest
   max_speed: 5.0  # m/s
   reaction_time: 0.7  # s
   sigma: 0.45  # s, logistic spread over the time-to-intercept difference
+  attack_team: frame  # team of the player nearest the ball, per frame (thesis)
 
 outputs:  # pipeline outputs `eval` reads; thesis_baseline reads the goldens `run` reproduces
   detections: data/golden/detections_soccana_tvcalib.parquet

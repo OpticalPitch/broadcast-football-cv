@@ -12,7 +12,7 @@ import pandas as pd
 
 from bfcv.calibration import project_points
 from bfcv.eval.gt_homography import GT_H_COLUMNS
-from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
+from bfcv.pitch_control import PitchControlConfig, clip_attacking_team, pitch_control_rows
 
 CLIP_KEYS = ["split", "clip_id"]
 FRAME_KEYS = ["split", "clip_id", "frame_idx"]
@@ -25,20 +25,33 @@ def with_gt_ball(
 
     Each frame uses its own GT ball, as the GT reference does (thesis
     ``scripts/run_pc_gt_full.py``), instead of one resting position per clip.
-    Frames without a GT ball give no row.
+    Frames without a GT ball give no row. With ``cfg.attack_team == "clip"`` the
+    clip's attacking team is voted with each frame's own GT ball.
 
     Args:
         detections: rows of ``detections_soccana_tvcalib.parquet``.
         gt_ball: ``split, clip_id, frame_idx, ball_x_m, ball_y_m`` in pitch metres.
         cfg: pitch control settings.
     """
-    balls = gt_ball.set_index(FRAME_KEYS)[["ball_x_m", "ball_y_m"]]
+    balls_by_clip = {
+        key: {
+            int(f): (float(x), float(y))
+            for f, x, y in g[["frame_idx", "ball_x_m", "ball_y_m"]].itertuples(index=False)
+        }
+        for key, g in gt_ball.groupby(CLIP_KEYS)
+    }
     parts = []
-    for key, frame in detections.groupby(FRAME_KEYS):
-        if key not in balls.index:
-            continue
-        bx, by = balls.loc[key]
-        parts.append(pitch_control_rows(frame, (float(bx), float(by)), cfg))
+    for key, clip in detections.groupby(CLIP_KEYS):
+        clip_balls = balls_by_clip.get(key, {})
+        att_team = None
+        if cfg.attack_team == "clip":
+            assert cfg.attack_gate_m is not None
+            att_team = clip_attacking_team(clip, clip_balls, cfg.attack_gate_m)
+        for frame_idx, frame in clip.groupby("frame_idx"):
+            ball = clip_balls.get(int(frame_idx))
+            if ball is None:
+                continue
+            parts.append(pitch_control_rows(frame, ball, cfg, att_team=att_team))
     parts = [p for p in parts if not p.empty]
     if not parts:
         return pd.DataFrame()

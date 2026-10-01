@@ -1,5 +1,6 @@
 """Cut point 4 against the verbatim thesis code, exact equality."""
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +13,7 @@ from bfcv.pipeline import load_config
 from bfcv.pitch_control import (
     PitchControlConfig,
     PitchGrid,
+    clip_attacking_team,
     control_surface,
     pitch_control_rows,
     split_attack_defend,
@@ -161,6 +163,7 @@ def test_pitch_control_config_from_dict() -> None:
             "max_speed": 7,
             "reaction_time": 0.5,
             "sigma": 1,
+            "attack_team": "frame",
         }
     )
     assert cfg == PitchControlConfig("x", 6, 4, 7.0, 0.5, 1.0)
@@ -171,3 +174,112 @@ def test_pitch_control_config_from_dict() -> None:
         thesis.SIGMA,
     )
     assert PC_CONFIG.track == "soccana_tvcalib"
+
+
+def test_thesis_config_picks_the_attack_per_frame() -> None:
+    assert (PC_CONFIG.attack_team, PC_CONFIG.attack_gate_m) == ("frame", None)
+
+
+@pytest.mark.parametrize(
+    ("mode", "gate"), [("clip", None), ("frame", 5.0), ("vote", None), ("vote", 5.0)]
+)
+def test_attack_mode_and_gate_must_agree(mode: str, gate: float | None) -> None:
+    with pytest.raises(ValueError, match="attack"):
+        PitchControlConfig("x", 6, 4, 7.0, 0.5, 1.0, attack_team=mode, attack_gate_m=gate)
+
+
+def test_clip_config_from_dict_reads_the_gate() -> None:
+    d = {"track": "x", "grid_nx": 6, "grid_ny": 4, "max_speed": 7, "reaction_time": 0.5}
+    cfg = PitchControlConfig.from_dict(d | {"sigma": 1, "attack_team": "clip", "attack_gate_m": 5})
+    assert (cfg.attack_team, cfg.attack_gate_m) == ("clip", 5.0)
+    with pytest.raises(KeyError):
+        PitchControlConfig.from_dict(d | {"sigma": 1})
+
+
+def _frames(spec: list[list[tuple[float, float, int]]]) -> pd.DataFrame:
+    """One clip, frame i + 1 holds the ``(x_m, y_m, team)`` rows of ``spec[i]``."""
+    rows = [
+        {
+            "split": "valid",
+            "clip_id": "SNGS-001",
+            "action_class": "Corner",
+            "frame_idx": i + 1,
+            "x_m": x,
+            "y_m": y,
+            "team_kmeans": team,
+        }
+        for i, players in enumerate(spec)
+        for x, y, team in players
+    ]
+    return pd.DataFrame(rows)
+
+
+BALL = (104.0, 1.0)
+TAKER = (105.5, 0.0, 1)  # 1.8 m from the ball, team 1
+FAR_DEF = (95.0, 30.0, 0)  # 30 m from the ball
+FAR_ATT = (90.0, 40.0, 1)
+
+
+def _every(frames: pd.DataFrame) -> dict[int, tuple[float, float]]:
+    return {int(f): BALL for f in frames["frame_idx"].unique()}
+
+
+def test_vote_ignores_frames_without_a_player_at_the_ball() -> None:
+    # Taker in 2 frames; 3 frames without him, where the nearest player is a defender.
+    det = _frames([[TAKER, FAR_DEF, FAR_ATT]] * 2 + [[FAR_DEF, FAR_ATT]] * 3)
+    assert clip_attacking_team(det, _every(det), 5.0) == 1
+    assert clip_attacking_team(det, _every(det), 40.0) == 0  # without the gate they outvote
+
+
+def test_vote_tie_or_no_votes_gives_none() -> None:
+    other_taker = (105.5, 2.0, 0)
+    det = _frames([[TAKER, FAR_DEF], [other_taker, FAR_ATT]])
+    assert clip_attacking_team(det, _every(det), 5.0) is None
+    assert clip_attacking_team(det, _every(det), 1.0) is None
+
+
+def test_referees_and_frames_without_ball_do_not_vote() -> None:
+    referee = (104.0, 1.5, -1)
+    det = _frames([[referee, (106.0, 1.0, 0), FAR_ATT], [TAKER, FAR_DEF], [TAKER]])
+    assert clip_attacking_team(det, _every(det), 5.0) == 1
+    assert clip_attacking_team(det, {1: BALL}, 5.0) == 0
+
+
+def test_given_attacking_team_attacks_even_when_not_nearest() -> None:
+    xy = np.array([[104.0, 1.0], [80.0, 30.0], [90.0, 30.0], [50.0, 10.0]])
+    team = np.array([0, 1, 2, -1])
+    att, dfd, att_team = split_attack_defend(xy, team, BALL, att_team=2)
+    np.testing.assert_array_equal(att, xy[[2]])
+    np.testing.assert_array_equal(dfd, xy[[0]])  # first other team in sorted order
+    assert att_team == 2
+    att, dfd, _ = split_attack_defend(xy, team, BALL, att_team=5)
+    assert att.shape == (0, 2) and len(dfd) == 1
+
+
+def test_clip_mode_keeps_the_attack_when_the_taker_is_missing() -> None:
+    clip_cfg = dataclasses.replace(PC_CONFIG, attack_team="clip", attack_gate_m=5.0)
+    det = _frames([[TAKER, FAR_DEF, FAR_ATT]] * 3 + [[FAR_DEF, FAR_ATT]] * 2)
+    per_frame = pitch_control_rows(det, BALL, PC_CONFIG)
+    per_clip = pitch_control_rows(det, BALL, clip_cfg)
+    assert list(per_frame["n_attackers"]) == [2, 2, 2, 1, 1]  # flips to team 0 in 4 and 5
+    assert list(per_clip["n_attackers"]) == [2, 2, 2, 1, 1]
+    flipped = per_frame["frame_idx"] > 3
+    # Swapping attack and defence mirrors the logistic: control becomes 1 - control.
+    np.testing.assert_allclose(
+        per_clip.loc[flipped, "pc_mean"], 1.0 - per_frame.loc[flipped, "pc_mean"], atol=1e-12
+    )
+    pd.testing.assert_frame_equal(per_clip[~flipped], per_frame[~flipped])
+
+
+def test_clip_mode_without_a_vote_falls_back_to_frames() -> None:
+    clip_cfg = dataclasses.replace(PC_CONFIG, attack_team="clip", attack_gate_m=5.0)
+    det = _random_detections(np.random.default_rng(3), 20)
+    det = det.assign(x_m=det["x_m"].clip(0, 50))  # nobody within 5 m of the ball
+    expected = pitch_control_rows(det, (100.0, 34.0), PC_CONFIG)
+    pd.testing.assert_frame_equal(pitch_control_rows(det, (100.0, 34.0), clip_cfg), expected)
+
+
+def test_caller_attacking_team_overrides_the_mode() -> None:
+    det = _frames([[TAKER, FAR_DEF, FAR_ATT]] * 2)
+    rows = pitch_control_rows(det, BALL, PC_CONFIG, att_team=0)
+    assert list(rows["n_attackers"]) == [1, 1] and list(rows["n_defenders"]) == [2, 2]

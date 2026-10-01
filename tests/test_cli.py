@@ -51,9 +51,10 @@ def fake_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     data = tmp_path / "in"
     data.mkdir()
     config["outputs"] = {k: f"in/{k}.parquet" for k in config["outputs"]}
-    config["eval"] = {k: f"in/{k}.parquet" for k in config["eval"] if k != "match_gate_m"} | {
+    scalars = {"match_gate_m": 5.0, "ball_off_m": 5.0}
+    config["eval"] = {k: f"in/{k}.parquet" for k in config["eval"] if k not in scalars} | {
         "results_dir": "out",
-        "match_gate_m": 5.0,
+        **scalars,
     }
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "tiny.yaml").write_text(yaml.safe_dump(config))
@@ -116,6 +117,10 @@ def test_eval_writes_one_results_table(fake_repo: Path, capsys: pytest.CaptureFi
     values = df.set_index(["check", "variant", "metric"])["value"]
     assert values["pc_in_box_bias", "pipeline", "pc_in_box"] == pytest.approx(0.2)
     assert values["ball_coverage", "pipeline", "autonomous_coverage"] == pytest.approx(0.5)
+    # Both pipeline balls sit 10 m from the GT ball.
+    assert values["ball_coverage", "pipeline", "n_paired"] == 2
+    assert values["ball_coverage", "pipeline", "median_error_m"] == pytest.approx(10.0)
+    assert values["ball_coverage", "pipeline", "n_off_5m"] == 2
     # GT ball substitution is scored on the pipeline's clips only.
     assert values["gt_substitution", "gt_ball", "n_clips"] == 2
     assert values["gt_substitution", "gt_teams", "n_clips"] == 2

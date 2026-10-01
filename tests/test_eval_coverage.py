@@ -1,9 +1,12 @@
 """Ball coverage: autonomous and fallback ball positions over the cohort."""
 
+import math
+
 import pandas as pd
 import pytest
 
-from bfcv.eval.coverage import ball_coverage
+from bfcv.ball import BallConfig
+from bfcv.eval.coverage import ball_accuracy, ball_coverage, gt_resting_ball
 
 
 def _cohort(n: int) -> pd.DataFrame:
@@ -49,3 +52,72 @@ def test_empty_ball_table_gives_zero_coverage() -> None:
     cov = ball_coverage(_cohort(3), pd.DataFrame())
     assert (cov["n_autonomous"], cov["n_fallback"]) == (0, 0)
     assert cov["autonomous_coverage"] == 0.0
+
+
+REST = BallConfig(max_interp_gap=5, rest_frame=1, rest_window_end=5)
+
+
+def _gt(clip_id: str, frames: list[int], xs: list[float], ys: list[float]) -> pd.DataFrame:
+    n = len(frames)
+    return pd.DataFrame(
+        {"split": ["train"] * n, "clip_id": [clip_id] * n, "frame_idx": frames}
+        | {"ball_x_m": xs, "ball_y_m": ys}
+    )
+
+
+def _balls(
+    clip_ids: list[str], xs: list[float], ys: list[float], **cols: list[bool]
+) -> pd.DataFrame:
+    n = len(clip_ids)
+    return pd.DataFrame(
+        {"split": ["train"] * n, "clip_id": clip_ids, "x_pitch": xs, "y_pitch": ys} | cols
+    )
+
+
+def test_gt_resting_ball_is_median_over_rest_window() -> None:
+    # Frames 6 and 7 lie outside the window; the median of 1..5 is (11, 31).
+    gt = _gt("c0", [1, 3, 5, 6, 7], [10.0, 11.0, 30.0, 90.0, 90.0], [30.0, 31.0, 40.0, 0.0, 0.0])
+    rest = gt_resting_ball(gt, REST)
+    assert rest.loc[("train", "c0")].tolist() == [11.0, 31.0]
+
+
+def test_gt_resting_ball_falls_back_to_all_frames() -> None:
+    gt = _gt("c0", [13, 14, 15], [20.0, 21.0, 40.0], [10.0, 12.0, 12.0])
+    rest = gt_resting_ball(gt, REST)
+    assert rest.loc[("train", "c0")].tolist() == [21.0, 12.0]
+
+
+def test_gt_resting_ball_skips_frames_without_ball() -> None:
+    gt = _gt("c0", [1, 2], [float("nan"), 50.0], [float("nan"), 20.0])
+    assert gt_resting_ball(gt, REST).loc[("train", "c0")].tolist() == [50.0, 20.0]
+
+
+def test_ball_accuracy_pairs_autonomous_clips_with_gt() -> None:
+    gt = pd.concat(
+        [
+            _gt("c0", [1], [10.0], [30.0]),
+            _gt("c1", [1], [50.0], [30.0]),
+            _gt("c2", [1], [0.0], [0.0]),
+        ]
+    )
+    # c0 is 3-4-5 m off (not above 5 m), c1 is 20 m off, c2 is a fallback, c3 has no GT.
+    balls = _balls(
+        ["c0", "c1", "c2", "c3"],
+        [13.0, 70.0, 0.0, 1.0],
+        [34.0, 30.0, 0.0, 1.0],
+        autonomous=[True, True, False, True],
+    )
+    acc = ball_accuracy(_cohort(4), balls, gt, REST, off_m=5.0)
+    assert acc == {"n_paired": 2, "median_error_m": pytest.approx(12.5), "n_off_5m": 1}
+
+
+def test_ball_accuracy_ignores_ball_rows_outside_the_cohort() -> None:
+    gt = _gt("c5", [1], [10.0], [30.0])
+    acc = ball_accuracy(_cohort(2), _balls(["c5"], [90.0], [30.0]), gt, REST, off_m=5.0)
+    assert acc["n_paired"] == 0 and acc["n_off_5m"] == 0
+    assert math.isnan(acc["median_error_m"])
+
+
+def test_ball_accuracy_with_empty_ball_table() -> None:
+    acc = ball_accuracy(_cohort(2), pd.DataFrame(), _gt("c0", [1], [1.0], [1.0]), REST, off_m=5.0)
+    assert acc["n_paired"] == 0

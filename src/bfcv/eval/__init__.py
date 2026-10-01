@@ -3,7 +3,8 @@
 1. ``pc_in_box_bias``: clip-level bias of ``pc_in_box`` (pipeline minus GT).
 2. ``clip_mae``: clip-level MAE per metric vs GT.
 3. ``spearman``: rank correlation of pipeline and GT clip means per metric.
-4. ``ball_coverage``: autonomous ball coverage and fallback rate over the cohort.
+4. ``ball_coverage``: autonomous ball coverage and fallback rate over the cohort,
+   and the distance of the autonomous resting balls to the GT resting ball.
 5. ``gt_substitution``: clip-level MAE with one input replaced by GT, next to the
    plain pipeline MAE on the same clips: GT ball, GT teams, GT positions, GT
    homography. The GT
@@ -19,7 +20,7 @@ import pandas as pd
 
 from bfcv.eval.clip_level import CLIP_KEYS, clip_level_table
 from bfcv.eval.config import EvalConfig
-from bfcv.eval.coverage import ball_coverage
+from bfcv.eval.coverage import ball_accuracy, ball_coverage
 from bfcv.eval.gt_homography import fit_cohort_from_labels, load_gt_homographies
 from bfcv.eval.matching import match_players, match_stats
 from bfcv.eval.substitution import (
@@ -71,6 +72,8 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
     rows += [_row("spearman", "pipeline", m, v) for m, v in by_metric["spearman"].items()]
     coverage = ball_coverage(cohort, balls)
     rows += [_row("ball_coverage", "pipeline", k, v) for k, v in coverage.items()]
+    accuracy = ball_accuracy(cohort, balls, gt_ball, cfg.ball, cfg.ball_off_m)
+    rows += [_row("ball_coverage", "pipeline", k, v) for k, v in accuracy.items()]
 
     pcm = cfg.pitch_control_model
     matches = match_players(detections, gt_detections, cfg.match_gate_m)

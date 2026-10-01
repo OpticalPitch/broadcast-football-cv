@@ -15,7 +15,7 @@ import pytest
 
 from bfcv.eval.clip_level import clip_level_table
 from bfcv.eval.config import load_eval_config
-from bfcv.eval.coverage import ball_coverage
+from bfcv.eval.coverage import ball_accuracy, ball_coverage
 from bfcv.eval.matching import match_players
 from bfcv.eval.substitution import (
     with_gt_homography,
@@ -57,6 +57,15 @@ def test_ball_coverage_is_21_of_33() -> None:
     balls = pd.read_parquet(GOLDEN_DIR / "ball_positions.parquet")
     cov = ball_coverage(cohort, balls)
     assert (cov["n_autonomous"], cov["n_cohort"], cov["n_fallback"]) == (21, 33, 0)
+
+
+def test_thesis_ball_is_off_in_5_of_21_clips() -> None:
+    # SNGS-199, 050, 193, 075 and 040 are 20 to 44 m off (A2 diagnosis).
+    cohort = pd.read_parquet(GOLDEN_DIR / "homographies_tvcalib.parquet", columns=COHORT_COLUMNS)
+    balls = pd.read_parquet(GOLDEN_DIR / "ball_positions.parquet")
+    gt_ball = pd.read_parquet(REFERENCE_DIR / "gt_ball_positions.parquet")
+    acc = ball_accuracy(cohort, balls, gt_ball, CONFIG.ball, CONFIG.ball_off_m)
+    assert (acc["n_paired"], acc["n_off_5m"]) == (21, 5)
 
 
 @pytest.fixture(scope="module")

@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from bfcv.ball import BallConfig
 from bfcv.io import OutputPaths
 from bfcv.pitch_control import PitchControlConfig
 
@@ -31,6 +32,9 @@ class EvalConfig:
             labels; built on first use, which needs ``SOCCERNET_LOCAL_DIR``.
         match_gate_m: largest distance in pitch metres at which a pipeline player
             and a GT player are matched, for the GT teams substitution.
+        ball_off_m: a resting ball further than this many pitch metres from the GT
+            resting ball counts as off, for ball accuracy.
+        ball: the pipeline's rest window, reused for the GT resting ball.
         results_dir: directory of the per-run results tables.
         pitch_control_model: pitch control settings, for GT substitution reruns.
     """
@@ -45,6 +49,8 @@ class EvalConfig:
     gt_detections: Path
     gt_homographies: Path
     match_gate_m: float
+    ball_off_m: float
+    ball: BallConfig
     results_dir: Path
     pitch_control_model: PitchControlConfig
 
@@ -62,6 +68,8 @@ class EvalConfig:
             gt_detections=Path(ev["gt_detections"]),
             gt_homographies=Path(ev["gt_homographies"]),
             match_gate_m=float(ev["match_gate_m"]),
+            ball_off_m=float(ev["ball_off_m"]),
+            ball=BallConfig.from_dict(d["ball"]),
             results_dir=Path(ev["results_dir"]),
             pitch_control_model=PitchControlConfig.from_dict(d["pitch_control"]),
         )

@@ -346,10 +346,30 @@ def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) 
 def test_every_config_sets_the_player_margin() -> None:
     for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
         margin = load_config(path).player_pitch_margin_m
-        assert margin == (2.0 if path.stem == "a2_player_margin" else 0.0), path.stem
+        expected = {"a2_player_margin": 2.0, "a2_clip_attack": 3.0}.get(path.stem, 0.0)
+        assert margin == expected, path.stem
+
+
+def test_only_a2_clip_attack_votes_the_attacking_team() -> None:
+    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+        pc = load_config(path).pitch_control
+        if path.stem == "a2_clip_attack":
+            assert (pc.attack_team, pc.attack_gate_m) == ("clip", 5.0)
+        else:
+            assert (pc.attack_team, pc.attack_gate_m) == ("frame", None), path.stem
 
 
 def test_a2_player_margin_differs_from_corner_tiles_only_in_margin_and_outputs() -> None:
     base, margin = _raw_config("a2_corner_tiles"), _raw_config("a2_player_margin")
     changed = {k for k in base.keys() | margin.keys() if base.get(k) != margin.get(k)}
     assert changed == {"player_pitch_margin_m", "outputs"}
+
+
+def test_a2_clip_attack_differs_from_player_margin_only_in_margin_attack_and_outputs() -> None:
+    base, clip = _raw_config("a2_player_margin"), _raw_config("a2_clip_attack")
+    changed = {k for k in base.keys() | clip.keys() if base.get(k) != clip.get(k)}
+    assert changed == {"player_pitch_margin_m", "pitch_control", "outputs"}
+    pc_base, pc_clip = base["pitch_control"], clip["pitch_control"]
+    pc_changed = {k for k in pc_base.keys() | pc_clip.keys() if pc_base.get(k) != pc_clip.get(k)}
+    assert pc_changed == {"attack_team", "attack_gate_m"}
+    assert clip["ball_detector"]["pitch_margin_m"] == 2.0  # the ball stage is unchanged

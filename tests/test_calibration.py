@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from thesis_ref.calibration import load_tvcalib_lookup
 
-from bfcv.calibration import T_CENTRED_TO_TOPLEFT, TVCalibCache
+from bfcv.calibration import T_CENTRED_TO_TOPLEFT, TVCalibCache, on_pitch
 from bfcv.interfaces import Calibrator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -147,3 +147,26 @@ def test_golden_matches_thesis_exactly() -> None:
         key for key, H in ported.items() if not np.array_equal(H, expected_by_clip_frame[key])
     ]
     assert not mismatched, f"{len(mismatched)} homographies differ, first: {mismatched[:5]}"
+
+
+def test_on_pitch_without_margin_is_the_thesis_check() -> None:
+    rng = np.random.default_rng(0)
+    points = np.concatenate(
+        [rng.uniform(-10, 115, (2000, 2)), [[0, 0], [105, 68], [-1e-9, 0], [105, 68 + 1e-9]]]
+    )
+    for x, y in points:
+        assert on_pitch(x, y) == (0 <= x <= 105 and 0 <= y <= 68)
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "expected"),
+    [
+        (-1.5, 30.0, True),  # 1.5 m behind the goal line
+        (106.5, 67.0, True),
+        (50.0, 70.0, True),  # on the margin edge
+        (-2.5, 30.0, False),
+        (50.0, 70.5, False),
+    ],
+)
+def test_on_pitch_with_margin(x: float, y: float, expected: bool) -> None:
+    assert on_pitch(x, y, margin_m=2.0) is expected

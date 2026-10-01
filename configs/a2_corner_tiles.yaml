@@ -23,6 +23,7 @@ weights:
 
 player_class: 0
 referee_class: 2
+player_pitch_margin_m: 0.0  # thesis: players with feet off the pitch are dropped
 
 player_tracker:
   classes: [0, 2]

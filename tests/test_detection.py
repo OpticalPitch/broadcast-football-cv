@@ -4,12 +4,14 @@ import numpy as np
 from fake_yolo import FakeYolo
 from ultralytics.trackers.basetrack import BaseTrack
 
-from bfcv.detection import UltralyticsTracker, tracks_from_arrays
-from bfcv.interfaces import Tracker
+from bfcv.detection import UltralyticsDetector, UltralyticsTracker, tracks_from_arrays
+from bfcv.interfaces import Detector, Tracker
 from bfcv.pipeline import load_config
+from bfcv.tracking import UntrackedDetector
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PLAYER = load_config(REPO_ROOT / "configs" / "thesis_baseline.yaml").player_tracker
+A2_BALL = load_config(REPO_ROOT / "configs" / "a2_corner_tiles.yaml").ball_detector
 IMAGE = np.zeros((240, 320, 3), dtype=np.uint8)
 
 
@@ -70,3 +72,35 @@ def test_update_handles_frames_without_boxes() -> None:
         "augment": True,
         "agnostic_nms": True,
     }
+
+
+def test_raw_detector_predicts_without_ids() -> None:
+    assert A2_BALL is not None
+    model = FakeYolo(0, 320, 240)
+    detector = UltralyticsDetector(model, A2_BALL.predict)
+    assert isinstance(detector, Detector)
+    found = [detector.detect(IMAGE, f) for f in range(1, 40)]
+    assert 0 in [len(d) for d in found] and max(len(d) for d in found) > 0
+    assert all(d.frame_idx.tolist() == [f] * len(d) for f, d in enumerate(found, 1))
+    assert all(d.bbox_xyxy_px.dtype == np.float64 and d.score.dtype == np.float64 for d in found)
+    assert all((d.score >= 0.25).all() for d in found)
+    assert model.calls[0] == {
+        "conf": 0.25,
+        "imgsz": 1280,
+        "classes": [1],
+        "device": "cpu",
+        "verbose": False,
+        "augment": False,
+        "agnostic_nms": False,
+        "shape": IMAGE.shape,
+    }
+
+
+def test_untracked_detector_is_a_tracker_with_no_ids() -> None:
+    assert A2_BALL is not None
+    tracker = UntrackedDetector(UltralyticsDetector(FakeYolo(0, 320, 240), A2_BALL.predict))
+    assert isinstance(tracker, Tracker)
+    tracker.reset()
+    tracks = [tracker.update(IMAGE, f) for f in range(1, 20)]
+    assert sum(len(t) for t in tracks) > 0
+    assert all((t.track_id == -1).all() for t in tracks)

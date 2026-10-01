@@ -7,7 +7,14 @@ import pandas as pd
 import pytest
 from thesis_ref import pipeline_core as thesis
 
-from bfcv.ball import BallConfig, ThesisBallLocator, box_centre, interpolate_gaps, resting_position
+from bfcv.ball import (
+    BallConfig,
+    GatedBallLocator,
+    ThesisBallLocator,
+    box_centre,
+    interpolate_gaps,
+    resting_position,
+)
 from bfcv.interfaces import BallTracker, Detections, Homographies
 from bfcv.pipeline import load_config
 
@@ -142,3 +149,57 @@ def test_locator_without_ball_on_pitch_returns_none() -> None:
 def test_ball_config_from_dict() -> None:
     cfg = BallConfig.from_dict({"max_interp_gap": "3", "rest_frame": 2, "rest_window_end": 8})
     assert cfg == BallConfig(max_interp_gap=3, rest_frame=2, rest_window_end=8)
+
+
+def test_gated_locator_takes_best_box_inside_the_margin() -> None:
+    detections = _detections(
+        [
+            (1, 106.5, 30.0, 0.9),  # 1.5 m past the goal line: kept, highest score
+            (1, 50.0, 30.0, 0.5),
+            (2, 107.5, 30.0, 0.9),  # 2.5 m past: dropped, the next box wins
+            (2, 60.0, 30.0, 0.4),
+        ]
+    )
+    homographies = _identity_homographies([1, 2], [True, True])
+    locator = GatedBallLocator(BALL_CONFIG, pitch_margin_m=2.0, corner_radius_m=None)
+    assert isinstance(locator, BallTracker)
+
+    ball = locator.locate("clip", detections, homographies)
+    assert ball is not None
+    assert (ball.x_m, ball.y_m) == (106.5, 30.0)  # rest frame 1
+    assert (ball.n_raw_detections, ball.n_interpolated, ball.autonomous) == (2, 0, True)
+
+
+def test_gated_locator_corner_gate_drops_the_penalty_spot() -> None:
+    detections = _detections(
+        [
+            (1, 94.0, 34.0, 0.4),  # penalty spot, higher score
+            (1, 104.0, 67.0, 0.3),  # 1.4 m from the corner (105, 68)
+            (2, 94.0, 34.0, 0.4),  # only the spot: frame dropped
+            (3, 103.0, 1.0, 0.3),  # other corner, 2.2 m away
+        ]
+    )
+    homographies = _identity_homographies([1, 2, 3], [True, True, True])
+    locator = GatedBallLocator(BALL_CONFIG, pitch_margin_m=2.0, corner_radius_m=3.0)
+
+    ball = locator.locate("clip", detections, homographies)
+    assert ball is not None
+    assert (ball.x_m, ball.y_m) == (104.0, 67.0)
+    assert ball.n_raw_detections == 2
+
+
+def test_gated_locator_rest_window_median() -> None:
+    detections = _detections([(2, 10.0, 10.0, 0.5), (4, 20.0, 20.0, 0.5), (20, 90.0, 60.0, 0.5)])
+    homographies = _identity_homographies([2, 4, 20], [True, True, True])
+    ball = GatedBallLocator(BALL_CONFIG, 2.0, None).locate("clip", detections, homographies)
+    assert ball is not None
+    # Frame 1 missing: median of frames 1..5, interpolated frame 3 included.
+    assert (ball.x_m, ball.y_m) == (15.0, 15.0)
+    assert ball.n_interpolated == 1
+
+
+def test_gated_locator_without_candidates_returns_none() -> None:
+    detections = _detections([(1, 50.0, 34.0, 0.9), (2, 120.0, 34.0, 0.9)])
+    homographies = _identity_homographies([1, 2], [True, True])
+    locator = GatedBallLocator(BALL_CONFIG, pitch_margin_m=2.0, corner_radius_m=3.0)
+    assert locator.locate("clip", detections, homographies) is None

@@ -7,7 +7,7 @@ import pytest
 
 from bfcv import pipeline
 from bfcv.io import ClipInfo, OutputPaths
-from bfcv.pipeline import BALL_COLUMNS, ClipRun, run_pipeline, write_run
+from bfcv.pipeline import BALL_COLUMNS, BALL_TRACK_COLUMNS, ClipRun, run_pipeline, write_run
 
 
 def _clip(split: str, clip_id: str) -> ClipInfo:
@@ -23,7 +23,8 @@ def _fake_run(clip: ClipInfo, stages: object, cfg: object) -> ClipRun:
         return ClipRun(det, pd.DataFrame(), pd.DataFrame(), None)
     ball = pd.DataFrame([key | {"x_pitch": 50.0}])
     pc = pd.DataFrame([key | {"frame_idx": f, "pc_mean": 0.5} for f in (2, 1)])
-    return ClipRun(det, ball, pc, None)
+    track = pd.DataFrame([key | {"frame_idx": f, "ball_lost": False} for f in (1, 2)])
+    return ClipRun(det, ball, pc, None, track)
 
 
 @pytest.fixture
@@ -84,3 +85,30 @@ def test_output_paths_from_config_section() -> None:
         {"detections": "a", "ball_positions": "b", "pitch_control": "c"}
     )
     assert outputs == OutputPaths(Path("a"), Path("b"), Path("c"))
+
+
+def test_ball_track_keeps_discovery_order_and_is_written_when_configured(
+    tmp_path: Path, clips: list[ClipInfo]
+) -> None:
+    run = run_pipeline(clips, stages=None, cfg=None)
+    assert list(run.ball_track["clip_id"]) == ["SNGS-1"] * 2 + ["SNGS-4"] * 2
+
+    outputs = OutputPaths(
+        Path("o/det.parquet"), Path("o/ball.parquet"), Path("o/pc.parquet"), Path("o/bt.parquet")
+    )
+    written = write_run(run, outputs, tmp_path)
+    assert written[-1] == tmp_path / "o/bt.parquet"
+    pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "o/bt.parquet"), run.ball_track)
+
+
+def test_run_without_track_rows_has_empty_ball_track_columns(clips: list[ClipInfo]) -> None:
+    run = run_pipeline(clips[1:3], stages=None, cfg=None)
+    assert run.ball_track.empty and list(run.ball_track.columns) == BALL_TRACK_COLUMNS
+
+
+def test_output_paths_with_ball_track() -> None:
+    outputs = OutputPaths.from_dict(
+        {"detections": "a", "ball_positions": "b", "pitch_control": "c", "ball_track": "d"}
+    )
+    assert outputs.ball_track == Path("d")
+    assert outputs.all() == [Path("a"), Path("b"), Path("c"), Path("d")]

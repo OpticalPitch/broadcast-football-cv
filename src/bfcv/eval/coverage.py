@@ -1,5 +1,6 @@
-"""Ball coverage: how many cohort clips get a ball position without help, and how
-far the autonomous ones are from the GT ball."""
+"""Ball coverage: how many cohort clips get a ball position without help, how far the
+autonomous ones are from the GT ball, and, for the per-frame ball track, how many
+frames it covers and how far it is from the GT ball in each."""
 
 from __future__ import annotations
 
@@ -105,4 +106,43 @@ def ball_accuracy(
         "n_paired": len(errors),
         "median_error_m": float(np.median(errors)) if len(errors) else float("nan"),
         "n_off_5m": int((errors > off_m).sum()),
+    }
+
+
+def ball_track_accuracy(
+    cohort: pd.DataFrame, track: pd.DataFrame, gt_ball: pd.DataFrame, off_m: float
+) -> dict[str, float | int]:
+    """Per-frame distance of the ball track to the GT ball.
+
+    Pairs every track row of a cohort clip with the GT ball of the same frame; frames
+    without a GT ball are not paired. Lost frames count against the coverage and are
+    left out of the errors. The median error is NaN when no paired frame is tracked.
+
+    Args:
+        cohort: one or more rows per clip, with ``split`` and ``clip_id``.
+        track: per-frame ball track, ``split, clip_id, frame_idx, x_m, y_m,
+            ball_lost`` in pitch metres.
+        gt_ball: per-frame GT ball, ``split, clip_id, frame_idx, ball_x_m, ball_y_m``.
+        off_m: a tracked frame whose error is above this many metres counts as off.
+
+    Returns:
+        ``track_n_gt_frames`` (paired frames), ``track_frame_coverage`` (fraction of
+        them not lost, in [0, 1]), ``track_median_error_m`` (metres, over the tracked
+        ones) and ``track_n_off_5m`` (tracked frames with error above ``off_m``).
+    """
+    keys = [*CLIP_KEYS, "frame_idx"]
+    clips = cohort[CLIP_KEYS].drop_duplicates()
+    gt = gt_ball.dropna(subset=["ball_x_m", "ball_y_m"])[[*keys, "ball_x_m", "ball_y_m"]]
+    paired = track.merge(clips, on=CLIP_KEYS, how="inner").merge(gt, on=keys, how="inner")
+    tracked = paired[~paired["ball_lost"].astype(bool)]
+    errors = np.hypot(
+        (tracked["x_m"] - tracked["ball_x_m"]).to_numpy(),
+        (tracked["y_m"] - tracked["ball_y_m"]).to_numpy(),
+    )
+    n = len(paired)
+    return {
+        "track_n_gt_frames": n,
+        "track_frame_coverage": len(tracked) / n if n else 0.0,
+        "track_median_error_m": float(np.median(errors)) if len(errors) else float("nan"),
+        "track_n_off_5m": int((errors > off_m).sum()),
     }

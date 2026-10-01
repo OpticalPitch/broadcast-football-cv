@@ -81,9 +81,10 @@ def _run(config: str) -> int:
     run = run_pipeline(clips, stages, cfg, on_clip=_print_clip)
     for out in write_run(run, outputs, REPO_ROOT):
         print(f"wrote: {out}")
+    track = "" if outputs.ball_track is None else f"ball track {len(run.ball_track)} rows, "
     print(
         f"detections {len(run.detections)} rows, ball {len(run.ball)} clips, "
-        f"pitch control {len(run.pitch_control)} rows, skipped {len(run.skipped)} clips"
+        f"pitch control {len(run.pitch_control)} rows, {track}skipped {len(run.skipped)} clips"
     )
     return 0
 

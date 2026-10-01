@@ -6,7 +6,8 @@
 rows of ``detections_soccana_tvcalib.parquet`` (phases 1 to 3, cut point 2), of
 ``ball_positions.parquet`` (phase 4, cut point 3) and of
 ``pitch_control_soccana_tvcalib.parquet`` (``scripts/run_pc_soccana_tvcalib.py``,
-cut point 4).
+cut point 4). A2 configs with a ``ball_track`` section also yield the per-frame ball
+track, which is not part of the port.
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv.ball import BallConfig, GatedBallLocator, ThesisBallLocator
+from bfcv.ball import (
+    BallConfig,
+    GatedBallLocator,
+    KalmanBallConfig,
+    KalmanBallTracker,
+    ThesisBallLocator,
+)
 from bfcv.calibration import TVCalibCache, on_pitch, project_points, valid_by_frame
 from bfcv.detection import (
     SoccanaWeights,
@@ -33,7 +40,9 @@ from bfcv.detection import (
 )
 from bfcv.interfaces import (
     BallPosition,
+    BallTrack,
     BallTracker,
+    BallTrackFilter,
     Calibrator,
     Detections,
     Detector,
@@ -65,6 +74,22 @@ BALL_COLUMNS = [
     "y_pitch",
     "n_raw_detections",
     "n_interpolated",
+]
+
+# Columns of the A2 per-frame ball track table, metres, m/s and m/s^2.
+BALL_TRACK_COLUMNS = [
+    "split",
+    "clip_id",
+    "action_class",
+    "frame_idx",
+    "x_m",
+    "y_m",
+    "vx_mps",
+    "vy_mps",
+    "ax_mps2",
+    "ay_mps2",
+    "observed",
+    "ball_lost",
 ]
 
 
@@ -142,6 +167,8 @@ class PipelineConfig:
         team: team assignment settings; the ``team.method`` key picks the assigner,
             ``hsv_kmeans`` (thesis) or ``embedding_kmeans`` (A1).
         ball: resting ball position rules.
+        ball_track: A2 per-frame ball track settings, None for no track. Needs
+            ``ball_detector``.
         pitch_control: pitch control model settings.
     """
 
@@ -161,6 +188,7 @@ class PipelineConfig:
     ball_detector: BallDetectorConfig | None
     team: HsvKMeansConfig | EmbeddingTeamConfig
     ball: BallConfig
+    ball_track: KalmanBallConfig | None
     pitch_control: PitchControlConfig
 
     @classmethod
@@ -191,6 +219,7 @@ class PipelineConfig:
             ),
             team=_team_config(d["team"]),
             ball=BallConfig.from_dict(d["ball"]),
+            ball_track=(KalmanBallConfig.from_dict(d["ball_track"]) if "ball_track" in d else None),
             pitch_control=PitchControlConfig.from_dict(d["pitch_control"]),
         )
         if cfg.player_tracker.classes != (cfg.player_class, cfg.referee_class):
@@ -201,6 +230,8 @@ class PipelineConfig:
             missing = [a for a in cfg.actions if a not in cfg.ball_detector.by_action]
             if missing:
                 raise ValueError(f"ball_detector.by_action has no entry for {missing}")
+        if cfg.ball_track is not None and cfg.ball_detector is None:
+            raise ValueError("ball_track needs ball_detector (A2), not ball_tracker")
         return cfg
 
 
@@ -236,11 +267,13 @@ class BallStage:
         detector: detects ball boxes, one frame per call, after the player tracker.
         locator: turns the boxes into one resting position per clip.
         max_frame: the detector runs on tracked frames ``1..max_frame`` only.
+        track: turns the same boxes into a per-frame track, None for no track.
     """
 
     detector: Tracker
     locator: BallTracker
     max_frame: int
+    track: BallTrackFilter | None = None
 
 
 @dataclass(frozen=True)
@@ -277,6 +310,11 @@ def _ball_stages(cfg: PipelineConfig, weights_path: Path) -> dict[str, BallStage
             detector=UntrackedDetector(detector),
             locator=GatedBallLocator(cfg.ball, bd.pitch_margin_m, a.corner_radius_m),
             max_frame=bd.max_frame,
+            track=(
+                None
+                if cfg.ball_track is None
+                else KalmanBallTracker(cfg.ball_track, bd.pitch_margin_m, a.corner_radius_m)
+            ),
         )
     return stages
 
@@ -303,12 +341,14 @@ class ClipRun:
         pitch_control: rows of ``pitch_control_soccana_tvcalib.parquet``, empty if no
             ball was found.
         skip_reason: None on success, else all tables are empty and this says why.
+        ball_track: rows of the per-frame ball track, empty without a track stage.
     """
 
     detections: pd.DataFrame
     ball: pd.DataFrame
     pitch_control: pd.DataFrame
     skip_reason: str | None
+    ball_track: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _concat(parts: Sequence[Tracks]) -> Tracks:
@@ -360,6 +400,35 @@ def _ball_row(clip: ClipInfo, ball: BallPosition | None) -> pd.DataFrame:
     )
 
 
+def _ball_track_rows(clip: ClipInfo, track: BallTrack) -> pd.DataFrame:
+    """The clip's rows of the ball track table, one per frame of the track."""
+    return pd.DataFrame(
+        {
+            "split": clip.split,
+            "clip_id": clip.clip_id,
+            "action_class": clip.action_class,
+            "frame_idx": track.frame_idx,
+            "x_m": track.xy_m[:, 0],
+            "y_m": track.xy_m[:, 1],
+            "vx_mps": track.v_mps[:, 0],
+            "vy_mps": track.v_mps[:, 1],
+            "ax_mps2": track.a_mps2[:, 0],
+            "ay_mps2": track.a_mps2[:, 1],
+            "observed": track.observed,
+            "ball_lost": track.lost,
+        },
+        columns=BALL_TRACK_COLUMNS,
+    )
+
+
+_NO_DETECTIONS = Detections(
+    frame_idx=np.empty(0, dtype=np.int64),
+    bbox_xyxy_px=np.empty((0, 4)),
+    score=np.empty(0),
+    class_id=np.empty(0, dtype=np.int64),
+)
+
+
 def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     """Detect, track, team-assign and project one clip, then ball and pitch control.
 
@@ -370,7 +439,9 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     ``team_kmeans=-1``, HSV NaN). The ball is located from the ball boxes of every
     tracked frame up to the ball stage's ``max_frame`` with a valid homography, not
     only the pitch control window. The clip's action class picks the ball stage.
-    Pitch control runs on the kept rows, with the resting ball in every frame.
+    Pitch control runs on the kept rows, with the resting ball in every frame. A
+    ball track stage, if set, gets the same boxes and every frame the ball detector
+    ran on, valid homography or not.
     """
     try:
         labels = load_labels(clip.clip_path)
@@ -397,6 +468,7 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
 
     fitted: list[Tracks] = []
     balls: list[Tracks] = []
+    ball_frames: list[int] = []
     pc_frames: list[int] = []
     n_homog_fail = 0
     for frame_idx in range(1, fit_hi + 1):
@@ -411,6 +483,8 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
             if frame_idx <= ball_stage.max_frame
             else None
         )
+        if ball is not None:
+            ball_frames.append(frame_idx)
         if frame_idx not in H_by_frame:
             n_homog_fail += 1
             continue
@@ -500,11 +574,17 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
 
     detections = pd.DataFrame(rows)
     ball = None
+    ball_detections = _concat(balls).detections if balls else _NO_DETECTIONS
     if balls:
-        ball = ball_stage.locator.locate(clip.clip_id, _concat(balls).detections, homographies)
+        ball = ball_stage.locator.locate(clip.clip_id, ball_detections, homographies)
     ball_xy = None if ball is None else (ball.x_m, ball.y_m)
     pitch_control = pitch_control_rows(detections, ball_xy, cfg.pitch_control)
-    return ClipRun(detections, _ball_row(clip, ball), pitch_control, None)
+    ball_track = pd.DataFrame()
+    if ball_stage.track is not None:
+        frames = np.array(ball_frames, dtype=np.int64)
+        track = ball_stage.track.track(clip.clip_id, ball_detections, homographies, frames)
+        ball_track = _ball_track_rows(clip, track)
+    return ClipRun(detections, _ball_row(clip, ball), pitch_control, None, ball_track)
 
 
 @dataclass(frozen=True)
@@ -517,12 +597,15 @@ class PipelineRun:
         pitch_control: ``pitch_control_soccana_tvcalib.parquet``, sorted by
             ``split, clip_id, frame_idx`` (thesis ``run_pc_soccana_tvcalib.py``).
         skipped: ``(clip_id, reason)`` of every skipped clip.
+        ball_track: A2 per-frame ball track, clips in discovery order, empty (with
+            its columns) without a track stage.
     """
 
     detections: pd.DataFrame
     ball: pd.DataFrame
     pitch_control: pd.DataFrame
     skipped: list[tuple[str, str]] = field(default_factory=list)
+    ball_track: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _stack(parts: Sequence[pd.DataFrame], columns: list[str] | None = None) -> pd.DataFrame:
@@ -566,15 +649,18 @@ def run_pipeline(
         ball=_stack([r.ball for r in runs], BALL_COLUMNS),
         pitch_control=pitch_control,
         skipped=skipped,
+        ball_track=_stack([r.ball_track for r in runs], BALL_TRACK_COLUMNS),
     )
 
 
 def write_run(run: PipelineRun, outputs: OutputPaths, repo_root: Path) -> list[Path]:
-    """Write the three tables to their ``outputs`` paths; returns the files written."""
+    """Write the tables to their ``outputs`` paths; returns the files written. The
+    ball track is written only if ``outputs`` has a path for it."""
+    tables = [run.detections, run.ball, run.pitch_control]
+    if outputs.ball_track is not None:
+        tables.append(run.ball_track)
     written = []
-    for table, rel in zip(
-        [run.detections, run.ball, run.pitch_control], outputs.all(), strict=True
-    ):
+    for table, rel in zip(tables, outputs.all(), strict=True):
         path = repo_root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         table.to_parquet(path, engine="pyarrow", index=False)

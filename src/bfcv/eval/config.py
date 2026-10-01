@@ -23,6 +23,7 @@ class EvalConfig:
         detections: pipeline ``detections_soccana_tvcalib.parquet``.
         ball_positions: pipeline ``ball_positions.parquet``, one row per clip.
         pitch_control: pipeline per-frame pitch control.
+        ball_track: pipeline per-frame ball track, None if the config has none.
         cohort: table with a ``split, clip_id`` row for every clip of the cohort,
             the denominator of ball coverage.
         gt_pitch_control: per-frame GT pitch control reference.
@@ -43,6 +44,7 @@ class EvalConfig:
     detections: Path
     ball_positions: Path
     pitch_control: Path
+    ball_track: Path | None
     cohort: Path
     gt_pitch_control: Path
     gt_ball: Path
@@ -62,6 +64,7 @@ class EvalConfig:
             detections=outputs.detections,
             ball_positions=outputs.ball_positions,
             pitch_control=outputs.pitch_control,
+            ball_track=outputs.ball_track,
             cohort=Path(ev["cohort"]),
             gt_pitch_control=Path(ev["gt_pitch_control"]),
             gt_ball=Path(ev["gt_ball"]),

@@ -6,7 +6,12 @@ import pandas as pd
 import pytest
 
 from bfcv.ball import BallConfig
-from bfcv.eval.coverage import ball_accuracy, ball_coverage, gt_resting_ball
+from bfcv.eval.coverage import (
+    ball_accuracy,
+    ball_coverage,
+    ball_track_accuracy,
+    gt_resting_ball,
+)
 
 
 def _cohort(n: int) -> pd.DataFrame:
@@ -121,3 +126,52 @@ def test_ball_accuracy_ignores_ball_rows_outside_the_cohort() -> None:
 def test_ball_accuracy_with_empty_ball_table() -> None:
     acc = ball_accuracy(_cohort(2), pd.DataFrame(), _gt("c0", [1], [1.0], [1.0]), REST, off_m=5.0)
     assert acc["n_paired"] == 0
+
+
+def test_ball_track_accuracy_pairs_frames_with_a_gt_ball() -> None:
+    nan = float("nan")
+    track = pd.DataFrame(
+        {
+            "split": ["train"] * 6,
+            "clip_id": ["c0", "c0", "c0", "c1", "c1", "x"],
+            "frame_idx": [1, 2, 3, 1, 2, 1],
+            "x_m": [11.0, 10.0, 10.0, nan, 70.0, 10.0],
+            "y_m": [10.0, 10.0, 10.0, nan, 10.0, 10.0],
+            "ball_lost": [False, False, False, True, False, False],
+        }
+    )
+    gt = pd.DataFrame(
+        {
+            "split": ["train"] * 5,
+            "clip_id": ["c0", "c0", "c0", "c1", "c1"],
+            "frame_idx": [1, 2, 3, 1, 2],
+            "ball_x_m": [10.0, 12.0, nan, 50.0, 50.0],  # c0 frame 3: no GT ball
+            "ball_y_m": [10.0, 10.0, nan, 10.0, 10.0],
+        }
+    )
+    acc = ball_track_accuracy(_cohort(2), track, gt, off_m=5.0)
+    # Paired: c0 frames 1, 2 (errors 1, 2) and c1 frames 1 (lost), 2 (error 20); x not in cohort.
+    assert acc == {
+        "track_n_gt_frames": 4,
+        "track_frame_coverage": 0.75,
+        "track_median_error_m": 2.0,
+        "track_n_off_5m": 1,
+    }
+
+
+def test_ball_track_accuracy_without_pairs() -> None:
+    track = pd.DataFrame(
+        columns=["split", "clip_id", "frame_idx", "x_m", "y_m", "ball_lost"]
+    ).astype({"frame_idx": "int64", "ball_lost": bool})
+    gt = pd.DataFrame(
+        {
+            "split": ["train"],
+            "clip_id": ["c0"],
+            "frame_idx": [1],
+            "ball_x_m": [1.0],
+            "ball_y_m": [1.0],
+        }
+    )
+    acc = ball_track_accuracy(_cohort(1), track, gt, off_m=5.0)
+    assert acc["track_n_gt_frames"] == 0 and acc["track_frame_coverage"] == 0.0
+    assert math.isnan(acc["track_median_error_m"])

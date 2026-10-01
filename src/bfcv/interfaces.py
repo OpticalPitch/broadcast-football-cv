@@ -156,6 +156,44 @@ class BallPosition:
     autonomous: bool
 
 
+@dataclass(frozen=True)
+class BallTrack:
+    """Per-frame ball track for one clip, in pitch metres and seconds.
+
+    Lost frames have ``lost`` True and NaN in every state array.
+
+    Attributes:
+        clip_id: clip identifier.
+        frame_idx: (T,) int64, the frames the ball detector ran on, ascending.
+        xy_m: (T, 2) float64, smoothed position in pitch metres.
+        v_mps: (T, 2) float64, smoothed velocity in metres per second.
+        a_mps2: (T, 2) float64, smoothed acceleration in metres per second squared.
+        observed: (T,) bool, True where a ball box was accepted as the measurement.
+        lost: (T,) bool, True where the track has no estimate (outside every
+            segment of the track).
+    """
+
+    clip_id: str
+    frame_idx: NDArray[np.int64]
+    xy_m: NDArray[np.float64]
+    v_mps: NDArray[np.float64]
+    a_mps2: NDArray[np.float64]
+    observed: NDArray[np.bool_]
+    lost: NDArray[np.bool_]
+
+    def __post_init__(self) -> None:
+        t = len(self.frame_idx)
+        _check_shape("frame_idx", self.frame_idx, (t,))
+        _check_shape("xy_m", self.xy_m, (t, 2))
+        _check_shape("v_mps", self.v_mps, (t, 2))
+        _check_shape("a_mps2", self.a_mps2, (t, 2))
+        _check_shape("observed", self.observed, (t,))
+        _check_shape("lost", self.lost, (t,))
+
+    def __len__(self) -> int:
+        return len(self.frame_idx)
+
+
 @runtime_checkable
 class Calibrator(Protocol):
     def homographies(self, clip_id: str) -> Homographies:
@@ -200,4 +238,18 @@ class BallTracker(Protocol):
         self, clip_id: str, detections: Detections, homographies: Homographies
     ) -> BallPosition | None:
         """Return the resting ball position, or None if a fallback is needed."""
+        ...
+
+
+@runtime_checkable
+class BallTrackFilter(Protocol):
+    def track(
+        self,
+        clip_id: str,
+        detections: Detections,
+        homographies: Homographies,
+        frames: NDArray[np.int64],
+    ) -> BallTrack:
+        """Return the per-frame ball track over ``frames``, the frames the ball
+        detector ran on (with or without a box or a valid homography)."""
         ...

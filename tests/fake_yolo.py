@@ -1,4 +1,5 @@
-"""Scripted stand-in for ``ultralytics.YOLO`` with the ``track`` surface the thesis uses.
+"""Scripted stand-in for ``ultralytics.YOLO`` with the ``track`` surface the thesis uses,
+plus ``predict`` for the raw A2 ball detector.
 
 Two instances built with the same seed return the same boxes for the same call
 sequence, so the thesis code and the port can be fed identical detector output
@@ -56,3 +57,11 @@ class FakeYolo:
         if rng.random() >= 0.15:
             ids = rng.choice(np.arange(1, 13), size=n, replace=False).astype(np.float32)
         return [FakeResult(FakeBoxes(xyxy, conf, cls, ids))]
+
+    def predict(self, source: np.ndarray, **kwargs: Any) -> list[FakeResult]:
+        """Same boxes as ``track``, never with ids. Records the image shape too."""
+        result = self.track(source, **kwargs)[0]
+        self.calls[-1] = {**kwargs, "shape": source.shape}
+        if result.boxes is not None:
+            result.boxes.id = None
+        return [result]

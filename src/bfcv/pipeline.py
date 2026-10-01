@@ -20,14 +20,23 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv.ball import BallConfig, ThesisBallLocator
+from bfcv.ball import BallConfig, GatedBallLocator, ThesisBallLocator
 from bfcv.calibration import TVCalibCache, on_pitch, project_points, valid_by_frame
-from bfcv.detection import SoccanaWeights, UltralyticsTracker, YoloTrackConfig, resolve_weights
+from bfcv.detection import (
+    SoccanaWeights,
+    UltralyticsDetector,
+    UltralyticsTracker,
+    YoloPredictConfig,
+    YoloTrackConfig,
+    load_yolo,
+    resolve_weights,
+)
 from bfcv.interfaces import (
     BallPosition,
     BallTracker,
     Calibrator,
     Detections,
+    Detector,
     Homographies,
     TeamAssigner,
     Tracker,
@@ -44,6 +53,8 @@ from bfcv.io import (
 from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
 from bfcv.team import HsvKMeansConfig, HsvKMeansTeamAssigner, thesis_xywh
 from bfcv.team_embedding import EmbeddingKMeansTeamAssigner, EmbeddingTeamConfig, HfImageEmbedder
+from bfcv.tiling import TileConfig, TiledDetector
+from bfcv.tracking import UntrackedDetector
 
 # Columns of ``ball_positions.parquet``, also written when no clip has a ball.
 BALL_COLUMNS = [
@@ -55,6 +66,54 @@ BALL_COLUMNS = [
     "n_raw_detections",
     "n_interpolated",
 ]
+
+
+@dataclass(frozen=True)
+class BallActionConfig:
+    """A2 ball stage settings for one action class.
+
+    Attributes:
+        tiles: run the ball detector on overlapping tiles, None for the full frame.
+        corner_radius_m: keep only candidates this close to a pitch corner, None
+            for no corner gate.
+    """
+
+    tiles: TileConfig | None
+    corner_radius_m: float | None
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> BallActionConfig:
+        tiles, radius = d["tiles"], d["corner_radius_m"]
+        return cls(
+            tiles=None if tiles is None else TileConfig.from_dict(tiles),
+            corner_radius_m=None if radius is None else float(radius),
+        )
+
+
+@dataclass(frozen=True)
+class BallDetectorConfig:
+    """A2 ball stage: raw ``predict`` without ByteTrack, gated per action class.
+
+    Attributes:
+        predict: detector arguments.
+        max_frame: the ball detector runs on frames ``1..max_frame`` only.
+        pitch_margin_m: candidates up to this far outside the pitch are kept.
+        by_action: settings per set-piece action class.
+    """
+
+    predict: YoloPredictConfig
+    max_frame: int
+    pitch_margin_m: float
+    by_action: Mapping[str, BallActionConfig]
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any], device: str) -> BallDetectorConfig:
+        return cls(
+            predict=YoloPredictConfig.from_dict(d, device),
+            max_frame=int(d["max_frame"]),
+            pitch_margin_m=float(d["pitch_margin_m"]),
+            by_action={str(a): BallActionConfig.from_dict(v) for a, v in d["by_action"].items()},
+        )
 
 
 @dataclass(frozen=True)
@@ -75,7 +134,9 @@ class PipelineConfig:
         player_class: detector class id of players.
         referee_class: detector class id of referees.
         player_tracker: tracker arguments for players and referees.
-        ball_tracker: tracker arguments for the ball.
+        ball_tracker: thesis ball stage, ByteTrack arguments for the ball. Exactly
+            one of ``ball_tracker`` and ``ball_detector`` is set.
+        ball_detector: A2 ball stage, raw detector and gates per action class.
         team: team assignment settings; the ``team.method`` key picks the assigner,
             ``hsv_kmeans`` (thesis) or ``embedding_kmeans`` (A1).
         ball: resting ball position rules.
@@ -93,7 +154,8 @@ class PipelineConfig:
     player_class: int
     referee_class: int
     player_tracker: YoloTrackConfig
-    ball_tracker: YoloTrackConfig
+    ball_tracker: YoloTrackConfig | None
+    ball_detector: BallDetectorConfig | None
     team: HsvKMeansConfig | EmbeddingTeamConfig
     ball: BallConfig
     pitch_control: PitchControlConfig
@@ -113,13 +175,28 @@ class PipelineConfig:
             player_class=int(d["player_class"]),
             referee_class=int(d["referee_class"]),
             player_tracker=YoloTrackConfig.from_dict(d["player_tracker"], device),
-            ball_tracker=YoloTrackConfig.from_dict(d["ball_tracker"], device),
+            ball_tracker=(
+                YoloTrackConfig.from_dict(d["ball_tracker"], device)
+                if "ball_tracker" in d
+                else None
+            ),
+            ball_detector=(
+                BallDetectorConfig.from_dict(d["ball_detector"], device)
+                if "ball_detector" in d
+                else None
+            ),
             team=_team_config(d["team"]),
             ball=BallConfig.from_dict(d["ball"]),
             pitch_control=PitchControlConfig.from_dict(d["pitch_control"]),
         )
         if cfg.player_tracker.classes != (cfg.player_class, cfg.referee_class):
             raise ValueError("player_tracker.classes must be [player_class, referee_class]")
+        if (cfg.ball_tracker is None) == (cfg.ball_detector is None):
+            raise ValueError("set exactly one of ball_tracker (thesis) and ball_detector (A2)")
+        if cfg.ball_detector is not None:
+            missing = [a for a in cfg.actions if a not in cfg.ball_detector.by_action]
+            if missing:
+                raise ValueError(f"ball_detector.by_action has no entry for {missing}")
         return cfg
 
 
@@ -148,29 +225,67 @@ def load_config(path: Path) -> PipelineConfig:
 
 
 @dataclass(frozen=True)
+class BallStage:
+    """Ball stage for one action class.
+
+    Attributes:
+        detector: detects ball boxes, one frame per call, after the player tracker.
+        locator: turns the boxes into one resting position per clip.
+        max_frame: the detector runs on tracked frames ``1..max_frame`` only.
+    """
+
+    detector: Tracker
+    locator: BallTracker
+    max_frame: int
+
+
+@dataclass(frozen=True)
 class Stages:
     """Stage instances for one run.
 
-    ``ball`` detects ball boxes on every tracked frame; ``ball_locator`` turns them
-    into one resting position per clip.
+    ``ball`` maps each cohort action class to its ball stage; the thesis maps every
+    action to the same one.
     """
 
     calibrator: Calibrator
     player: Tracker
-    ball: Tracker
     teams: TeamAssigner
-    ball_locator: BallTracker
+    ball: Mapping[str, BallStage]
+
+
+def _ball_stages(cfg: PipelineConfig, weights_path: Path) -> dict[str, BallStage]:
+    if cfg.ball_tracker is not None:
+        thesis = BallStage(
+            detector=UltralyticsTracker.from_weights(weights_path, cfg.ball_tracker),
+            locator=ThesisBallLocator(cfg.ball),
+            max_frame=cfg.fitting_window,
+        )
+        return dict.fromkeys(cfg.actions, thesis)
+
+    bd = cfg.ball_detector
+    assert bd is not None  # checked in PipelineConfig.from_dict
+    raw = UltralyticsDetector(load_yolo(weights_path), bd.predict)
+    stages = {}
+    for action in cfg.actions:
+        a = bd.by_action[action]
+        detector: Detector = raw if a.tiles is None else TiledDetector(raw, a.tiles)
+        stages[action] = BallStage(
+            detector=UntrackedDetector(detector),
+            locator=GatedBallLocator(cfg.ball, bd.pitch_margin_m, a.corner_radius_m),
+            max_frame=bd.max_frame,
+        )
+    return stages
 
 
 def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool = False) -> Stages:
-    """Instantiate the thesis stages. Loads both detector copies from the pinned weights."""
+    """Instantiate the stages. Loads the player and ball detector copies from the
+    pinned weights."""
     weights_path = resolve_weights(cfg.weights, local_files_only=local_files_only)
     return Stages(
         calibrator=TVCalibCache(repo_root / cfg.homographies),
         player=UltralyticsTracker.from_weights(weights_path, cfg.player_tracker),
-        ball=UltralyticsTracker.from_weights(weights_path, cfg.ball_tracker),
         teams=_team_assigner(cfg.team, local_files_only=local_files_only),
-        ball_locator=ThesisBallLocator(cfg.ball),
+        ball=_ball_stages(cfg, weights_path),
     )
 
 
@@ -249,7 +364,8 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     for the pitch control window, frames with a valid homography only: players with
     a team label whose foot point lands on the pitch, then referees (``track_id=-2``,
     ``team_kmeans=-1``, HSV NaN). The ball is located from the ball boxes of every
-    tracked frame with a valid homography, not only the pitch control window.
+    tracked frame up to the ball stage's ``max_frame`` with a valid homography, not
+    only the pitch control window. The clip's action class picks the ball stage.
     Pitch control runs on the kept rows, with the resting ball in every frame.
     """
     try:
@@ -263,8 +379,9 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     pc_hi = min(n_frames, pc_centre + cfg.frame_window)
     fit_hi = min(n_frames, cfg.fitting_window)
 
+    ball_stage = stages.ball[clip.action_class]
     stages.player.reset()
-    stages.ball.reset()
+    ball_stage.detector.reset()
 
     image_ids = frame_image_ids(labels)
     homographies: Homographies | None
@@ -285,12 +402,17 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
         if image is None:
             continue
         tracks = stages.player.update(image, frame_idx)
-        ball = stages.ball.update(image, frame_idx)
+        ball = (
+            ball_stage.detector.update(image, frame_idx)
+            if frame_idx <= ball_stage.max_frame
+            else None
+        )
         if frame_idx not in H_by_frame:
             n_homog_fail += 1
             continue
         fitted.append(tracks)
-        balls.append(ball)
+        if ball is not None:
+            balls.append(ball)
         if pc_lo <= frame_idx <= pc_hi:
             pc_frames.append(frame_idx)
 
@@ -373,7 +495,9 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
                 )
 
     detections = pd.DataFrame(rows)
-    ball = stages.ball_locator.locate(clip.clip_id, _concat(balls).detections, homographies)
+    ball = None
+    if balls:
+        ball = ball_stage.locator.locate(clip.clip_id, _concat(balls).detections, homographies)
     ball_xy = None if ball is None else (ball.x_m, ball.y_m)
     pitch_control = pitch_control_rows(detections, ball_xy, cfg.pitch_control)
     return ClipRun(detections, _ball_row(clip, ball), pitch_control, None)

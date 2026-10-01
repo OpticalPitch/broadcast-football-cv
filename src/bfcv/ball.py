@@ -5,6 +5,9 @@ Ported in Step 0, cut point 3, from phase 4 of the thesis ``run_optimized_clip``
 ``scripts/_pipeline_core.py``: ``detect_ball_frame`` (box centre), ``filter_pitch_bounds``,
 ``interpolate_ball_gaps`` and ``compute_setpiece_ball_position``. The result is one
 resting ball position per clip, the row of ``ball_positions.parquet``.
+
+``GatedBallLocator`` (A2) is not a port: it gates every candidate box by a pitch margin
+and, for corners, by the distance to a pitch corner before it takes the best box.
 """
 
 from __future__ import annotations
@@ -17,7 +20,13 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from bfcv.calibration import on_pitch, project_points, valid_by_frame
+from bfcv.calibration import (
+    PITCH_LENGTH_M,
+    PITCH_WIDTH_M,
+    on_pitch,
+    project_points,
+    valid_by_frame,
+)
 from bfcv.interfaces import BallPosition, Detections, Homographies
 
 
@@ -157,6 +166,88 @@ class ThesisBallLocator:
         ball = interpolate_gaps(pd.DataFrame(raw), self._config.max_interp_gap)
         x_m, y_m = resting_position(ball, self._config)
         # No frame_idx: the position is often a median over frames, not a real frame.
+        return BallPosition(
+            clip_id=clip_id,
+            x_m=x_m,
+            y_m=y_m,
+            n_raw_detections=len(raw),
+            n_interpolated=int(ball["interpolated"].sum()),
+            autonomous=True,
+        )
+
+
+PITCH_CORNERS_M = np.array(
+    [[0.0, 0.0], [PITCH_LENGTH_M, 0.0], [0.0, PITCH_WIDTH_M], [PITCH_LENGTH_M, PITCH_WIDTH_M]]
+)
+
+
+class GatedBallLocator:
+    """``BallTracker`` for A2: gate all boxes of a frame, then take the best one.
+
+    Unlike ``ThesisBallLocator``, which takes the best box first and drops the frame
+    if that box lands off the pitch, every box is projected and gated, and the
+    highest-scoring survivor is the frame's ball. Gap filling and the resting
+    position use the thesis rules unchanged.
+    """
+
+    def __init__(
+        self, config: BallConfig, pitch_margin_m: float, corner_radius_m: float | None
+    ) -> None:
+        """
+        Args:
+            config: rest frame rules, as for the thesis locator.
+            pitch_margin_m: keep candidates up to this far outside the pitch (a ball
+                on the line plus calibration error lands just outside).
+            corner_radius_m: if set, keep only candidates within this distance of a
+                pitch corner (corner kicks); None turns the gate off.
+        """
+        self._config = config
+        self._margin = pitch_margin_m
+        self._corner_radius = corner_radius_m
+
+    def _gate(self, xy_m: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """(N,) True for (N, 2) pitch points that pass the margin and corner gates."""
+        m = self._margin
+        ok = (
+            (xy_m[:, 0] >= -m)
+            & (xy_m[:, 0] <= PITCH_LENGTH_M + m)
+            & (xy_m[:, 1] >= -m)
+            & (xy_m[:, 1] <= PITCH_WIDTH_M + m)
+        )
+        if self._corner_radius is not None:
+            dist = np.linalg.norm(xy_m[:, None, :] - PITCH_CORNERS_M[None, :, :], axis=2)
+            ok &= dist.min(axis=1) <= self._corner_radius
+        return ok
+
+    def locate(
+        self, clip_id: str, detections: Detections, homographies: Homographies
+    ) -> BallPosition | None:
+        """Resting ball position, or None if no box passes the gates in any frame."""
+        H_by_frame = valid_by_frame(homographies)
+        raw: list[dict[str, Any]] = []
+        for frame_idx in np.unique(detections.frame_idx):
+            H = H_by_frame.get(int(frame_idx))
+            if H is None:
+                continue
+            idx = np.flatnonzero(detections.frame_idx == frame_idx)
+            xy = project_points(H, box_centre(detections.bbox_xyxy_px[idx]))
+            ok = self._gate(xy)
+            if not ok.any():
+                continue
+            scores = np.where(ok, detections.score[idx], -np.inf)
+            best = int(scores.argmax())
+            raw.append(
+                {
+                    "frame_idx": int(frame_idx),
+                    "x_pitch": float(xy[best, 0]),
+                    "y_pitch": float(xy[best, 1]),
+                }
+            )
+
+        if not raw:
+            return None
+        ball = interpolate_gaps(pd.DataFrame(raw), self._config.max_interp_gap)
+        x_m, y_m = resting_position(ball, self._config)
         return BallPosition(
             clip_id=clip_id,
             x_m=x_m,

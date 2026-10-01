@@ -1,4 +1,5 @@
-"""Ultralytics YOLO + ByteTrack adapter behind `bfcv.interfaces.Tracker`.
+"""Ultralytics YOLO adapters: YOLO + ByteTrack behind `bfcv.interfaces.Tracker`, and
+raw ``predict`` behind `bfcv.interfaces.Detector`.
 
 Ported in Step 0, cut point 2, from the thesis ``track_frame``, ``detect_ball_frame``
 and ``reset_tracker`` (``scripts/_pipeline_core.py`` @ ``v1.0-thesis``) and the Soccana
@@ -78,6 +79,38 @@ class YoloTrackConfig:
             augment=bool(d["augment"]),
             agnostic_nms=bool(d["agnostic_nms"]),
             tracker=str(d["tracker"]),
+            device=device,
+        )
+
+
+@dataclass(frozen=True)
+class YoloPredictConfig:
+    """Arguments for one ``YOLO.predict`` call per image, without a tracker.
+
+    Attributes:
+        classes: detector class ids to keep.
+        conf: confidence threshold.
+        imgsz: inference size in pixels; a 640 px tile at 1280 is upscaled 2x.
+        augment: test-time augmentation.
+        agnostic_nms: class-agnostic NMS.
+        device: torch device; ``cpu`` for bit-reproducible runs.
+    """
+
+    classes: tuple[int, ...]
+    conf: float
+    imgsz: int
+    augment: bool
+    agnostic_nms: bool
+    device: str
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any], device: str) -> YoloPredictConfig:
+        return cls(
+            classes=tuple(int(c) for c in d["classes"]),
+            conf=float(d["conf"]),
+            imgsz=int(d["imgsz"]),
+            augment=bool(d["augment"]),
+            agnostic_nms=bool(d["agnostic_nms"]),
             device=device,
         )
 
@@ -206,3 +239,39 @@ class UltralyticsTracker:
             boxes.id.cpu().numpy() if boxes.id is not None else None,
             frame_idx,
         )
+
+
+class UltralyticsDetector:
+    """``Detector`` running ``YOLO.predict`` on one image per call: raw boxes, no ids."""
+
+    def __init__(self, model: YOLO, config: YoloPredictConfig) -> None:
+        self._model = model
+        self._config = config
+
+    @classmethod
+    def from_weights(cls, weights_path: Path, config: YoloPredictConfig) -> UltralyticsDetector:
+        return cls(load_yolo(weights_path), config)
+
+    def detect(self, image: Image, frame_idx: int) -> Detections:
+        cfg = self._config
+        result = self._model.predict(
+            source=image,
+            conf=cfg.conf,
+            imgsz=cfg.imgsz,
+            classes=list(cfg.classes),
+            device=cfg.device,
+            verbose=False,
+            augment=cfg.augment,
+            agnostic_nms=cfg.agnostic_nms,
+        )[0]
+        boxes = result.boxes
+        if boxes is None or len(boxes) == 0:
+            empty = np.zeros(0)
+            return tracks_from_arrays(np.zeros((0, 4)), empty, empty, None, frame_idx).detections
+        return tracks_from_arrays(
+            boxes.xyxy.cpu().numpy(),
+            boxes.conf.cpu().numpy(),
+            boxes.cls.cpu().numpy(),
+            None,
+            frame_idx,
+        ).detections

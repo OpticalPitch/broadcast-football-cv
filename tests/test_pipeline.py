@@ -23,8 +23,9 @@ from ultralytics.cfg import get_cfg
 from bfcv.ball import ThesisBallLocator
 from bfcv.calibration import TVCalibCache
 from bfcv.detection import UltralyticsTracker
+from bfcv.interfaces import BallPosition, Detections, Homographies, Tracks
 from bfcv.io import ClipInfo
-from bfcv.pipeline import PipelineConfig, Stages, load_config, run_clip
+from bfcv.pipeline import BallStage, PipelineConfig, Stages, load_config, run_clip
 from bfcv.team import HsvKMeansTeamAssigner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -84,12 +85,16 @@ def _make_clip(root: Path, n_frames: int, seed: int) -> tuple[ClipInfo, Path]:
 def _stages(cfg: PipelineConfig, cache_dir: Path, seed: int) -> tuple[Stages, FakeYolo, FakeYolo]:
     player_model = FakeYolo(seed, WIDTH, HEIGHT)
     ball_model = FakeYolo(seed + 1000, WIDTH, HEIGHT)
+    ball = BallStage(
+        detector=UltralyticsTracker(ball_model, cfg.ball_tracker),
+        locator=ThesisBallLocator(cfg.ball),
+        max_frame=cfg.fitting_window,
+    )
     stages = Stages(
         calibrator=TVCalibCache(cache_dir / "homographies_tvcalib.parquet"),
         player=UltralyticsTracker(player_model, cfg.player_tracker),
-        ball=UltralyticsTracker(ball_model, cfg.ball_tracker),
         teams=HsvKMeansTeamAssigner(cfg.team),
-        ball_locator=ThesisBallLocator(cfg.ball),
+        ball=dict.fromkeys(cfg.actions, ball),
     )
     return stages, player_model, ball_model
 
@@ -208,3 +213,104 @@ def test_a1_config_differs_from_thesis_only_in_team_and_outputs(name: str) -> No
         a1 = yaml.safe_load(f)
     changed = {k for k in thesis.keys() | a1.keys() if thesis.get(k) != a1.get(k)}
     assert changed == {"team", "outputs"}
+
+
+class _RecordingBallDetector:
+    """Ball ``Tracker`` stub: one box per frame, records the frames it saw."""
+
+    def __init__(self) -> None:
+        self.frames: list[int] = []
+        self.resets = 0
+
+    def reset(self) -> None:
+        self.resets += 1
+
+    def update(self, image: np.ndarray, frame_idx: int) -> Tracks:
+        self.frames.append(frame_idx)
+        detections = Detections(
+            frame_idx=np.array([frame_idx], dtype=np.int64),
+            bbox_xyxy_px=np.array([[100.0, 100.0, 102.0, 102.0]]),
+            score=np.array([0.5]),
+            class_id=np.array([1], dtype=np.int64),
+        )
+        return Tracks(detections, np.array([-1], dtype=np.int64))
+
+
+class _RecordingLocator:
+    def __init__(self) -> None:
+        self.frames: list[int] = []
+
+    def locate(
+        self, clip_id: str, detections: Detections, homographies: Homographies
+    ) -> BallPosition | None:
+        self.frames = detections.frame_idx.tolist()
+        return BallPosition(clip_id, 50.0, 34.0, len(detections), 0, autonomous=True)
+
+
+def test_action_class_picks_the_ball_stage(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG)
+    clip, cache_dir = _make_clip(tmp_path, 45, seed=6)  # a Corner clip
+    corner = BallStage(_RecordingBallDetector(), _RecordingLocator(), max_frame=12)
+    free_kick = BallStage(_RecordingBallDetector(), _RecordingLocator(), max_frame=12)
+    stages = Stages(
+        calibrator=TVCalibCache(cache_dir / "homographies_tvcalib.parquet"),
+        player=UltralyticsTracker(FakeYolo(6, WIDTH, HEIGHT), cfg.player_tracker),
+        teams=HsvKMeansTeamAssigner(cfg.team),
+        ball={"Corner": corner, "Direct free-kick": free_kick},
+    )
+
+    run = run_clip(clip, stages, cfg)
+
+    assert run.skip_reason is None
+    assert (run.ball["x_pitch"].item(), run.ball["y_pitch"].item()) == (50.0, 34.0)
+    # Frames 1..max_frame with an image (5 has no label, 7 no JPEG) ...
+    assert corner.detector.frames == [1, 2, 3, 4, 6, 8, 9, 10, 11, 12]
+    assert corner.detector.resets == 1
+    # ... and a valid homography (9 has none, 11 is NaN) reach the locator.
+    assert corner.locator.frames == [1, 2, 3, 4, 6, 8, 10, 12]
+    assert free_kick.detector.frames == [] and free_kick.detector.resets == 0
+
+
+def _raw_config(name: str) -> dict:
+    import yaml
+
+    with open(REPO_ROOT / "configs" / f"{name}.yaml") as f:
+        return yaml.safe_load(f)
+
+
+def test_a2_config_differs_from_a1_only_in_ball_stage_and_outputs() -> None:
+    a1, a2 = _raw_config("a1_dinov2_teams"), _raw_config("a2_corner_tiles")
+    changed = {k for k in a1.keys() | a2.keys() if a1.get(k) != a2.get(k)}
+    assert changed == {"ball_tracker", "ball_detector", "outputs"}
+
+    cfg = load_config(REPO_ROOT / "configs" / "a2_corner_tiles.yaml")
+    assert cfg.ball_tracker is None and cfg.ball_detector is not None
+    bd = cfg.ball_detector
+    assert (bd.predict.conf, bd.predict.imgsz, bd.max_frame, bd.pitch_margin_m) == (
+        0.25,
+        1280,
+        31,
+        2.0,
+    )
+    corner, free_kick = bd.by_action["Corner"], bd.by_action["Direct free-kick"]
+    assert corner.tiles is not None and corner.tiles.tile_px == 640
+    assert corner.corner_radius_m == 3.0
+    assert free_kick.tiles is None and free_kick.corner_radius_m is None
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        (lambda d: d.pop("ball_detector"), "exactly one"),
+        (
+            lambda d: d.update(ball_tracker=_raw_config("thesis_baseline")["ball_tracker"]),
+            "exactly one",
+        ),
+        (lambda d: d["ball_detector"]["by_action"].pop("Corner"), "Corner"),
+    ],
+)
+def test_bad_ball_stage_config_raises(edit, match: str) -> None:
+    d = _raw_config("a2_corner_tiles")
+    edit(d)
+    with pytest.raises(ValueError, match=match):
+        PipelineConfig.from_dict("x", d)

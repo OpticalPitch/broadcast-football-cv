@@ -23,6 +23,7 @@ import yaml
 
 from bfcv.ball import (
     BallConfig,
+    ClickFallbackLocator,
     GatedBallLocator,
     KalmanBallConfig,
     KalmanBallTracker,
@@ -56,6 +57,7 @@ from bfcv.io import (
     ClipInfo,
     OutputPaths,
     frame_image_ids,
+    load_ball_clicks,
     load_frame,
     load_labels,
 )
@@ -142,6 +144,22 @@ class BallDetectorConfig:
 
 
 @dataclass(frozen=True)
+class BallFallbackConfig:
+    """A2 fallback for clips without a ball: the analyst clicks the resting ball.
+
+    Attributes:
+        clicks: click file (``bfcv.io.CLICK_COLUMNS``), relative to the repo root,
+            written by ``bfcv click``. A missing file means no clicks yet.
+    """
+
+    clicks: Path
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> BallFallbackConfig:
+        return cls(clicks=Path(d["clicks"]))
+
+
+@dataclass(frozen=True)
 class PipelineConfig:
     """One experiment, loaded from ``configs/<name>.yaml``.
 
@@ -169,6 +187,9 @@ class PipelineConfig:
         ball: resting ball position rules.
         ball_track: A2 per-frame ball track settings, None for no track. Needs
             ``ball_detector``.
+        ball_fallback: A2 analyst-click fallback, None for none. Needs
+            ``ball_detector``. With it, ``ball_positions`` gets an ``autonomous``
+            column.
         pitch_control: pitch control model settings.
     """
 
@@ -189,6 +210,7 @@ class PipelineConfig:
     team: HsvKMeansConfig | EmbeddingTeamConfig
     ball: BallConfig
     ball_track: KalmanBallConfig | None
+    ball_fallback: BallFallbackConfig | None
     pitch_control: PitchControlConfig
 
     @classmethod
@@ -220,6 +242,9 @@ class PipelineConfig:
             team=_team_config(d["team"]),
             ball=BallConfig.from_dict(d["ball"]),
             ball_track=(KalmanBallConfig.from_dict(d["ball_track"]) if "ball_track" in d else None),
+            ball_fallback=(
+                BallFallbackConfig.from_dict(d["ball_fallback"]) if "ball_fallback" in d else None
+            ),
             pitch_control=PitchControlConfig.from_dict(d["pitch_control"]),
         )
         if cfg.player_tracker.classes != (cfg.player_class, cfg.referee_class):
@@ -232,6 +257,8 @@ class PipelineConfig:
                 raise ValueError(f"ball_detector.by_action has no entry for {missing}")
         if cfg.ball_track is not None and cfg.ball_detector is None:
             raise ValueError("ball_track needs ball_detector (A2), not ball_tracker")
+        if cfg.ball_fallback is not None and cfg.ball_detector is None:
+            raise ValueError("ball_fallback needs ball_detector (A2), not ball_tracker")
         return cfg
 
 
@@ -290,7 +317,7 @@ class Stages:
     ball: Mapping[str, BallStage]
 
 
-def _ball_stages(cfg: PipelineConfig, weights_path: Path) -> dict[str, BallStage]:
+def _ball_stages(cfg: PipelineConfig, weights_path: Path, repo_root: Path) -> dict[str, BallStage]:
     if cfg.ball_tracker is not None:
         thesis = BallStage(
             detector=UltralyticsTracker.from_weights(weights_path, cfg.ball_tracker),
@@ -302,13 +329,21 @@ def _ball_stages(cfg: PipelineConfig, weights_path: Path) -> dict[str, BallStage
     bd = cfg.ball_detector
     assert bd is not None  # checked in PipelineConfig.from_dict
     raw = UltralyticsDetector(load_yolo(weights_path), bd.predict)
+    clicks = (
+        None
+        if cfg.ball_fallback is None
+        else load_ball_clicks(repo_root / cfg.ball_fallback.clicks)
+    )
     stages = {}
     for action in cfg.actions:
         a = bd.by_action[action]
         detector: Detector = raw if a.tiles is None else TiledDetector(raw, a.tiles)
+        locator: BallTracker = GatedBallLocator(cfg.ball, bd.pitch_margin_m, a.corner_radius_m)
+        if clicks is not None:
+            locator = ClickFallbackLocator(locator, clicks)
         stages[action] = BallStage(
             detector=UntrackedDetector(detector),
-            locator=GatedBallLocator(cfg.ball, bd.pitch_margin_m, a.corner_radius_m),
+            locator=locator,
             max_frame=bd.max_frame,
             track=(
                 None
@@ -327,7 +362,7 @@ def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool
         calibrator=TVCalibCache(repo_root / cfg.homographies),
         player=UltralyticsTracker.from_weights(weights_path, cfg.player_tracker),
         teams=_team_assigner(cfg.team, local_files_only=local_files_only),
-        ball=_ball_stages(cfg, weights_path),
+        ball=_ball_stages(cfg, weights_path, repo_root),
     )
 
 
@@ -381,23 +416,26 @@ def _feet(xywh: np.ndarray) -> np.ndarray:
     return np.column_stack([xywh[:, 0] + xywh[:, 2] / 2, xywh[:, 1] + xywh[:, 3]])
 
 
-def _ball_row(clip: ClipInfo, ball: BallPosition | None) -> pd.DataFrame:
-    """The clip's row of ``ball_positions.parquet``, or an empty frame."""
+def _ball_row(
+    clip: ClipInfo, ball: BallPosition | None, with_autonomous: bool = False
+) -> pd.DataFrame:
+    """The clip's row of ``ball_positions.parquet``, or an empty frame. The
+    ``autonomous`` column is added only on request (configs with a fallback), so the
+    thesis schema stays as it was."""
     if ball is None:
         return pd.DataFrame()
-    return pd.DataFrame(
-        [
-            {
-                "split": clip.split,
-                "clip_id": clip.clip_id,
-                "action_class": clip.action_class,
-                "x_pitch": ball.x_m,
-                "y_pitch": ball.y_m,
-                "n_raw_detections": ball.n_raw_detections,
-                "n_interpolated": ball.n_interpolated,
-            }
-        ]
-    )
+    row = {
+        "split": clip.split,
+        "clip_id": clip.clip_id,
+        "action_class": clip.action_class,
+        "x_pitch": ball.x_m,
+        "y_pitch": ball.y_m,
+        "n_raw_detections": ball.n_raw_detections,
+        "n_interpolated": ball.n_interpolated,
+    }
+    if with_autonomous:
+        row["autonomous"] = ball.autonomous
+    return pd.DataFrame([row])
 
 
 def _ball_track_rows(clip: ClipInfo, track: BallTrack) -> pd.DataFrame:
@@ -573,10 +611,9 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
                 )
 
     detections = pd.DataFrame(rows)
-    ball = None
+    # Also without any ball boxes, so a fallback can still place the ball.
     ball_detections = _concat(balls).detections if balls else _NO_DETECTIONS
-    if balls:
-        ball = ball_stage.locator.locate(clip.clip_id, ball_detections, homographies)
+    ball = ball_stage.locator.locate(clip.clip_id, ball_detections, homographies)
     ball_xy = None if ball is None else (ball.x_m, ball.y_m)
     pitch_control = pitch_control_rows(detections, ball_xy, cfg.pitch_control)
     ball_track = pd.DataFrame()
@@ -584,7 +621,8 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
         frames = np.array(ball_frames, dtype=np.int64)
         track = ball_stage.track.track(clip.clip_id, ball_detections, homographies, frames)
         ball_track = _ball_track_rows(clip, track)
-    return ClipRun(detections, _ball_row(clip, ball), pitch_control, None, ball_track)
+    ball_row = _ball_row(clip, ball, with_autonomous=cfg.ball_fallback is not None)
+    return ClipRun(detections, ball_row, pitch_control, None, ball_track)
 
 
 @dataclass(frozen=True)

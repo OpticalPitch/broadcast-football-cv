@@ -175,3 +175,46 @@ def test_ball_track_accuracy_without_pairs() -> None:
     acc = ball_track_accuracy(_cohort(1), track, gt, off_m=5.0)
     assert acc["track_n_gt_frames"] == 0 and acc["track_frame_coverage"] == 0.0
     assert math.isnan(acc["track_median_error_m"])
+
+
+def test_fallback_accuracy_pairs_only_fallback_rows() -> None:
+    balls = pd.DataFrame(
+        {
+            "split": ["train"] * 3,
+            "clip_id": ["c0", "c1", "c2"],
+            "x_pitch": [10.0, 20.0, 40.0],
+            "y_pitch": [10.0, 10.0, 10.0],
+            "autonomous": [True, False, False],
+        }
+    )
+    gt = pd.DataFrame(
+        {"split": ["train"] * 3, "clip_id": ["c0", "c1", "c2"], "frame_idx": [1, 1, 1]}
+        | {"ball_x_m": [10.0, 21.0, 30.0], "ball_y_m": [10.0] * 3}
+    )
+    cfg = BallConfig(max_interp_gap=5, rest_frame=1, rest_window_end=5)
+    auto = ball_accuracy(_cohort(3), balls, gt, cfg, off_m=5.0)
+    assert auto == {"n_paired": 1, "median_error_m": 0.0, "n_off_5m": 0}
+    fallback = ball_accuracy(_cohort(3), balls, gt, cfg, off_m=5.0, autonomous=False)
+    assert fallback == {
+        "fallback_n_paired": 2,
+        "fallback_median_error_m": 5.5,
+        "fallback_n_off_5m": 1,
+    }
+
+
+def test_fallback_accuracy_without_the_column_pairs_nothing() -> None:
+    balls = pd.DataFrame(
+        {"split": ["train"], "clip_id": ["c0"], "x_pitch": [1.0], "y_pitch": [1.0]}
+    )
+    gt = pd.DataFrame(
+        {
+            "split": ["train"],
+            "clip_id": ["c0"],
+            "frame_idx": [1],
+            "ball_x_m": [1.0],
+            "ball_y_m": [1.0],
+        }
+    )
+    cfg = BallConfig(max_interp_gap=5, rest_frame=1, rest_window_end=5)
+    acc = ball_accuracy(_cohort(1), balls, gt, cfg, off_m=5.0, autonomous=False)
+    assert acc["fallback_n_paired"] == 0 and math.isnan(acc["fallback_median_error_m"])

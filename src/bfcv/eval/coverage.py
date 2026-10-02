@@ -72,12 +72,14 @@ def ball_accuracy(
     gt_ball: pd.DataFrame,
     cfg: BallConfig,
     off_m: float,
+    autonomous: bool = True,
 ) -> dict[str, float | int]:
-    """Distance of the autonomous resting balls to the GT resting ball.
+    """Distance of the autonomous (or the fallback) resting balls to the GT resting ball.
 
     Pairs every autonomous cohort clip that has a GT ball (``gt_resting_ball``);
-    fallback rows and clips without a GT ball are not paired. The median error is
-    NaN when nothing is paired.
+    fallback rows and clips without a GT ball are not paired. With ``autonomous``
+    False it pairs the fallback rows instead, and the keys get a ``fallback_``
+    prefix. The median error is NaN when nothing is paired.
 
     Args:
         cohort: one or more rows per clip, with ``split`` and ``clip_id``.
@@ -86,26 +88,30 @@ def ball_accuracy(
         gt_ball: per-frame GT ball, see ``gt_resting_ball``.
         cfg: the rest window of the GT resting ball.
         off_m: a clip whose error is above this many metres counts as off.
+        autonomous: pair the autonomous rows (True) or the fallback rows (False).
 
     Returns:
         ``n_paired``, ``median_error_m`` (metres) and ``n_off_5m`` (paired clips with
-        error above ``off_m``).
+        error above ``off_m``), each prefixed ``fallback_`` for the fallback rows.
     """
     errors = np.empty(0)
     if not balls.empty:
         clips = cohort[CLIP_KEYS].drop_duplicates()
         auto = balls.merge(clips, on=CLIP_KEYS, how="inner")
         if "autonomous" in auto.columns:
-            auto = auto[auto["autonomous"].astype(bool)]
+            auto = auto[auto["autonomous"].astype(bool) == autonomous]
+        elif not autonomous:
+            auto = auto.iloc[0:0]
         paired = auto.join(gt_resting_ball(gt_ball, cfg), on=CLIP_KEYS, how="inner")
         errors = np.hypot(
             (paired["x_pitch"] - paired["ball_x_m"]).to_numpy(),
             (paired["y_pitch"] - paired["ball_y_m"]).to_numpy(),
         )
+    prefix = "" if autonomous else "fallback_"
     return {
-        "n_paired": len(errors),
-        "median_error_m": float(np.median(errors)) if len(errors) else float("nan"),
-        "n_off_5m": int((errors > off_m).sum()),
+        f"{prefix}n_paired": len(errors),
+        f"{prefix}median_error_m": float(np.median(errors)) if len(errors) else float("nan"),
+        f"{prefix}n_off_5m": int((errors > off_m).sum()),
     }
 
 

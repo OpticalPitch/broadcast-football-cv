@@ -1,4 +1,5 @@
-"""Command line entry point: ``bfcv run | eval | render <config>``."""
+"""Command line entry point: ``bfcv run | eval | render <config>`` and
+``bfcv click <config> <clip_id>``."""
 
 from __future__ import annotations
 
@@ -8,11 +9,21 @@ from pathlib import Path
 
 import yaml
 
+from bfcv.calibration import TVCalibCache
+from bfcv.click import ClickSession, run_click_window
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
 from bfcv.eval.results import git_revision, results_table, write_results
-from bfcv.io import ClipInfo, OutputPaths, discover_setpiece_clips, gsr_root
+from bfcv.io import (
+    ClipInfo,
+    OutputPaths,
+    discover_setpiece_clips,
+    gsr_root,
+    load_ball_clicks,
+    load_frame,
+    save_ball_click,
+)
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +34,7 @@ COMMANDS = {
     "run": "Run the pipeline for an experiment config.",
     "eval": "Evaluate a run against ground truth and write a results table.",
     "render": "Render pitch-view visuals for a run.",
+    "click": "Click the resting ball of one clip, the fallback when none is found.",
 }
 
 
@@ -32,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in COMMANDS.items():
         sub = subparsers.add_parser(name, help=help_text, description=help_text)
         sub.add_argument("config", help="Config name, resolved to configs/<config>.yaml.")
+        if name == "click":
+            sub.add_argument("clip_id", help="Clip directory name, e.g. SNGS-067.")
+            sub.add_argument(
+                "--frame", type=int, default=None, help="First frame to show (default: rest frame)."
+            )
     return parser
 
 
@@ -78,6 +95,9 @@ def _run(config: str) -> int:
     stages = build_stages(cfg, REPO_ROOT)
     clips = discover_setpiece_clips(root, cfg.splits, cfg.actions)
     print(f"config {cfg.name}  clips {len(clips)}", flush=True)
+    if cfg.ball_fallback is not None:
+        n_clicks = len(load_ball_clicks(REPO_ROOT / cfg.ball_fallback.clicks))
+        print(f"ball clicks: {n_clicks} clips ({cfg.ball_fallback.clicks})", flush=True)
     run = run_pipeline(clips, stages, cfg, on_clip=_print_clip)
     for out in write_run(run, outputs, REPO_ROOT):
         print(f"wrote: {out}")
@@ -109,12 +129,62 @@ def _eval(config: str) -> int:
     return 0
 
 
+def _click(config: str, clip_id: str, frame: int | None) -> int:
+    path = _config_path("click", config)
+    if path is None:
+        return 1
+    with open(path) as f:
+        cfg = PipelineConfig.from_dict(path.stem, yaml.safe_load(f))
+    if cfg.ball_fallback is None:
+        print(f"bfcv click: config {config} has no ball_fallback section", file=sys.stderr)
+        return 1
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv click: {e}", file=sys.stderr)
+        return 1
+    clips = [
+        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id == clip_id
+    ]
+    if not clips:
+        print(f"bfcv click: {clip_id} is not a clip of the {config} cohort", file=sys.stderr)
+        return 1
+    clip = clips[0]
+    try:
+        homographies = TVCalibCache(REPO_ROOT / cfg.homographies).homographies(clip_id)
+    except KeyError:
+        print(f"bfcv click: {clip_id} has no cached homographies", file=sys.stderr)
+        return 1
+
+    clicks_path = REPO_ROOT / cfg.ball_fallback.clicks
+    previous = load_ball_clicks(clicks_path).get(clip_id)
+    start = cfg.ball.rest_frame if frame is None else frame
+    try:
+        session = ClickSession.start(clip, homographies, start, previous)
+    except ValueError as e:
+        print(f"bfcv click: {e}", file=sys.stderr)
+        return 1
+    click = run_click_window(session, lambda f: load_frame(clip.clip_path, f))
+    if click is None:
+        print(f"{clip_id}: not saved")
+        return 0
+    save_ball_click(clicks_path, click)
+    x_m, y_m = session.pitch_xy() or (float("nan"), float("nan"))
+    print(
+        f"{clip_id}: saved frame {click.frame_idx} at ({click.x_px:.0f}, {click.y_px:.0f}) px, "
+        f"pitch ({x_m:.1f}, {y_m:.1f}) m -> {clicks_path}"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "run":
         return _run(args.config)
     if args.command == "eval":
         return _eval(args.config)
+    if args.command == "click":
+        return _click(args.config, args.clip_id, args.frame)
     print(f"bfcv {args.command}: not implemented yet (config={args.config})", file=sys.stderr)
     return 1
 

@@ -3,15 +3,20 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pandas as pd
 import pytest
 from thesis_ref import pipeline_core as thesis
 
 from bfcv.io import (
+    CLICK_COLUMNS,
+    BallClick,
     ClipFrames,
     discover_setpiece_clips,
     frame_image_ids,
     gsr_root,
+    load_ball_clicks,
     load_frame,
+    save_ball_click,
 )
 
 SPLITS = ["train", "valid", "test", "challenge"]
@@ -96,3 +101,20 @@ def test_gsr_root_needs_the_env_var(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     (tmp_path / "gamestate-2024").mkdir()
     assert gsr_root(env_file) == tmp_path / "gamestate-2024"
+
+
+def test_ball_clicks_round_trip_and_replace(tmp_path: Path) -> None:
+    path = tmp_path / "clicks" / "ball_clicks.csv"
+    assert load_ball_clicks(path) == {}  # no file yet: no clicks
+
+    first = BallClick("valid", "SNGS-050", 3, 1801.5, 99.25)
+    other = BallClick("test", "SNGS-193", 1, 960.0, 540.0)
+    save_ball_click(path, first)
+    save_ball_click(path, other)
+    assert load_ball_clicks(path) == {"SNGS-050": first, "SNGS-193": other}
+
+    again = BallClick("valid", "SNGS-050", 7, 1700.0, 120.0)
+    save_ball_click(path, again)
+    assert load_ball_clicks(path) == {"SNGS-050": again, "SNGS-193": other}
+    assert list(pd.read_csv(path).columns) == CLICK_COLUMNS
+    assert len(pd.read_csv(path)) == 2

@@ -10,6 +10,7 @@ from thesis_ref import pipeline_core as thesis
 from bfcv.ball import (
     PITCH_CORNERS_M,
     BallConfig,
+    ClickFallbackLocator,
     GatedBallLocator,
     KalmanBallConfig,
     KalmanBallTracker,
@@ -19,7 +20,14 @@ from bfcv.ball import (
     pitch_gate,
     resting_position,
 )
-from bfcv.interfaces import BallTracker, BallTrackFilter, Detections, Homographies
+from bfcv.interfaces import (
+    BallPosition,
+    BallTracker,
+    BallTrackFilter,
+    Detections,
+    Homographies,
+)
+from bfcv.io import BallClick
 from bfcv.pipeline import load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -370,3 +378,65 @@ def test_kalman_config_from_dict() -> None:
     assert KalmanBallConfig.from_dict(d) == KalmanBallConfig(
         25.0, 1.0, 1600.0, 0.1, 10.0, 10.0, 9.21, 5
     )
+
+
+class _FixedLocator:
+    def __init__(self, ball: BallPosition | None) -> None:
+        self.ball = ball
+        self.calls = 0
+
+    def locate(
+        self, clip_id: str, detections: Detections, homographies: Homographies
+    ) -> BallPosition | None:
+        self.calls += 1
+        return self.ball
+
+
+def _scaled_homographies(frames: list[int], valid: list[bool]) -> Homographies:
+    """Frame f maps pixels to metres scaled by 1 / f, so the click frame matters."""
+    H = [
+        np.diag([1.0 / f, 1.0 / f, 1.0]) if ok else np.full((3, 3), np.nan)
+        for f, ok in zip(frames, valid, strict=True)
+    ]
+    return Homographies("clip", np.array(frames, dtype=np.int64), np.stack(H), np.array(valid))
+
+
+CLICK = BallClick("train", "clip", 2, 100.0, 60.0)
+
+
+def test_fallback_keeps_the_inner_ball() -> None:
+    found = BallPosition("clip", 10.0, 20.0, 5, 1, autonomous=True)
+    locator = ClickFallbackLocator(_FixedLocator(found), {"clip": CLICK})
+    assert isinstance(locator, BallTracker)
+    assert (
+        locator.locate(
+            "clip", _detections([(1, 1.0, 1.0, 0.5)]), _scaled_homographies([1, 2], [True, True])
+        )
+        is found
+    )
+
+
+def test_fallback_projects_the_click_with_its_frame() -> None:
+    inner = _FixedLocator(None)
+    locator = ClickFallbackLocator(inner, {"clip": CLICK})
+    ball = locator.locate(
+        "clip", _detections([(1, 1.0, 1.0, 0.5)]), _scaled_homographies([1, 2, 3], [True] * 3)
+    )
+    assert inner.calls == 1
+    assert ball == BallPosition("clip", 50.0, 30.0, 0, 0, autonomous=False)
+
+
+def test_fallback_without_a_click_returns_none() -> None:
+    locator = ClickFallbackLocator(_FixedLocator(None), {"other": CLICK})
+    assert (
+        locator.locate("clip", _detections([(1, 1.0, 1.0, 0.5)]), _scaled_homographies([2], [True]))
+        is None
+    )
+
+
+def test_fallback_click_on_an_invalid_frame_raises() -> None:
+    locator = ClickFallbackLocator(_FixedLocator(None), {"clip": CLICK})
+    with pytest.raises(ValueError, match="frame 2"):
+        locator.locate(
+            "clip", _detections([(1, 1.0, 1.0, 0.5)]), _scaled_homographies([1, 2], [True, False])
+        )

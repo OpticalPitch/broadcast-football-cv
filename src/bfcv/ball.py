@@ -9,6 +9,9 @@ resting ball position per clip, the row of ``ball_positions.parquet``.
 ``GatedBallLocator`` (A2) is not a port: it gates every candidate box by a pitch margin
 and, for corners, by the distance to a pitch corner before it takes the best box.
 
+``ClickFallbackLocator`` (A2) wraps a locator: where it finds no ball, the analyst's
+click on the resting ball is projected instead, flagged as not autonomous.
+
 ``KalmanBallTracker`` (A2) is not a port either: a per-frame ball track with velocity
 and acceleration, next to the resting position, which it does not change.
 """
@@ -30,7 +33,8 @@ from bfcv.calibration import (
     project_points,
     valid_by_frame,
 )
-from bfcv.interfaces import BallPosition, BallTrack, Detections, Homographies
+from bfcv.interfaces import BallPosition, BallTrack, BallTracker, Detections, Homographies
+from bfcv.io import BallClick
 
 
 @dataclass(frozen=True)
@@ -266,6 +270,47 @@ class GatedBallLocator:
             n_raw_detections=len(raw),
             n_interpolated=int(ball["interpolated"].sum()),
             autonomous=True,
+        )
+
+
+class ClickFallbackLocator:
+    """``BallTracker`` for A2: the wrapped locator, else the analyst's click.
+
+    A clip keeps the wrapped locator's result whenever there is one, so autonomous
+    clips are unchanged. Otherwise a click on the clip, if any, is projected with
+    the homography of the frame it was made on and returned with
+    ``autonomous=False``.
+    """
+
+    def __init__(self, inner: BallTracker, clicks: Mapping[str, BallClick]) -> None:
+        self._inner = inner
+        self._clicks = clicks
+
+    def locate(
+        self, clip_id: str, detections: Detections, homographies: Homographies
+    ) -> BallPosition | None:
+        """The wrapped locator's position, else the click's, else None.
+
+        Raises:
+            ValueError: if the click's frame has no valid homography.
+        """
+        ball = self._inner.locate(clip_id, detections, homographies)
+        click = self._clicks.get(clip_id)
+        if ball is not None or click is None:
+            return ball
+        H = valid_by_frame(homographies).get(click.frame_idx)
+        if H is None:
+            raise ValueError(
+                f"{clip_id}: ball click on frame {click.frame_idx}, which has no valid homography"
+            )
+        xy = project_points(H, np.array([[click.x_px, click.y_px]], dtype=np.float64))
+        return BallPosition(
+            clip_id=clip_id,
+            x_m=float(xy[0, 0]),
+            y_m=float(xy[0, 1]),
+            n_raw_detections=0,
+            n_interpolated=0,
+            autonomous=False,
         )
 
 

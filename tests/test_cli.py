@@ -7,10 +7,11 @@ import yaml
 
 from bfcv import cli, pipeline
 from bfcv.cli import main
+from bfcv.click import ClickSession
 from bfcv.eval.clip_level import METRICS
 from bfcv.eval.gt_homography import GT_H_COLUMNS
 from bfcv.eval.results import RESULT_COLUMNS, Revision
-from bfcv.io import ClipInfo
+from bfcv.io import BallClick, ClipInfo
 from bfcv.pipeline import BALL_TRACK_COLUMNS, ClipRun
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -144,6 +145,7 @@ def test_eval_without_ball_track_writes_no_track_rows(fake_repo: Path) -> None:
     assert main(["eval", "tiny"]) == 0
     df = pd.read_parquet(fake_repo / "out" / f"tiny__{SHA[:12]}.parquet")
     assert not df["metric"].str.startswith("track_").any()
+    assert "fallback_n_paired" not in set(df["metric"])  # no autonomous column
 
 
 def test_eval_scores_the_ball_track(fake_repo: Path) -> None:
@@ -260,3 +262,91 @@ def test_run_without_soccernet_data_returns_1(
 def test_run_missing_config_returns_1(run_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["run", "nope"]) == 1
     assert "nope.yaml" in capsys.readouterr().err
+
+
+H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
+
+
+@pytest.fixture
+def click_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repo root with the fallback config, an identity homography cache, clips faked."""
+    with open(REPO_ROOT / "configs" / "a2_ball_fallback.yaml") as f:
+        config = yaml.safe_load(f)
+    config["paths"]["homographies"] = "cache/homographies.parquet"
+    config["ball_fallback"]["clicks"] = "clicks/ball_clicks.csv"
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "fb.yaml").write_text(yaml.safe_dump(config))
+    del config["ball_fallback"]
+    (tmp_path / "configs" / "nofb.yaml").write_text(yaml.safe_dump(config))
+    (tmp_path / "cache").mkdir()
+    pd.DataFrame(
+        [
+            {"split": "train", "clip_id": "SNGS-1", "frame_idx": f}
+            | dict(zip(H_COLUMNS, np.eye(3).ravel(), strict=True))
+            for f in (1, 2, 3)
+        ]
+    ).to_parquet(tmp_path / "cache" / "homographies.parquet")
+
+    clips = [ClipInfo("train", "SNGS-1", tmp_path / "SNGS-1", "Corner", 375)]
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
+    monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
+    return tmp_path
+
+
+def test_click_saves_the_analyst_click(
+    click_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen = {}
+
+    def fake_window(session: ClickSession, load: object) -> BallClick | None:
+        seen["frame"] = session.frame_idx
+        session.step(1)
+        session.click(30.0, 20.0, scale=0.5)
+        return session.result()
+
+    monkeypatch.setattr(cli, "run_click_window", fake_window)
+    assert main(["click", "fb", "SNGS-1", "--frame", "2"]) == 0
+    assert seen["frame"] == 2
+    saved = pd.read_csv(click_repo / "clicks" / "ball_clicks.csv")
+    assert saved.to_dict("records") == [
+        {"split": "train", "clip_id": "SNGS-1", "frame_idx": 3, "x_px": 60.0, "y_px": 40.0}
+    ]
+    # The cache stores centred TVCalib homographies; pitch metres start at the corner.
+    assert "pitch (112.5, 74.0) m" in capsys.readouterr().out
+
+
+def test_click_quit_saves_nothing(click_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "run_click_window", lambda session, load: None)
+    assert main(["click", "fb", "SNGS-1"]) == 0
+    assert not (click_repo / "clicks" / "ball_clicks.csv").exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["click", "nofb", "SNGS-1"], "no ball_fallback section"),
+        (["click", "fb", "SNGS-9"], "not a clip of the fb cohort"),
+    ],
+)
+def test_click_errors(
+    click_repo: Path, capsys: pytest.CaptureFixture[str], args: list[str], message: str
+) -> None:
+    assert main(args) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_eval_scores_fallback_balls(fake_repo: Path) -> None:
+    balls = pd.DataFrame(
+        {"split": ["train"] * 2, "clip_id": ["a", "b"], "x_pitch": [90.0, 98.0], "y_pitch": 34.0}
+        | {"autonomous": [True, False]}
+    )
+    balls.to_parquet(fake_repo / "in" / "ball_positions.parquet")
+    assert main(["eval", "tiny"]) == 0
+    df = pd.read_parquet(fake_repo / "out" / f"tiny__{SHA[:12]}.parquet")
+    values = df.set_index(["check", "variant", "metric"])["value"]
+    assert values["ball_coverage", "pipeline", "n_fallback"] == 1
+    assert values["ball_coverage", "pipeline", "n_paired"] == 1
+    assert values["ball_coverage", "pipeline", "fallback_n_paired"] == 1
+    assert values["ball_coverage", "pipeline", "fallback_median_error_m"] == pytest.approx(2.0)
+    assert values["ball_coverage", "pipeline", "fallback_n_off_5m"] == 0

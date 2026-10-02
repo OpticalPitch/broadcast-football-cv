@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+import pandas as pd
 from dotenv import load_dotenv
 
 from bfcv.interfaces import Image
@@ -25,6 +26,8 @@ from bfcv.interfaces import Image
 LABELS_FILE = "Labels-GameState.json"
 FRAMES_DIR = "img1"
 ENV_VAR = "SOCCERNET_LOCAL_DIR"
+# Columns of the analyst ball click file (A2 fallback), one row per clip.
+CLICK_COLUMNS = ["split", "clip_id", "frame_idx", "x_px", "y_px"]
 
 
 @dataclass(frozen=True)
@@ -189,3 +192,45 @@ class ClipFrames(Mapping[int, Image]):
 
     def _frame_indices(self) -> list[int]:
         return sorted(int(p.stem) for p in (self._clip_path / FRAMES_DIR).glob("*.jpg"))
+
+
+@dataclass(frozen=True)
+class BallClick:
+    """One analyst click on the resting ball, the A2 fallback for a clip without one.
+
+    Attributes:
+        split: dataset split of the clip.
+        clip_id: clip directory name, e.g. ``SNGS-067``.
+        frame_idx: frame the click was made on; it has a valid homography.
+        x_px, y_px: the click in full-resolution image pixels.
+    """
+
+    split: str
+    clip_id: str
+    frame_idx: int
+    x_px: float
+    y_px: float
+
+
+def load_ball_clicks(path: Path) -> dict[str, BallClick]:
+    """Clicks by ``clip_id``; a missing file means no clicks yet."""
+    if not path.is_file():
+        return {}
+    df = pd.read_csv(path, dtype={"split": str, "clip_id": str})
+    return {
+        str(r.clip_id): BallClick(
+            str(r.split), str(r.clip_id), int(r.frame_idx), float(r.x_px), float(r.y_px)
+        )
+        for r in df[CLICK_COLUMNS].itertuples(index=False)
+    }
+
+
+def save_ball_click(path: Path, click: BallClick) -> None:
+    """Add ``click`` to the click file, replacing an earlier click on the same clip."""
+    clicks = load_ball_clicks(path)
+    clicks[click.clip_id] = click
+    rows = sorted(clicks.values(), key=lambda c: (c.split, c.clip_id))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [[c.split, c.clip_id, c.frame_idx, c.x_px, c.y_px] for c in rows], columns=CLICK_COLUMNS
+    ).to_csv(path, index=False)

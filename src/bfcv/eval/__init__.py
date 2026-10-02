@@ -4,9 +4,9 @@
 2. ``clip_mae``: clip-level MAE per metric vs GT.
 3. ``spearman``: rank correlation of pipeline and GT clip means per metric.
 4. ``ball_coverage``: autonomous ball coverage and fallback rate over the cohort,
-   and the distance of the autonomous resting balls to the GT resting ball. With a
-   per-frame ball track (A2), also its frame coverage and per-frame distance to the
-   GT ball.
+   and the distance of the autonomous resting balls to the GT resting ball (and of
+   the fallback ones, for configs with a fallback). With a per-frame ball track
+   (A2), also its frame coverage and per-frame distance to the GT ball.
 5. ``gt_substitution``: clip-level MAE with one input replaced by GT, next to the
    plain pipeline MAE on the same clips: GT ball, GT teams, GT positions, GT
    homography. The GT
@@ -76,6 +76,9 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
     rows += [_row("ball_coverage", "pipeline", k, v) for k, v in coverage.items()]
     accuracy = ball_accuracy(cohort, balls, gt_ball, cfg.ball, cfg.ball_off_m)
     rows += [_row("ball_coverage", "pipeline", k, v) for k, v in accuracy.items()]
+    if "autonomous" in balls.columns:  # only configs with a fallback write the column
+        fallback = ball_accuracy(cohort, balls, gt_ball, cfg.ball, cfg.ball_off_m, False)
+        rows += [_row("ball_coverage", "pipeline", k, v) for k, v in fallback.items()]
     if cfg.ball_track is not None:
         track = pd.read_parquet(repo_root / cfg.ball_track)
         track_accuracy = ball_track_accuracy(cohort, track, gt_ball, cfg.ball_off_m)

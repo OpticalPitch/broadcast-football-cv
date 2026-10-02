@@ -11,7 +11,7 @@ from bfcv.eval.clip_level import METRICS
 from bfcv.eval.gt_homography import GT_H_COLUMNS
 from bfcv.eval.results import RESULT_COLUMNS, Revision
 from bfcv.io import ClipInfo
-from bfcv.pipeline import ClipRun
+from bfcv.pipeline import BALL_TRACK_COLUMNS, ClipRun
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHA = "fedcba9876543210fedcba9876543210fedcba98"
@@ -140,6 +140,37 @@ def test_eval_writes_one_results_table(fake_repo: Path, capsys: pytest.CaptureFi
     }
 
 
+def test_eval_without_ball_track_writes_no_track_rows(fake_repo: Path) -> None:
+    assert main(["eval", "tiny"]) == 0
+    df = pd.read_parquet(fake_repo / "out" / f"tiny__{SHA[:12]}.parquet")
+    assert not df["metric"].str.startswith("track_").any()
+
+
+def test_eval_scores_the_ball_track(fake_repo: Path) -> None:
+    path = fake_repo / "configs" / "tiny.yaml"
+    config = yaml.safe_load(path.read_text())
+    config["outputs"]["ball_track"] = "in/ball_track.parquet"
+    path.write_text(yaml.safe_dump(config))
+    pd.DataFrame(  # a: 3 m off the GT ball, b: lost, c: 8 m off
+        {
+            "split": ["train"] * 3,
+            "clip_id": ["a", "b", "c"],
+            "frame_idx": [1, 1, 1],
+            "x_m": [97.0, float("nan"), 92.0],
+            "y_m": [34.0, float("nan"), 34.0],
+            "ball_lost": [False, True, False],
+        }
+    ).to_parquet(fake_repo / "in" / "ball_track.parquet")
+
+    assert main(["eval", "tiny"]) == 0
+    df = pd.read_parquet(fake_repo / "out" / f"tiny__{SHA[:12]}.parquet")
+    values = df.set_index(["check", "variant", "metric"])["value"]
+    assert values["ball_coverage", "pipeline", "track_n_gt_frames"] == 3
+    assert values["ball_coverage", "pipeline", "track_frame_coverage"] == pytest.approx(2 / 3)
+    assert values["ball_coverage", "pipeline", "track_median_error_m"] == pytest.approx(5.5)
+    assert values["ball_coverage", "pipeline", "track_n_off_5m"] == 1
+
+
 def test_eval_missing_config_returns_1(fake_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["eval", "nope"]) == 1
     assert "nope.yaml" in capsys.readouterr().err
@@ -192,6 +223,19 @@ def test_run_writes_the_three_outputs(run_repo: Path, capsys: pytest.CaptureFixt
     printed = capsys.readouterr().out
     assert "SNGS-2: skipped: labels: broken" in printed
     assert "skipped 1 clips" in printed
+
+
+def test_run_writes_the_ball_track_when_configured(
+    run_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = run_repo / "configs" / "tiny.yaml"
+    config = yaml.safe_load(path.read_text())
+    config["outputs"]["ball_track"] = "out/tiny/ball_track.parquet"
+    path.write_text(yaml.safe_dump(config))
+    assert main(["run", "tiny"]) == 0
+    track = pd.read_parquet(run_repo / "out" / "tiny" / "ball_track.parquet")
+    assert list(track.columns) == BALL_TRACK_COLUMNS and track.empty
+    assert "ball track 0 rows" in capsys.readouterr().out
 
 
 def test_run_refuses_to_write_into_goldens(

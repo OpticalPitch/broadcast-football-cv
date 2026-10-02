@@ -23,9 +23,16 @@ from ultralytics.cfg import get_cfg
 from bfcv.ball import ThesisBallLocator
 from bfcv.calibration import TVCalibCache
 from bfcv.detection import UltralyticsTracker
-from bfcv.interfaces import BallPosition, Detections, Homographies, Tracks
+from bfcv.interfaces import BallPosition, BallTrack, Detections, Homographies, Tracks
 from bfcv.io import ClipInfo
-from bfcv.pipeline import BallStage, PipelineConfig, Stages, load_config, run_clip
+from bfcv.pipeline import (
+    BALL_TRACK_COLUMNS,
+    BallStage,
+    PipelineConfig,
+    Stages,
+    load_config,
+    run_clip,
+)
 from bfcv.team import HsvKMeansTeamAssigner
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -346,14 +353,16 @@ def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) 
 def test_every_config_sets_the_player_margin() -> None:
     for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
         margin = load_config(path).player_pitch_margin_m
-        expected = {"a2_player_margin": 2.0, "a2_clip_attack": 3.0}.get(path.stem, 0.0)
+        expected = {"a2_player_margin": 2.0, "a2_clip_attack": 3.0, "a2_ball_track": 3.0}.get(
+            path.stem, 0.0
+        )
         assert margin == expected, path.stem
 
 
-def test_only_a2_clip_attack_votes_the_attacking_team() -> None:
+def test_only_a2_clip_attack_and_ball_track_vote_the_attacking_team() -> None:
     for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
         pc = load_config(path).pitch_control
-        if path.stem == "a2_clip_attack":
+        if path.stem in ("a2_clip_attack", "a2_ball_track"):
             assert (pc.attack_team, pc.attack_gate_m) == ("clip", 5.0)
         else:
             assert (pc.attack_team, pc.attack_gate_m) == ("frame", None), path.stem
@@ -373,3 +382,87 @@ def test_a2_clip_attack_differs_from_player_margin_only_in_margin_attack_and_out
     pc_changed = {k for k in pc_base.keys() | pc_clip.keys() if pc_base.get(k) != pc_clip.get(k)}
     assert pc_changed == {"attack_team", "attack_gate_m"}
     assert clip["ball_detector"]["pitch_margin_m"] == 2.0  # the ball stage is unchanged
+
+
+def test_a2_ball_track_differs_from_clip_attack_only_in_ball_track_and_outputs() -> None:
+    base, track = _raw_config("a2_clip_attack"), _raw_config("a2_ball_track")
+    changed = {k for k in base.keys() | track.keys() if base.get(k) != track.get(k)}
+    assert changed == {"ball_track", "outputs"}
+    assert track["outputs"]["ball_track"] == "outputs/a2_ball_track/ball_track.parquet"
+
+    cfg = load_config(REPO_ROOT / "configs" / "a2_ball_track.yaml")
+    assert cfg.ball_track is not None
+    assert (cfg.ball_track.fps, cfg.ball_track.max_gap) == (25.0, cfg.ball.max_interp_gap)
+
+
+def test_only_a2_ball_track_has_a_ball_track() -> None:
+    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+        has_track = load_config(path).ball_track is not None
+        assert has_track == (path.stem == "a2_ball_track"), path.stem
+
+
+def test_ball_track_without_ball_detector_raises() -> None:
+    d = _raw_config("thesis_baseline")
+    d["ball_track"] = _raw_config("a2_ball_track")["ball_track"]
+    with pytest.raises(ValueError, match="ball_track needs ball_detector"):
+        PipelineConfig.from_dict("x", d)
+
+
+class _RecordingTrackFilter:
+    def __init__(self) -> None:
+        self.frames: list[int] = []
+        self.box_frames: list[int] = []
+
+    def track(
+        self,
+        clip_id: str,
+        detections: Detections,
+        homographies: Homographies,
+        frames: np.ndarray,
+    ) -> BallTrack:
+        self.frames = frames.tolist()
+        self.box_frames = detections.frame_idx.tolist()
+        n = len(frames)
+        return BallTrack(
+            clip_id=clip_id,
+            frame_idx=frames,
+            xy_m=np.full((n, 2), 50.0),
+            v_mps=np.zeros((n, 2)),
+            a_mps2=np.zeros((n, 2)),
+            observed=np.ones(n, dtype=bool),
+            lost=np.zeros(n, dtype=bool),
+        )
+
+
+def test_ball_track_gets_every_ball_frame_and_the_locator_boxes(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG)
+    clip, cache_dir = _make_clip(tmp_path, 45, seed=6)  # a Corner clip
+    tracker = _RecordingTrackFilter()
+    locator = _RecordingLocator()
+    stage = BallStage(_RecordingBallDetector(), locator, max_frame=12, track=tracker)
+    stages = Stages(
+        calibrator=TVCalibCache(cache_dir / "homographies_tvcalib.parquet"),
+        player=UltralyticsTracker(FakeYolo(6, WIDTH, HEIGHT), cfg.player_tracker),
+        teams=HsvKMeansTeamAssigner(cfg.team),
+        ball={"Corner": stage, "Direct free-kick": stage},
+    )
+
+    run = run_clip(clip, stages, cfg)
+
+    assert run.skip_reason is None
+    # Every frame the ball detector ran on, homography or not (9 none, 11 NaN) ...
+    assert tracker.frames == [1, 2, 3, 4, 6, 8, 9, 10, 11, 12]
+    # ... and the same boxes as the locator.
+    assert tracker.box_frames == locator.frames
+    assert list(run.ball_track.columns) == BALL_TRACK_COLUMNS
+    assert run.ball_track["frame_idx"].tolist() == tracker.frames
+    assert (run.ball_track["clip_id"] == clip.clip_id).all()
+    assert (run.ball_track["action_class"] == "Corner").all()
+
+
+def test_no_track_stage_gives_an_empty_ball_track(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG)
+    clip, cache_dir = _make_clip(tmp_path, 30, seed=7)
+    run = run_clip(clip, _stages(cfg, cache_dir, 7)[0], cfg)
+    assert run.skip_reason is None
+    assert run.ball_track.empty

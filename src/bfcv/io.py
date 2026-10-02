@@ -36,17 +36,21 @@ class OutputPaths:
     detections: Path
     ball_positions: Path
     pitch_control: Path
+    ball_track: Path | None = None  # A2 per-frame ball track, only if the config has one
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> OutputPaths:
+        track = d.get("ball_track")
         return cls(
             detections=Path(d["detections"]),
             ball_positions=Path(d["ball_positions"]),
             pitch_control=Path(d["pitch_control"]),
+            ball_track=None if track is None else Path(track),
         )
 
     def all(self) -> list[Path]:
-        return [self.detections, self.ball_positions, self.pitch_control]
+        paths = [self.detections, self.ball_positions, self.pitch_control]
+        return paths if self.ball_track is None else [*paths, self.ball_track]
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,9 @@ import pytest
 
 from bfcv.interfaces import (
     BallPosition,
+    BallTrack,
     BallTracker,
+    BallTrackFilter,
     Calibrator,
     Detections,
     Detector,
@@ -85,6 +87,26 @@ def test_homographies_reject_bad_matrix_shape() -> None:
         )
 
 
+def _ball_track(t: int = 3, **override: np.ndarray) -> BallTrack:
+    fields = {
+        "frame_idx": np.arange(1, t + 1, dtype=np.int64),
+        "xy_m": np.zeros((t, 2)),
+        "v_mps": np.zeros((t, 2)),
+        "a_mps2": np.zeros((t, 2)),
+        "observed": np.ones(t, dtype=bool),
+        "lost": np.zeros(t, dtype=bool),
+    }
+    return BallTrack(clip_id="clip", **(fields | override))
+
+
+def test_ball_track_constructs_and_rejects_bad_shapes() -> None:
+    assert len(_ball_track()) == 3
+    with pytest.raises(ValueError, match="v_mps"):
+        _ball_track(v_mps=np.zeros((3, 3)))
+    with pytest.raises(ValueError, match="lost"):
+        _ball_track(lost=np.zeros(2, dtype=bool))
+
+
 def test_outputs_are_frozen() -> None:
     ball = BallPosition(
         clip_id="clip", x_m=0.0, y_m=0.0, n_raw_detections=1, n_interpolated=0, autonomous=True
@@ -126,6 +148,17 @@ class _BallTracker:
         return None
 
 
+class _BallTrackFilter:
+    def track(
+        self,
+        clip_id: str,
+        detections: Detections,
+        homographies: Homographies,
+        frames: np.ndarray,
+    ) -> BallTrack:
+        return _ball_track()
+
+
 @pytest.mark.parametrize(
     ("impl", "protocol"),
     [
@@ -134,6 +167,7 @@ class _BallTracker:
         (_Tracker(), Tracker),
         (_TeamAssigner(), TeamAssigner),
         (_BallTracker(), BallTracker),
+        (_BallTrackFilter(), BallTrackFilter),
     ],
 )
 def test_adapters_satisfy_protocols(impl: object, protocol: type) -> None:

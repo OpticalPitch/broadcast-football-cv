@@ -120,6 +120,13 @@ Finding from A1 (thesis goldens, GT players and GT teams, frames 1 to 31): the p
 
 ## A3: Velocity-aware Pitch Control
 
+The GT reference (thesis `scripts/run_pc_gt_full.py`) is the same zero-velocity model on GT positions, so a velocity config scored against it measures the model change, not pipeline error. Each config is therefore scored against a GT reference built with its own model: GT positions, GT velocities from the GT `track_id` with the same estimator, per-frame GT ball. Velocity comes from the detection rows of frames 1 to 31 only, the frames GT has; speeds above 12 m/s (the LaurieOnTracking `maxspeed`) are treated as 0. Order: diagnosis, `velocity.py`, kinematic time-to-intercept, GT reference in eval, config `a3_velocity` against `a2_ball_fallback`. A3 can only show that velocity is measurable without hurting the ranking; whether the velocity model is closer to reality is A4's question.
+
+- [x] Diagnosis (GT detections and `a2_ball_fallback` detections, frames 1 to 31; velocity from a local linear fit over `frame_idx` per track, windows 0.2, 0.4, 0.6 and 1.0 s; 18082 Hungarian pairs at the 5 m eval gate). The zero-velocity GT reference rebuilt from GT positions matches `pitch_control_gt_full.parquet` exactly (949 frames)
+  - Players hardly move in this window: GT speed median 0.5 m/s, p90 1.5 m/s, p99 3.7 to 4.4 m/s; 5 to 6% of GT rows above 2 m/s
+  - Upper bound on what velocity can change: the GT reference with GT velocities minus the zero-velocity GT reference (31 clips) moves clip means by 0.006 to 0.019 on average per metric (`pc_in_box` 0.018 to 0.019, max 0.061 to 0.094 in one clip), signed mean within +-0.007, Spearman against the zero-velocity clip ranking 0.95 to 0.996. That is about a tenth of the current pipeline error (`a2_ball_fallback`: `pc_in_box` bias +0.168, `pc_mean` MAE 0.146)
+  - Pipeline position jitter around the local fit: median 0.12 to 0.17 m, p90 0.37 to 0.61 m (GT 0.002 to 0.02 m, p90 up to 0.09 m). It inflates pipeline speeds (median 1.84, 1.12, 0.98, 0.82 m/s from the shortest to the longest window; p99 24 to 13 m/s; 4.7 to 1.2% of rows above 12 m/s)
+  - Pipeline velocity vs GT velocity on matched rows: error median 1.61, 0.94, 0.78, 0.59 m/s, p90 5.30, 3.88, 3.40, 2.72 m/s. Assuming zero velocity is closer at every window: error median 0.49 to 0.52, p90 1.47 to 1.56 m/s. Corners and free kicks are the same
 - [ ] Velocity from smoothed position deltas (Savitzky-Golay or Kalman), cap implausible speeds
 - [ ] Extend time-to-intercept with velocity (Spearman et al. 2017; Fernandez & Bornn 2018)
 - [ ] Compare against zero-velocity config through eval, keep whichever ranks better

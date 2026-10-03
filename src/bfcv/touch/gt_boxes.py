@@ -1,0 +1,77 @@
+"""Ground-truth player boxes from the GSR labels, per frame, with their track id.
+
+The touch annotator draws them so a click on a player gives the GSR ``track_id``,
+which is the player id of a touch label.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from bfcv.io import frame_image_ids
+
+# Players and goalkeepers; referees and the ball are not touch candidates.
+PLAYER_CATEGORIES = (1, 2)
+
+
+@dataclass(frozen=True)
+class GtBox:
+    """One labelled player box on one frame.
+
+    Attributes:
+        track_id: GSR track id, constant for a player over the clip.
+        role: ``player`` or ``goalkeeper``.
+        x1_px, y1_px, x2_px, y2_px: top-left and bottom-right corner, image pixels.
+    """
+
+    track_id: int
+    role: str
+    x1_px: float
+    y1_px: float
+    x2_px: float
+    y2_px: float
+
+    @property
+    def area_px2(self) -> float:
+        return (self.x2_px - self.x1_px) * (self.y2_px - self.y1_px)
+
+    def contains(self, x_px: float, y_px: float) -> bool:
+        return self.x1_px <= x_px <= self.x2_px and self.y1_px <= y_px <= self.y2_px
+
+
+def gt_boxes_by_frame(labels: Mapping[str, Any]) -> dict[int, list[GtBox]]:
+    """Player and goalkeeper boxes of every labelled frame.
+
+    Args:
+        labels: a clip's ``Labels-GameState.json``.
+
+    Returns:
+        frame_idx -> boxes in label order; frames without a box are absent.
+    """
+    frame_of = {img: f for f, img in frame_image_ids(labels).items() if img is not None}
+    boxes: dict[int, list[GtBox]] = {}
+    for a in labels["annotations"]:
+        box, track_id = a.get("bbox_image"), a.get("track_id")
+        frame = frame_of.get(a.get("image_id"))
+        if a.get("category_id") not in PLAYER_CATEGORIES or not box or track_id is None:
+            continue
+        if frame is None:
+            continue
+        x, y = float(box["x"]), float(box["y"])
+        role = str((a.get("attributes") or {}).get("role"))
+        boxes.setdefault(frame, []).append(
+            GtBox(int(track_id), role, x, y, x + float(box["w"]), y + float(box["h"]))
+        )
+    return dict(sorted(boxes.items()))
+
+
+def box_at(boxes: Sequence[GtBox], x_px: float, y_px: float) -> GtBox | None:
+    """The smallest box containing the point, None if no box does.
+
+    In a crowd the boxes overlap; the smallest one under a click on a player's body is
+    the best guess, and the annotator shows it so a wrong pick is seen.
+    """
+    hit = [b for b in boxes if b.contains(x_px, y_px)]
+    return min(hit, key=lambda b: b.area_px2) if hit else None

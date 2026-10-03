@@ -21,8 +21,22 @@ Project 1 at M2 (ball tracker with velocity and acceleration stable).
 
 ## B1: Labels
 
-- [ ] Annotate touch frame and player ID on the 33 GSR clips with a simple clip annotator
+- [ ] Annotate touch frame, player ID and body part on the 33 GSR clips with a simple clip annotator
 - [ ] Request SoccerNet Ball Action Spotting labels for comparison with published results (optional, later)
+
+Decided 2026-10-03:
+
+- **Window:** each clip is labelled exhaustively inside a frame window (set-piece kick until the ball is dead, out of view or the clip ends). Eval scores only inside the window, so a detection there without a label is a false positive. A window without touches is a labelled clip; a clip without a window is not labelled yet.
+- **Player ID:** the GSR ground-truth `track_id`, picked by clicking the ground-truth box drawn on the frame. The click pixel is stored too; `track_id` is empty where the click hits no box (e.g. a referee).
+- **Body part:** `foot`, `head` or `other` per touch, labelled now so B6 needs no second pass.
+- **Files:** `data/labels/touch_windows.csv` (`split, clip_id, start_frame, end_frame`, inclusive) and `data/labels/touches.csv` (`split, clip_id, frame_idx, track_id, x_px, y_px, body_part`). Gitignored like the ball clicks; checksums go into `tests/golden/MANIFEST.sha256` once the 33 clips are labelled.
+- **Tool:** `bfcv annotate b1_touch_labels <clip_id>` (`src/bfcv/touch/`, config `configs/b1_touch_labels.yaml`). Keys: `a`/`d` one frame, `z`/`c` ten frames, space play or pause, `[` and `]` window start and end, click selects a player, `f`/`h`/`o` stores the touch with its body part, `x` deletes the touches on the frame, `n`/`p` next or previous touch, `s` save, `q` quit.
+
+Labelling convention:
+
+- A touch is any contact that changes the ball's motion, including the set-piece kick itself, deflections and goalkeeper saves or catches. Each dribble touch is its own label.
+- The touch frame is the first frame the ball is in contact; if the contact is hidden, the first frame the trajectory visibly changes.
+- A catch or carry is one touch at first contact. Hands, chest and thigh are `other`.
 
 ## B2: Pose
 

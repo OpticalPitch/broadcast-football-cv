@@ -35,7 +35,7 @@ Continuation of the MSc thesis repo `soccernet-setpiece-vision` (frozen at tag `
 
 ## Eval
 - `eval` writes one results table per run with config name and commit hash.
-- Only the five checks in the plan. Thesis-grade stats (ICC, Bland-Altman, bootstrap) are not part of per-run eval.
+- Only the six checks in the plan (the five from Eval plus the A4 ranking test). Thesis-grade stats (ICC, Bland-Altman, bootstrap) are not part of per-run eval.
 
 ## Code style
 - Python 3.11+, type hints, dataclasses for stage outputs, NumPy arrays with documented shapes and units (pixels vs metres, frame index vs seconds).

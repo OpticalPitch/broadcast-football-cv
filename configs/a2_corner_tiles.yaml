@@ -116,3 +116,12 @@ eval:
   # ball over the `ball:` rest window, else over all GT frames) counts as off.
   ball_off_m: 5.0
   results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run
+  ranking:  # A4: seeded random sets of clips, each ranked by the pipeline and by GT
+    set_size: 10  # set pieces per set
+    n_sets: 10000  # the sets share clips: a sampling resolution, not a sample size
+    top_k: 3  # clips in both the pipeline's and GT's top 3 of a set
+    seed: 0
+    primary: pc_in_box  # the metric the pass rule applies to, on all clips
+    # Pass rule, fixed on 2026-10-03 before the first run.
+    pass_rho_median: 0.6  # median Spearman over the sets
+    pass_top_k_overlap: 2.0  # mean top-k overlap in clips; chance is top_k^2 / set_size = 0.9

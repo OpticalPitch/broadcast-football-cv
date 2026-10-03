@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from bfcv.ball import BallConfig
+from bfcv.eval.ranking import RankingConfig
 from bfcv.io import OutputPaths
 from bfcv.pitch_control import PitchControlConfig
 
@@ -36,6 +37,7 @@ class EvalConfig:
         ball_off_m: a resting ball further than this many pitch metres from the GT
             resting ball counts as off, for ball accuracy.
         ball: the pipeline's rest window, reused for the GT resting ball.
+        ranking: ranking test settings (A4).
         results_dir: directory of the per-run results tables.
         pitch_control_model: pitch control settings, for GT substitution reruns.
     """
@@ -53,6 +55,7 @@ class EvalConfig:
     match_gate_m: float
     ball_off_m: float
     ball: BallConfig
+    ranking: RankingConfig
     results_dir: Path
     pitch_control_model: PitchControlConfig
 
@@ -73,6 +76,7 @@ class EvalConfig:
             match_gate_m=float(ev["match_gate_m"]),
             ball_off_m=float(ev["ball_off_m"]),
             ball=BallConfig.from_dict(d["ball"]),
+            ranking=RankingConfig.from_dict(ev["ranking"]),
             results_dir=Path(ev["results_dir"]),
             pitch_control_model=PitchControlConfig.from_dict(d["pitch_control"]),
         )

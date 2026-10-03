@@ -38,7 +38,8 @@ def test_unknown_command_is_a_usage_error() -> None:
 def _pc(clip_ids: list[str], value: float) -> pd.DataFrame:
     return pd.DataFrame(
         [
-            {"split": "train", "clip_id": c, "frame_idx": 1} | dict.fromkeys(METRICS, value + i)
+            {"split": "train", "clip_id": c, "frame_idx": 1, "action_class": "Corner"}
+            | dict.fromkeys(METRICS, value + i)
             for i, c in enumerate(clip_ids)
         ]
     )
@@ -52,7 +53,7 @@ def fake_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     data = tmp_path / "in"
     data.mkdir()
     config["outputs"] = {k: f"in/{k}.parquet" for k in config["outputs"]}
-    scalars = {"match_gate_m": 5.0, "ball_off_m": 5.0}
+    scalars = {"match_gate_m": 5.0, "ball_off_m": 5.0, "ranking": config["eval"]["ranking"]}
     config["eval"] = {k: f"in/{k}.parquet" for k in config["eval"] if k not in scalars} | {
         "results_dir": "out",
         **scalars,
@@ -132,12 +133,16 @@ def test_eval_writes_one_results_table(fake_repo: Path, capsys: pytest.CaptureFi
     assert values["gt_substitution", "gt_homography", "n_clips"] == 2
     variants = set(df.loc[df["check"] == "pc_in_box_bias", "variant"])
     assert variants == {"pipeline", "gt_ball", "gt_teams", "gt_positions", "gt_homography"}
+    # Two clips are fewer than a set of 10: the ranking test only reports the count.
+    assert values["ranking_sets", "all", "pc_in_box/n_clips"] == 2
+    assert ("ranking_sets", "all", "pc_in_box/passed") not in values
     assert set(df["check"]) == {
         "pc_in_box_bias",
         "clip_mae",
         "spearman",
         "ball_coverage",
         "gt_substitution",
+        "ranking_sets",
     }
 
 

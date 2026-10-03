@@ -1,4 +1,4 @@
-"""Per-run eval: the five checks listed in the Project 1 plan, nothing more.
+"""Per-run eval: the six checks listed in the Project 1 plan, nothing more.
 
 1. ``pc_in_box_bias``: clip-level bias of ``pc_in_box`` (pipeline minus GT).
 2. ``clip_mae``: clip-level MAE per metric vs GT.
@@ -12,6 +12,9 @@
    homography. The GT
    teams and GT positions rows also carry the player matching diagnostics. Check 1
    is repeated for every substitution variant.
+6. ``ranking_sets``: the A4 ranking test. Random sets of clips ranked by the pipeline
+   and by GT, per metric, over all clips and per action class, with the pass verdict
+   of the primary metric.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from bfcv.eval.config import EvalConfig
 from bfcv.eval.coverage import ball_accuracy, ball_coverage, ball_track_accuracy
 from bfcv.eval.gt_homography import fit_cohort_from_labels, load_gt_homographies
 from bfcv.eval.matching import match_players, match_stats
+from bfcv.eval.ranking import ranking_rows
 from bfcv.eval.substitution import (
     with_gt_ball,
     with_gt_homography,
@@ -72,6 +76,7 @@ def run_eval(cfg: EvalConfig, repo_root: Path) -> list[Row]:
     rows.append(_row("pc_in_box_bias", "pipeline", "pc_in_box", by_metric.at["pc_in_box", "bias"]))
     rows += [_row("clip_mae", "pipeline", m, v) for m, v in by_metric["mae"].items()]
     rows += [_row("spearman", "pipeline", m, v) for m, v in by_metric["spearman"].items()]
+    rows += ranking_rows(pipe_pc, gt_pc, cfg.ranking)
     coverage = ball_coverage(cohort, balls)
     rows += [_row("ball_coverage", "pipeline", k, v) for k, v in coverage.items()]
     accuracy = ball_accuracy(cohort, balls, gt_ball, cfg.ball, cfg.ball_off_m)

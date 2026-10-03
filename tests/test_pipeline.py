@@ -352,8 +352,14 @@ def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) 
     )
 
 
+def _pipeline_config_paths() -> list[Path]:
+    """Every experiment config; ``b1_*`` are label configs without a pipeline."""
+    paths = sorted((REPO_ROOT / "configs").glob("*.yaml"))
+    return [p for p in paths if not p.stem.startswith("b1_")]
+
+
 def test_every_config_sets_the_player_margin() -> None:
-    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+    for path in _pipeline_config_paths():
         margin = load_config(path).player_pitch_margin_m
         expected = {
             "a2_player_margin": 2.0,
@@ -365,7 +371,7 @@ def test_every_config_sets_the_player_margin() -> None:
 
 
 def test_only_the_latest_a2_configs_vote_the_attacking_team() -> None:
-    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+    for path in _pipeline_config_paths():
         pc = load_config(path).pitch_control
         if path.stem in ("a2_clip_attack", "a2_ball_track", "a2_ball_fallback"):
             assert (pc.attack_team, pc.attack_gate_m) == ("clip", 5.0)
@@ -401,7 +407,7 @@ def test_a2_ball_track_differs_from_clip_attack_only_in_ball_track_and_outputs()
 
 
 def test_only_a2_ball_track_and_fallback_have_a_ball_track() -> None:
-    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+    for path in _pipeline_config_paths():
         has_track = load_config(path).ball_track is not None
         assert has_track == (path.stem in ("a2_ball_track", "a2_ball_fallback")), path.stem
 
@@ -416,7 +422,7 @@ def test_a2_ball_fallback_differs_from_ball_track_only_in_fallback_and_outputs()
 
 
 def test_only_a2_ball_fallback_has_a_fallback() -> None:
-    for path in sorted((REPO_ROOT / "configs").glob("*.yaml")):
+    for path in _pipeline_config_paths():
         has_fallback = load_config(path).ball_fallback is not None
         assert has_fallback == (path.stem == "a2_ball_fallback"), path.stem
 

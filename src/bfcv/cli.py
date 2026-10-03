@@ -1,5 +1,5 @@
 """Command line entry point: ``bfcv run | eval | render <config>`` and
-``bfcv click <config> <clip_id>``."""
+``bfcv click | annotate <config> <clip_id>``."""
 
 from __future__ import annotations
 
@@ -19,12 +19,18 @@ from bfcv.io import (
     ClipInfo,
     OutputPaths,
     discover_setpiece_clips,
+    frame_image_ids,
     gsr_root,
     load_ball_clicks,
     load_frame,
+    load_labels,
     save_ball_click,
 )
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
+from bfcv.touch.annotate import TouchSession, run_annotate_window
+from bfcv.touch.config import load_touch_label_config
+from bfcv.touch.gt_boxes import gt_boxes_by_frame
+from bfcv.touch.labels import load_touches, load_windows, save_clip_labels
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Thesis reference outputs: `run` never writes here.
@@ -35,6 +41,7 @@ COMMANDS = {
     "eval": "Evaluate a run against ground truth and write a results table.",
     "render": "Render pitch-view visuals for a run.",
     "click": "Click the resting ball of one clip, the fallback when none is found.",
+    "annotate": "Label the ball touches of one clip by hand (window, player, body part).",
 }
 
 
@@ -48,6 +55,14 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("clip_id", help="Clip directory name, e.g. SNGS-067.")
             sub.add_argument(
                 "--frame", type=int, default=None, help="First frame to show (default: rest frame)."
+            )
+        if name == "annotate":
+            sub.add_argument("clip_id", help="Clip directory name, e.g. SNGS-067.")
+            sub.add_argument(
+                "--frame",
+                type=int,
+                default=None,
+                help="First frame to show (default: start of the saved window, else frame 1).",
             )
     return parser
 
@@ -177,6 +192,55 @@ def _click(config: str, clip_id: str, frame: int | None) -> int:
     return 0
 
 
+def _annotate(config: str, clip_id: str, frame: int | None) -> int:
+    path = _config_path("annotate", config)
+    if path is None:
+        return 1
+    cfg = load_touch_label_config(path)
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv annotate: {e}", file=sys.stderr)
+        return 1
+    cohort = discover_setpiece_clips(root, cfg.splits, cfg.actions)
+    clips = [c for c in cohort if c.clip_id == clip_id]
+    if not clips:
+        print(f"bfcv annotate: {clip_id} is not a clip of the {config} cohort", file=sys.stderr)
+        return 1
+    clip = clips[0]
+    labels = load_labels(clip.clip_path)
+
+    windows_path, touches_path = REPO_ROOT / cfg.windows, REPO_ROOT / cfg.touches
+    window = load_windows(windows_path).get(clip_id)
+    if frame is None:
+        frame = 1 if window is None else window.start_frame
+    try:
+        session = TouchSession.start(
+            clip,
+            sorted(frame_image_ids(labels)),
+            gt_boxes_by_frame(labels),
+            frame,
+            window,
+            load_touches(touches_path).get(clip_id, ()),
+        )
+    except ValueError as e:
+        print(f"bfcv annotate: {e}", file=sys.stderr)
+        return 1
+    result = run_annotate_window(session, lambda f: load_frame(clip.clip_path, f), cfg)
+    if result is None:
+        print(f"{clip_id}: not saved")
+        return 0
+    window, touches = result
+    save_clip_labels(windows_path, touches_path, window, touches, cfg.body_parts)
+    labelled = set(load_windows(windows_path)) & {c.clip_id for c in cohort}
+    print(
+        f"{clip_id}: saved {len(touches)} touches in frames {window.start_frame} to "
+        f"{window.end_frame} -> {touches_path}"
+    )
+    print(f"labelled {len(labelled)} of {len(cohort)} clips")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "run":
@@ -185,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
         return _eval(args.config)
     if args.command == "click":
         return _click(args.config, args.clip_id, args.frame)
+    if args.command == "annotate":
+        return _annotate(args.config, args.clip_id, args.frame)
     print(f"bfcv {args.command}: not implemented yet (config={args.config})", file=sys.stderr)
     return 1
 

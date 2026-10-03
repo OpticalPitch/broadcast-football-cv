@@ -60,6 +60,7 @@ One command, `cli eval <config-name>`, writes one results table per run.
 | Does the penalty box work? | `pc_in_box` clip-level bias |
 | How close are we overall? | Clip-level MAE per metric vs GT |
 | Can it rank set pieces? | Spearman between predicted and GT clip ranking |
+| Would a coach get the same order? (A4) | Sets of 10 clips: Spearman and top-3 overlap, predicted vs GT |
 | How many clips run without help? | Autonomous ball coverage, fallback rate |
 | Where does the error come from? | GT substitution: rerun with GT positions / GT teams / GT ball / GT homography, compare MAE |
 
@@ -135,6 +136,9 @@ The GT reference (thesis `scripts/run_pc_gt_full.py`) is the same zero-velocity 
 ## A4: Ranking test
 
 - [ ] Ranking test: sets of 10 set pieces, predicted vs GT ranking; this is the check that decides whether the tool is useful to a coach
+  - Built as a sixth eval check, `ranking_sets` (`bfcv.eval.ranking`, settings in `eval.ranking`), on the clip means eval already has, so every config gets it without a rerun. 10000 seeded random sets of 10 clips (C(31, 10) is about 44 million, so sampled); each set is ranked by the pipeline and by the GT clip means. Per metric: median and 10th percentile of the per-set Spearman, the fraction of sets with a positive Spearman, and the mean top-3 overlap (clips in both top 3, highest attacking control first). Over all clips and per action class; a stratum with fewer than 10 clips reports only its size
+  - Pass rule, fixed on 2026-10-03 before the first run: on `pc_in_box` over all clips, median Spearman at least 0.6 and mean top-3 overlap at least 2 of 3 (chance 0.9 of 3). `pc_in_box` is the metric a coach would rank set pieces on, and the weakest one so far. The other metrics and the strata are reported, not judged
+  - Limits: the sets share clips (31 scored clips), so 10000 sets are a sampling resolution and not 10000 trials; the cohort is also the one A1 and A2 were tuned on, with no held-out set; and the reference is the Shaw model on GT positions, not what happened in the match
 
 ## A5: Video-agnostic pipeline (after Project 2)
 

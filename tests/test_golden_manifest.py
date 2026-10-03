@@ -1,4 +1,4 @@
-"""Check data/golden and data/reference against tests/golden/MANIFEST.sha256.
+"""Check data/golden, data/reference and data/labels against tests/golden/MANIFEST.sha256.
 
 The manifest uses ``sha256sum`` / ``shasum -a 256`` output format, one
 ``<hex>  <path>`` line per file, paths relative to the repo root.
@@ -12,7 +12,11 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = REPO_ROOT / "tests" / "golden" / "MANIFEST.sha256"
-ALLOWED_ROOTS = (PurePosixPath("data/golden"), PurePosixPath("data/reference"))
+ALLOWED_ROOTS = (
+    PurePosixPath("data/golden"),
+    PurePosixPath("data/reference"),
+    PurePosixPath("data/labels"),
+)
 _LINE = re.compile(r"^(?P<digest>[0-9a-f]{64}) [ *](?P<path>.+)$")
 
 
@@ -33,7 +37,7 @@ def parse_manifest(text: str) -> tuple[dict[str, str], list[str]]:
         if posix.is_absolute() or ".." in posix.parts:
             errors.append(f"line {lineno}: path must be relative without '..': {path}")
         elif not any(posix.is_relative_to(root) for root in ALLOWED_ROOTS):
-            errors.append(f"line {lineno}: path outside data/golden or data/reference: {path}")
+            errors.append(f"line {lineno}: path outside the allowed data folders: {path}")
         elif path in entries:
             errors.append(f"line {lineno}: duplicate entry: {path}")
         else:

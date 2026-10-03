@@ -21,7 +21,7 @@ Project 1 at M2 (ball tracker with velocity and acceleration stable).
 
 ## B1: Labels
 
-- [ ] Annotate touch frame, player ID and body part on the 33 GSR clips with a simple clip annotator
+- [x] Annotate touch frame, player ID and body part on the 33 GSR clips with a simple clip annotator
 - [ ] Request SoccerNet Ball Action Spotting labels for comparison with published results (optional, later)
 
 Decided 2026-10-03:
@@ -37,6 +37,21 @@ Labelling convention:
 - A touch is any contact that changes the ball's motion, including the set-piece kick itself, deflections and goalkeeper saves or catches. Each dribble touch is its own label.
 - The touch frame is the first frame the ball is in contact; if the contact is hidden, the first frame the trajectory visibly changes.
 - A catch or carry is one touch at first contact. Hands, chest and thigh are `other`.
+
+Result 2026-10-03, 33 of 33 clips labelled by one annotator, all labels valid (no touch outside its window, no duplicate):
+
+| | Clips | Touches | Window frames |
+|---|---|---|---|
+| Corner | 17 | 233 | 10,053 |
+| Direct free-kick | 16 | 158 | 7,181 |
+| All | 33 | 391 | 17,234 |
+
+- Touches per clip: min 1, median 12, max 23. No clip without a touch.
+- Body part: foot 315, head 46, other 30.
+- `track_id` empty in 18 of 391 touches (4.6%, the click hit no ground-truth box). Attribution accuracy is scored on the other 373.
+- Windows: min 44, median 608, max 630 frames. The first touch (the set-piece kick) sits at frame 152 to 176, median 164, so most windows run from the kick to near the end of the clip.
+- Consequence for B3: touches start after frame 151, the ball tracker of Project 1 only sees frames 1 to 31. B3 needs ball detection over the windows, 17,234 frames in total.
+- Checksums of both files are in `tests/golden/MANIFEST.sha256`.
 
 ## B2: Pose
 

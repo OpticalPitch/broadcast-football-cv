@@ -226,6 +226,40 @@ Around the touch frames (233 corner touches, 158 free-kick touches):
 - The breakdown numbers in the three lines above come from the approximated windows (16,259 ground-truth frames).
 - No further change without a decision: any new rule for the chain would now be chosen on the cohort ground truth.
 
+### Round 2: the chain step
+
+- [ ] Step A: chain over boxes instead of whole tracklets, numbers
+- [ ] Step B: static test on the pitch plane, numbers
+
+Decided 2026-10-04 after the round 1 numbers, so this round is designed with the cohort result known. The pass rule and its thresholds stay. Both rules below are written down before their run; no parameter changes after a run.
+
+Diagnosis of the chain step (approximated windows, share of ground-truth frames):
+
+| | |
+|---|---|
+| A box on the ball is in some tracklet | 71.9% |
+| Best chain that uses only ball tracklets (oracle) | 59.7% |
+| Chain as built in round 1 | 54.3% |
+
+- Cause A, 12 points: the chain takes whole tracklets and they must not overlap in time. Of the 622 ball tracklets 311 pairs overlap (parallel tracklets on the same ball, tails that claim a late low-score box), so even the oracle cannot use them.
+- Cause B, 5 points and the lock-on clips: long distractor tracklets win by score mass. The twelve heaviest wrong tracklets in the chain have 54 to 188 boxes at score 0.4 to 0.7; their image path spans 3 to 77 ball diameters because the camera pans, so the pixel static rule does not fire. SNGS-042, 156 and 193: oracle 75%, 78%, 26%, chain 0%, 12%, 0%.
+
+Step A, chain over boxes:
+
+- The dynamic program runs over the boxes of all tracklets in frame order, at most one box per frame. A box is worth its score, times 0.2 if its tracklet is static (rule of round 1).
+- The step to the next box of the same tracklet is free. The step to a box of another tracklet on a later frame, under the link rule of round 1 (at most 10 frames between, within the top ball speed), costs 0.25: one box at the start score, so the chain does not flip between two parallel tracklets frame by frame. Any other jump costs 2.0 as before and leaves the frames between as lost.
+- Consecutive chosen boxes of one tracklet form a piece. Pieces are smoothed one by one with straight bridges between linked pieces, as the tracklets were.
+- Tracklet step, its parameters and the smoother are unchanged.
+
+Step B, static test on the pitch plane:
+
+- For a camera that rotates and zooms, the image-to-pitch homography maps a point fixed in the world to a fixed pitch position, on the ground or not. A static object is therefore static after projection even while the camera pans; a ball in flight projects to the wrong place but still moves.
+- Per tracklet: the box centres are projected with the cached TVCalib homographies (never recomputed). Net ground speed is the distance between the median position of the first third and of the last third of the boxes over the time between them. Below 1.0 m/s the tracklet is static (weight times 0.2).
+- A long distractor averages the calibration noise (about 1 m per frame, A2) far below that bound; a tracklet of a few boxes comes out as moving and keeps its small weight. With fewer than 6 projected boxes the pixel rule of round 1 applies.
+- The track itself stays in image pixels.
+
+Not in this round: bridging rule, tracklet gates, score thresholds, size rules, player boxes, any detection run.
+
 ## B3: Rule-based contact v1
 
 - [ ] Foot-to-ball distance normalised by player height (image)

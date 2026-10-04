@@ -146,7 +146,7 @@ Result 2026-10-04, all 33 windows:
 
 - [x] Cached box loader, scorer against the ground-truth ball boxes, `bfcv run b3_ball_track` with the raw-box baseline
 - [ ] Baseline run on the label windows matches the pre-work table
-- [ ] Tracker (tracklets, global chain, smoothing and bridging) in image pixels
+- [x] Tracker (tracklets, global chain, smoothing and bridging) in image pixels
 - [ ] Numbers on the 33 clips against the baseline, pass rule outcome
 
 Decided 2026-10-04, before any tracker code:
@@ -188,6 +188,23 @@ Tracklet weight, fixed on this before the 33-clip run:
 - No size rule and no player-box rule. The wrong objects are larger than the ball on these four clips, but a size bound would be read off the cohort ground truth.
 
 Scorer (`bfcv.touch.ball_track_eval`, config `b3_ball_track`): one position per frame, counts per clip pooled per action. The raw-box baseline is the best box per frame at score >= 0.25 run through the same scorer. Its touch columns use that top box, so "hit on both sides" is below the pre-work's 72.1% and 75.9%, which counted any box of the frame.
+
+Tracker (`bfcv.touch.ball_track.ChainBallTracker` behind `ImageBallTracker`, output `BallTrackPx`), first numbers 2026-10-04. Windows approximated by the padded detector frames, no touch labels read, so the touch columns and the official pass rule line are still open (`bfcv run b3_ball_track`):
+
+| | Hit, corners | Hit, free kicks | Off the ball, corners | Off the ball, free kicks |
+|---|---|---|---|---|
+| Raw top box, score >= 0.25 | 62.6% | 63.0% | 21.6% | 24.3% |
+| Tracker, first run | 54.6% | 56.7% | 36.2% | 36.2% |
+| Tracker after the gate fix | 62.1% | 61.0% | 29.8% | 32.5% |
+| Pass rule | >= 75% | >= 75% | <= 10% | <= 10% |
+
+- The pass rule is not met and the tracker does not beat the raw boxes. The thresholds stay.
+- One change was made after the first run, and it is the only one. With `jerk_std_pxps3` 2.0e+5 the gate reached 117 px after one missed frame and 356 px after three, so tracklets hopped between objects (steps up to 32 ball diameters per frame, seen without ground truth). The step to a tracklet's next box is now capped at the top ball speed, the process noise is 3.0e+4, and each tracklet is smoothed on its own with straight bridges between linked tracklets. The trigger was the ground-truth run, so this is not a blind result.
+- Where the ball is lost, over 16,259 ground-truth frames: a box on the ball exists in 73.3%, it is inside some tracklet in 71.9%, the chain's box is on the ball in 54.3%. The tracklet step keeps nearly every hit; the chain step loses 18 points.
+- Of 3,241 tracklets 622 are mostly on the ball. They carry 7,949 of 14,392 weight units, yet 23% of the boxes in the chain come from other tracklets (2,839 of 12,138).
+- Bridged positions are on the ball in 35% of their frames, against 81 to 83% in the oracle check: a bridge is only as good as the tracklets at both ends.
+- SNGS-193 and 042 are off the ball in every frame, SNGS-156 in 88%. The static rule does not remove the object in 193.
+- No further change without a decision: any new rule for the chain would now be chosen on the cohort ground truth.
 
 ## B3: Rule-based contact v1
 

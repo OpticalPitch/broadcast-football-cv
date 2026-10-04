@@ -142,6 +142,41 @@ Result 2026-10-04, all 33 windows:
 - Known limit: for a player cut off by the frame edge or mostly hidden, the model still returns a full skeleton, so the keypoint height can exceed the box height several times over (seen: 24 px box, 81 px keypoint height). B3 needs a bound on the ratio before it normalises by this height.
 - Licence: rtmlib is Apache 2.0, ONNX Runtime MIT. The weights are trained on AI Challenger, MS COCO, CrowdPose, MPII, sub-JHMDB, Halpe and PoseTrack18 (https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose); the terms of these datasets are not checked yet, so the weights count as unclear for commercial use.
 
+## B3 step 1: ball track over the label windows
+
+- [x] Cached box loader, scorer against the ground-truth ball boxes, `bfcv run b3_ball_track` with the raw-box baseline
+- [ ] Baseline run on the label windows matches the pre-work table
+- [ ] Tracker (tracklets, global chain, smoothing and bridging) in image pixels
+- [ ] Numbers on the 33 clips against the baseline, pass rule outcome
+
+Decided 2026-10-04, before any tracker code:
+
+- **Frame:** raw image pixels. The pitch-plane projection is wrong for a ball in flight, and the ground-truth ball boxes and the foot-to-ball distance of the contact rule are pixels too. No camera compensation in this step; it comes only if the numbers show losses driven by camera pans.
+- **Algorithm:** Kalman tracklets (Singer model, as the Project 1 tracker, in pixels) for every ball-like object in parallel, then a dynamic program picks the best chain of tracklets over the window (links must be feasible at the top ball speed), then RTS smoothing. Gaps of up to 10 frames inside a chain are bridged, longer ones stay lost. A greedy gated filter was ruled out: a wrong start or one distractor locks the whole clip (SNGS-193, 066, 071).
+- **Parameters:** from physics, in ball diameters where possible (35 m/s at 25 fps is about 6.4 diameters per frame), and from synthetic image-plane trajectories. Not tuned on the cohort ground truth. All 33 clips are reported.
+- **Input:** the cached `tiles2x` boxes from score 0.05, `ball_boxes.dir` in the config. No detection run.
+- **Hit:** the position is within one ball diameter (longer side of the ground-truth box) of the ground-truth centre, as in the pre-work.
+- **Pass rule, per action, fixed before the first tracker run:** hit rate of at least 75% of the ground-truth frames, at least 85% of the touches with a hit both before and after the touch frame within ±5, and at most 10% of the ground-truth frames with an estimate off the ball. A failed rule is reported as failed; the thresholds do not move.
+
+Check on the cached boxes while planning (windows approximated by the padded detector frames, no labels read):
+
+| | Corner | Direct free-kick |
+|---|---|---|
+| Some box on the ball, score >= 0.05 | 73.1% | 73.4% |
+| Oracle box choice plus linear bridging, gaps <= 5 | 80.7% | 81.6% |
+| Same, gaps <= 10 (bridged frames on the ball) | 85.3% (81%) | 85.2% (83%) |
+| Same, gaps <= 25 (bridged frames on the ball) | 88.1% (71%) | 87.5% (75%) |
+| Ground-truth ball speed, px per frame, p50 / p95 / p99 | 6 / 34 / 55 | 6 / 37 / 62 |
+| Camera motion (median shift of the player boxes), px per frame, p50 / p95 | 4 / 20 | 4 / 19 |
+| Wrong boxes at 0.25 in or within 5 px of a player box | 32% | 43% |
+
+- The ceiling for any tracker on these boxes is about 85%; bridging past 10 frames puts a quarter of the bridged frames off the ball, hence the bound of 10.
+- Wrong boxes are not fixed image spots (1 to 2% recur at the same pixel), so there is no overlay to mask. A player-box mask would remove real hits: the ball is inside the toucher's box at 48% of the touches. Motion consistency is the cue.
+- Camera motion is of the same order as ball motion in pixels, so the filter has to absorb it as velocity.
+- Open before the tracklet weight is fixed: what the detector picks in SNGS-193, 066, 071 and 040, where the wrong object outscores the ball. Any extra cue is written here before the 33-clip run.
+
+Scorer (`bfcv.touch.ball_track_eval`, config `b3_ball_track`): one position per frame, counts per clip pooled per action. The raw-box baseline is the best box per frame at score >= 0.25 run through the same scorer. Its touch columns use that top box, so "hit on both sides" is below the pre-work's 72.1% and 75.9%, which counted any box of the frame.
+
 ## B3: Rule-based contact v1
 
 - [ ] Foot-to-ball distance normalised by player height (image)

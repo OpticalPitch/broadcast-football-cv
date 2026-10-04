@@ -1,4 +1,5 @@
-"""Configs of the touch labels (B1) and the pose run (B2), loaded from ``configs/<name>.yaml``."""
+"""Configs of the touch labels (B1), the pose run (B2) and the ball track run (B3), loaded
+from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -161,3 +162,85 @@ def load_pose_run_config(path: Path) -> PoseRunConfig:
     """Read a pose run config YAML."""
     with open(path) as f:
         return PoseRunConfig.from_dict(path.stem, yaml.safe_load(f))
+
+
+@dataclass(frozen=True)
+class TrackPassRule:
+    """Pass rule of the ball track, applied per action class.
+
+    Attributes:
+        min_hit_rate: ground-truth ball frames with the track on the ball, at least.
+        touch_radius: frames before and after a touch that the touch condition looks at.
+        min_touch_hit_both_sides: touches with the track on the ball both before and
+            after the touch frame within ``touch_radius``, at least.
+        max_off_rate: ground-truth ball frames with a track estimate off the ball, at most.
+    """
+
+    min_hit_rate: float
+    touch_radius: int
+    min_touch_hit_both_sides: float
+    max_off_rate: float
+
+
+@dataclass(frozen=True)
+class BallTrackRunConfig:
+    """B3 ball track run over the touch label windows, from cached ball boxes.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        boxes_dir: directory of the cached boxes (``bfcv.touch.ball_boxes``), ``~`` expanded.
+        variant: detector variant of the cache.
+        class_id: detector class id of the ball.
+        baseline_min_score: the raw-box baseline takes the best box from this score.
+        lost_run: lost runs longer than this many frames count as lost-run frames.
+        touch_radii: frame radii around the touch frames that are scored, ascending.
+        pass_rule: the pass rule.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    boxes_dir: Path
+    variant: str
+    class_id: int
+    baseline_min_score: float
+    lost_run: int
+    touch_radii: tuple[int, ...]
+    pass_rule: TrackPassRule
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> BallTrackRunConfig:
+        boxes, score = d["ball_boxes"], d["score"]
+        rule = score["pass_rule"]
+        radii = tuple(sorted(int(r) for r in score["touch_radii"]))
+        if int(rule["touch_radius"]) not in radii:
+            raise ValueError("score.pass_rule.touch_radius must be one of score.touch_radii")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            boxes_dir=Path(str(boxes["dir"])).expanduser(),
+            variant=str(boxes["variant"]),
+            class_id=int(boxes["class_id"]),
+            baseline_min_score=float(d["baseline"]["min_score"]),
+            lost_run=int(score["lost_run"]),
+            touch_radii=radii,
+            pass_rule=TrackPassRule(
+                min_hit_rate=float(rule["min_hit_rate"]),
+                touch_radius=int(rule["touch_radius"]),
+                min_touch_hit_both_sides=float(rule["min_touch_hit_both_sides"]),
+                max_off_rate=float(rule["max_off_rate"]),
+            ),
+        )
+
+
+def load_ball_track_run_config(path: Path) -> BallTrackRunConfig:
+    """Read a ball track run config YAML."""
+    with open(path) as f:
+        return BallTrackRunConfig.from_dict(path.stem, yaml.safe_load(f))

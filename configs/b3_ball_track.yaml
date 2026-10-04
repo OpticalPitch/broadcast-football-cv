@@ -1,0 +1,33 @@
+# B3 (Project 2): per-frame ball track over the touch label windows, in image pixels,
+# scored against the ground-truth ball boxes of the GSR labels.
+# Used by `bfcv run b3_ball_track`; not a pipeline or eval config. No detector runs:
+# the boxes come from the B3 pre-work cache.
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball_boxes:
+  # <clip_id>__<variant>.npz per clip, written by the B3 pre-work (7 h of tiles on CPU,
+  # not rerun). Outside the repo; the windows are padded by 5 frames on both sides.
+  dir: ~/b3_ball_diag_cache
+  variant: tiles2x  # 640 px tiles upscaled 2x; full1280 leaves 34 to 40% in gaps > 5
+  class_id: 1  # Soccana ball class, as ball_detector.classes
+
+baseline:  # raw boxes: the best-scored box of each frame
+  min_score: 0.25  # as ball_detector.conf and the B3 pre-work tables
+
+score:
+  # A position is a hit within one ball diameter (longer side of the ground-truth box)
+  # of the ground-truth ball centre.
+  lost_run: 5  # frames in lost runs longer than this are reported
+  touch_radii: [2, 5]  # frames around a touch, as the touch eval (+-2, +-5)
+  pass_rule:  # fixed on 2026-10-04 before the first tracker run; holds per action
+    min_hit_rate: 0.75  # raw boxes 0.63; oracle box choice plus bridging about 0.85
+    touch_radius: 5
+    min_touch_hit_both_sides: 0.85  # on the ball before and after the touch frame
+    max_off_rate: 0.10  # ground-truth frames with an estimate off the ball

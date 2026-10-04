@@ -145,9 +145,9 @@ Result 2026-10-04, all 33 windows:
 ## B3 step 1: ball track over the label windows
 
 - [x] Cached box loader, scorer against the ground-truth ball boxes, `bfcv run b3_ball_track` with the raw-box baseline
-- [ ] Baseline run on the label windows matches the pre-work table
+- [x] Baseline run on the label windows matches the pre-work table
 - [x] Tracker (tracklets, global chain, smoothing and bridging) in image pixels
-- [ ] Numbers on the 33 clips against the baseline, pass rule outcome
+- [x] Numbers on the 33 clips against the baseline, pass rule outcome
 
 Decided 2026-10-04, before any tracker code:
 
@@ -189,21 +189,41 @@ Tracklet weight, fixed on this before the 33-clip run:
 
 Scorer (`bfcv.touch.ball_track_eval`, config `b3_ball_track`): one position per frame, counts per clip pooled per action. The raw-box baseline is the best box per frame at score >= 0.25 run through the same scorer. Its touch columns use that top box, so "hit on both sides" is below the pre-work's 72.1% and 75.9%, which counted any box of the frame.
 
-Tracker (`bfcv.touch.ball_track.ChainBallTracker` behind `ImageBallTracker`, output `BallTrackPx`), first numbers 2026-10-04. Windows approximated by the padded detector frames, no touch labels read, so the touch columns and the official pass rule line are still open (`bfcv run b3_ball_track`):
+Tracker (`bfcv.touch.ball_track.ChainBallTracker` behind `ImageBallTracker`, output `BallTrackPx`). Result 2026-10-04, `bfcv run b3_ball_track` on the 33 label windows (17,234 frames, 16,343 with a ground-truth ball, 391 touches):
 
-| | Hit, corners | Hit, free kicks | Off the ball, corners | Off the ball, free kicks |
-|---|---|---|---|---|
-| Raw top box, score >= 0.25 | 62.6% | 63.0% | 21.6% | 24.3% |
-| Tracker, first run | 54.6% | 56.7% | 36.2% | 36.2% |
-| Tracker after the gate fix | 62.1% | 61.0% | 29.8% | 32.5% |
-| Pass rule | >= 75% | >= 75% | <= 10% | <= 10% |
+| | Action | Frames tracked | Hit | Off the ball | Median error | Hit, measured | Hit, bridged | Bridged share | Frames in lost runs > 5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 82.3% | 62.6% | 21.6% | 3.9 px | 74.3% | | | 7.7% |
+| Raw top box | Direct free-kick | 84.5% | 63.1% | 24.3% | 4.2 px | 72.2% | | | 4.5% |
+| Track | Corner | 90.2% | 62.0% | 29.8% | 5.6 px | 76.5% | 34.6% | 19.7% | 9.5% |
+| Track | Direct free-kick | 91.5% | 60.8% | 32.4% | 5.9 px | 74.5% | 34.9% | 21.9% | 8.3% |
 
+Around the touch frames (233 corner touches, 158 free-kick touches):
+
+| | Action | Frames tracked, ±2 | ±5 | Touches tracked before and after, ±2 | ±5 | Same with hits only, ±2 | ±5 |
+|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 79.6% | 80.5% | 81.5% | 92.3% | 44.6% | 64.4% |
+| Raw top box | Direct free-kick | 85.5% | 87.5% | 85.4% | 94.3% | 49.4% | 69.6% |
+| Track | Corner | 92.4% | 92.1% | 90.1% | 90.1% | 48.9% | 56.2% |
+| Track | Direct free-kick | 91.6% | 92.2% | 89.9% | 89.9% | 53.2% | 59.5% |
+
+| Pass rule | Bound | Corner | Direct free-kick |
+|---|---|---|---|
+| Hit rate | >= 75% | 62.0%, no | 60.8%, no |
+| Touches with a hit before and after, ±5 | >= 85% | 56.2%, no | 59.5%, no |
+| Ground-truth frames off the ball | <= 10% | 29.8%, no | 32.4%, no |
+
+- The raw-box rows reproduce the pre-work table (hit 62.6% and 63.1%, frames with a box 82.3% and 84.5%, touch coverage to the decimal), so the scorer is checked. Its hits-only touch columns are lower than the pre-work's 72.1% and 75.9% because they use the top box, not any box of the frame.
+- The track covers more frames (90 to 92% against 82 to 85%) and more of the frames around a touch (92% against 80 to 88%), but the extra frames are mostly off the ball. Within ±2 of a touch it has a hit on both sides slightly more often (48.9% and 53.2% against 44.6% and 49.4%), within ±5 less often.
+- Per clip the track gains where the raw boxes are sparse (SNGS-100 59.4% to 75.2%, 167 49.8% to 66.1%, 110 46.5% to 59.7%, 187 59.4% to 73.9%) and loses where it locks onto another object (SNGS-156 60.7% to 12.1%, 042 56.8% to 0.0%, 199 56.1% to 27.5%, 198 61.1% to 38.0%, 193 21.0% to 0.0%).
+- Before this run the same code gave, on windows approximated by the padded detector frames, 54.6% and 56.7% hit with the first parameters and 62.1% and 61.0% after the gate fix below.
 - The pass rule is not met and the tracker does not beat the raw boxes. The thresholds stay.
 - One change was made after the first run, and it is the only one. With `jerk_std_pxps3` 2.0e+5 the gate reached 117 px after one missed frame and 356 px after three, so tracklets hopped between objects (steps up to 32 ball diameters per frame, seen without ground truth). The step to a tracklet's next box is now capped at the top ball speed, the process noise is 3.0e+4, and each tracklet is smoothed on its own with straight bridges between linked tracklets. The trigger was the ground-truth run, so this is not a blind result.
 - Where the ball is lost, over 16,259 ground-truth frames: a box on the ball exists in 73.3%, it is inside some tracklet in 71.9%, the chain's box is on the ball in 54.3%. The tracklet step keeps nearly every hit; the chain step loses 18 points.
 - Of 3,241 tracklets 622 are mostly on the ball. They carry 7,949 of 14,392 weight units, yet 23% of the boxes in the chain come from other tracklets (2,839 of 12,138).
 - Bridged positions are on the ball in 35% of their frames, against 81 to 83% in the oracle check: a bridge is only as good as the tracklets at both ends.
 - SNGS-193 and 042 are off the ball in every frame, SNGS-156 in 88%. The static rule does not remove the object in 193.
+- The breakdown numbers in the three lines above come from the approximated windows (16,259 ground-truth frames).
 - No further change without a decision: any new rule for the chain would now be chosen on the cohort ground truth.
 
 ## B3: Rule-based contact v1

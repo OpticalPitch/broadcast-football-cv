@@ -48,7 +48,11 @@ ball_track:  # tracklets, global chain, RTS smoother; image pixels, all gaps in 
   # Oracle check on the cached boxes: bridging gaps up to 10 keeps 81 to 83% of the
   # bridged frames on the ball, up to 25 only 71 to 75%.
   max_bridge: 10
-  break_penalty: 2.0  # score units: a tracklet reached by a jump must outweigh this
+  # Chain over tracklet boxes (round 2, step A). Leaving a tracklet for a box of another
+  # one that links costs one box at the start score, so the chain does not flip between
+  # two parallel tracklets on the same ball frame by frame.
+  switch_penalty: 0.25
+  break_penalty: 2.0  # score units: what is reached by a jump must outweigh this
   # A path that stays within 3 diameters (0.66 m) is a static object: weight x 0.2.
   static_extent_diam: 3.0
   static_weight: 0.2

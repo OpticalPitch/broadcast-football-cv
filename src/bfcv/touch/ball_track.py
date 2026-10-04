@@ -4,10 +4,11 @@ The track runs offline over the cached ball boxes of a clip. Three steps:
 
 1. Tracklets. A Kalman filter (Singer model, as the Project 1 tracker, here in pixels)
    follows every ball-like object in parallel, each taking the nearest box in its gate.
-2. Chain. A dynamic program picks the chain of tracklets with the highest total weight;
-   tracklets in a chain do not overlap in time.
-3. Smoothing. Each tracklet of the chain is filtered and RTS-smoothed over its boxes;
-   the frames between two linked tracklets are bridged on a straight line.
+2. Chain. A dynamic program over the boxes of all tracklets picks the sequence with the
+   highest total score, one box per frame at most; it may leave a tracklet before its
+   end and enter another after its start.
+3. Smoothing. Each piece of the chain (consecutive boxes of one tracklet) is filtered
+   and RTS-smoothed; the frames between two linked pieces are bridged on a straight line.
 
 Positions are image pixels, so a ball in flight needs no projection, and the camera's
 motion is part of the velocity. Frame indices are 1-based.
@@ -50,8 +51,10 @@ class ChainBallConfig:
             distance between them, in ball diameters per frame.
         max_bridge: two tracklets link only if at most this many frames lie between
             them; those frames are bridged.
-        break_penalty: cost in score units of a jump between tracklets that do not
-            link; the frames between them are lost.
+        switch_penalty: cost in score units of a step from one tracklet to a box of
+            another that links.
+        break_penalty: cost in score units of a jump between boxes that do not link;
+            the frames between them are lost.
         static_extent_diam: a tracklet whose path stays within this many ball
             diameters counts as static.
         static_weight: weight factor of a static tracklet.
@@ -70,6 +73,7 @@ class ChainBallConfig:
     min_tracklet_len: int
     max_speed_diam_per_frame: float
     max_bridge: int
+    switch_penalty: float
     break_penalty: float
     static_extent_diam: float
     static_weight: float
@@ -90,6 +94,7 @@ class ChainBallConfig:
             min_tracklet_len=int(d["min_tracklet_len"]),
             max_speed_diam_per_frame=float(d["max_speed_diam_per_frame"]),
             max_bridge=int(d["max_bridge"]),
+            switch_penalty=float(d["switch_penalty"]),
             break_penalty=float(d["break_penalty"]),
             static_extent_diam=float(d["static_extent_diam"]),
             static_weight=float(d["static_weight"]),
@@ -255,56 +260,96 @@ class ChainBallTracker:
         done = [t for t in done if len(t) >= cfg.min_tracklet_len]
         return sorted(done, key=lambda t: (t.frames[0], t.frames[-1], float(t.xy_px[0][0])))
 
-    def weight(self, tracklet: Tracklet) -> float:
-        """Sum of the box scores, scaled down for a tracklet that never moves."""
+    def is_static(self, tracklet: Tracklet) -> bool:
+        """True for a tracklet whose path stays within ``static_extent_diam`` diameters."""
+        bound = self._config.static_extent_diam * tracklet.median_diameter_px
+        return tracklet.extent_px <= bound
+
+    def _reachable(self, steps: Any, dist_px: Any, diam_px: Any) -> Any:
+        """The link rule: at most ``max_bridge`` frames between, within the top ball speed."""
         cfg = self._config
-        static = tracklet.extent_px <= cfg.static_extent_diam * tracklet.median_diameter_px
-        return float(np.sum(tracklet.score)) * (cfg.static_weight if static else 1.0)
+        in_time = (steps >= 1) & (steps - 1 <= cfg.max_bridge)
+        return in_time & (dist_px <= cfg.max_speed_diam_per_frame * diam_px * steps)
 
     def links(self, a: Tracklet, b: Tracklet) -> bool:
         """True if ``b`` can continue ``a``: close enough in time and reachable."""
-        cfg = self._config
-        steps = b.frames[0] - a.frames[-1]
-        if steps < 1 or steps - 1 > cfg.max_bridge:
-            return False
         diam = (a.median_diameter_px + b.median_diameter_px) / 2
         dist = float(np.hypot(*(b.xy_px[0] - a.xy_px[-1])))
-        return dist <= cfg.max_speed_diam_per_frame * diam * steps
+        return bool(self._reachable(b.frames[0] - a.frames[-1], dist, diam))
 
     def chain(self, tracklets: list[Tracklet]) -> list[list[Tracklet]]:
-        """Step 2: the best chain, as runs of linked tracklets in time order.
+        """Step 2: the best chain, as runs of linked pieces in time order.
 
-        The chain maximises the summed tracklet weights minus ``break_penalty`` for
-        every jump between tracklets that do not link. Tracklets of a chain follow
-        each other without overlap in time.
+        The chain is a sequence of tracklet boxes, at most one per frame. It maximises
+        the summed box scores (times ``static_weight`` for the boxes of a static
+        tracklet) minus the costs of its steps: the next box of the same tracklet is
+        free, a box of another tracklet under the link rule costs ``switch_penalty``,
+        any other jump ``break_penalty``. A piece is a ``Tracklet`` of consecutive
+        chosen boxes of one tracklet; a run is a sequence of pieces without a break.
         """
-        n = len(tracklets)
-        if n == 0:
+        cfg = self._config
+        if not tracklets:
             return []
-        weights = [self.weight(t) for t in tracklets]
-        best = list(weights)
-        prev: list[int | None] = [None] * n
-        order = sorted(range(n), key=lambda i: tracklets[i].frames[0])
-        for pos, i in enumerate(order):
-            for j in order[:pos]:
-                if tracklets[j].frames[-1] >= tracklets[i].frames[0]:
-                    continue
-                cost = 0.0 if self.links(tracklets[j], tracklets[i]) else self._config.break_penalty
-                total = best[j] - cost + weights[i]
-                if total > best[i]:
-                    best[i], prev[i] = total, j
+        tid = np.concatenate([np.full(len(t), i) for i, t in enumerate(tracklets)])
+        box = np.concatenate([np.arange(len(t)) for t in tracklets])
+        frame = np.concatenate([np.array(t.frames) for t in tracklets])
+        order = np.lexsort((box, tid, frame))
+        tid, box, frame = tid[order], box[order], frame[order]
+        xy = np.concatenate([np.array(t.xy_px) for t in tracklets])[order]
+        factor = np.array([cfg.static_weight if self.is_static(t) else 1.0 for t in tracklets])
+        reward = np.concatenate([np.array(t.score) for t in tracklets])[order] * factor[tid]
+        diam = np.array([t.median_diameter_px for t in tracklets])
+        node_of = {(int(t), int(b)): n for n, (t, b) in enumerate(zip(tid, box, strict=True))}
+
+        n_nodes = len(frame)
+        best = reward.copy()
+        prev = np.full(n_nodes, -1)
+        broke = np.zeros(n_nodes, dtype=bool)  # the step into the node is a break
+        first_of_frame = np.searchsorted(frame, frame, side="left")
+        top = np.full(n_nodes, -1)  # best node among nodes 0..n, by ``best``
+        for n in range(n_nodes):
+            hi = int(first_of_frame[n])  # nodes before ``hi`` are on earlier frames
+            if box[n] > 0:
+                m = node_of[(int(tid[n]), int(box[n]) - 1)]
+                if best[m] + reward[n] > best[n]:
+                    best[n], prev[n] = best[m] + reward[n], m
+            lo = int(np.searchsorted(frame, frame[n] - cfg.max_bridge - 1, side="left"))
+            if hi > lo:
+                steps = frame[n] - frame[lo:hi]
+                dist = np.hypot(*(xy[lo:hi] - xy[n]).T)
+                ok = self._reachable(steps, dist, (diam[tid[lo:hi]] + diam[tid[n]]) / 2)
+                total = np.where(ok, best[lo:hi] - cfg.switch_penalty, -np.inf)
+                m = int(np.argmax(total))
+                if total[m] + reward[n] > best[n]:
+                    best[n], prev[n] = total[m] + reward[n], lo + m
+            if hi > 0:
+                m = int(top[hi - 1])
+                if best[m] - cfg.break_penalty + reward[n] > best[n]:
+                    best[n], prev[n], broke[n] = best[m] - cfg.break_penalty + reward[n], m, True
+            top[n] = n if n == 0 or best[n] > best[top[n - 1]] else top[n - 1]
+
         picked: list[int] = []
-        k: int | None = int(np.argmax(best))
-        while k is not None:
+        k = int(top[-1])
+        while k >= 0:
             picked.append(k)
-            k = prev[k]
+            k = int(prev[k])
         picked.reverse()
-        runs: list[list[Tracklet]] = [[tracklets[picked[0]]]]
-        for j, i in zip(picked, picked[1:], strict=False):
-            if self.links(tracklets[j], tracklets[i]):
-                runs[-1].append(tracklets[i])
-            else:
-                runs.append([tracklets[i]])
+
+        runs: list[list[Tracklet]] = []
+        last = -1
+        for n in picked:
+            t, b = tracklets[int(tid[n])], int(box[n])
+            same = last >= 0 and tid[last] == tid[n] and box[last] + 1 == box[n]
+            if last < 0 or broke[n]:
+                runs.append([Tracklet()])
+            elif not same:
+                runs[-1].append(Tracklet())
+            piece = runs[-1][-1]
+            piece.frames.append(t.frames[b])
+            piece.xy_px.append(t.xy_px[b])
+            piece.score.append(t.score[b])
+            piece.diameter_px.append(t.diameter_px[b])
+            last = n
         return runs
 
     def _smooth(
@@ -335,10 +380,10 @@ class ChainBallTracker:
     def track(self, clip_id: str, detections: Detections, frames: NDArray[np.int64]) -> BallTrackPx:
         """Smoothed per-frame track over ``frames`` (sorted and deduplicated here).
 
-        Each tracklet of the chain is smoothed on its own, so the change of motion
-        where one tracklet ends and the next begins (a touch, a bounce) is kept. The
-        frames between two linked tracklets are bridged on a straight line at constant
-        velocity; the frames between runs are lost.
+        Each piece of the chain is smoothed on its own, so the change of motion where
+        one piece ends and the next begins (a touch, a bounce) is kept. The frames
+        between two linked pieces are bridged on a straight line at constant velocity;
+        the frames between runs are lost.
         """
         frames = np.unique(np.asarray(frames, dtype=np.int64))
         state = np.full((len(frames), 6), np.nan)

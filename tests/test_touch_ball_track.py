@@ -259,3 +259,50 @@ def test_clutter_does_not_pull_a_tracklet_faster_than_the_ball_can_fly() -> None
     track = tracker.track("clip", detections, frames)
     errors = [_error(track, f, 200 + 14 * (f - 1), 500 + 2 * (f - 1)) for f in range(1, 80)]
     assert max(errors) < DIAM
+
+
+def test_the_chain_leaves_a_tracklet_whose_tail_claims_a_late_box() -> None:
+    # At rest on 1..10, kicked on 11. A weak box at the rest position on frame 13 extends
+    # the resting tracklet past the start of the flight tracklet: the two overlap in time.
+    frames = np.arange(1, 31)
+    rest = [(f, 300.0, 600.0, 0.6) for f in range(1, 11)] + [(13, 301.0, 600.0, 0.1)]
+    flight = [(f, 300 + 45.0 * (f - 10), 600 - 10.0 * (f - 10), 0.4) for f in range(11, 31)]
+    tracker = _tracker()
+    detections = _detections(rest + flight)
+    tracklets = tracker.tracklets(detections, frames)
+    assert [(t.frames[0], t.frames[-1]) for t in tracklets] == [(1, 13), (11, 30)]
+    runs = tracker.chain(tracklets)
+    assert [[(p.frames[0], p.frames[-1]) for p in run] for run in runs] == [[(1, 10), (11, 30)]]
+    track = tracker.track("clip", detections, frames)
+    assert track.observed.all()
+    assert max(_error(track, f, x, y) for f, x, y, _ in rest[:10] + flight) < DIAM / 4
+
+
+def test_the_chain_does_not_flip_between_parallel_tracklets() -> None:
+    # A second box 6 px beside the ball on frames 10..30, scored 0.02 higher or lower in
+    # turn: taking the better box of each frame would mean a switch on every frame.
+    frames = np.arange(1, 41)
+    ball = [(f, 100 + 8.0 * (f - 1), 400.0, 0.5) for f in range(1, 41)]
+    twin = [(f, 100 + 8.0 * (f - 1), 406.0, 0.52 if f % 2 else 0.48) for f in range(10, 31)]
+    tracker = _tracker()
+    detections = _detections(ball + twin)
+    tracklets = tracker.tracklets(detections, frames)
+    assert len(tracklets) == 2
+    runs = tracker.chain(tracklets)
+    assert len(runs) == 1 and len(runs[0]) == 1
+    chosen = [f for piece in runs[0] for f in piece.frames]
+    assert chosen == list(range(1, 41))  # one box per frame
+    track = tracker.track("clip", detections, frames)
+    assert track.observed.all() and not track.lost.any()
+
+
+def test_the_chain_switches_to_a_parallel_tracklet_that_is_clearly_better() -> None:
+    # The twin scores 0.4 more on 21 frames: worth two switches of 0.25.
+    frames = np.arange(1, 41)
+    ball = [(f, 100 + 8.0 * (f - 1), 400.0, 0.3) for f in range(1, 41)]
+    twin = [(f, 100 + 8.0 * (f - 1), 406.0, 0.7) for f in range(10, 31)]
+    tracker = _tracker()
+    runs = tracker.chain(tracker.tracklets(_detections(ball + twin), frames))
+    assert [[(p.frames[0], p.frames[-1]) for p in run] for run in runs] == [
+        [(1, 9), (10, 30), (31, 40)]
+    ]

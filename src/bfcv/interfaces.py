@@ -195,6 +195,49 @@ class BallTrack:
 
 
 @dataclass(frozen=True)
+class BallTrackPx:
+    """Per-frame ball track for one clip, in image pixels and seconds.
+
+    Valid for a ball in flight, unlike ``BallTrack`` on the pitch plane. The camera
+    moves, so the velocity is the apparent one in the image. Lost frames have ``lost``
+    True and NaN in every state array.
+
+    Attributes:
+        clip_id: clip identifier.
+        frame_idx: (T,) int64, the frames the ball detector ran on, ascending.
+        xy_px: (T, 2) float64, smoothed position in image pixels.
+        v_pxps: (T, 2) float64, smoothed velocity in pixels per second.
+        a_pxps2: (T, 2) float64, smoothed acceleration in pixels per second squared.
+        diameter_px: (T,) float64, longer side of the accepted ball box, NaN where
+            the position is bridged or lost.
+        observed: (T,) bool, True where a ball box was accepted as the measurement.
+        lost: (T,) bool, True where the track has no estimate.
+    """
+
+    clip_id: str
+    frame_idx: NDArray[np.int64]
+    xy_px: NDArray[np.float64]
+    v_pxps: NDArray[np.float64]
+    a_pxps2: NDArray[np.float64]
+    diameter_px: NDArray[np.float64]
+    observed: NDArray[np.bool_]
+    lost: NDArray[np.bool_]
+
+    def __post_init__(self) -> None:
+        t = len(self.frame_idx)
+        _check_shape("frame_idx", self.frame_idx, (t,))
+        _check_shape("xy_px", self.xy_px, (t, 2))
+        _check_shape("v_pxps", self.v_pxps, (t, 2))
+        _check_shape("a_pxps2", self.a_pxps2, (t, 2))
+        _check_shape("diameter_px", self.diameter_px, (t,))
+        _check_shape("observed", self.observed, (t,))
+        _check_shape("lost", self.lost, (t,))
+
+    def __len__(self) -> int:
+        return len(self.frame_idx)
+
+
+@dataclass(frozen=True)
 class Poses:
     """Body keypoints of posed players, one row per player and frame.
 
@@ -282,6 +325,14 @@ class BallTrackFilter(Protocol):
     ) -> BallTrack:
         """Return the per-frame ball track over ``frames``, the frames the ball
         detector ran on (with or without a box or a valid homography)."""
+        ...
+
+
+@runtime_checkable
+class ImageBallTracker(Protocol):
+    def track(self, clip_id: str, detections: Detections, frames: NDArray[np.int64]) -> BallTrackPx:
+        """Return the per-frame ball track in image pixels over ``frames``, the frames
+        the ball detector ran on (with or without a box)."""
         ...
 
 

@@ -1,0 +1,374 @@
+"""B3 ball track in image pixels: tracklets, a global chain, smoothing and bridging.
+
+The track runs offline over the cached ball boxes of a clip. Three steps:
+
+1. Tracklets. A Kalman filter (Singer model, as the Project 1 tracker, here in pixels)
+   follows every ball-like object in parallel, each taking the nearest box in its gate.
+2. Chain. A dynamic program picks the chain of tracklets with the highest total weight;
+   tracklets in a chain do not overlap in time.
+3. Smoothing. Each run of linked tracklets is filtered and RTS-smoothed over its boxes;
+   the frames between them are bridged.
+
+Positions are image pixels, so a ball in flight needs no projection, and the camera's
+motion is part of the velocity. Frame indices are 1-based.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from numpy.typing import NDArray
+
+from bfcv.ball import rts_smooth, singer_model
+from bfcv.interfaces import BallTrackPx, Detections
+from bfcv.io import ClipInfo
+
+
+@dataclass(frozen=True)
+class ChainBallConfig:
+    """Settings of ``ChainBallTracker``.
+
+    Attributes:
+        fps: clip frame rate in frames per second.
+        min_score: boxes below this score are ignored.
+        start_score: a box no tracklet claims opens a new tracklet from this score.
+        meas_std_px: std of a ball box centre per axis, pixels.
+        jerk_std_pxps3: process noise, std of the jerk held constant over one frame.
+        acc_tau_s: time constant in seconds of the decay of the acceleration to 0.
+        init_vel_std_pxps: std of the velocity when a tracklet starts (it starts at 0).
+        init_acc_std_pxps2: std of the acceleration when a tracklet starts.
+        gate_chi2: a box is accepted if its squared Mahalanobis distance to the
+            predicted position is at most this (2 degrees of freedom).
+        max_gap: a tracklet ends once more than this many consecutive frames have no
+            accepted box.
+        min_tracklet_len: tracklets with fewer boxes are dropped.
+        max_speed_diam_per_frame: two tracklets link only if the ball could cover the
+            distance between them, in ball diameters per frame.
+        max_bridge: two tracklets link only if at most this many frames lie between
+            them; those frames are bridged.
+        break_penalty: cost in score units of a jump between tracklets that do not
+            link; the frames between them are lost.
+        static_extent_diam: a tracklet whose path stays within this many ball
+            diameters counts as static.
+        static_weight: weight factor of a static tracklet.
+    """
+
+    fps: float
+    min_score: float
+    start_score: float
+    meas_std_px: float
+    jerk_std_pxps3: float
+    acc_tau_s: float
+    init_vel_std_pxps: float
+    init_acc_std_pxps2: float
+    gate_chi2: float
+    max_gap: int
+    min_tracklet_len: int
+    max_speed_diam_per_frame: float
+    max_bridge: int
+    break_penalty: float
+    static_extent_diam: float
+    static_weight: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ChainBallConfig:
+        return cls(
+            fps=float(d["fps"]),
+            min_score=float(d["min_score"]),
+            start_score=float(d["start_score"]),
+            meas_std_px=float(d["meas_std_px"]),
+            jerk_std_pxps3=float(d["jerk_std_pxps3"]),
+            acc_tau_s=float(d["acc_tau_s"]),
+            init_vel_std_pxps=float(d["init_vel_std_pxps"]),
+            init_acc_std_pxps2=float(d["init_acc_std_pxps2"]),
+            gate_chi2=float(d["gate_chi2"]),
+            max_gap=int(d["max_gap"]),
+            min_tracklet_len=int(d["min_tracklet_len"]),
+            max_speed_diam_per_frame=float(d["max_speed_diam_per_frame"]),
+            max_bridge=int(d["max_bridge"]),
+            break_penalty=float(d["break_penalty"]),
+            static_extent_diam=float(d["static_extent_diam"]),
+            static_weight=float(d["static_weight"]),
+        )
+
+
+# One row per clip and frame the detector ran on; lost frames have NaN in the state columns.
+TRACK_COLUMNS = [
+    "split",
+    "clip_id",
+    "action_class",
+    "frame_idx",
+    "x_px",
+    "y_px",
+    "vx_pxps",
+    "vy_pxps",
+    "ax_pxps2",
+    "ay_pxps2",
+    "diameter_px",
+    "observed",
+    "lost",
+]
+
+# State (6,): [x, vx, ax, y, vy, ay] in px, px/s, px/s^2; the measurement is (x, y) in px.
+_H = np.zeros((2, 6))
+_H[0, 0] = _H[1, 3] = 1.0
+
+
+@dataclass
+class Tracklet:
+    """The boxes one filter accepted, in frame order.
+
+    Attributes:
+        frames: frame index of each box.
+        xy_px: (x, y) box centre of each box.
+        score: detector score of each box.
+        diameter_px: longer side of each box.
+    """
+
+    frames: list[int] = field(default_factory=list)
+    xy_px: list[NDArray[np.float64]] = field(default_factory=list)
+    score: list[float] = field(default_factory=list)
+    diameter_px: list[float] = field(default_factory=list)
+
+    def __len__(self) -> int:
+        return len(self.frames)
+
+    @property
+    def median_diameter_px(self) -> float:
+        return float(np.median(self.diameter_px))
+
+    @property
+    def extent_px(self) -> float:
+        """Diagonal of the bounding box of the path."""
+        xy = np.array(self.xy_px)
+        return float(np.hypot(*(xy.max(axis=0) - xy.min(axis=0))))
+
+
+@dataclass
+class _Live:
+    """A tracklet still being extended, with its filter state at ``frame``."""
+
+    tracklet: Tracklet
+    x: NDArray[np.float64]
+    P: NDArray[np.float64]
+    frame: int
+
+
+class ChainBallTracker:
+    """``ImageBallTracker`` for B3: tracklets, the best chain of them, RTS smoothing."""
+
+    def __init__(self, config: ChainBallConfig) -> None:
+        self._config = config
+        self._R = np.eye(2) * config.meas_std_px**2
+        self._F1, self._Q1 = singer_model(1.0 / config.fps, config.jerk_std_pxps3, config.acc_tau_s)
+        self._P0 = np.diag(
+            np.tile(
+                [config.meas_std_px**2, config.init_vel_std_pxps**2, config.init_acc_std_pxps2**2],
+                2,
+            )
+        )
+
+    def _predict(
+        self, x: NDArray[np.float64], P: NDArray[np.float64], n_steps: int
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+        """State and covariance ``n_steps`` frames ahead, and the composite transition."""
+        F = np.eye(6)
+        for _ in range(n_steps):
+            x = self._F1 @ x
+            P = self._F1 @ P @ self._F1.T + self._Q1
+            F = self._F1 @ F
+        return x, P, F
+
+    def _update(
+        self, x: NDArray[np.float64], P: NDArray[np.float64], z: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        S = _H @ P @ _H.T + self._R
+        K = np.linalg.solve(S, _H @ P).T  # P H^T S^-1, P and S symmetric
+        A = np.eye(6) - K @ _H
+        return x + K @ (z - _H @ x), A @ P @ A.T + K @ self._R @ K.T  # Joseph form
+
+    def _start(self, frame: int, xy: NDArray[np.float64], score: float, diam: float) -> _Live:
+        x0 = np.array([xy[0], 0.0, 0.0, xy[1], 0.0, 0.0])
+        return _Live(Tracklet([frame], [xy], [score], [diam]), x0, self._P0.copy(), frame)
+
+    def tracklets(self, detections: Detections, frames: NDArray[np.int64]) -> list[Tracklet]:
+        """Step 1: every tracklet of at least ``min_tracklet_len`` boxes, by start frame.
+
+        On each frame the live tracklets take boxes in order of the squared Mahalanobis
+        distance to their prediction, one box per tracklet and one tracklet per box.
+        """
+        cfg = self._config
+        keep = detections.score >= cfg.min_score
+        frame_of = detections.frame_idx[keep]
+        box = detections.bbox_xyxy_px[keep]
+        centre = (box[:, :2] + box[:, 2:]) / 2
+        diam = (box[:, 2:] - box[:, :2]).max(axis=1) if len(box) else np.zeros(0)
+        score = detections.score[keep]
+
+        live: list[_Live] = []
+        done: list[Tracklet] = []
+        for frame in np.unique(np.asarray(frames, dtype=np.int64)).tolist():
+            still: list[_Live] = []
+            for t in live:
+                if frame - t.tracklet.frames[-1] - 1 > cfg.max_gap:
+                    done.append(t.tracklet)
+                    continue
+                t.x, t.P, _ = self._predict(t.x, t.P, frame - t.frame)
+                t.frame = frame
+                still.append(t)
+            live = still
+            idx = np.flatnonzero(frame_of == frame)
+            claimed: set[int] = set()
+            if len(idx) and live:
+                pairs = []
+                for ti, t in enumerate(live):
+                    S_inv = np.linalg.inv(_H @ t.P @ _H.T + self._R)
+                    innov = centre[idx] - (_H @ t.x)[None, :]
+                    d2 = np.einsum("ki,ij,kj->k", innov, S_inv, innov)
+                    pairs += [(float(d), ti, int(j)) for d, j in zip(d2, idx, strict=True)]
+                updated: set[int] = set()
+                for d, ti, j in sorted(pairs):
+                    if d > cfg.gate_chi2 or ti in updated or j in claimed:
+                        continue
+                    t = live[ti]
+                    t.x, t.P = self._update(t.x, t.P, centre[j])
+                    t.tracklet.frames.append(frame)
+                    t.tracklet.xy_px.append(centre[j])
+                    t.tracklet.score.append(float(score[j]))
+                    t.tracklet.diameter_px.append(float(diam[j]))
+                    updated.add(ti)
+                    claimed.add(j)
+            for j in idx.tolist():
+                if j not in claimed and score[j] >= cfg.start_score:
+                    live.append(self._start(frame, centre[j], float(score[j]), float(diam[j])))
+        done += [t.tracklet for t in live]
+        done = [t for t in done if len(t) >= cfg.min_tracklet_len]
+        return sorted(done, key=lambda t: (t.frames[0], t.frames[-1], float(t.xy_px[0][0])))
+
+    def weight(self, tracklet: Tracklet) -> float:
+        """Sum of the box scores, scaled down for a tracklet that never moves."""
+        cfg = self._config
+        static = tracklet.extent_px <= cfg.static_extent_diam * tracklet.median_diameter_px
+        return float(np.sum(tracklet.score)) * (cfg.static_weight if static else 1.0)
+
+    def links(self, a: Tracklet, b: Tracklet) -> bool:
+        """True if ``b`` can continue ``a``: close enough in time and reachable."""
+        cfg = self._config
+        steps = b.frames[0] - a.frames[-1]
+        if steps < 1 or steps - 1 > cfg.max_bridge:
+            return False
+        diam = (a.median_diameter_px + b.median_diameter_px) / 2
+        dist = float(np.hypot(*(b.xy_px[0] - a.xy_px[-1])))
+        return dist <= cfg.max_speed_diam_per_frame * diam * steps
+
+    def chain(self, tracklets: list[Tracklet]) -> list[list[Tracklet]]:
+        """Step 2: the best chain, as runs of linked tracklets in time order.
+
+        The chain maximises the summed tracklet weights minus ``break_penalty`` for
+        every jump between tracklets that do not link. Tracklets of a chain follow
+        each other without overlap in time.
+        """
+        n = len(tracklets)
+        if n == 0:
+            return []
+        weights = [self.weight(t) for t in tracklets]
+        best = list(weights)
+        prev: list[int | None] = [None] * n
+        order = sorted(range(n), key=lambda i: tracklets[i].frames[0])
+        for pos, i in enumerate(order):
+            for j in order[:pos]:
+                if tracklets[j].frames[-1] >= tracklets[i].frames[0]:
+                    continue
+                cost = 0.0 if self.links(tracklets[j], tracklets[i]) else self._config.break_penalty
+                total = best[j] - cost + weights[i]
+                if total > best[i]:
+                    best[i], prev[i] = total, j
+        picked: list[int] = []
+        k: int | None = int(np.argmax(best))
+        while k is not None:
+            picked.append(k)
+            k = prev[k]
+        picked.reverse()
+        runs: list[list[Tracklet]] = [[tracklets[picked[0]]]]
+        for j, i in zip(picked, picked[1:], strict=False):
+            if self.links(tracklets[j], tracklets[i]):
+                runs[-1].append(tracklets[i])
+            else:
+                runs.append([tracklets[i]])
+        return runs
+
+    def _smooth(
+        self, run: list[Tracklet], frames: NDArray[np.int64]
+    ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+        """Step 3: rows of ``frames`` and (M, 6) smoothed states from the first to the
+        last box of a run; frames without a box are predicted through."""
+        z_of = {f: xy for t in run for f, xy in zip(t.frames, t.xy_px, strict=True)}
+        first, last = run[0].frames[0], run[-1].frames[-1]
+        rows = np.flatnonzero((frames >= first) & (frames <= last))
+        x, P = np.array([z_of[first][0], 0.0, 0.0, z_of[first][1], 0.0, 0.0]), self._P0.copy()
+        x_pred, P_pred, x_filt, P_filt, Fs = [x], [P], [x], [P], [np.eye(6)]
+        for prev_row, row in zip(rows, rows[1:], strict=False):
+            x, P, F = self._predict(x, P, int(frames[row] - frames[prev_row]))
+            x_pred.append(x)
+            P_pred.append(P)
+            Fs.append(F)
+            z = z_of.get(int(frames[row]))
+            if z is not None:
+                x, P = self._update(x, P, z)
+            x_filt.append(x)
+            P_filt.append(P)
+        xs = rts_smooth(
+            np.array(x_pred), np.array(P_pred), np.array(x_filt), np.array(P_filt), np.array(Fs)
+        )
+        return rows, xs
+
+    def track(self, clip_id: str, detections: Detections, frames: NDArray[np.int64]) -> BallTrackPx:
+        """Smoothed per-frame track over ``frames`` (sorted and deduplicated here)."""
+        frames = np.unique(np.asarray(frames, dtype=np.int64))
+        state = np.full((len(frames), 6), np.nan)
+        diameter = np.full(len(frames), np.nan)
+        observed = np.zeros(len(frames), dtype=bool)
+        row_of = {int(f): i for i, f in enumerate(frames)}
+        for run in self.chain(self.tracklets(detections, frames)):
+            rows, xs = self._smooth(run, frames)
+            state[rows] = xs
+            for t in run:
+                for f, d in zip(t.frames, t.diameter_px, strict=True):
+                    observed[row_of[f]] = True
+                    diameter[row_of[f]] = d
+        return BallTrackPx(
+            clip_id=clip_id,
+            frame_idx=frames,
+            xy_px=state[:, [0, 3]],
+            v_pxps=state[:, [1, 4]],
+            a_pxps2=state[:, [2, 5]],
+            diameter_px=diameter,
+            observed=observed,
+            lost=np.isnan(state[:, 0]),
+        )
+
+
+def track_rows(clip: ClipInfo, track: BallTrackPx) -> pd.DataFrame:
+    """The track of one clip as ``TRACK_COLUMNS`` rows."""
+    rows = pd.DataFrame(
+        {
+            "split": clip.split,
+            "clip_id": clip.clip_id,
+            "action_class": clip.action_class,
+            "frame_idx": track.frame_idx,
+            "x_px": track.xy_px[:, 0],
+            "y_px": track.xy_px[:, 1],
+            "vx_pxps": track.v_pxps[:, 0],
+            "vy_pxps": track.v_pxps[:, 1],
+            "ax_pxps2": track.a_pxps2[:, 0],
+            "ay_pxps2": track.a_pxps2[:, 1],
+            "diameter_px": track.diameter_px,
+            "observed": track.observed,
+            "lost": track.lost,
+        }
+    )
+    return rows[TRACK_COLUMNS]

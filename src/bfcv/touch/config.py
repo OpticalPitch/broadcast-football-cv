@@ -10,6 +10,8 @@ from typing import Any
 
 import yaml
 
+from bfcv.touch.ball_track import ChainBallConfig
+
 # Keys of ``bfcv annotate`` that a body part cannot take.
 KEY_NEXT, KEY_PREV = "d", "a"
 KEY_JUMP_NEXT, KEY_JUMP_PREV = "c", "z"
@@ -193,10 +195,13 @@ class BallTrackRunConfig:
         boxes_dir: directory of the cached boxes (``bfcv.touch.ball_boxes``), ``~`` expanded.
         variant: detector variant of the cache.
         class_id: detector class id of the ball.
+        track: tracker settings.
         baseline_min_score: the raw-box baseline takes the best box from this score.
         lost_run: lost runs longer than this many frames count as lost-run frames.
         touch_radii: frame radii around the touch frames that are scored, ascending.
         pass_rule: the pass rule.
+        output: ball track table (``bfcv.touch.ball_track.TRACK_COLUMNS``), relative to
+            the repo root.
     """
 
     name: str
@@ -207,10 +212,12 @@ class BallTrackRunConfig:
     boxes_dir: Path
     variant: str
     class_id: int
+    track: ChainBallConfig
     baseline_min_score: float
     lost_run: int
     touch_radii: tuple[int, ...]
     pass_rule: TrackPassRule
+    output: Path
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> BallTrackRunConfig:
@@ -228,6 +235,7 @@ class BallTrackRunConfig:
             boxes_dir=Path(str(boxes["dir"])).expanduser(),
             variant=str(boxes["variant"]),
             class_id=int(boxes["class_id"]),
+            track=ChainBallConfig.from_dict(d["ball_track"]),
             baseline_min_score=float(d["baseline"]["min_score"]),
             lost_run=int(score["lost_run"]),
             touch_radii=radii,
@@ -237,6 +245,7 @@ class BallTrackRunConfig:
                 min_touch_hit_both_sides=float(rule["min_touch_hit_both_sides"]),
                 max_off_rate=float(rule["max_off_rate"]),
             ),
+            output=Path(d["outputs"]["ball_track"]),
         )
 
 

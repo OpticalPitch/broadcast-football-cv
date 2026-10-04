@@ -13,6 +13,7 @@ from bfcv.cli import main
 from bfcv.interfaces import Detections
 from bfcv.io import ClipInfo
 from bfcv.touch.ball_boxes import top_box_positions
+from bfcv.touch.ball_track import TRACK_COLUMNS
 from bfcv.touch.ball_track_eval import count_clip, pass_rule_line, pool, summary_lines
 from bfcv.touch.config import BallTrackRunConfig, TrackPassRule, load_ball_track_run_config
 from bfcv.touch.gt_boxes import GtBall
@@ -160,6 +161,7 @@ def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: tuple[str, ..
         "touches": "labels/touches.csv",
     }
     config["ball_boxes"]["dir"] = str(tmp_path / "boxes")
+    config["outputs"]["ball_track"] = "out/ball_track.parquet"
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "track.yaml").write_text(yaml.safe_dump(config))
     (tmp_path / "labels").mkdir()
@@ -211,6 +213,29 @@ def test_run_dispatches_a_ball_track_config(
     assert row.split()[2:7] == ["4", "75.0%", "4", "50.0%", "25.0%"]
     assert row.split()[-3:] == ["100.0%", "100.0%", "1"]
     assert "pass rule Corner: hit 50.0%" in out
+    # The track: the boxes on 3 and 5 link over the lone wrong box on 4, which is bridged.
+    assert "wrote: out/ball_track.parquet" in out
+    track_out = out.split("== ball track")[1]
+    row = next(line for line in track_out.splitlines() if line.startswith("SNGS-1 Corner"))
+    assert row.split()[2:7] == ["4", "75.0%", "4", "75.0%", "0.0%"]
+    table = pd.read_parquet(tmp_path / "out" / "ball_track.parquet")
+    assert list(table.columns) == TRACK_COLUMNS
+    assert table["frame_idx"].tolist() == [2, 3, 4, 5, 6, 7]
+    assert table["lost"].tolist() == [True, False, False, False, True, True]
+    assert table["observed"].tolist() == [False, True, False, True, False, False]
+
+
+def test_run_refuses_a_ball_track_output_under_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open(REPO_ROOT / "configs" / "b3_ball_track.yaml") as f:
+        config = yaml.safe_load(f)
+    config["outputs"]["ball_track"] = "data/labels/ball_track.parquet"
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "track.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    assert main(["run", "track"]) == 1
+    assert "must not be under data/" in capsys.readouterr().err
 
 
 def test_run_names_a_clip_without_cached_boxes(

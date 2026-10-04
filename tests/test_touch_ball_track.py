@@ -1,0 +1,241 @@
+"""B3 ball track in image pixels, on synthetic boxes (no data, no detector)."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from bfcv.interfaces import BallTrackPx, Detections, ImageBallTracker
+from bfcv.io import ClipInfo
+from bfcv.touch.ball_track import TRACK_COLUMNS, ChainBallTracker, track_rows
+from bfcv.touch.config import load_ball_track_run_config
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DIAM = 16.0  # px, a ball of 0.22 m at about 73 px per metre
+FPS = 25.0
+
+
+def _tracker() -> ChainBallTracker:
+    return ChainBallTracker(
+        load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track.yaml").track
+    )
+
+
+def _detections(rows: list[tuple[int, float, float, float]], diam: float = DIAM) -> Detections:
+    """Boxes from (frame, centre x, centre y, score) rows."""
+    r = diam / 2
+    return Detections(
+        frame_idx=np.array([row[0] for row in rows], dtype=np.int64),
+        bbox_xyxy_px=np.array([[x - r, y - r, x + r, y + r] for _, x, y, _ in rows]).reshape(-1, 4),
+        score=np.array([row[3] for row in rows], dtype=np.float64),
+        class_id=np.ones(len(rows), dtype=np.int64),
+    )
+
+
+def _line(frames: range, x0: float, y0: float, vx: float, vy: float, score: float, seed: int = 0):
+    """A ball moving ``(vx, vy)`` px per frame with 2 px box noise."""
+    noise = np.random.default_rng(seed).normal(0.0, 2.0, (len(frames), 2))
+    return [
+        (f, x0 + vx * i + noise[i, 0], y0 + vy * i + noise[i, 1], score)
+        for i, f in enumerate(frames)
+    ]
+
+
+def _error(track: BallTrackPx, frame: int, x: float, y: float) -> float:
+    i = int(np.flatnonzero(track.frame_idx == frame)[0])
+    return float(np.hypot(track.xy_px[i, 0] - x, track.xy_px[i, 1] - y))
+
+
+def test_tracker_is_an_image_ball_tracker() -> None:
+    assert isinstance(_tracker(), ImageBallTracker)
+
+
+def test_no_boxes_give_a_lost_track() -> None:
+    frames = np.arange(1, 11)
+    track = _tracker().track("clip", _detections([]), frames)
+    assert track.lost.all() and not track.observed.any()
+    assert np.isnan(track.xy_px).all() and track.frame_idx.tolist() == frames.tolist()
+
+
+def test_a_moving_ball_is_tracked_with_velocity_in_pixels_per_second() -> None:
+    frames = np.arange(1, 41)
+    track = _tracker().track(
+        "clip", _detections(_line(range(1, 41), 100, 500, 12, -3, 0.5)), frames
+    )
+    assert track.observed.all() and not track.lost.any()
+    assert max(_error(track, f, 100 + 12 * (f - 1), 500 - 3 * (f - 1)) for f in frames) < DIAM / 2
+    mid = slice(10, 30)
+    assert np.median(track.v_pxps[mid, 0]) == pytest.approx(12 * FPS, rel=0.1)
+    assert np.median(track.v_pxps[mid, 1]) == pytest.approx(-3 * FPS, rel=0.3)
+    assert (track.diameter_px == DIAM).all()
+
+
+def test_a_ball_in_flight_stays_in_one_tracklet_under_a_camera_pan() -> None:
+    # Launch at 30 px/frame sideways and 20 px/frame up, gravity 1.1 px/frame^2 (9.81 m/s^2
+    # at 73 px/m), plus a camera pan that speeds up from 0 to 16 px/frame over 40 frames.
+    rows, truth = [], {}
+    noise = np.random.default_rng(1).normal(0.0, 2.0, (40, 2))
+    for i in range(40):
+        pan = 0.2 * i * i
+        x, y = 200 + 30 * i - pan, 800 - 20 * i + 0.55 * i * i
+        truth[i + 1] = (x, y)
+        rows.append((i + 1, x + noise[i, 0], y + noise[i, 1], 0.4))
+    tracker = _tracker()
+    detections, frames = _detections(rows), np.arange(1, 41)
+    assert [len(t) for t in tracker.tracklets(detections, frames)] == [40]
+    track = tracker.track("clip", detections, frames)
+    assert max(_error(track, f, *truth[f]) for f in truth) < DIAM / 2
+
+
+def test_a_static_object_with_higher_scores_loses_against_the_moving_ball() -> None:
+    frames = np.arange(1, 61)
+    ball = _line(range(1, 61), 100, 500, 10, 0, 0.35)
+    static = _line(range(1, 61), 900, 200, 0, 0, 0.75, seed=2)  # stays within 3 diameters
+    track = _tracker().track("clip", _detections(ball + static), frames)
+    assert not track.lost.any()
+    assert max(_error(track, f, 100 + 10 * (f - 1), 500) for f in frames) < DIAM / 2
+
+
+def test_a_static_object_is_tracked_where_nothing_else_is() -> None:
+    frames = np.arange(1, 31)
+    track = _tracker().track("clip", _detections(_line(range(1, 31), 900, 200, 0, 0, 0.6)), frames)
+    assert track.observed.all()
+    assert _error(track, 15, 900, 200) < DIAM / 2
+
+
+def test_a_wrong_higher_scored_box_beside_the_ball_is_not_taken() -> None:
+    frames = np.arange(1, 41)
+    ball = _line(range(1, 41), 100, 500, 10, 0, 0.4)
+    wrong = [(f, 100 + 10 * (f - 1) + 150, 380.0, 0.9) for f in (12, 20, 28)]  # lone boxes
+    track = _tracker().track("clip", _detections(ball + wrong), frames)
+    assert max(_error(track, f, 100 + 10 * (f - 1), 500) for f in frames) < DIAM / 2
+
+
+def test_a_wrong_start_is_left_for_the_ball() -> None:
+    # A distractor is alone on frames 1..6; the ball appears on frame 4 and stays.
+    frames = np.arange(1, 51)
+    distractor = _line(range(1, 7), 1500, 300, 6, 0, 0.8, seed=3)
+    ball = _line(range(4, 51), 300, 600, 9, 2, 0.5)
+    track = _tracker().track("clip", _detections(distractor + ball), frames)
+    assert track.lost[:3].all()  # the chain starts with the ball, not with the distractor
+    assert max(_error(track, f, 300 + 9 * (f - 4), 600 + 2 * (f - 4)) for f in range(4, 51)) < 8
+
+
+def test_short_gaps_are_bridged_and_long_gaps_are_lost() -> None:
+    # Boxes on 1..15, 19..30 (3 frames missing) and 43..60 (12 frames missing).
+    frames = np.arange(1, 61)
+    seen = [f for f in frames.tolist() if f <= 15 or 19 <= f <= 30 or f >= 43]
+    rows = [(f, 100 + 8.0 * (f - 1), 400.0, 0.5) for f in seen]
+    track = _tracker().track("clip", _detections(rows), frames)
+    row = {int(f): i for i, f in enumerate(frames)}
+    bridged = [row[f] for f in (16, 17, 18)]
+    assert not track.lost[bridged].any() and not track.observed[bridged].any()
+    assert np.isnan(track.diameter_px[bridged]).all()
+    assert max(_error(track, f, 100 + 8.0 * (f - 1), 400) for f in (16, 17, 18)) < DIAM / 2
+    lost = [row[f] for f in range(31, 43)]
+    assert track.lost[lost].all()
+    assert not track.lost[[row[30], row[43]]].any()  # both sides of the long gap are kept
+
+
+def test_gaps_between_tracklets_are_bridged_up_to_max_bridge() -> None:
+    # 8 frames missing: longer than a tracklet's max_gap of 5, shorter than max_bridge 10.
+    frames = np.arange(1, 41)
+    seen = [f for f in frames.tolist() if f <= 15 or f >= 24]
+    rows = [(f, 100 + 8.0 * (f - 1), 400.0, 0.5) for f in seen]
+    tracker = _tracker()
+    detections = _detections(rows)
+    assert [len(t) for t in tracker.tracklets(detections, frames)] == [15, 17]
+    track = tracker.track("clip", detections, frames)
+    assert not track.lost.any() and int((~track.observed).sum()) == 8
+    assert max(_error(track, f, 100 + 8.0 * (f - 1), 400) for f in range(16, 24)) < DIAM
+
+
+def test_tracklets_too_far_apart_do_not_link() -> None:
+    # 2 frames later and 800 px away: 50 diameters, the ball covers 6.4 per frame.
+    frames = np.arange(1, 41)
+    first = [(f, 100 + 8.0 * (f - 1), 400.0, 0.5) for f in range(1, 16)]
+    second = [(f, 1100 + 8.0 * (f - 18), 400.0, 0.5) for f in range(18, 41)]
+    tracker = _tracker()
+    tracklets = tracker.tracklets(_detections(first + second), frames)
+    assert len(tracklets) == 2 and not tracker.links(tracklets[0], tracklets[1])
+    assert [len(run) for run in tracker.chain(tracklets)] == [1, 1]
+    track = tracker.track("clip", _detections(first + second), frames)
+    assert track.lost[15:17].all() and not track.lost[[14, 17]].any()
+
+
+def test_a_jump_must_outweigh_the_break_penalty() -> None:
+    # The ball on 1..30; 20 frames later two weak boxes far away (weight 0.6 < 2.0).
+    frames = np.arange(1, 61)
+    ball = [(f, 100 + 8.0 * (f - 1), 400.0, 0.5) for f in range(1, 31)]
+    noise = [(50, 1500.0, 900.0, 0.3), (51, 1520.0, 900.0, 0.3)]
+    track = _tracker().track("clip", _detections(ball + noise), frames)
+    assert track.lost[30:].all() and not track.lost[:30].any()
+
+
+def test_a_kick_breaks_the_tracklet_and_the_chain_links_across_it() -> None:
+    # At rest on 1..10, then 45 px/frame from frame 11 (a hard kick seen side-on).
+    frames = np.arange(1, 31)
+    rows = [(f, 300.0, 600.0, 0.6) for f in range(1, 11)]
+    rows += [(f, 300 + 45.0 * (f - 10), 600 - 10.0 * (f - 10), 0.4) for f in range(11, 31)]
+    tracker = _tracker()
+    track = tracker.track("clip", _detections(rows), frames)
+    assert not track.lost.any() and track.observed.all()
+    # The smoother rounds the corner: about half a diameter off at the kick frame, inside
+    # the hit radius of one diameter.
+    assert max(_error(track, f, x, y) for f, x, y, _ in rows) < DIAM
+    assert max(_error(track, f, x, y) for f, x, y, _ in rows if f < 9 or f > 12) < DIAM / 4
+    speed = np.hypot(*track.v_pxps.T) / FPS  # px per frame
+    assert speed[:8].max() < 5 and speed[15:28].min() > 35
+
+
+def test_boxes_below_the_start_score_extend_a_tracklet_but_do_not_open_one() -> None:
+    frames = np.arange(1, 21)
+    rows = [(f, 100 + 8.0 * (f - 1), 400.0, 0.5 if f <= 5 else 0.08) for f in frames.tolist()]
+    tracker = _tracker()
+    assert tracker._config.min_score <= 0.08 < tracker._config.start_score
+    assert [len(t) for t in tracker.tracklets(_detections(rows), frames)] == [20]
+    assert tracker.tracklets(_detections([r for r in rows if r[3] < 0.25]), frames) == []
+
+
+def test_missing_frames_count_as_time() -> None:
+    # Frames 6..8 have no image: the ball still moves 8 px per frame across them.
+    frames = np.array([f for f in range(1, 21) if f not in (6, 7, 8)])
+    rows = [(int(f), 100 + 8.0 * (f - 1), 400.0, 0.5) for f in frames]
+    track = _tracker().track("clip", _detections(rows), frames)
+    assert track.frame_idx.tolist() == frames.tolist() and track.observed.all()
+    assert max(_error(track, int(f), 100 + 8.0 * (f - 1), 400) for f in frames) < 2
+
+
+def test_track_is_deterministic() -> None:
+    frames = np.arange(1, 61)
+    rows = _line(range(1, 61), 100, 500, 10, 0, 0.35) + _line(range(1, 61), 900, 200, 3, 1, 0.5, 4)
+    a = _tracker().track("clip", _detections(rows), frames)
+    b = _tracker().track("clip", _detections(rows[::-1]), frames)
+    np.testing.assert_array_equal(a.xy_px, b.xy_px)
+
+
+def test_track_rows_have_the_table_columns() -> None:
+    frames = np.arange(1, 11)
+    track = _tracker().track("SNGS-1", _detections(_line(range(3, 9), 100, 500, 5, 0, 0.5)), frames)
+    rows = track_rows(ClipInfo("train", "SNGS-1", Path("unused"), "Corner", 375), track)
+    assert list(rows.columns) == TRACK_COLUMNS and len(rows) == 10
+    assert rows["lost"].tolist() == [True] * 2 + [False] * 6 + [True] * 2
+    assert rows["x_px"].isna().tolist() == rows["lost"].tolist()
+    assert (rows["action_class"] == "Corner").all()
+
+
+def test_ball_track_px_rejects_bad_shapes() -> None:
+    fields = {
+        "frame_idx": np.arange(1, 4, dtype=np.int64),
+        "xy_px": np.zeros((3, 2)),
+        "v_pxps": np.zeros((3, 2)),
+        "a_pxps2": np.zeros((3, 2)),
+        "diameter_px": np.zeros(3),
+        "observed": np.ones(3, dtype=bool),
+        "lost": np.zeros(3, dtype=bool),
+    }
+    assert len(BallTrackPx(clip_id="clip", **fields)) == 3
+    with pytest.raises(ValueError, match="diameter_px"):
+        BallTrackPx(clip_id="clip", **(fields | {"diameter_px": np.zeros(2)}))
+    with pytest.raises(ValueError, match="xy_px"):
+        BallTrackPx(clip_id="clip", **(fields | {"xy_px": np.zeros((3, 3))}))

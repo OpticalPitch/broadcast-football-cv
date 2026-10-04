@@ -101,8 +101,8 @@ Decision rule, fixed before the pilot (score >= 0.25, better variant per action)
 
 ## B2: Pose
 
-- [ ] rtmlib (RTMPose via ONNX Runtime), only for the 2 to 3 players nearest the ball
-- [ ] Keypoint-based player height instead of bounding box height
+- [x] rtmlib (RTMPose via ONNX Runtime), only for the 2 to 3 players nearest the ball
+- [x] Keypoint-based player height instead of bounding box height
 
 Decided 2026-10-04:
 
@@ -120,6 +120,27 @@ Selection check at the labelled touch frames (363 of 391 touches scored; 18 have
 
 - With k = 2 three corner touches fall outside the selection; the nearest player alone misses about one touch in ten, so attribution cannot be "nearest box".
 - Breaking ties by the distance to the box centre instead of `track_id` is no better (k = 2: 98.9% against 99.2%), so the simpler rule stays.
+
+Pose stage (`bfcv.touch.pose`, `bfcv.touch.run`, config `b2_pose_gt`):
+
+- **Model:** RTMPose-m with the Halpe26 skeleton (17 body keypoints plus head, neck, mid hip and big toe, small toe and heel per foot), 256 x 192 input, through rtmlib 0.0.16 on ONNX Runtime, CPU. URL and sha256 are pinned in the config. Behind `PoseEstimator`; rtmlib is imported only by `RtmlibPoseEstimator`.
+- **Height:** `keypoint_height_px` sums the segment lengths head, neck, mid hip and hip, knee, ankle, heel, averaged over the legs whose keypoints all score at least `min_keypoint_score` (0.3). One scored leg is enough; without a scored trunk or leg the height is NaN and the box height stored next to it is the explicit fallback.
+- **Run:** `bfcv run b2_pose_gt` poses the 2 players nearest the ground-truth ball on every window frame and writes `outputs/b2_pose_gt/pose.parquet` (one row per player and frame: `track_id`, `ball_rank`, `ball_dist_px`, `bbox_height_px`, `keypoint_height_px`, 26 keypoints with score).
+- **Dependency:** rtmlib lists `opencv-contrib-python` next to `opencv-python`; a uv override keeps the contrib wheel out, and the installed `cv2` binary is byte-identical before and after.
+
+Result 2026-10-04, all 33 windows:
+
+| | Window frames | Without a ball box | Poses | Both feet scored | At least one foot | Keypoint height | Median keypoint / box height |
+|---|---|---|---|---|---|---|---|
+| Corner | 10,053 | 425 (4.2%) | 19,221 | 89.6% | 97.0% | 94.7% | 0.93 |
+| Direct free-kick | 7,181 | 466 (6.5%) | 13,430 | 91.2% | 98.4% | 97.4% | 0.92 |
+| All | 17,234 | 891 (5.2%) | 32,651 | 90.2% | 97.6% | 95.8% | 0.93 |
+
+- A foot counts as scored when its heel and big toe are at 0.3 or more. No pose accuracy is measured: there is no ground-truth pose, so pose quality shows only through the B3 touch eval.
+- Frames without a ground-truth ball box get no pose. Every frame with a ball box has a player box; a few have only one.
+- 20 ms per pose on CPU, about 11 min of pose time for all windows.
+- Known limit: for a player cut off by the frame edge or mostly hidden, the model still returns a full skeleton, so the keypoint height can exceed the box height several times over (seen: 24 px box, 81 px keypoint height). B3 needs a bound on the ratio before it normalises by this height.
+- Licence: rtmlib is Apache 2.0, ONNX Runtime MIT. The weights are trained on AI Challenger, MS COCO, CrowdPose, MPII, sub-JHMDB, Halpe and PoseTrack18 (https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose); the terms of these datasets are not checked yet, so the weights count as unclear for commercial use.
 
 ## B3: Rule-based contact v1
 

@@ -1,4 +1,4 @@
-"""Config of the touch labels (B1), loaded from ``configs/<name>.yaml``."""
+"""Configs of the touch labels (B1) and the pose run (B2), loaded from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -91,3 +91,73 @@ def load_touch_label_config(path: Path) -> TouchLabelConfig:
     """Read a touch label config YAML."""
     with open(path) as f:
         return TouchLabelConfig.from_dict(path.stem, yaml.safe_load(f))
+
+
+@dataclass(frozen=True)
+class PoseModelConfig:
+    """The pinned pose model.
+
+    Attributes:
+        model_url: download URL of the ONNX model (a zip holding one ``.onnx`` file).
+        sha256: sha256 of the ``.onnx`` file.
+        input_size: model input ``(width, height)`` in pixels.
+        device: ONNX Runtime device, ``cpu`` for reproducible runs.
+    """
+
+    model_url: str
+    sha256: str
+    input_size: tuple[int, int]
+    device: str
+
+
+@dataclass(frozen=True)
+class PoseRunConfig:
+    """B2 pose run over the touch label windows.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows: window file (``bfcv.touch.labels.WINDOW_COLUMNS``), relative to the
+            repo root; pose runs on the frames inside the windows.
+        model: the pose model.
+        nearest_k: players posed per frame, the ones nearest the ball.
+        min_keypoint_score: keypoints below this score are not used for the height.
+        output: pose table (``bfcv.touch.run.POSE_COLUMNS``), relative to the repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    model: PoseModelConfig
+    nearest_k: int
+    min_keypoint_score: float
+    output: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> PoseRunConfig:
+        p = d["pose"]
+        width, height = (int(v) for v in p["input_size"])
+        if int(p["nearest_k"]) < 1:
+            raise ValueError("pose.nearest_k must be at least 1")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            model=PoseModelConfig(
+                model_url=str(p["model_url"]),
+                sha256=str(p["sha256"]),
+                input_size=(width, height),
+                device=str(p["device"]),
+            ),
+            nearest_k=int(p["nearest_k"]),
+            min_keypoint_score=float(p["min_keypoint_score"]),
+            output=Path(d["outputs"]["pose"]),
+        )
+
+
+def load_pose_run_config(path: Path) -> PoseRunConfig:
+    """Read a pose run config YAML."""
+    with open(path) as f:
+        return PoseRunConfig.from_dict(path.stem, yaml.safe_load(f))

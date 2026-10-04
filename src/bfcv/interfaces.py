@@ -194,6 +194,36 @@ class BallTrack:
         return len(self.frame_idx)
 
 
+@dataclass(frozen=True)
+class Poses:
+    """Body keypoints of posed players, one row per player and frame.
+
+    ``K`` is the number of keypoints of the skeleton (26 for Halpe26).
+
+    Attributes:
+        frame_idx: (N,) int64, frame index of each pose.
+        track_id: (N,) int64, track id of the posed player.
+        keypoints_px: (N, K, 2) float64, keypoint (x, y) in image pixels.
+        score: (N, K) float64, keypoint confidence, higher is better.
+    """
+
+    frame_idx: NDArray[np.int64]
+    track_id: NDArray[np.int64]
+    keypoints_px: NDArray[np.float64]
+    score: NDArray[np.float64]
+
+    def __post_init__(self) -> None:
+        n = len(self.frame_idx)
+        k = self.score.shape[1] if self.score.ndim == 2 else None
+        _check_shape("frame_idx", self.frame_idx, (n,))
+        _check_shape("track_id", self.track_id, (n,))
+        _check_shape("keypoints_px", self.keypoints_px, (n, k, 2))
+        _check_shape("score", self.score, (n, k))
+
+    def __len__(self) -> int:
+        return len(self.frame_idx)
+
+
 @runtime_checkable
 class Calibrator(Protocol):
     def homographies(self, clip_id: str) -> Homographies:
@@ -252,4 +282,18 @@ class BallTrackFilter(Protocol):
     ) -> BallTrack:
         """Return the per-frame ball track over ``frames``, the frames the ball
         detector ran on (with or without a box or a valid homography)."""
+        ...
+
+
+@runtime_checkable
+class PoseEstimator(Protocol):
+    def estimate(
+        self, image: Image, bbox_xyxy_px: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Pose the players in the given (N, 4) boxes of one (H, W, 3) BGR frame.
+
+        Returns:
+            ``(keypoints_px (N, K, 2), score (N, K))`` in box order, keypoints in
+            frame pixels.
+        """
         ...

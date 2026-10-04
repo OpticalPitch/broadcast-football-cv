@@ -1,6 +1,6 @@
-"""GT player boxes from the GSR labels, for the touch annotator."""
+"""GT player and ball boxes from the GSR labels."""
 
-from bfcv.touch.gt_boxes import GtBox, box_at, gt_boxes_by_frame
+from bfcv.touch.gt_boxes import GtBall, GtBox, box_at, gt_ball_by_frame, gt_boxes_by_frame
 
 
 def _ann(
@@ -31,7 +31,10 @@ def _labels() -> dict:
             _ann("img2", 4, (110, 200, 30, 80)),
             _ann("img2", 9, (500, 300, 40, 90), cat=2, role="goalkeeper"),
             _ann("img2", 11, (700, 300, 40, 90), cat=3, role="referee"),
-            _ann("img2", 12, (800, 300, 10, 10), cat=4, role="ball"),
+            _ann("img2", 12, (800, 300, 10, 14), cat=4, role="ball"),
+            _ann("img2", 15, (850, 300, 10, 10), cat=4, role="ball"),
+            _ann("img3", None, (820, 310, 12, 8), cat=4, role="ball"),
+            _ann("gone", 12, (800, 300, 10, 10), cat=4, role="ball"),
             _ann("img2", 13, None),
             _ann("img2", None, (900, 300, 40, 90)),
             _ann("gone", 14, (900, 300, 40, 90)),
@@ -59,3 +62,14 @@ def test_box_at_picks_the_smallest_box_under_the_click() -> None:
     assert box_at([big, small], 100.0, 200.0) == big  # the edge counts
     assert box_at([big, small], 101.0, 10.0) is None
     assert box_at([], 1.0, 1.0) is None
+
+
+def test_ball_per_frame_is_the_first_ball_box() -> None:
+    balls = gt_ball_by_frame(_labels())
+    assert balls == {
+        2: GtBall(800.0, 300.0, 810.0, 314.0),
+        3: GtBall(820.0, 310.0, 832.0, 318.0),  # the ball needs no track id
+    }
+    assert balls[2].centre_px == (805.0, 307.0)
+    assert balls[2].diameter_px == 14.0
+    assert balls[3].diameter_px == 12.0

@@ -1,7 +1,8 @@
-"""Ground-truth player boxes from the GSR labels, per frame, with their track id.
+"""Ground-truth player and ball boxes from the GSR labels, per frame.
 
-The touch annotator draws them so a click on a player gives the GSR ``track_id``,
-which is the player id of a touch label.
+The touch annotator draws the player boxes so a click on a player gives the GSR
+``track_id``, which is the player id of a touch label. B2 poses the players nearest
+the ground-truth ball.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from bfcv.io import frame_image_ids
 
 # Players and goalkeepers; referees and the ball are not touch candidates.
 PLAYER_CATEGORIES = (1, 2)
+BALL_CATEGORY = 4
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,50 @@ def gt_boxes_by_frame(labels: Mapping[str, Any]) -> dict[int, list[GtBox]]:
             GtBox(int(track_id), role, x, y, x + float(box["w"]), y + float(box["h"]))
         )
     return dict(sorted(boxes.items()))
+
+
+@dataclass(frozen=True)
+class GtBall:
+    """The labelled ball box on one frame.
+
+    Attributes:
+        x1_px, y1_px, x2_px, y2_px: top-left and bottom-right corner, image pixels.
+    """
+
+    x1_px: float
+    y1_px: float
+    x2_px: float
+    y2_px: float
+
+    @property
+    def centre_px(self) -> tuple[float, float]:
+        return ((self.x1_px + self.x2_px) / 2, (self.y1_px + self.y2_px) / 2)
+
+    @property
+    def diameter_px(self) -> float:
+        """The longer box side; motion blur stretches the box along one axis."""
+        return max(self.x2_px - self.x1_px, self.y2_px - self.y1_px)
+
+
+def gt_ball_by_frame(labels: Mapping[str, Any]) -> dict[int, GtBall]:
+    """The ball box of every frame that has one.
+
+    Args:
+        labels: a clip's ``Labels-GameState.json``.
+
+    Returns:
+        frame_idx -> the first ball box in label order; frames without one are absent.
+    """
+    frame_of = {img: f for f, img in frame_image_ids(labels).items() if img is not None}
+    balls: dict[int, GtBall] = {}
+    for a in labels["annotations"]:
+        box = a.get("bbox_image")
+        frame = frame_of.get(a.get("image_id"))
+        if a.get("category_id") != BALL_CATEGORY or not box or frame is None or frame in balls:
+            continue
+        x, y = float(box["x"]), float(box["y"])
+        balls[frame] = GtBall(x, y, x + float(box["w"]), y + float(box["h"]))
+    return dict(sorted(balls.items()))
 
 
 def box_at(boxes: Sequence[GtBox], x_px: float, y_px: float) -> GtBox | None:

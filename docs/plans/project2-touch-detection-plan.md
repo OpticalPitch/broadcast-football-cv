@@ -173,7 +173,19 @@ Check on the cached boxes while planning (windows approximated by the padded det
 - The ceiling for any tracker on these boxes is about 85%; bridging past 10 frames puts a quarter of the bridged frames off the ball, hence the bound of 10.
 - Wrong boxes are not fixed image spots (1 to 2% recur at the same pixel), so there is no overlay to mask. A player-box mask would remove real hits: the ball is inside the toucher's box at 48% of the touches. Motion consistency is the cue.
 - Camera motion is of the same order as ball motion in pixels, so the filter has to absorb it as velocity.
-- Open before the tracklet weight is fixed: what the detector picks in SNGS-193, 066, 071 and 040, where the wrong object outscores the ball. Any extra cue is written here before the 33-clip run.
+What the detector picks where the wrong box is the top box (12 crops per clip of SNGS-193, 066, 071 and 040, looked at before any tracker run):
+
+- SNGS-193: one white object lying on the pitch beside the goal, in every frame at score 0.7, 25 px against a 15 px ball. It does not move.
+- SNGS-040: a round club crest on the stand (60 px, score 0.8) before and around the kick, later a yellow boot and line ends.
+- SNGS-066 and 071: boots, a bandaged head, a glove, letters and logos on boards and banners, single spectators. Short-lived, at changing places.
+- Two of the 24 crops are not wrong: the box is on the ball and the ground-truth box sits 27 px beside it (SNGS-066, fast ball). The labels lag on a fast ball, so the measured hit rate has a ceiling below the true one. Not corrected.
+
+Tracklet weight, fixed on this before the 33-clip run:
+
+- A tracklet weighs the sum of its box scores. If its path stays within 3 ball diameters (about 0.66 m) over its whole life, the weight is multiplied by 0.2: an object that never moves loses against any overlapping tracklet that does, but still wins where nothing else is.
+- A jump between tracklets that cannot be linked (more than 10 frames apart, or further apart than the top ball speed allows) costs 2.0 score units, so the chain does not collect short distractor tracklets while the ball is unseen.
+- Known limit: with the camera panning, a static object moves in the image and counts as moving. That is the case camera compensation would fix; it stays out of this step.
+- No size rule and no player-box rule. The wrong objects are larger than the ball on these four clips, but a size bound would be read off the cohort ground truth.
 
 Scorer (`bfcv.touch.ball_track_eval`, config `b3_ball_track`): one position per frame, counts per clip pooled per action. The raw-box baseline is the best box per frame at score >= 0.25 run through the same scorer. Its touch columns use that top box, so "hit on both sides" is below the pre-work's 72.1% and 75.9%, which counted any box of the frame.
 

@@ -104,6 +104,23 @@ Decided 2026-10-04: B2 is next. The tile pass over all 33 windows is still to ru
 - [ ] rtmlib (RTMPose via ONNX Runtime), only for the 2 to 3 players nearest the ball
 - [ ] Keypoint-based player height instead of bounding box height
 
+Decided 2026-10-04:
+
+- **Ground truth first:** B2 runs on the GSR ground-truth player boxes and ball box inside the label windows, so it waits neither for the tile pass nor for a player tracker past frame 250. Pipeline players and ball replace them at B3.
+- **Nearest players:** the players with the smallest distance from the ball centre to their box in the image (0 inside the box, ties by `track_id`), `bfcv.touch.pose.nearest_players`.
+- **`nearest_k` = 2**, by a rule set before the check: the smallest k of 2 or 3 that puts the touching player among the nearest k in at least 95% of touches on both actions.
+
+Selection check at the labelled touch frames (363 of 391 touches scored; 18 have no `track_id`, 10 no ground-truth ball on the touch frame):
+
+| | Touches scored | k = 1 | k = 2 | k = 3 | Ball centre inside the toucher's box |
+|---|---|---|---|---|---|
+| Corner | 220 | 90.5% | 98.6% | 99.5% | 40.9% |
+| Direct free-kick | 143 | 88.1% | 100.0% | 100.0% | 58.7% |
+| All | 363 | 89.5% | 99.2% | 99.7% | 47.9% |
+
+- With k = 2 three corner touches fall outside the selection; the nearest player alone misses about one touch in ten, so attribution cannot be "nearest box".
+- Breaking ties by the distance to the box centre instead of `track_id` is no better (k = 2: 98.9% against 99.2%), so the simpler rule stays.
+
 ## B3: Rule-based contact v1
 
 - [ ] Foot-to-ball distance normalised by player height (image)

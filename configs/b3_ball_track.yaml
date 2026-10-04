@@ -25,12 +25,15 @@ ball_track:  # tracklets, global chain, RTS smoother; image pixels, all gaps in 
   min_score: 0.05  # the cache floor; a live tracklet may take any cached box in its gate
   start_score: 0.25  # as ball_detector.conf: only such a box opens a tracklet
   meas_std_px: 4.0  # per axis; the pre-work top box is a median 3.9 to 4.2 px off
-  # Process noise: one frame adds about 2 px of position and 6 px/frame of velocity
-  # uncertainty (1 sigma), enough for gravity (about 1 px/frame per frame for a 16 px
-  # ball), drag and a camera pan that speeds up. A kick or a bounce ends the tracklet;
-  # the chain links the next one, and the smoother is about 8 px off at the frame of a
-  # 46 px/frame kick (half a diameter, inside the hit radius).
-  jerk_std_pxps3: 2.0e+5
+  # Process noise: one frame adds about 1 px/frame of velocity uncertainty (1 sigma),
+  # enough for gravity (about 1 px/frame per frame for a 16 px ball, carried by the
+  # acceleration state), drag and a camera pan that speeds up by 2 px/frame per frame.
+  # A kick or a bounce ends the tracklet and the chain links the next one; each
+  # tracklet is smoothed on its own, so the smoother does not round that corner.
+  # First value was 2.0e+5: the gate reached 117 px after one missed frame and 356 px
+  # after three, and tracklets hopped between objects (steps up to 32 diameters per
+  # frame). Changed on that, see the plan doc.
+  jerk_std_pxps3: 3.0e+4
   acc_tau_s: 0.1  # as a2_ball_track: an impulse is gone after a few frames
   # A tracklet starts at rest with unknown velocity: 3 sigma is 96 px/frame, about 6
   # diameters of a 16 px ball, the top speed below.
@@ -39,7 +42,8 @@ ball_track:  # tracklets, global chain, RTS smoother; image pixels, all gaps in 
   gate_chi2: 9.21  # 2 dof, p = 0.99
   max_gap: 5  # as a2_ball_track: a tracklet ends after more than 5 frames without a box
   min_tracklet_len: 2  # a single box carries no motion evidence
-  # 35 m/s at 25 fps is 1.4 m per frame, 6.4 diameters of a 0.22 m ball.
+  # 35 m/s at 25 fps is 1.4 m per frame, 6.4 diameters of a 0.22 m ball. Bounds both
+  # the step from a tracklet's last box to its next and the link between two tracklets.
   max_speed_diam_per_frame: 6.4
   # Oracle check on the cached boxes: bridging gaps up to 10 keeps 81 to 83% of the
   # bridged frames on the ball, up to 25 only 71 to 75%.

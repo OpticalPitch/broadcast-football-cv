@@ -6,8 +6,8 @@ The track runs offline over the cached ball boxes of a clip. Three steps:
    follows every ball-like object in parallel, each taking the nearest box in its gate.
 2. Chain. A dynamic program picks the chain of tracklets with the highest total weight;
    tracklets in a chain do not overlap in time.
-3. Smoothing. Each run of linked tracklets is filtered and RTS-smoothed over its boxes;
-   the frames between them are bridged.
+3. Smoothing. Each tracklet of the chain is filtered and RTS-smoothed over its boxes;
+   the frames between two linked tracklets are bridged on a straight line.
 
 Positions are image pixels, so a ball in flight needs no projection, and the camera's
 motion is part of the velocity. Frame indices are 1-based.
@@ -229,6 +229,12 @@ class ChainBallTracker:
                     S_inv = np.linalg.inv(_H @ t.P @ _H.T + self._R)
                     innov = centre[idx] - (_H @ t.x)[None, :]
                     d2 = np.einsum("ki,ij,kj->k", innov, S_inv, innov)
+                    # No box further than the ball can fly since the tracklet's last box.
+                    last = centre[idx] - t.tracklet.xy_px[-1][None, :]
+                    reach = cfg.max_speed_diam_per_frame * (frame - t.tracklet.frames[-1])
+                    d2[np.hypot(last[:, 0], last[:, 1]) > reach * t.tracklet.diameter_px[-1]] = (
+                        np.inf
+                    )
                     pairs += [(float(d), ti, int(j)) for d, j in zip(d2, idx, strict=True)]
                 updated: set[int] = set()
                 for d, ti, j in sorted(pairs):
@@ -302,12 +308,12 @@ class ChainBallTracker:
         return runs
 
     def _smooth(
-        self, run: list[Tracklet], frames: NDArray[np.int64]
+        self, tracklet: Tracklet, frames: NDArray[np.int64]
     ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
         """Step 3: rows of ``frames`` and (M, 6) smoothed states from the first to the
-        last box of a run; frames without a box are predicted through."""
-        z_of = {f: xy for t in run for f, xy in zip(t.frames, t.xy_px, strict=True)}
-        first, last = run[0].frames[0], run[-1].frames[-1]
+        last box of a tracklet; frames without a box are predicted through."""
+        z_of = dict(zip(tracklet.frames, tracklet.xy_px, strict=True))
+        first, last = tracklet.frames[0], tracklet.frames[-1]
         rows = np.flatnonzero((frames >= first) & (frames <= last))
         x, P = np.array([z_of[first][0], 0.0, 0.0, z_of[first][1], 0.0, 0.0]), self._P0.copy()
         x_pred, P_pred, x_filt, P_filt, Fs = [x], [P], [x], [P], [np.eye(6)]
@@ -327,19 +333,36 @@ class ChainBallTracker:
         return rows, xs
 
     def track(self, clip_id: str, detections: Detections, frames: NDArray[np.int64]) -> BallTrackPx:
-        """Smoothed per-frame track over ``frames`` (sorted and deduplicated here)."""
+        """Smoothed per-frame track over ``frames`` (sorted and deduplicated here).
+
+        Each tracklet of the chain is smoothed on its own, so the change of motion
+        where one tracklet ends and the next begins (a touch, a bounce) is kept. The
+        frames between two linked tracklets are bridged on a straight line at constant
+        velocity; the frames between runs are lost.
+        """
         frames = np.unique(np.asarray(frames, dtype=np.int64))
         state = np.full((len(frames), 6), np.nan)
         diameter = np.full(len(frames), np.nan)
         observed = np.zeros(len(frames), dtype=bool)
         row_of = {int(f): i for i, f in enumerate(frames)}
+        dt = 1.0 / self._config.fps
         for run in self.chain(self.tracklets(detections, frames)):
-            rows, xs = self._smooth(run, frames)
-            state[rows] = xs
+            end_row: int | None = None
             for t in run:
+                rows, xs = self._smooth(t, frames)
+                state[rows] = xs
                 for f, d in zip(t.frames, t.diameter_px, strict=True):
                     observed[row_of[f]] = True
                     diameter[row_of[f]] = d
+                if end_row is not None and rows[0] - end_row > 1:
+                    gap = np.arange(end_row + 1, rows[0])
+                    span = float(frames[rows[0]] - frames[end_row])
+                    a_xy, b_xy = state[end_row, [0, 3]], state[rows[0], [0, 3]]
+                    w = (frames[gap] - frames[end_row]) / span
+                    state[gap] = 0.0
+                    state[np.ix_(gap, [0, 3])] = a_xy + w[:, None] * (b_xy - a_xy)
+                    state[np.ix_(gap, [1, 4])] = (b_xy - a_xy) / (span * dt)
+                end_row = int(rows[-1])
         return BallTrackPx(
             clip_id=clip_id,
             frame_idx=frames,

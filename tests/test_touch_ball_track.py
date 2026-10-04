@@ -180,12 +180,11 @@ def test_a_kick_breaks_the_tracklet_and_the_chain_links_across_it() -> None:
     tracker = _tracker()
     track = tracker.track("clip", _detections(rows), frames)
     assert not track.lost.any() and track.observed.all()
-    # The smoother rounds the corner: about half a diameter off at the kick frame, inside
-    # the hit radius of one diameter.
-    assert max(_error(track, f, x, y) for f, x, y, _ in rows) < DIAM
-    assert max(_error(track, f, x, y) for f, x, y, _ in rows if f < 9 or f > 12) < DIAM / 4
+    assert [len(t) for t in tracker.tracklets(_detections(rows), frames)] == [10, 20]
+    # Each tracklet is smoothed on its own: no rounded corner at the kick frame.
+    assert max(_error(track, f, x, y) for f, x, y, _ in rows) < DIAM / 4
     speed = np.hypot(*track.v_pxps.T) / FPS  # px per frame
-    assert speed[:8].max() < 5 and speed[15:28].min() > 35
+    assert speed[:10].max() < 5 and speed[11:28].min() > 35
 
 
 def test_boxes_below_the_start_score_extend_a_tracklet_but_do_not_open_one() -> None:
@@ -239,3 +238,24 @@ def test_ball_track_px_rejects_bad_shapes() -> None:
         BallTrackPx(clip_id="clip", **(fields | {"diameter_px": np.zeros(2)}))
     with pytest.raises(ValueError, match="xy_px"):
         BallTrackPx(clip_id="clip", **(fields | {"xy_px": np.zeros((3, 3))}))
+
+
+def test_clutter_does_not_pull_a_tracklet_faster_than_the_ball_can_fly() -> None:
+    # 3 random low-score boxes per frame over a 1920 x 1080 image beside the moving ball,
+    # which is unseen on every fourth frame.
+    rng = np.random.default_rng(5)
+    frames = np.arange(1, 81)
+    ball = [r for r in _line(range(1, 81), 200, 500, 14, 2, 0.5) if r[0] % 4]
+    clutter = [
+        (int(f), float(rng.uniform(0, 1920)), float(rng.uniform(0, 1080)), 0.1)
+        for f in frames
+        for _ in range(3)
+    ]
+    tracker = _tracker()
+    detections = _detections(ball + clutter)
+    for t in tracker.tracklets(detections, frames):
+        step = np.hypot(*np.diff(np.array(t.xy_px), axis=0).T) / np.diff(t.frames)
+        assert (step <= tracker._config.max_speed_diam_per_frame * DIAM).all()
+    track = tracker.track("clip", detections, frames)
+    errors = [_error(track, f, 200 + 14 * (f - 1), 500 + 2 * (f - 1)) for f in range(1, 80)]
+    assert max(errors) < DIAM

@@ -7,6 +7,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import pandas as pd
 import yaml
 
 from bfcv.calibration import TVCalibCache
@@ -28,9 +29,11 @@ from bfcv.io import (
 )
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 from bfcv.touch.annotate import TouchSession, run_annotate_window
-from bfcv.touch.config import load_touch_label_config
+from bfcv.touch.config import PoseRunConfig, load_touch_label_config
 from bfcv.touch.gt_boxes import gt_boxes_by_frame
 from bfcv.touch.labels import load_touches, load_windows, save_clip_labels
+from bfcv.touch.pose import RtmlibPoseEstimator
+from bfcv.touch.run import ClipPoseRun, pose_clip, summary_lines
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Thesis reference outputs: `run` never writes here.
@@ -89,6 +92,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "pose" in raw:
+        return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     cfg = PipelineConfig.from_dict(path.stem, raw)
     outputs = OutputPaths.from_dict(raw["outputs"])
     golden = (REPO_ROOT / GOLDEN_DIR).resolve()
@@ -121,6 +126,50 @@ def _run(config: str) -> int:
         f"detections {len(run.detections)} rows, ball {len(run.ball)} clips, "
         f"pitch control {len(run.pitch_control)} rows, {track}skipped {len(run.skipped)} clips"
     )
+    return 0
+
+
+def _run_pose(cfg: PoseRunConfig) -> int:
+    """B2: pose the players nearest the ball inside the label windows."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: pose output must not be under data/: {cfg.output}", file=sys.stderr)
+        return 1
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    clips = [
+        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
+    ]
+    if not clips:
+        print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
+        return 1
+    estimator = RtmlibPoseEstimator.from_config(cfg.model)
+    print(f"config {cfg.name}  clips {len(clips)}  nearest_k {cfg.nearest_k}", flush=True)
+    runs: list[tuple[ClipInfo, ClipPoseRun]] = []
+    for i, clip in enumerate(clips):
+        run = pose_clip(
+            clip,
+            windows[clip.clip_id],
+            load_labels(clip.clip_path),
+            lambda f, clip=clip: load_frame(clip.clip_path, f),
+            estimator,
+            cfg,
+        )
+        runs.append((clip, run))
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {run.n_frames} frames, "
+            f"{len(run.rows)} poses",
+            flush=True,
+        )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pd.concat([run.rows for _, run in runs], ignore_index=True).to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    for line in summary_lines(runs, cfg):
+        print(line)
     return 0
 
 

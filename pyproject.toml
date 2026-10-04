@@ -27,6 +27,10 @@ dependencies = [
     # (transformers, Apache 2.0) and UMAP before KMeans (umap-learn, BSD-3).
     "transformers==5.17.0",
     "umap-learn==0.5.12",
+    # B2 pose, not used by the pipeline path: RTMPose through rtmlib (Apache 2.0) on
+    # ONNX Runtime (MIT). Imported only by the pose adapter.
+    "rtmlib==0.0.16",
+    "onnxruntime==1.30.0",
 ]
 
 [project.scripts]
@@ -37,6 +41,10 @@ requires = ["uv_build>=0.11.8,<0.12"]
 build-backend = "uv_build"
 
 [tool.uv]
+# rtmlib lists opencv-contrib-python next to opencv-python. Both ship the cv2 module,
+# and the goldens depend on the pinned opencv-python build, so the contrib wheel is
+# never installed.
+override-dependencies = ["opencv-contrib-python ; sys_platform == 'never'"]
 # Transitive packages held at the thesis uv.lock versions, so the golden runs use
 # the same environment as the thesis runs and a package drift is never a suspect.
 constraint-dependencies = [

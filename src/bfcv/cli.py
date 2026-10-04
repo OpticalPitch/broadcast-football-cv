@@ -201,6 +201,8 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
         return 1
     print(f"config {cfg.name}  clips {len(clips)}  boxes {cfg.variant}", flush=True)
     tracker = ChainBallTracker(cfg.track)
+    calibrator = None if cfg.homographies is None else TVCalibCache(REPO_ROOT / cfg.homographies)
+    n_observed = n_calibrated = 0
     baseline: list[tuple[ClipInfo, TrackCounts]] = []
     tracked: list[tuple[ClipInfo, TrackCounts]] = []
     tables: list[pd.DataFrame] = []
@@ -237,7 +239,12 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
 
         top_xy = top_box_positions(detections, frames, cfg.baseline_min_score)
         baseline.append((clip, count(top_xy, ~np.isnan(top_xy[:, 0]))))
-        track = tracker.track(clip.clip_id, detections, frames)
+        homographies = None if calibrator is None else calibrator.homographies(clip.clip_id)
+        track = tracker.track(clip.clip_id, detections, frames, homographies)
+        if homographies is not None:
+            calibrated = homographies.frame_idx[homographies.valid]
+            n_observed += int(track.observed.sum())
+            n_calibrated += int(np.isin(track.frame_idx[track.observed], calibrated).sum())
         tracked.append((clip, count(track.xy_px, track.observed)))
         tables.append(track_rows(clip, track))
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -247,6 +254,9 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     for line in track_summary_lines(baseline, cfg.touch_radii, cfg.pass_rule):
         print(line)
     print("== ball track")
+    if calibrator is not None:
+        share = 100 * n_calibrated / n_observed if n_observed else float("nan")
+        print(f"static test on the pitch plane: {share:.1f}% of the track's boxes calibrated")
     for line in track_summary_lines(tracked, cfg.touch_radii, cfg.pass_rule):
         print(line)
     return 0

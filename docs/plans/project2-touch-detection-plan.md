@@ -257,6 +257,7 @@ Step B, static test on the pitch plane:
 - Per tracklet: the box centres are projected with the cached TVCalib homographies (never recomputed). Net ground speed is the distance between the median position of the first third and of the last third of the boxes over the time between them. Below 1.0 m/s the tracklet is static (weight times 0.2).
 - A long distractor averages the calibration noise (about 1 m per frame, A2) far below that bound; a tracklet of a few boxes comes out as moving and keeps its small weight. With fewer than 6 projected boxes the pixel rule of round 1 applies.
 - The track itself stays in image pixels.
+- Each step is its own config, so both are measured on the same code: `b3_ball_track` (step A, no homographies) and `b3_ball_track_pitch` (step A plus step B).
 
 Not in this round: bridging rule, tracklet gates, score thresholds, size rules, player boxes, any detection run.
 

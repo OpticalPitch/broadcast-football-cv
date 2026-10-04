@@ -330,9 +330,16 @@ class BallTrackFilter(Protocol):
 
 @runtime_checkable
 class ImageBallTracker(Protocol):
-    def track(self, clip_id: str, detections: Detections, frames: NDArray[np.int64]) -> BallTrackPx:
+    def track(
+        self,
+        clip_id: str,
+        detections: Detections,
+        frames: NDArray[np.int64],
+        homographies: Homographies | None = None,
+    ) -> BallTrackPx:
         """Return the per-frame ball track in image pixels over ``frames``, the frames
-        the ball detector ran on (with or without a box)."""
+        the ball detector ran on (with or without a box). ``homographies`` may help to
+        tell the ball from static objects; the track stays in image pixels."""
         ...
 
 

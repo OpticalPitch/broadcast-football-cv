@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from bfcv.interfaces import BallTrackPx, Detections, ImageBallTracker
+from bfcv.interfaces import BallTrackPx, Detections, Homographies, ImageBallTracker
 from bfcv.io import ClipInfo
 from bfcv.touch.ball_track import TRACK_COLUMNS, ChainBallTracker, track_rows
 from bfcv.touch.config import load_ball_track_run_config
@@ -306,3 +306,76 @@ def test_the_chain_switches_to_a_parallel_tracklet_that_is_clearly_better() -> N
     assert [[(p.frames[0], p.frames[-1]) for p in run] for run in runs] == [
         [(1, 9), (10, 30), (31, 40)]
     ]
+
+
+def _pitch_tracker() -> ChainBallTracker:
+    cfg = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_pitch.yaml")
+    return ChainBallTracker(cfg.track)
+
+
+def _pan(frames: np.ndarray, px_per_frame: float, noise_m: float = 0.0) -> Homographies:
+    """Image = 10 px per metre plus a shift that grows by ``px_per_frame``: a camera pan.
+
+    ``noise_m`` adds a per-frame calibration error to the pitch position.
+    """
+    H = np.tile(np.eye(3), (len(frames), 1, 1))
+    noise = np.random.default_rng(7).normal(0.0, noise_m, (len(frames), 2))
+    for i, f in enumerate(frames):
+        H[i] = [[0.1, 0, -px_per_frame * f / 10 + noise[i, 0]], [0, 0.1, noise[i, 1]], [0, 0, 1]]
+    return Homographies("clip", frames.astype(np.int64), H, np.ones(len(frames), dtype=bool))
+
+
+def _panned_scene(frames: np.ndarray) -> tuple[Detections, dict[int, tuple[float, float]]]:
+    """A fixed object (score 0.75) and a ball at 10 m/s (score 0.35) under an 8 px/frame pan."""
+    rows, ball = [], {}
+    for f in frames.tolist():
+        shift = 8.0 * f
+        rows.append((f, 500 + shift, 300.0, 0.75))  # pitch (50, 30), never moves
+        ball[f] = (100 + 4.0 * f + shift, 500.0)  # 0.4 m per frame on the pitch
+        rows.append((f, *ball[f], 0.35))
+    return _detections(rows), ball
+
+
+def test_under_a_pan_the_pixel_rule_lets_a_fixed_object_win() -> None:
+    frames = np.arange(1, 61)
+    detections, ball = _panned_scene(frames)
+    track = _tracker().track("clip", detections, frames)  # round 1 rule, no homographies
+    assert min(_error(track, f, *ball[f]) for f in frames.tolist()) > 100
+
+
+def test_the_pitch_plane_test_removes_a_fixed_object_under_a_pan() -> None:
+    frames = np.arange(1, 61)
+    detections, ball = _panned_scene(frames)
+    tracker = _pitch_tracker()
+    homographies = _pan(frames, 8.0, noise_m=1.0)
+    by_frame = {int(f): H for f, H in zip(homographies.frame_idx, homographies.H, strict=True)}
+    fixed, moving = sorted(tracker.tracklets(detections, frames), key=lambda t: t.xy_px[0][1])
+    assert tracker.pitch_speed_mps(fixed, by_frame) < 0.5
+    assert tracker.pitch_speed_mps(moving, by_frame) == pytest.approx(10.0, abs=1.0)
+    assert tracker.is_static(fixed, by_frame) and not tracker.is_static(moving, by_frame)
+    track = tracker.track("clip", detections, frames, homographies)
+    assert max(_error(track, f, *ball[f]) for f in frames.tolist()) < DIAM / 2
+
+
+def test_the_pitch_plane_test_needs_enough_calibrated_boxes() -> None:
+    frames = np.arange(1, 61)
+    detections, _ = _panned_scene(frames)
+    tracker = _pitch_tracker()
+    fixed = min(tracker.tracklets(detections, frames), key=lambda t: t.xy_px[0][1])
+    few = {f: np.diag([0.1, 0.1, 1.0]) for f in (1, 2, 3, 4, 5)}
+    assert tracker.pitch_speed_mps(fixed, few) is None
+    assert not tracker.is_static(fixed, few)  # pixel rule: it moves 8 px per frame
+    invalid = Homographies("clip", frames, np.full((60, 3, 3), np.nan), np.zeros(60, dtype=bool))
+    with_invalid = tracker.track("clip", detections, frames, invalid)
+    np.testing.assert_array_equal(
+        with_invalid.xy_px, tracker.track("clip", detections, frames).xy_px
+    )
+
+
+def test_without_static_speed_the_homographies_are_not_used() -> None:
+    frames = np.arange(1, 61)
+    detections, _ = _panned_scene(frames)
+    tracker = _tracker()
+    assert tracker._config.static_speed_mps is None
+    a = tracker.track("clip", detections, frames, _pan(frames, 8.0))
+    np.testing.assert_array_equal(a.xy_px, tracker.track("clip", detections, frames).xy_px)

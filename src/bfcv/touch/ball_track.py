@@ -25,7 +25,8 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from bfcv.ball import rts_smooth, singer_model
-from bfcv.interfaces import BallTrackPx, Detections
+from bfcv.calibration import project_points, valid_by_frame
+from bfcv.interfaces import BallTrackPx, Detections, Homographies
 from bfcv.io import ClipInfo
 
 
@@ -58,6 +59,10 @@ class ChainBallConfig:
         static_extent_diam: a tracklet whose path stays within this many ball
             diameters counts as static.
         static_weight: weight factor of a static tracklet.
+        static_speed_mps: with homographies, a tracklet whose net speed on the pitch
+            plane is below this counts as static instead; None keeps the pixel rule.
+        static_min_boxes: boxes with a valid homography the pitch-plane test needs;
+            a tracklet with fewer falls back to the pixel rule.
     """
 
     fps: float
@@ -77,9 +82,12 @@ class ChainBallConfig:
     break_penalty: float
     static_extent_diam: float
     static_weight: float
+    static_speed_mps: float | None = None
+    static_min_boxes: int = 6
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> ChainBallConfig:
+        speed = d.get("static_speed_mps")
         return cls(
             fps=float(d["fps"]),
             min_score=float(d["min_score"]),
@@ -98,6 +106,8 @@ class ChainBallConfig:
             break_penalty=float(d["break_penalty"]),
             static_extent_diam=float(d["static_extent_diam"]),
             static_weight=float(d["static_weight"]),
+            static_speed_mps=None if speed is None else float(speed),
+            static_min_boxes=int(d.get("static_min_boxes", 6)),
         )
 
 
@@ -260,10 +270,55 @@ class ChainBallTracker:
         done = [t for t in done if len(t) >= cfg.min_tracklet_len]
         return sorted(done, key=lambda t: (t.frames[0], t.frames[-1], float(t.xy_px[0][0])))
 
-    def is_static(self, tracklet: Tracklet) -> bool:
-        """True for a tracklet whose path stays within ``static_extent_diam`` diameters."""
-        bound = self._config.static_extent_diam * tracklet.median_diameter_px
-        return tracklet.extent_px <= bound
+    def pitch_speed_mps(
+        self, tracklet: Tracklet, H_by_frame: Mapping[int, NDArray[np.float64]]
+    ) -> float | None:
+        """Net speed of a tracklet on the pitch plane in metres per second.
+
+        The box centres are projected with the homography of their frame. The speed is
+        the distance between the median position of the first third and of the last
+        third of the projected boxes over the time between them, so per-frame
+        calibration noise averages out on a long tracklet. For a camera that rotates
+        and zooms, a point fixed in the world projects to a fixed pitch position, on
+        the ground or not; a ball in the air projects to the wrong place but moves.
+
+        Returns:
+            None with fewer than ``static_min_boxes`` boxes on a frame with a valid
+            homography and a finite projection.
+        """
+        frames, xy_m = [], []
+        for f, xy in zip(tracklet.frames, tracklet.xy_px, strict=True):
+            H = H_by_frame.get(f)
+            if H is None:
+                continue
+            with np.errstate(divide="ignore", invalid="ignore"):
+                point = project_points(H, xy[None, :])[0]
+            if np.isfinite(point).all():
+                frames.append(f)
+                xy_m.append(point)
+        if len(frames) < max(self._config.static_min_boxes, 3):
+            return None
+        k = len(frames) // 3
+        seconds = (np.median(frames[-k:]) - np.median(frames[:k])) / self._config.fps
+        shift = np.median(xy_m[-k:], axis=0) - np.median(xy_m[:k], axis=0)
+        return float(np.hypot(*shift) / seconds)
+
+    def is_static(
+        self, tracklet: Tracklet, H_by_frame: Mapping[int, NDArray[np.float64]] | None = None
+    ) -> bool:
+        """True for a tracklet of an object that does not move.
+
+        With homographies and ``static_speed_mps`` set, the test is the net speed on
+        the pitch plane, which holds under a camera pan. Otherwise, and for a tracklet
+        too short for that, it is a path within ``static_extent_diam`` ball diameters
+        in the image.
+        """
+        cfg = self._config
+        if H_by_frame is not None and cfg.static_speed_mps is not None:
+            speed = self.pitch_speed_mps(tracklet, H_by_frame)
+            if speed is not None:
+                return speed < cfg.static_speed_mps
+        return tracklet.extent_px <= cfg.static_extent_diam * tracklet.median_diameter_px
 
     def _reachable(self, steps: Any, dist_px: Any, diam_px: Any) -> Any:
         """The link rule: at most ``max_bridge`` frames between, within the top ball speed."""
@@ -277,7 +332,9 @@ class ChainBallTracker:
         dist = float(np.hypot(*(b.xy_px[0] - a.xy_px[-1])))
         return bool(self._reachable(b.frames[0] - a.frames[-1], dist, diam))
 
-    def chain(self, tracklets: list[Tracklet]) -> list[list[Tracklet]]:
+    def chain(
+        self, tracklets: list[Tracklet], homographies: Homographies | None = None
+    ) -> list[list[Tracklet]]:
         """Step 2: the best chain, as runs of linked pieces in time order.
 
         The chain is a sequence of tracklet boxes, at most one per frame. It maximises
@@ -296,7 +353,9 @@ class ChainBallTracker:
         order = np.lexsort((box, tid, frame))
         tid, box, frame = tid[order], box[order], frame[order]
         xy = np.concatenate([np.array(t.xy_px) for t in tracklets])[order]
-        factor = np.array([cfg.static_weight if self.is_static(t) else 1.0 for t in tracklets])
+        H_by_frame = None if homographies is None else valid_by_frame(homographies)
+        static = [self.is_static(t, H_by_frame) for t in tracklets]
+        factor = np.where(static, cfg.static_weight, 1.0)
         reward = np.concatenate([np.array(t.score) for t in tracklets])[order] * factor[tid]
         diam = np.array([t.median_diameter_px for t in tracklets])
         node_of = {(int(t), int(b)): n for n, (t, b) in enumerate(zip(tid, box, strict=True))}
@@ -377,8 +436,17 @@ class ChainBallTracker:
         )
         return rows, xs
 
-    def track(self, clip_id: str, detections: Detections, frames: NDArray[np.int64]) -> BallTrackPx:
+    def track(
+        self,
+        clip_id: str,
+        detections: Detections,
+        frames: NDArray[np.int64],
+        homographies: Homographies | None = None,
+    ) -> BallTrackPx:
         """Smoothed per-frame track over ``frames`` (sorted and deduplicated here).
+
+        ``homographies`` only serve the static test of the chain; the track stays in
+        image pixels.
 
         Each piece of the chain is smoothed on its own, so the change of motion where
         one piece ends and the next begins (a touch, a bounce) is kept. The frames
@@ -391,7 +459,7 @@ class ChainBallTracker:
         observed = np.zeros(len(frames), dtype=bool)
         row_of = {int(f): i for i, f in enumerate(frames)}
         dt = 1.0 / self._config.fps
-        for run in self.chain(self.tracklets(detections, frames)):
+        for run in self.chain(self.tracklets(detections, frames), homographies):
             end_row: int | None = None
             for t in run:
                 rows, xs = self._smooth(t, frames)

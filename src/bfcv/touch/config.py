@@ -196,6 +196,8 @@ class BallTrackRunConfig:
         variant: detector variant of the cache.
         class_id: detector class id of the ball.
         track: tracker settings.
+        homographies: cached TVCalib parquet for the pitch-plane static test, relative
+            to the repo root; None runs without homographies.
         baseline_min_score: the raw-box baseline takes the best box from this score.
         lost_run: lost runs longer than this many frames count as lost-run frames.
         touch_radii: frame radii around the touch frames that are scored, ascending.
@@ -213,6 +215,7 @@ class BallTrackRunConfig:
     variant: str
     class_id: int
     track: ChainBallConfig
+    homographies: Path | None
     baseline_min_score: float
     lost_run: int
     touch_radii: tuple[int, ...]
@@ -222,6 +225,7 @@ class BallTrackRunConfig:
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> BallTrackRunConfig:
         boxes, score = d["ball_boxes"], d["score"]
+        homographies = d.get("paths", {}).get("homographies")
         rule = score["pass_rule"]
         radii = tuple(sorted(int(r) for r in score["touch_radii"]))
         if int(rule["touch_radius"]) not in radii:
@@ -236,6 +240,7 @@ class BallTrackRunConfig:
             variant=str(boxes["variant"]),
             class_id=int(boxes["class_id"]),
             track=ChainBallConfig.from_dict(d["ball_track"]),
+            homographies=None if homographies is None else Path(homographies),
             baseline_min_score=float(d["baseline"]["min_score"]),
             lost_run=int(score["lost_run"]),
             touch_radii=radii,

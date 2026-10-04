@@ -97,6 +97,8 @@ Decision rule, fixed before the run (score >= 0.25, better variant per action):
 
 Outcome by the rule: B2 first, no full run. `tiles2x` gives 70.2% and 72.3% top hit and 97.3% and 90.0% of touches with a box on both sides; the clips of an action are 18.5 (corners) and 16.6 (free kicks) points apart and the full `tiles2x` run would take 7.8 h. The pass is narrow: corners clear the 70% line by 0.2 points on two clips, and counting hits only, corners have 73.0% of touches covered on both sides. Consequences for B3: the ball pass over the windows runs on tiles for both actions (about 8 h once, raw boxes cached), and the tracker has to reject wrong boxes and bridge the frames without a hit.
 
+Decided 2026-10-04: B2 is next. The tile pass over all 33 windows is still to run once before B3 starts (same measurement, about 8 h on CPU); its 33-clip numbers then replace the 4-clip numbers here.
+
 ## B2: Pose
 
 - [ ] rtmlib (RTMPose via ONNX Runtime), only for the 2 to 3 players nearest the ball

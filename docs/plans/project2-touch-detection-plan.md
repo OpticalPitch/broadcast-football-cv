@@ -53,6 +53,50 @@ Result 2026-10-03, 33 of 33 clips labelled by one annotator, all labels valid (n
 - Consequence for B3: touches start after frame 151, the ball tracker of Project 1 only sees frames 1 to 31. B3 needs ball detection over the windows, 17,234 frames in total.
 - Checksums of both files are in `tests/golden/MANIFEST.sha256`.
 
+## B3 pre-work: ball detection over the label windows
+
+Diagnosis 2026-10-04, no package code (script in the session scratchpad, raw boxes cached there). Question: does the Project 1 ball detector find the ball inside the touch windows, at what cost, and is B2 or a ball tracker the next step.
+
+Setup:
+
+- 4 clips, a small and a typical ball per action: corners SNGS-050 (ball 9 px wide) and SNGS-086 (15 px), direct free kicks SNGS-042 (11 px) and SNGS-093 (15 px). 1,889 window frames, 47 touches. SNGS-042 has the shortest window of the cohort (44 frames, 1 touch), so the free-kick numbers are in effect SNGS-093.
+- Two variants on all four clips, settings from `a2_ball_fallback`: `full1280` (full frame, imgsz 1280) and `tiles2x` (640 px tiles upscaled 2x, 8 tiles). No corner gate and no pitch gate: after the kick the ball leaves the corner and a ball in flight projects wrongly. CPU.
+- Ground truth: the raw GSR labels carry ball boxes (`category_id` 4, `bbox_image`) far past frame 31. In frames 150 and later 93% of corner frames and 91% of free-kick frames of the 33 clips have one (weakest clips SNGS-156 54%, 131 61%, 075 67%, 199 72%). `gt_ball_positions.parquet` (frames 1 to 31, metres) is not used.
+- A box is a hit if its centre is within one ball diameter (`max(w, h)` of the ground-truth box) of the ground-truth centre. Top hit: the best-scored box of the frame is a hit. Any hit: some box of the frame is.
+- Detection also ran 5 frames beyond each window edge, so the kick at the window start can have a box before it. Window numbers count window frames only.
+
+Result at score >= 0.25, window frames pooled per action:
+
+| Variant | Action | Frames with a box | Top hit | Any hit | Only wrong boxes | Median error of the top box | Frames in gaps > 5 |
+|---|---|---|---|---|---|---|---|
+| `full1280` | Corner | 60.4% | 53.7% | 54.2% | 6.6% | 3.0 px | 30.2% |
+| `full1280` | Direct free-kick | 71.7% | 67.4% | 67.4% | 4.3% | 1.8 px | 21.4% |
+| `tiles2x` | Corner | 88.4% | 70.2% | 72.4% | 16.5% | 3.4 px | 3.8% |
+| `tiles2x` | Direct free-kick | 89.7% | 72.3% | 75.9% | 13.8% | 2.3 px | 4.3% |
+
+Around the touch frames (37 corner touches, 10 free-kick touches), score >= 0.25:
+
+| Variant | Action | Frames with a box, ±2 | ±5 | Touches with a box before and after, ±2 | ±5 | Same with hits only, ±2 | ±5 |
+|---|---|---|---|---|---|---|---|
+| `full1280` | Corner | 35.7% | 46.4% | 37.8% | 67.6% | 24.3% | 54.1% |
+| `full1280` | Direct free-kick | 48.0% | 56.1% | 50.0% | 90.0% | 30.0% | 70.0% |
+| `tiles2x` | Corner | 80.5% | 82.8% | 81.1% | 97.3% | 54.1% | 73.0% |
+| `tiles2x` | Direct free-kick | 92.0% | 92.5% | 90.0% | 90.0% | 70.0% | 80.0% |
+
+- Per clip, `tiles2x` top hit: SNGS-050 60.9%, 086 79.4%, 042 56.8% (44 frames), 093 73.4%.
+- Score >= 0.15 adds 2 to 5 points of boxes and 1 to 2 points of top hits on `tiles2x`, so the threshold is not the lever.
+- Tiles help free kicks as much as corners once the ball is in play: `full1280` leaves 21 to 30% of the window in gaps longer than the Kalman `max_gap` of 5, `tiles2x` about 4%.
+- Tiles also add wrong boxes: 14 to 17% of frames have only wrong boxes (4 to 7% on `full1280`). Any hit is only 2 to 4 points above top hit, so picking a better box per frame gains little; in about a quarter of the frames no box is on the ball.
+- Coverage is thinner at the touch than in the window on `full1280` (36 to 48% of frames within ±2), and with hits only, both sides of the touch within ±2 are covered for 54% (corners) and 70% (free kicks) of touches on `tiles2x`. This bounds touch timing at ±2 before any contact logic.
+- Runtime on CPU: `full1280` 0.079 s per frame, `tiles2x` 1.518 s per frame (19x; each tile is a square 1280 input, the full frame is 1280 x 736), frame loading 0.10 to 0.11 s. All 17,234 window frames: `full1280` 0.88 h, `tiles2x` 7.80 h (corners 4.55 h, free kicks 3.25 h).
+
+Decision rule, fixed before the run (score >= 0.25, better variant per action):
+
+- B2 first if the top hit rate is >= 70% in both actions and >= 80% of touches have a box before and after within ±5. Otherwise the ball tracker first.
+- A run on all 33 clips only if the two clips of an action are more than 20 points apart and the projected runtime is under about 3 h.
+
+Outcome by the rule: B2 first, no full run. `tiles2x` gives 70.2% and 72.3% top hit and 97.3% and 90.0% of touches with a box on both sides; the clips of an action are 18.5 (corners) and 16.6 (free kicks) points apart and the full `tiles2x` run would take 7.8 h. The pass is narrow: corners clear the 70% line by 0.2 points on two clips, and counting hits only, corners have 73.0% of touches covered on both sides. Consequences for B3: the ball pass over the windows runs on tiles for both actions (about 8 h once, raw boxes cached), and the tracker has to reject wrong boxes and bridge the frames without a hit.
+
 ## B2: Pose
 
 - [ ] rtmlib (RTMPose via ONNX Runtime), only for the 2 to 3 players nearest the ball

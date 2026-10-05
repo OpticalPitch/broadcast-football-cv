@@ -145,9 +145,9 @@ Result 2026-10-04, all 33 windows:
 ## B3 step 1: ball track over the label windows
 
 - [x] Cached box loader, scorer against the ground-truth ball boxes, `bfcv run b3_ball_track` with the raw-box baseline
-- [ ] Baseline run on the label windows matches the pre-work table
-- [ ] Tracker (tracklets, global chain, smoothing and bridging) in image pixels
-- [ ] Numbers on the 33 clips against the baseline, pass rule outcome
+- [x] Baseline run on the label windows matches the pre-work table
+- [x] Tracker (tracklets, global chain, smoothing and bridging) in image pixels
+- [x] Numbers on the 33 clips against the baseline, pass rule outcome
 
 Decided 2026-10-04, before any tracker code:
 
@@ -173,9 +173,124 @@ Check on the cached boxes while planning (windows approximated by the padded det
 - The ceiling for any tracker on these boxes is about 85%; bridging past 10 frames puts a quarter of the bridged frames off the ball, hence the bound of 10.
 - Wrong boxes are not fixed image spots (1 to 2% recur at the same pixel), so there is no overlay to mask. A player-box mask would remove real hits: the ball is inside the toucher's box at 48% of the touches. Motion consistency is the cue.
 - Camera motion is of the same order as ball motion in pixels, so the filter has to absorb it as velocity.
-- Open before the tracklet weight is fixed: what the detector picks in SNGS-193, 066, 071 and 040, where the wrong object outscores the ball. Any extra cue is written here before the 33-clip run.
+What the detector picks where the wrong box is the top box (12 crops per clip of SNGS-193, 066, 071 and 040, looked at before any tracker run):
+
+- SNGS-193: one white object lying on the pitch beside the goal, in every frame at score 0.7, 25 px against a 15 px ball. It does not move.
+- SNGS-040: a round club crest on the stand (60 px, score 0.8) before and around the kick, later a yellow boot and line ends.
+- SNGS-066 and 071: boots, a bandaged head, a glove, letters and logos on boards and banners, single spectators. Short-lived, at changing places.
+- Two of the 24 crops are not wrong: the box is on the ball and the ground-truth box sits 27 px beside it (SNGS-066, fast ball). The labels lag on a fast ball, so the measured hit rate has a ceiling below the true one. Not corrected.
+
+Tracklet weight, fixed on this before the 33-clip run:
+
+- A tracklet weighs the sum of its box scores. If its path stays within 3 ball diameters (about 0.66 m) over its whole life, the weight is multiplied by 0.2: an object that never moves loses against any overlapping tracklet that does, but still wins where nothing else is.
+- A jump between tracklets that cannot be linked (more than 10 frames apart, or further apart than the top ball speed allows) costs 2.0 score units, so the chain does not collect short distractor tracklets while the ball is unseen.
+- Known limit: with the camera panning, a static object moves in the image and counts as moving. That is the case camera compensation would fix; it stays out of this step.
+- No size rule and no player-box rule. The wrong objects are larger than the ball on these four clips, but a size bound would be read off the cohort ground truth.
 
 Scorer (`bfcv.touch.ball_track_eval`, config `b3_ball_track`): one position per frame, counts per clip pooled per action. The raw-box baseline is the best box per frame at score >= 0.25 run through the same scorer. Its touch columns use that top box, so "hit on both sides" is below the pre-work's 72.1% and 75.9%, which counted any box of the frame.
+
+Tracker (`bfcv.touch.ball_track.ChainBallTracker` behind `ImageBallTracker`, output `BallTrackPx`). Result 2026-10-04, `bfcv run b3_ball_track` on the 33 label windows (17,234 frames, 16,343 with a ground-truth ball, 391 touches):
+
+| | Action | Frames tracked | Hit | Off the ball | Median error | Hit, measured | Hit, bridged | Bridged share | Frames in lost runs > 5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 82.3% | 62.6% | 21.6% | 3.9 px | 74.3% | | | 7.7% |
+| Raw top box | Direct free-kick | 84.5% | 63.1% | 24.3% | 4.2 px | 72.2% | | | 4.5% |
+| Track | Corner | 90.2% | 62.0% | 29.8% | 5.6 px | 76.5% | 34.6% | 19.7% | 9.5% |
+| Track | Direct free-kick | 91.5% | 60.8% | 32.4% | 5.9 px | 74.5% | 34.9% | 21.9% | 8.3% |
+
+Around the touch frames (233 corner touches, 158 free-kick touches):
+
+| | Action | Frames tracked, ±2 | ±5 | Touches tracked before and after, ±2 | ±5 | Same with hits only, ±2 | ±5 |
+|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 79.6% | 80.5% | 81.5% | 92.3% | 44.6% | 64.4% |
+| Raw top box | Direct free-kick | 85.5% | 87.5% | 85.4% | 94.3% | 49.4% | 69.6% |
+| Track | Corner | 92.4% | 92.1% | 90.1% | 90.1% | 48.9% | 56.2% |
+| Track | Direct free-kick | 91.6% | 92.2% | 89.9% | 89.9% | 53.2% | 59.5% |
+
+| Pass rule | Bound | Corner | Direct free-kick |
+|---|---|---|---|
+| Hit rate | >= 75% | 62.0%, no | 60.8%, no |
+| Touches with a hit before and after, ±5 | >= 85% | 56.2%, no | 59.5%, no |
+| Ground-truth frames off the ball | <= 10% | 29.8%, no | 32.4%, no |
+
+- The raw-box rows reproduce the pre-work table (hit 62.6% and 63.1%, frames with a box 82.3% and 84.5%, touch coverage to the decimal), so the scorer is checked. Its hits-only touch columns are lower than the pre-work's 72.1% and 75.9% because they use the top box, not any box of the frame.
+- The track covers more frames (90 to 92% against 82 to 85%) and more of the frames around a touch (92% against 80 to 88%), but the extra frames are mostly off the ball. Within ±2 of a touch it has a hit on both sides slightly more often (48.9% and 53.2% against 44.6% and 49.4%), within ±5 less often.
+- Per clip the track gains where the raw boxes are sparse (SNGS-100 59.4% to 75.2%, 167 49.8% to 66.1%, 110 46.5% to 59.7%, 187 59.4% to 73.9%) and loses where it locks onto another object (SNGS-156 60.7% to 12.1%, 042 56.8% to 0.0%, 199 56.1% to 27.5%, 198 61.1% to 38.0%, 193 21.0% to 0.0%).
+- Before this run the same code gave, on windows approximated by the padded detector frames, 54.6% and 56.7% hit with the first parameters and 62.1% and 61.0% after the gate fix below.
+- The pass rule is not met and the tracker does not beat the raw boxes. The thresholds stay.
+- One change was made after the first run, and it is the only one. With `jerk_std_pxps3` 2.0e+5 the gate reached 117 px after one missed frame and 356 px after three, so tracklets hopped between objects (steps up to 32 ball diameters per frame, seen without ground truth). The step to a tracklet's next box is now capped at the top ball speed, the process noise is 3.0e+4, and each tracklet is smoothed on its own with straight bridges between linked tracklets. The trigger was the ground-truth run, so this is not a blind result.
+- Where the ball is lost, over 16,259 ground-truth frames: a box on the ball exists in 73.3%, it is inside some tracklet in 71.9%, the chain's box is on the ball in 54.3%. The tracklet step keeps nearly every hit; the chain step loses 18 points.
+- Of 3,241 tracklets 622 are mostly on the ball. They carry 7,949 of 14,392 weight units, yet 23% of the boxes in the chain come from other tracklets (2,839 of 12,138).
+- Bridged positions are on the ball in 35% of their frames, against 81 to 83% in the oracle check: a bridge is only as good as the tracklets at both ends.
+- SNGS-193 and 042 are off the ball in every frame, SNGS-156 in 88%. The static rule does not remove the object in 193.
+- The breakdown numbers in the three lines above come from the approximated windows (16,259 ground-truth frames).
+- No further change without a decision: any new rule for the chain would now be chosen on the cohort ground truth.
+
+### Round 2: the chain step
+
+- [x] Step A: chain over boxes instead of whole tracklets, numbers
+- [ ] Step B: static test on the pitch plane, numbers (built, not measurable: no homographies inside the windows)
+
+Decided 2026-10-04 after the round 1 numbers, so this round is designed with the cohort result known. The pass rule and its thresholds stay. Both rules below are written down before their run; no parameter changes after a run.
+
+Diagnosis of the chain step (approximated windows, share of ground-truth frames):
+
+| | |
+|---|---|
+| A box on the ball is in some tracklet | 71.9% |
+| Best chain that uses only ball tracklets (oracle) | 59.7% |
+| Chain as built in round 1 | 54.3% |
+
+- Cause A, 12 points: the chain takes whole tracklets and they must not overlap in time. Of the 622 ball tracklets 311 pairs overlap (parallel tracklets on the same ball, tails that claim a late low-score box), so even the oracle cannot use them.
+- Cause B, 5 points and the lock-on clips: long distractor tracklets win by score mass. The twelve heaviest wrong tracklets in the chain have 54 to 188 boxes at score 0.4 to 0.7; their image path spans 3 to 77 ball diameters because the camera pans, so the pixel static rule does not fire. SNGS-042, 156 and 193: oracle 75%, 78%, 26%, chain 0%, 12%, 0%.
+
+Step A, chain over boxes:
+
+- The dynamic program runs over the boxes of all tracklets in frame order, at most one box per frame. A box is worth its score, times 0.2 if its tracklet is static (rule of round 1).
+- The step to the next box of the same tracklet is free. The step to a box of another tracklet on a later frame, under the link rule of round 1 (at most 10 frames between, within the top ball speed), costs 0.25: one box at the start score, so the chain does not flip between two parallel tracklets frame by frame. Any other jump costs 2.0 as before and leaves the frames between as lost.
+- Consecutive chosen boxes of one tracklet form a piece. Pieces are smoothed one by one with straight bridges between linked pieces, as the tracklets were.
+- Tracklet step, its parameters and the smoother are unchanged.
+
+Step B, static test on the pitch plane:
+
+- For a camera that rotates and zooms, the image-to-pitch homography maps a point fixed in the world to a fixed pitch position, on the ground or not. A static object is therefore static after projection even while the camera pans; a ball in flight projects to the wrong place but still moves.
+- Per tracklet: the box centres are projected with the cached TVCalib homographies (never recomputed). Net ground speed is the distance between the median position of the first third and of the last third of the boxes over the time between them. Below 1.0 m/s the tracklet is static (weight times 0.2).
+- A long distractor averages the calibration noise (about 1 m per frame, A2) far below that bound; a tracklet of a few boxes comes out as moving and keeps its small weight. With fewer than 6 projected boxes the pixel rule of round 1 applies.
+- The track itself stays in image pixels.
+- Each step is its own config, so both are measured on the same code: `b3_ball_track` (step A, no homographies) and `b3_ball_track_pitch` (step A plus step B).
+
+Not in this round: bridging rule, tracklet gates, score thresholds, size rules, player boxes, any detection run.
+
+Result of round 2, 2026-10-05, 33 label windows:
+
+| | Action | Frames tracked | Hit | Off the ball | Median error | Hit, measured | Hit, bridged | Bridged share | Frames in lost runs > 5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 82.3% | 62.6% | 21.6% | 3.9 px | 74.3% | | | 7.7% |
+| Raw top box | Direct free-kick | 84.5% | 63.1% | 24.3% | 4.2 px | 72.2% | | | 4.5% |
+| Round 1 | Corner | 90.2% | 62.0% | 29.8% | 5.6 px | 76.5% | 34.6% | 19.7% | 9.5% |
+| Round 1 | Direct free-kick | 91.5% | 60.8% | 32.4% | 5.9 px | 74.5% | 34.9% | 21.9% | 8.3% |
+| Step A | Corner | 94.9% | 69.8% | 26.1% | 4.5 px | 78.6% | 37.7% | 13.6% | 5.0% |
+| Step A | Direct free-kick | 97.8% | 68.2% | 31.0% | 5.1 px | 74.6% | 33.5% | 14.1% | 2.1% |
+
+| | Action | Frames tracked, ±2 | ±5 | Touches tracked before and after, ±2 | ±5 | Same with hits only, ±2 | ±5 |
+|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 79.6% | 80.5% | 81.5% | 92.3% | 44.6% | 64.4% |
+| Raw top box | Direct free-kick | 85.5% | 87.5% | 85.4% | 94.3% | 49.4% | 69.6% |
+| Step A | Corner | 98.3% | 98.4% | 97.4% | 97.4% | 57.9% | 67.0% |
+| Step A | Direct free-kick | 98.1% | 98.3% | 97.5% | 97.5% | 62.7% | 69.0% |
+
+| Pass rule | Bound | Corner | Direct free-kick |
+|---|---|---|---|
+| Hit rate | >= 75% | 69.8%, no | 68.2%, no |
+| Touches with a hit before and after, ±5 | >= 85% | 67.0%, no | 69.0%, no |
+| Ground-truth frames off the ball | <= 10% | 26.1%, no | 31.0%, no |
+
+- The pass rule is still not met. Step A is the first version above the raw boxes on the hit rate: plus 7.2 points on corners, plus 5.1 on free kicks. Within ±2 of a touch it has a hit on both sides for 57.9% and 62.7% of the touches against 44.6% and 49.4%.
+- It is still off the ball more often than the raw boxes (26.1% and 31.0% against 21.6% and 24.3%): it now covers 95 to 98% of the window, and what it adds beyond the hits is wrong. Bridged positions are on the ball in only a third of their frames.
+- Per clip: large gains on SNGS-122 (85.6% to 98.5%), 086 (79.4% to 92.3%), 050 (60.9% to 73.5%), 187 (59.4% to 78.8%), 030 (45.2% to 67.1%). Still locked onto another object: SNGS-042 and 193 (0%), 156 (39.3% against 60.7% raw), 198 (51.6% against 61.1%).
+- Step B could not be measured. The run prints that 0.0% of the track's boxes sit on a frame with a valid cached homography: the TVCalib cache does not reach into the label windows (first touch at frame 152 or later). The pitch-plane test therefore fell back to the pixel rule on every tracklet, and `b3_ball_track_pitch` gives the same track as `b3_ball_track`. The code is tested on synthetic pans only.
+- Both configs give the same track table to the decimal (`b3_ball_track` rerun 2026-10-05), as they must with no valid homography. An earlier `b3_ball_track` output in the same sitting still showed round 1 and came from the code before step A.
+- Open decision: a camera motion source inside the windows. Either TVCalib over the windows (a calibration run, which the project rules allow only on an explicit task) or frame-to-frame motion from the images.
 
 ## B3: Rule-based contact v1
 

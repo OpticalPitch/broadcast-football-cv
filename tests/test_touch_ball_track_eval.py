@@ -13,11 +13,13 @@ from bfcv.cli import main
 from bfcv.interfaces import Detections
 from bfcv.io import ClipInfo
 from bfcv.touch.ball_boxes import top_box_positions
+from bfcv.touch.ball_track import TRACK_COLUMNS
 from bfcv.touch.ball_track_eval import count_clip, pass_rule_line, pool, summary_lines
 from bfcv.touch.config import BallTrackRunConfig, TrackPassRule, load_ball_track_run_config
 from bfcv.touch.gt_boxes import GtBall
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
 RULE = TrackPassRule(
     min_hit_rate=0.75, touch_radius=5, min_touch_hit_both_sides=0.85, max_off_rate=0.10
 )
@@ -133,6 +135,11 @@ def test_config_loads_and_checks_the_pass_rule_radius() -> None:
     cfg = load_ball_track_run_config(path)
     assert cfg.variant == "tiles2x" and cfg.touch_radii == (2, 5) and cfg.lost_run == 5
     assert cfg.pass_rule == RULE and cfg.baseline_min_score == 0.25
+    assert cfg.homographies is None and cfg.track.static_speed_mps is None
+    pitch = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_pitch.yaml")
+    assert pitch.homographies == Path("data/golden/homographies_tvcalib.parquet")
+    assert (pitch.track.static_speed_mps, pitch.track.static_min_boxes) == (1.0, 6)
+    assert pitch.output != cfg.output
     assert "~" not in str(cfg.boxes_dir)
     with open(path) as f:
         raw = yaml.safe_load(f)
@@ -160,6 +167,7 @@ def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: tuple[str, ..
         "touches": "labels/touches.csv",
     }
     config["ball_boxes"]["dir"] = str(tmp_path / "boxes")
+    config["outputs"]["ball_track"] = "out/ball_track.parquet"
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "track.yaml").write_text(yaml.safe_dump(config))
     (tmp_path / "labels").mkdir()
@@ -211,6 +219,54 @@ def test_run_dispatches_a_ball_track_config(
     assert row.split()[2:7] == ["4", "75.0%", "4", "50.0%", "25.0%"]
     assert row.split()[-3:] == ["100.0%", "100.0%", "1"]
     assert "pass rule Corner: hit 50.0%" in out
+    # The track: the boxes on 3 and 5 link over the lone wrong box on 4, which is bridged.
+    assert "wrote: out/ball_track.parquet" in out
+    track_out = out.split("== ball track")[1]
+    row = next(line for line in track_out.splitlines() if line.startswith("SNGS-1 Corner"))
+    assert row.split()[2:7] == ["4", "75.0%", "4", "75.0%", "0.0%"]
+    table = pd.read_parquet(tmp_path / "out" / "ball_track.parquet")
+    assert list(table.columns) == TRACK_COLUMNS
+    assert table["frame_idx"].tolist() == [2, 3, 4, 5, 6, 7]
+    assert table["lost"].tolist() == [True, False, False, False, True, True]
+    assert table["observed"].tolist() == [False, True, False, True, False, False]
+
+
+def test_run_with_homographies_reports_the_calibrated_share(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _repo(tmp_path, monkeypatch, cached=("SNGS-1",))
+    with open(REPO_ROOT / "configs" / "b3_ball_track_pitch.yaml") as f:
+        config = yaml.safe_load(f)
+    with open(tmp_path / "configs" / "track.yaml") as f:
+        base = yaml.safe_load(f)
+    for key in ("touch_labels", "ball_boxes", "outputs"):
+        config[key] = base[key]
+    config["paths"]["homographies"] = "homographies.parquet"
+    (tmp_path / "configs" / "pitch.yaml").write_text(yaml.safe_dump(config))
+    world_to_image = dict(zip(H_COLUMNS, np.diag([10.0, 10.0, 1.0]).ravel(), strict=True))
+    pd.DataFrame(
+        [  # frame 5 has no homography
+            {"split": "train", "clip_id": "SNGS-1", "frame_idx": f, **world_to_image}
+            for f in (2, 3, 4, 6, 7)
+        ]
+    ).to_parquet(tmp_path / "homographies.parquet", index=False)
+    assert main(["run", "pitch"]) == 0
+    out = capsys.readouterr().out
+    assert "static test on the pitch plane: 50.0% of the track's boxes calibrated" in out
+    assert "pass rule Corner: hit 75.0%" in out.split("== ball track")[1]
+
+
+def test_run_refuses_a_ball_track_output_under_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open(REPO_ROOT / "configs" / "b3_ball_track.yaml") as f:
+        config = yaml.safe_load(f)
+    config["outputs"]["ball_track"] = "data/labels/ball_track.parquet"
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "track.yaml").write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    assert main(["run", "track"]) == 1
+    assert "must not be under data/" in capsys.readouterr().err
 
 
 def test_run_names_a_clip_without_cached_boxes(

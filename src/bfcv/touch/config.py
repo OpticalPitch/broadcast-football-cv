@@ -1,5 +1,5 @@
-"""Configs of the touch labels (B1), the pose run (B2) and the ball track run (B3), loaded
-from ``configs/<name>.yaml``."""
+"""Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
+run (B3), loaded from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -299,4 +299,104 @@ class CameraMotionRunConfig:
             class_id=int(boxes["class_id"]),
             motion=LkMotionConfig.from_dict(d["camera_motion"]),
             output=Path(d["outputs"]["camera_motion"]),
+        )
+
+
+@dataclass(frozen=True)
+class ContactConfig:
+    """Trajectory change settings; all windows and gaps in frames.
+
+    Attributes:
+        half_window: the velocity before frame t is fitted to the observed positions in
+            [t - half_window, t], the velocity after it to those in [t, t + half_window].
+        min_samples: fewer observed positions on either side give no trajectory change.
+        min_change: ball diameters per frame; a peak below it is no candidate.
+        nms_radius: of two candidates within this many frames the larger one is kept.
+        max_bridge: missing ball positions in runs up to this length are interpolated
+            (used for the position at a candidate frame, never for the fits).
+    """
+
+    half_window: int
+    min_samples: int
+    min_change: float
+    nms_radius: int
+    max_bridge: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ContactConfig:
+        return cls(
+            half_window=int(d["half_window"]),
+            min_samples=int(d["min_samples"]),
+            min_change=float(d["min_change"]),
+            nms_radius=int(d["nms_radius"]),
+            max_bridge=int(d["max_bridge"]),
+        )
+
+
+@dataclass(frozen=True)
+class ContactRunConfig:
+    """B3 contact run over the touch label windows and its touch eval.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        ball: ``gt`` for the ground-truth ball boxes, ``track`` for a ball track table.
+        ball_track: the table (``bfcv.touch.ball_track.TRACK_COLUMNS``) if ``ball`` is
+            ``track``, relative to the repo root.
+        camera_motion: camera motion table (``bfcv.touch.camera_motion``), relative to
+            the repo root; None takes the trajectory change in image pixels.
+        rule: ``kink``, the baseline: every trajectory change peak is a touch of the
+            player whose box is nearest the ball.
+        pad_frames: frames before and after a window that the ground-truth ball covers
+            (the ball track is padded by the box cache), so a touch at the window's edge
+            has positions on both sides.
+        contact: trajectory change settings.
+        touch_radii: matching radii of the eval in frames, ascending.
+        results_dir: directory of the eval results tables.
+        output: detected touches (``bfcv.touch.contact.TOUCH_COLUMNS``), relative to the
+            repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    ball: str
+    ball_track: Path | None
+    camera_motion: Path | None
+    rule: str
+    pad_frames: int
+    contact: ContactConfig
+    touch_radii: tuple[int, ...]
+    results_dir: Path
+    output: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> ContactRunConfig:
+        contact, paths = d["contact"], d.get("paths", {})
+        ball, rule = str(contact["ball"]), str(contact["rule"])
+        if ball not in ("gt", "track"):
+            raise ValueError(f"contact.ball must be gt or track, not {ball!r}")
+        if rule != "kink":
+            raise ValueError(f"contact.rule must be kink, not {rule!r}")
+        ball_track, camera_motion = paths.get("ball_track"), paths.get("camera_motion")
+        if (ball == "track") != (ball_track is not None):
+            raise ValueError("paths.ball_track is set if and only if contact.ball is track")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            ball=ball,
+            ball_track=None if ball_track is None else Path(ball_track),
+            camera_motion=None if camera_motion is None else Path(camera_motion),
+            rule=rule,
+            pad_frames=int(contact["pad_frames"]),
+            contact=ContactConfig.from_dict(contact),
+            touch_radii=tuple(sorted(int(r) for r in d["score"]["touch_radii"])),
+            results_dir=Path(d["score"]["results_dir"]),
+            output=Path(d["outputs"]["touches"]),
         )

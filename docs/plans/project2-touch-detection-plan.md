@@ -366,6 +366,55 @@ Decision 2026-10-05: the ball track stops here. The pass rule is recorded as not
 - [ ] Touch = peak of trajectory change while a foot is within threshold; attribute to nearest player and foot
 - [ ] First numbers through eval
 
+Decided 2026-10-05, before any contact code ran on the cohort:
+
+- **Players:** ground-truth player boxes in both variants. The pipeline variant gets its own pose run on the 2 players nearest the track ball (the B2 table picks them by the ground-truth ball), so only the ball differs between the variants.
+- **Body points:** both feet (segment heel to big toe) and the head (segment head to neck). Feet alone would cap recall near 81%: 315 of the 391 labels are `foot`, 46 `head`, 30 `other`. The 30 `other` touches have no body point in v1.
+- **Thresholds:** from physics and synthetic trajectories, written down here before the first run and not moved after it. A sweep around them is printed as a diagnostic only.
+- **Ground plane:** measured on the ground-truth variant only, with the homographies fitted from the labels (`bfcv.eval.gt_homography`), as a reported feature and not as a gate. There is no calibration inside the windows for the pipeline variant; this shows whether the feature is worth a calibration run.
+- **Pass bounds:** set after the baseline numbers below exist and before the first run of the rule. The ball track's 85% touch bound was set above what the raw boxes could reach; that is not repeated.
+- **Order:** baseline (trajectory change only, no pose), pass bounds, pose around the track ball, the rule, ground plane. One PR each.
+
+Ball positions (`bfcv.touch.ball_series`): both sources are brought into one form, a position per frame with an `observed` flag, so the same code runs on both.
+
+- Ground truth: centre and longer side of the ball box, over the window padded by 5 frames. Runs of up to 10 frames without a box are interpolated and not observed.
+- Pipeline: the round 3 track (`outputs/b3_ball_track_stab/ball_track.parquet`). Its bridged positions are not observed.
+
+Trajectory change (`bfcv.touch.contact.trajectory_change`), per frame t:
+
+- A straight-line velocity is fitted to the observed positions in [t - 5, t] and to those in [t, t + 5], at least 3 on each side. The change is the length of the difference of the two velocities, in ball diameters per frame (median observed diameter of the window). Direction and speed are one number.
+- The positions of a window are first mapped into the pixels of its first frame with the round 3 camera motion (`stabilise`), so a pan is not a change. Without valid motion over the window the image positions are used.
+- Only observed positions enter the fits: a bridge is a straight line and would put a kink at each of its ends.
+- A candidate is a frame at `min_change` or more with no larger value within 2 frames; a run of frames sharing the peak value counts as its middle frame.
+- This is not the track's acceleration column, as the checkbox says: the tracker ends a tracklet at a kick and smooths each piece on its own, and the ground truth has no such column.
+
+Thresholds, fixed 2026-10-05:
+
+| Setting | Value | Reason |
+|---|---|---|
+| `half_window` | 5 frames | 0.2 s on each side at 25 fps |
+| `min_samples` | 3 | see below |
+| `min_change` | 0.7 diameters per frame | 0.15 m per frame, 3.9 m/s |
+| `nms_radius` | 2 frames | the tighter eval radius |
+| `max_dist` (rule, next step) | 0.20 player heights | 0.36 m at 1.80 m: ball radius 0.11 m, half a foot width 0.05 m, twice about 0.1 m of keypoint and ball error |
+| Pose height bound (rule, next step) | keypoint height over the longer box side within 0.6 to 1.6 | B2: median 0.93, a cut-off player gives several times the box |
+
+- `min_change`: gravity alone gives up to 0.35 between the two fits (0.07 diameters per frame each frame for a side-on camera, fit centres 5 frames apart), position noise of 4 px on a 16 px ball about 0.09 (1 sigma). Touches that change the ball's velocity by less than 3.9 m/s are missed by design.
+- Synthetic check (60 frames, 400 seeds, 16 px ball): no candidate on a straight flight or on a parabola under gravity with 1 px of noise; a kink of 1.0 or 2.0 diameters per frame gives one candidate within 2 frames in every run, also with 4 px of noise; a kink of exactly 0.7 is found in about 60% of the runs; with 30% of the frames missing a kink of 2.0 is found in 96%.
+- `min_samples` was 2 in the approved plan and is 3: with 4 px of noise a straight flight gave 0.34 false candidates per 60 frames with 2 and 0.01 with 3 (a velocity from two neighbouring positions is too noisy). Changed on the synthetic check, before any run on the cohort.
+
+Baseline (`rule: kink`, configs `b3_kink_gt` and `b3_kink_track`): every candidate is a touch of the player whose ground-truth box is nearest the ball on that frame (k = 1, right in 89.5% of the labelled touches, B2). No pose. `bfcv run <config>` writes `outputs/<config>/touches.parquet`.
+
+Eval (`bfcv.touch.contact_eval`, `bfcv eval <config>`): detections and labels of a clip are matched one to one by ascending frame distance within 2 and within 5 frames. Precision is matched over detections, recall matched over labels, attribution accuracy the share of matched labels with a `track_id` whose detection names that player. A detection inside the window without a label is a false positive; one up to the radius outside the window counts only if it matches a label at the window's edge. Counts are pooled per action before any ratio. The results table carries config and commit like the Project 1 eval. Each eval also scores the labels against themselves, which must be perfect.
+
+Known limits, written down before the run:
+
+- A bounce next to a player is a touch for the rule. Depth is not checked (B4).
+- Two touches less than 3 frames apart give one candidate.
+- The pipeline ball is off the ball in 23.0% and 28.9% of the ground-truth frames, SNGS-193 follows a static object, and the ground-truth ball box lags on a fast ball.
+
+Baseline numbers: open, `bfcv run` and `bfcv eval` on `b3_kink_gt` and `b3_kink_track`.
+
 ## B4: Depth check
 
 ```python

@@ -7,6 +7,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -29,8 +30,11 @@ from bfcv.io import (
 )
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 from bfcv.touch.annotate import TouchSession, run_annotate_window
-from bfcv.touch.config import PoseRunConfig, load_touch_label_config
-from bfcv.touch.gt_boxes import gt_boxes_by_frame
+from bfcv.touch.ball_boxes import load_ball_boxes, top_box_positions
+from bfcv.touch.ball_track_eval import TrackCounts, count_clip
+from bfcv.touch.ball_track_eval import summary_lines as track_summary_lines
+from bfcv.touch.config import BallTrackRunConfig, PoseRunConfig, load_touch_label_config
+from bfcv.touch.gt_boxes import gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
 from bfcv.touch.run import ClipPoseRun, pose_clip, summary_lines
@@ -94,6 +98,8 @@ def _run(config: str) -> int:
         raw = yaml.safe_load(f)
     if "pose" in raw:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
+    if "ball_boxes" in raw:
+        return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
     cfg = PipelineConfig.from_dict(path.stem, raw)
     outputs = OutputPaths.from_dict(raw["outputs"])
     golden = (REPO_ROOT / GOLDEN_DIR).resolve()
@@ -169,6 +175,50 @@ def _run_pose(cfg: PoseRunConfig) -> int:
     pd.concat([run.rows for _, run in runs], ignore_index=True).to_parquet(out, index=False)
     print(f"wrote: {cfg.output}")
     for line in summary_lines(runs, cfg):
+        print(line)
+    return 0
+
+
+def _run_ball_track(cfg: BallTrackRunConfig) -> int:
+    """B3: score the ball over the label windows against the ground-truth ball boxes."""
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    touches = load_touches(REPO_ROOT / cfg.touches)
+    clips = [
+        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
+    ]
+    if not clips:
+        print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
+        return 1
+    print(f"config {cfg.name}  clips {len(clips)}  boxes {cfg.variant}", flush=True)
+    baseline: list[tuple[ClipInfo, TrackCounts]] = []
+    for clip in clips:
+        try:
+            detections, frames = load_ball_boxes(
+                cfg.boxes_dir, clip.clip_id, cfg.variant, cfg.class_id
+            )
+        except FileNotFoundError as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        window = windows[clip.clip_id]
+        xy_px = top_box_positions(detections, frames, cfg.baseline_min_score)
+        counts = count_clip(
+            (window.start_frame, window.end_frame),
+            frames,
+            xy_px,
+            ~np.isnan(xy_px[:, 0]),
+            gt_ball_by_frame(load_labels(clip.clip_path)),
+            [t.frame_idx for t in touches.get(clip.clip_id, ())],
+            cfg.lost_run,
+            cfg.touch_radii,
+        )
+        baseline.append((clip, counts))
+    print(f"== raw boxes: best box per frame, score >= {cfg.baseline_min_score}")
+    for line in track_summary_lines(baseline, cfg.touch_radii, cfg.pass_rule):
         print(line)
     return 0
 

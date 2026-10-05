@@ -1,0 +1,34 @@
+# B3 (Project 2), round 3: camera motion between consecutive frames, from the images.
+# Used by `bfcv run b3_camera_motion`; not a pipeline or eval config. Runs once over the
+# padded touch label windows (about 10 minutes on CPU); `b3_ball_track_stab` reads the
+# table for its static test. No calibration and no pitch model.
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  windows: data/labels/touch_windows.csv
+
+ball_boxes:  # only for the frames: the motion covers the frames the ball detector ran on
+  dir: ~/b3_ball_diag_cache
+  variant: tiles2x
+  class_id: 1
+
+camera_motion:
+  # Sparse optical flow and a RANSAC homography per frame pair. Usual OpenCV values,
+  # not tuned. Check on four clips before the run: a homography on every frame pair,
+  # median inlier share 0.93 to 0.99, 4 to 5 ms per pair.
+  scale: 0.5  # 1920 x 1080 frames are tracked at 960 x 540
+  max_corners: 800
+  quality: 0.01
+  min_distance_px: 8  # resized pixels
+  window_px: 21  # Lucas-Kanade window, resized pixels
+  levels: 3  # pyramid levels: follows shifts of tens of pixels per frame
+  ransac_px: 2.0  # resized pixels
+  min_inliers: 20  # below this the frame pair has no motion
+
+outputs:
+  # One row per clip and frame: split, clip_id, action_class, frame_idx, h00..h22 (the
+  # homography from the previous frame's pixels to this frame's), n_inliers, valid.
+  camera_motion: outputs/b3_camera_motion/camera_motion.parquet

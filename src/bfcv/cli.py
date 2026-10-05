@@ -17,6 +17,7 @@ from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
 from bfcv.eval.results import git_revision, results_table, write_results
+from bfcv.interfaces import FrameMotion
 from bfcv.io import (
     ClipInfo,
     OutputPaths,
@@ -34,7 +35,19 @@ from bfcv.touch.ball_boxes import load_ball_boxes, top_box_positions
 from bfcv.touch.ball_track import ChainBallTracker, track_rows
 from bfcv.touch.ball_track_eval import TrackCounts, count_clip
 from bfcv.touch.ball_track_eval import summary_lines as track_summary_lines
-from bfcv.touch.config import BallTrackRunConfig, PoseRunConfig, load_touch_label_config
+from bfcv.touch.camera_motion import (
+    LkCameraMotion,
+    load_motion,
+    motion_clip,
+    motion_rows,
+    stabilise,
+)
+from bfcv.touch.config import (
+    BallTrackRunConfig,
+    CameraMotionRunConfig,
+    PoseRunConfig,
+    load_touch_label_config,
+)
 from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
@@ -97,6 +110,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "camera_motion" in raw:
+        return _run_camera_motion(CameraMotionRunConfig.from_dict(path.stem, raw))
     if "pose" in raw:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
@@ -180,6 +195,60 @@ def _run_pose(cfg: PoseRunConfig) -> int:
     return 0
 
 
+def _run_camera_motion(cfg: CameraMotionRunConfig) -> int:
+    """B3: camera motion between consecutive frames over the padded label windows."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(
+            f"bfcv run: camera motion output must not be under data/: {cfg.output}", file=sys.stderr
+        )
+        return 1
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    clips = [
+        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
+    ]
+    if not clips:
+        print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
+        return 1
+    estimator = LkCameraMotion(cfg.motion)
+    print(f"config {cfg.name}  clips {len(clips)}", flush=True)
+    tables: list[pd.DataFrame] = []
+    for i, clip in enumerate(clips):
+        try:
+            _, frames = load_ball_boxes(cfg.boxes_dir, clip.clip_id, cfg.variant, cfg.class_id)
+        except FileNotFoundError as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        motion, n_inliers = motion_clip(
+            clip.clip_id, frames, lambda f, clip=clip: load_frame(clip.clip_path, f), estimator
+        )
+        tables.append(motion_rows(clip, motion, n_inliers))
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(motion)} frames, "
+            f"{int(motion.valid.sum())} with motion",
+            flush=True,
+        )
+    table = pd.concat(tables, ignore_index=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    for scope in [*sorted(table["action_class"].unique()), "All"]:
+        rows = table if scope == "All" else table[table["action_class"] == scope]
+        pairs = len(rows) - rows["clip_id"].nunique()  # the first frame of a clip has no pair
+        valid = rows[rows["valid"]]
+        median = float(valid["n_inliers"].median()) if len(valid) else float("nan")
+        print(
+            f"{scope}: {len(rows)} frames, {len(valid)} of {pairs} frame pairs with motion, "
+            f"median inliers {median:.0f}"
+        )
+    return 0
+
+
 def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     """B3: track the ball over the label windows and score it against the ground truth."""
     out = REPO_ROOT / cfg.output
@@ -201,8 +270,13 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
         return 1
     print(f"config {cfg.name}  clips {len(clips)}  boxes {cfg.variant}", flush=True)
     tracker = ChainBallTracker(cfg.track)
-    calibrator = None if cfg.homographies is None else TVCalibCache(REPO_ROOT / cfg.homographies)
-    n_observed = n_calibrated = 0
+    motions: dict[str, FrameMotion] = {}
+    if cfg.camera_motion is not None:
+        if not (REPO_ROOT / cfg.camera_motion).is_file():
+            print(f"bfcv run: no camera motion table: {cfg.camera_motion}", file=sys.stderr)
+            return 1
+        motions = load_motion(REPO_ROOT / cfg.camera_motion)
+    n_static = n_stabilised = n_tracklets = 0
     baseline: list[tuple[ClipInfo, TrackCounts]] = []
     tracked: list[tuple[ClipInfo, TrackCounts]] = []
     tables: list[pd.DataFrame] = []
@@ -239,12 +313,13 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
 
         top_xy = top_box_positions(detections, frames, cfg.baseline_min_score)
         baseline.append((clip, count(top_xy, ~np.isnan(top_xy[:, 0]))))
-        homographies = None if calibrator is None else calibrator.homographies(clip.clip_id)
-        track = tracker.track(clip.clip_id, detections, frames, homographies)
-        if homographies is not None:
-            calibrated = homographies.frame_idx[homographies.valid]
-            n_observed += int(track.observed.sum())
-            n_calibrated += int(np.isin(track.frame_idx[track.observed], calibrated).sum())
+        motion = motions.get(clip.clip_id)
+        track = tracker.track(clip.clip_id, detections, frames, motion)
+        if motion is not None:
+            for t in tracker.tracklets(detections, frames):
+                n_tracklets += 1
+                n_static += tracker.is_static(t, motion)
+                n_stabilised += stabilise(np.array(t.xy_px), np.array(t.frames), motion) is not None
         tracked.append((clip, count(track.xy_px, track.observed)))
         tables.append(track_rows(clip, track))
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -254,9 +329,11 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     for line in track_summary_lines(baseline, cfg.touch_radii, cfg.pass_rule):
         print(line)
     print("== ball track")
-    if calibrator is not None:
-        share = 100 * n_calibrated / n_observed if n_observed else float("nan")
-        print(f"static test on the pitch plane: {share:.1f}% of the track's boxes calibrated")
+    if cfg.camera_motion is not None:
+        print(
+            f"static test on stabilised positions: {n_stabilised} of {n_tracklets} tracklets "
+            f"stabilised, {n_static} static"
+        )
     for line in track_summary_lines(tracked, cfg.touch_radii, cfg.pass_rule):
         print(line)
     return 0

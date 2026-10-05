@@ -238,6 +238,34 @@ class BallTrackPx:
 
 
 @dataclass(frozen=True)
+class FrameMotion:
+    """Camera motion between consecutive frames of one clip, as homographies in pixels.
+
+    Attributes:
+        clip_id: clip identifier.
+        frame_idx: (T,) int64, ascending.
+        H: (T, 3, 3) float64, ``H[i]`` maps homogeneous pixels of frame
+            ``frame_idx[i - 1]`` to pixels of frame ``frame_idx[i]``.
+        valid: (T,) bool, False for the first frame and where no motion was found;
+            ``H`` is NaN there.
+    """
+
+    clip_id: str
+    frame_idx: NDArray[np.int64]
+    H: NDArray[np.float64]
+    valid: NDArray[np.bool_]
+
+    def __post_init__(self) -> None:
+        t = len(self.frame_idx)
+        _check_shape("frame_idx", self.frame_idx, (t,))
+        _check_shape("H", self.H, (t, 3, 3))
+        _check_shape("valid", self.valid, (t,))
+
+    def __len__(self) -> int:
+        return len(self.frame_idx)
+
+
+@dataclass(frozen=True)
 class Poses:
     """Body keypoints of posed players, one row per player and frame.
 
@@ -329,17 +357,25 @@ class BallTrackFilter(Protocol):
 
 
 @runtime_checkable
+class CameraMotionEstimator(Protocol):
+    def estimate(self, prev: Image, cur: Image) -> tuple[NDArray[np.float64], int] | None:
+        """Return ``(H, n_inliers)``, the (3, 3) homography from the pixels of ``prev``
+        to the pixels of ``cur`` (both (H, W, 3) BGR) and its support, or None."""
+        ...
+
+
+@runtime_checkable
 class ImageBallTracker(Protocol):
     def track(
         self,
         clip_id: str,
         detections: Detections,
         frames: NDArray[np.int64],
-        homographies: Homographies | None = None,
+        motion: FrameMotion | None = None,
     ) -> BallTrackPx:
         """Return the per-frame ball track in image pixels over ``frames``, the frames
-        the ball detector ran on (with or without a box). ``homographies`` may help to
-        tell the ball from static objects; the track stays in image pixels."""
+        the ball detector ran on (with or without a box). ``motion`` may help to tell
+        the ball from static objects; the track stays in raw image pixels."""
         ...
 
 

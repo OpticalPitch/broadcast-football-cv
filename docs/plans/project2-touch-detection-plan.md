@@ -228,8 +228,8 @@ Around the touch frames (233 corner touches, 158 free-kick touches):
 
 ### Round 2: the chain step
 
-- [ ] Step A: chain over boxes instead of whole tracklets, numbers
-- [ ] Step B: static test on the pitch plane, numbers
+- [x] Step A: chain over boxes instead of whole tracklets, numbers
+- [ ] Step B: static test on the pitch plane, numbers (built, not measurable: no homographies inside the windows)
 
 Decided 2026-10-04 after the round 1 numbers, so this round is designed with the cohort result known. The pass rule and its thresholds stay. Both rules below are written down before their run; no parameter changes after a run.
 
@@ -260,6 +260,37 @@ Step B, static test on the pitch plane:
 - Each step is its own config, so both are measured on the same code: `b3_ball_track` (step A, no homographies) and `b3_ball_track_pitch` (step A plus step B).
 
 Not in this round: bridging rule, tracklet gates, score thresholds, size rules, player boxes, any detection run.
+
+Result of round 2, 2026-10-05, 33 label windows:
+
+| | Action | Frames tracked | Hit | Off the ball | Median error | Hit, measured | Hit, bridged | Bridged share | Frames in lost runs > 5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 82.3% | 62.6% | 21.6% | 3.9 px | 74.3% | | | 7.7% |
+| Raw top box | Direct free-kick | 84.5% | 63.1% | 24.3% | 4.2 px | 72.2% | | | 4.5% |
+| Round 1 | Corner | 90.2% | 62.0% | 29.8% | 5.6 px | 76.5% | 34.6% | 19.7% | 9.5% |
+| Round 1 | Direct free-kick | 91.5% | 60.8% | 32.4% | 5.9 px | 74.5% | 34.9% | 21.9% | 8.3% |
+| Step A | Corner | 94.9% | 69.8% | 26.1% | 4.5 px | 78.6% | 37.7% | 13.6% | 5.0% |
+| Step A | Direct free-kick | 97.8% | 68.2% | 31.0% | 5.1 px | 74.6% | 33.5% | 14.1% | 2.1% |
+
+| | Action | Frames tracked, ±2 | ±5 | Touches tracked before and after, ±2 | ±5 | Same with hits only, ±2 | ±5 |
+|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 79.6% | 80.5% | 81.5% | 92.3% | 44.6% | 64.4% |
+| Raw top box | Direct free-kick | 85.5% | 87.5% | 85.4% | 94.3% | 49.4% | 69.6% |
+| Step A | Corner | 98.3% | 98.4% | 97.4% | 97.4% | 57.9% | 67.0% |
+| Step A | Direct free-kick | 98.1% | 98.3% | 97.5% | 97.5% | 62.7% | 69.0% |
+
+| Pass rule | Bound | Corner | Direct free-kick |
+|---|---|---|---|
+| Hit rate | >= 75% | 69.8%, no | 68.2%, no |
+| Touches with a hit before and after, ±5 | >= 85% | 67.0%, no | 69.0%, no |
+| Ground-truth frames off the ball | <= 10% | 26.1%, no | 31.0%, no |
+
+- The pass rule is still not met. Step A is the first version above the raw boxes on the hit rate: plus 7.2 points on corners, plus 5.1 on free kicks. Within ±2 of a touch it has a hit on both sides for 57.9% and 62.7% of the touches against 44.6% and 49.4%.
+- It is still off the ball more often than the raw boxes (26.1% and 31.0% against 21.6% and 24.3%): it now covers 95 to 98% of the window, and what it adds beyond the hits is wrong. Bridged positions are on the ball in only a third of their frames.
+- Per clip: large gains on SNGS-122 (85.6% to 98.5%), 086 (79.4% to 92.3%), 050 (60.9% to 73.5%), 187 (59.4% to 78.8%), 030 (45.2% to 67.1%). Still locked onto another object: SNGS-042 and 193 (0%), 156 (39.3% against 60.7% raw), 198 (51.6% against 61.1%).
+- Step B could not be measured. The run prints that 0.0% of the track's boxes sit on a frame with a valid cached homography: the TVCalib cache does not reach into the label windows (first touch at frame 152 or later). The pitch-plane test therefore fell back to the pixel rule on every tracklet, and `b3_ball_track_pitch` gives the same track as `b3_ball_track`. The code is tested on synthetic pans only.
+- Source of the step A numbers: the `b3_ball_track_pitch` run. Checked without ground truth on four clips that both configs give the identical track when no homography is valid. The `b3_ball_track` output of the same sitting showed the round 1 numbers unchanged, so it came from the code before step A; that config has to be run once more for the record.
+- Open decision: a camera motion source inside the windows. Either TVCalib over the windows (a calibration run, which the project rules allow only on an explicit task) or frame-to-frame motion from the images.
 
 ## B3: Rule-based contact v1
 

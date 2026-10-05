@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from bfcv.interfaces import BallTrackPx, Detections, Homographies, ImageBallTracker
+from bfcv.interfaces import BallTrackPx, Detections, FrameMotion, ImageBallTracker
 from bfcv.io import ClipInfo
 from bfcv.touch.ball_track import TRACK_COLUMNS, ChainBallTracker, track_rows
 from bfcv.touch.config import load_ball_track_run_config
@@ -308,74 +308,69 @@ def test_the_chain_switches_to_a_parallel_tracklet_that_is_clearly_better() -> N
     ]
 
 
-def _pitch_tracker() -> ChainBallTracker:
-    cfg = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_pitch.yaml")
+def _stab_tracker() -> ChainBallTracker:
+    cfg = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_stab.yaml")
     return ChainBallTracker(cfg.track)
 
 
-def _pan(frames: np.ndarray, px_per_frame: float, noise_m: float = 0.0) -> Homographies:
-    """Image = 10 px per metre plus a shift that grows by ``px_per_frame``: a camera pan.
-
-    ``noise_m`` adds a per-frame calibration error to the pitch position.
-    """
+def _pan(frames: np.ndarray, px_per_frame: float, gap_at: int | None = None) -> FrameMotion:
+    """The background shifts ``px_per_frame`` to the right on every frame: a camera pan."""
     H = np.tile(np.eye(3), (len(frames), 1, 1))
-    noise = np.random.default_rng(7).normal(0.0, noise_m, (len(frames), 2))
-    for i, f in enumerate(frames):
-        H[i] = [[0.1, 0, -px_per_frame * f / 10 + noise[i, 0]], [0, 0.1, noise[i, 1]], [0, 0, 1]]
-    return Homographies("clip", frames.astype(np.int64), H, np.ones(len(frames), dtype=bool))
+    H[:, 0, 2] = px_per_frame
+    valid = np.ones(len(frames), dtype=bool)
+    valid[0] = False
+    if gap_at is not None:
+        valid[frames == gap_at] = False
+    H[~valid] = np.nan
+    return FrameMotion("clip", frames.astype(np.int64), H, valid)
 
 
 def _panned_scene(frames: np.ndarray) -> tuple[Detections, dict[int, tuple[float, float]]]:
-    """A fixed object (score 0.75) and a ball at 10 m/s (score 0.35) under an 8 px/frame pan."""
+    """A fixed object (score 0.75) and a ball 4 px/frame faster than the background
+    (score 0.35) under an 8 px/frame pan."""
     rows, ball = [], {}
     for f in frames.tolist():
         shift = 8.0 * f
-        rows.append((f, 500 + shift, 300.0, 0.75))  # pitch (50, 30), never moves
-        ball[f] = (100 + 4.0 * f + shift, 500.0)  # 0.4 m per frame on the pitch
+        rows.append((f, 500 + shift, 300.0, 0.75))  # fixed in the world
+        ball[f] = (100 + 4.0 * f + shift, 500.0)
         rows.append((f, *ball[f], 0.35))
     return _detections(rows), ball
 
 
-def test_under_a_pan_the_pixel_rule_lets_a_fixed_object_win() -> None:
+def test_under_a_pan_the_image_path_lets_a_fixed_object_win() -> None:
     frames = np.arange(1, 61)
     detections, ball = _panned_scene(frames)
-    track = _tracker().track("clip", detections, frames)  # round 1 rule, no homographies
+    track = _tracker().track("clip", detections, frames)  # no camera motion
     assert min(_error(track, f, *ball[f]) for f in frames.tolist()) > 100
 
 
-def test_the_pitch_plane_test_removes_a_fixed_object_under_a_pan() -> None:
+def test_the_stabilised_path_removes_a_fixed_object_under_a_pan() -> None:
     frames = np.arange(1, 61)
     detections, ball = _panned_scene(frames)
-    tracker = _pitch_tracker()
-    homographies = _pan(frames, 8.0, noise_m=1.0)
-    by_frame = {int(f): H for f, H in zip(homographies.frame_idx, homographies.H, strict=True)}
+    tracker = _stab_tracker()
+    motion = _pan(frames, 8.0)
     fixed, moving = sorted(tracker.tracklets(detections, frames), key=lambda t: t.xy_px[0][1])
-    assert tracker.pitch_speed_mps(fixed, by_frame) < 0.5
-    assert tracker.pitch_speed_mps(moving, by_frame) == pytest.approx(10.0, abs=1.0)
-    assert tracker.is_static(fixed, by_frame) and not tracker.is_static(moving, by_frame)
-    track = tracker.track("clip", detections, frames, homographies)
+    assert not tracker.is_static(fixed) and tracker.is_static(fixed, motion)
+    assert not tracker.is_static(moving, motion)  # 59 frames at 4 px: 15 diameters
+    track = tracker.track("clip", detections, frames, motion)
     assert max(_error(track, f, *ball[f]) for f in frames.tolist()) < DIAM / 2
 
 
-def test_the_pitch_plane_test_needs_enough_calibrated_boxes() -> None:
+def test_a_gap_in_the_motion_falls_back_to_the_image_path() -> None:
     frames = np.arange(1, 61)
     detections, _ = _panned_scene(frames)
-    tracker = _pitch_tracker()
+    tracker = _stab_tracker()
     fixed = min(tracker.tracklets(detections, frames), key=lambda t: t.xy_px[0][1])
-    few = {f: np.diag([0.1, 0.1, 1.0]) for f in (1, 2, 3, 4, 5)}
-    assert tracker.pitch_speed_mps(fixed, few) is None
-    assert not tracker.is_static(fixed, few)  # pixel rule: it moves 8 px per frame
-    invalid = Homographies("clip", frames, np.full((60, 3, 3), np.nan), np.zeros(60, dtype=bool))
-    with_invalid = tracker.track("clip", detections, frames, invalid)
-    np.testing.assert_array_equal(
-        with_invalid.xy_px, tracker.track("clip", detections, frames).xy_px
-    )
+    assert not tracker.is_static(fixed, _pan(frames, 8.0, gap_at=30))
+    with_gap = tracker.track("clip", detections, frames, _pan(frames, 8.0, gap_at=30))
+    np.testing.assert_array_equal(with_gap.xy_px, tracker.track("clip", detections, frames).xy_px)
 
 
-def test_without_static_speed_the_homographies_are_not_used() -> None:
+def test_a_slow_ball_is_not_static_once_the_pan_is_removed() -> None:
+    # The ball drifts 1 px/frame against the background for 60 frames: 3.7 diameters.
     frames = np.arange(1, 61)
-    detections, _ = _panned_scene(frames)
-    tracker = _tracker()
-    assert tracker._config.static_speed_mps is None
-    a = tracker.track("clip", detections, frames, _pan(frames, 8.0))
-    np.testing.assert_array_equal(a.xy_px, tracker.track("clip", detections, frames).xy_px)
+    rows = [(f, 100 + 9.0 * f, 500.0, 0.5) for f in frames.tolist()]
+    tracker = _stab_tracker()
+    (ball,) = tracker.tracklets(_detections(rows), frames)
+    assert not tracker.is_static(ball, _pan(frames, 8.0))
+    assert tracker.is_static(ball, _pan(frames, 9.0))  # moving exactly with the background

@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from bfcv.touch.ball_track import ChainBallConfig
+from bfcv.touch.camera_motion import LkMotionConfig
 
 # Keys of ``bfcv annotate`` that a body part cannot take.
 KEY_NEXT, KEY_PREV = "d", "a"
@@ -196,8 +197,8 @@ class BallTrackRunConfig:
         variant: detector variant of the cache.
         class_id: detector class id of the ball.
         track: tracker settings.
-        homographies: cached TVCalib parquet for the pitch-plane static test, relative
-            to the repo root; None runs without homographies.
+        camera_motion: camera motion table (``bfcv.touch.camera_motion``) for the static
+            test, relative to the repo root; None runs on image positions only.
         baseline_min_score: the raw-box baseline takes the best box from this score.
         lost_run: lost runs longer than this many frames count as lost-run frames.
         touch_radii: frame radii around the touch frames that are scored, ascending.
@@ -215,7 +216,7 @@ class BallTrackRunConfig:
     variant: str
     class_id: int
     track: ChainBallConfig
-    homographies: Path | None
+    camera_motion: Path | None
     baseline_min_score: float
     lost_run: int
     touch_radii: tuple[int, ...]
@@ -225,7 +226,7 @@ class BallTrackRunConfig:
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> BallTrackRunConfig:
         boxes, score = d["ball_boxes"], d["score"]
-        homographies = d.get("paths", {}).get("homographies")
+        camera_motion = d.get("paths", {}).get("camera_motion")
         rule = score["pass_rule"]
         radii = tuple(sorted(int(r) for r in score["touch_radii"]))
         if int(rule["touch_radius"]) not in radii:
@@ -240,7 +241,7 @@ class BallTrackRunConfig:
             variant=str(boxes["variant"]),
             class_id=int(boxes["class_id"]),
             track=ChainBallConfig.from_dict(d["ball_track"]),
-            homographies=None if homographies is None else Path(homographies),
+            camera_motion=None if camera_motion is None else Path(camera_motion),
             baseline_min_score=float(d["baseline"]["min_score"]),
             lost_run=int(score["lost_run"]),
             touch_radii=radii,
@@ -258,3 +259,44 @@ def load_ball_track_run_config(path: Path) -> BallTrackRunConfig:
     """Read a ball track run config YAML."""
     with open(path) as f:
         return BallTrackRunConfig.from_dict(path.stem, yaml.safe_load(f))
+
+
+@dataclass(frozen=True)
+class CameraMotionRunConfig:
+    """B3 camera motion run over the padded touch label windows.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows: window file, relative to the repo root; only labelled clips run.
+        boxes_dir, variant, class_id: the cached ball boxes, whose detector frames are
+            the frames the motion is estimated on.
+        motion: estimator settings.
+        output: camera motion table (``bfcv.touch.camera_motion.MOTION_COLUMNS``),
+            relative to the repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    boxes_dir: Path
+    variant: str
+    class_id: int
+    motion: LkMotionConfig
+    output: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> CameraMotionRunConfig:
+        boxes = d["ball_boxes"]
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            boxes_dir=Path(str(boxes["dir"])).expanduser(),
+            variant=str(boxes["variant"]),
+            class_id=int(boxes["class_id"]),
+            motion=LkMotionConfig.from_dict(d["camera_motion"]),
+            output=Path(d["outputs"]["camera_motion"]),
+        )

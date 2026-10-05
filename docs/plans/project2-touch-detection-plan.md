@@ -292,6 +292,72 @@ Result of round 2, 2026-10-05, 33 label windows:
 - Both configs give the same track table to the decimal (`b3_ball_track` rerun 2026-10-05), as they must with no valid homography. An earlier `b3_ball_track` output in the same sitting still showed round 1 and came from the code before step A.
 - Open decision: a camera motion source inside the windows. Either TVCalib over the windows (a calibration run, which the project rules allow only on an explicit task) or frame-to-frame motion from the images.
 
+### Round 3: camera motion from the images
+
+- [x] Camera motion stage (`bfcv run b3_camera_motion`)
+- [x] Static test on stabilised positions (`b3_ball_track_stab`), numbers
+
+Decided 2026-10-05, again with the cohort numbers known. The pass rule and its thresholds stay. The rule below is written down before its run.
+
+Premise check without ground truth (frame-to-frame homography from sparse optical flow; the tracklets the step A chain uses most on the four locked clips):
+
+| Clip | Tracklet (boxes) | Path extent in the image, diameters | After stabilisation |
+|---|---|---|---|
+| SNGS-193 | 72 | 6.9 | 0.6 |
+| SNGS-042 | 54 | 3.1 | 0.1 |
+| SNGS-156 | 55, 29 | 11.2, 4.9 | 0.9, 0.8 |
+| SNGS-198 | 65, 67 | 1.3, 25.8 | 0.3, 0.9 |
+| SNGS-198 | 178 | 30.0 | 3.3 |
+
+- The locked objects do not move once the camera motion is taken out. One 178-box tracklet lands at 3.3 diameters, just outside the bound of 3; the bound is not moved for it.
+- The motion estimate costs 4 to 5 ms per frame plus the frame load, finds a homography on every frame pair of the four clips, median inlier share 0.93 to 0.99.
+- Expectation before the run: the locked clips recover and fewer frames are off the ball. Bridging is untouched, so the 75% hit bound stays unlikely.
+
+Rule:
+
+- Camera motion per frame pair: grey frames at half size, 800 corners (quality 0.01, at least 8 px apart), pyramidal Lucas-Kanade (21 px window, 3 levels), RANSAC homography at 2 px, valid from 20 inliers. Usual values, not tuned. Stored once per clip and frame like the box cache.
+- A tracklet's box centres are mapped into the pixels of its first frame by composing the inverse motions. It is static if that stabilised path stays within 3 ball diameters: the round 1 rule and bound, on stabilised positions. Where a frame pair inside the tracklet's span has no valid motion, the image path is used as before.
+- Nothing else changes: tracklet step, chain costs, smoother and bridging are those of step A, and the track stays in raw image pixels.
+- The pitch-plane test of step B is removed from the code (no effect on real data; this rule does the same job without calibration).
+
+Result of round 3, 2026-10-05, 33 label windows.
+
+Camera motion (`bfcv run b3_camera_motion`): 17,465 frames, a homography on all 17,432 frame pairs, median 749 inliers (corners 755, free kicks 741).
+
+Track (`bfcv run b3_ball_track_stab`): all 3,330 tracklets stabilised, 1,578 static.
+
+| | Action | Frames tracked | Hit | Off the ball | Median error | Hit, measured | Hit, bridged | Bridged share | Frames in lost runs > 5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 82.3% | 62.6% | 21.6% | 3.9 px | 74.3% | | | 7.7% |
+| Raw top box | Direct free-kick | 84.5% | 63.1% | 24.3% | 4.2 px | 72.2% | | | 4.5% |
+| Step A | Corner | 94.9% | 69.8% | 26.1% | 4.5 px | 78.6% | 37.7% | 13.6% | 5.0% |
+| Step A | Direct free-kick | 97.8% | 68.2% | 31.0% | 5.1 px | 74.6% | 33.5% | 14.1% | 2.1% |
+| Round 3 | Corner | 94.8% | 72.9% | 23.0% | 4.1 px | 83.1% | 39.0% | 15.2% | 5.1% |
+| Round 3 | Direct free-kick | 97.9% | 70.3% | 28.9% | 4.7 px | 78.3% | 32.1% | 16.0% | 2.1% |
+
+| | Action | Frames tracked, ±2 | ±5 | Touches tracked before and after, ±2 | ±5 | Same with hits only, ±2 | ±5 |
+|---|---|---|---|---|---|---|---|
+| Raw top box | Corner | 79.6% | 80.5% | 81.5% | 92.3% | 44.6% | 64.4% |
+| Raw top box | Direct free-kick | 85.5% | 87.5% | 85.4% | 94.3% | 49.4% | 69.6% |
+| Step A | Corner | 98.3% | 98.4% | 97.4% | 97.4% | 57.9% | 67.0% |
+| Step A | Direct free-kick | 98.1% | 98.3% | 97.5% | 97.5% | 62.7% | 69.0% |
+| Round 3 | Corner | 98.1% | 98.1% | 97.4% | 97.4% | 61.8% | 71.7% |
+| Round 3 | Direct free-kick | 98.2% | 98.3% | 97.5% | 97.5% | 63.3% | 69.6% |
+
+| Pass rule | Bound | Corner | Direct free-kick |
+|---|---|---|---|
+| Hit rate | >= 75% | 72.9%, no | 70.3%, no |
+| Touches with a hit before and after, ±5 | >= 85% | 71.7%, no | 69.6%, no |
+| Ground-truth frames off the ball | <= 10% | 23.0%, no | 28.9%, no |
+
+- The pass rule is still not met. Against step A the hit rate gains 3.1 points on corners and 2.1 on free kicks; against the raw boxes it is now 10.3 and 7.2 points up. The measured positions are on the ball in 83.1% and 78.3% of their frames (raw top box 74.3% and 72.2%).
+- Off the ball drops to 23.0% and 28.9% but stays above the raw boxes (21.6% and 24.3%). Bridged positions are unchanged at a third on the ball and make up 15 to 16% of the ground-truth frames: 9 to 11 points of the off-ball share.
+- Of the four locked clips two recover: SNGS-156 39.3% to 86.9%, SNGS-042 0% to 75.0%. SNGS-198 barely moves (51.6% to 54.4%) and SNGS-193 stays at 0%, although its 72-box tracklet is static once stabilised (checked before the run): being down-weighted to a fifth, the object still outweighs what the detector gives for the ball there (raw top hit 21%). The expectation written down before the run held for half of these clips.
+- Other gains over step A: SNGS-140 68.8% to 82.3%, 131 81.6% to 89.2%, 167 57.6% to 64.7%, 154 76.6% to 83.4%, 075 63.2% to 69.5%. Losses: SNGS-050 73.5% to 67.9% and 057 71.0% to 67.8%; no other clip loses more than a point.
+- Nothing was changed after the run.
+
+Decision 2026-10-05: the ball track stops here. The pass rule is recorded as not met (hit 72.9% and 70.3%, touches with a hit on both sides within ±5 71.7% and 69.6%, off the ball 23.0% and 28.9%). The contact rule starts from the round 3 track (`b3_ball_track_stab`, `outputs/b3_ball_track_stab/ball_track.parquet`) in its own plan. Known limits it inherits: bridged positions are on the ball in a third of their frames (column `observed` tells them apart), SNGS-193 follows a static object, SNGS-050 and 057 lost 3 to 6 points to the static rule, and the ground-truth ball box lags on a fast ball.
+
 ## B3: Rule-based contact v1
 
 - [ ] Foot-to-ball distance normalised by player height (image)

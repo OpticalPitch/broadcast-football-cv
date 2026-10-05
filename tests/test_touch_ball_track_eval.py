@@ -10,16 +10,16 @@ import yaml
 
 from bfcv import cli
 from bfcv.cli import main
-from bfcv.interfaces import Detections
+from bfcv.interfaces import Detections, FrameMotion
 from bfcv.io import ClipInfo
 from bfcv.touch.ball_boxes import top_box_positions
 from bfcv.touch.ball_track import TRACK_COLUMNS
 from bfcv.touch.ball_track_eval import count_clip, pass_rule_line, pool, summary_lines
+from bfcv.touch.camera_motion import motion_rows
 from bfcv.touch.config import BallTrackRunConfig, TrackPassRule, load_ball_track_run_config
 from bfcv.touch.gt_boxes import GtBall
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
 RULE = TrackPassRule(
     min_hit_rate=0.75, touch_radius=5, min_touch_hit_both_sides=0.85, max_off_rate=0.10
 )
@@ -135,11 +135,10 @@ def test_config_loads_and_checks_the_pass_rule_radius() -> None:
     cfg = load_ball_track_run_config(path)
     assert cfg.variant == "tiles2x" and cfg.touch_radii == (2, 5) and cfg.lost_run == 5
     assert cfg.pass_rule == RULE and cfg.baseline_min_score == 0.25
-    assert cfg.homographies is None and cfg.track.static_speed_mps is None
-    pitch = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_pitch.yaml")
-    assert pitch.homographies == Path("data/golden/homographies_tvcalib.parquet")
-    assert (pitch.track.static_speed_mps, pitch.track.static_min_boxes) == (1.0, 6)
-    assert pitch.output != cfg.output
+    assert cfg.camera_motion is None
+    stab = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_stab.yaml")
+    assert stab.camera_motion == Path("outputs/b3_camera_motion/camera_motion.parquet")
+    assert stab.track == cfg.track and stab.output != cfg.output
     assert "~" not in str(cfg.boxes_dir)
     with open(path) as f:
         raw = yaml.safe_load(f)
@@ -231,28 +230,30 @@ def test_run_dispatches_a_ball_track_config(
     assert table["observed"].tolist() == [False, True, False, True, False, False]
 
 
-def test_run_with_homographies_reports_the_calibrated_share(
+def test_run_with_camera_motion_reports_the_static_test(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _repo(tmp_path, monkeypatch, cached=("SNGS-1",))
-    with open(REPO_ROOT / "configs" / "b3_ball_track_pitch.yaml") as f:
-        config = yaml.safe_load(f)
     with open(tmp_path / "configs" / "track.yaml") as f:
-        base = yaml.safe_load(f)
-    for key in ("touch_labels", "ball_boxes", "outputs"):
-        config[key] = base[key]
-    config["paths"]["homographies"] = "homographies.parquet"
-    (tmp_path / "configs" / "pitch.yaml").write_text(yaml.safe_dump(config))
-    world_to_image = dict(zip(H_COLUMNS, np.diag([10.0, 10.0, 1.0]).ravel(), strict=True))
-    pd.DataFrame(
-        [  # frame 5 has no homography
-            {"split": "train", "clip_id": "SNGS-1", "frame_idx": f, **world_to_image}
-            for f in (2, 3, 4, 6, 7)
-        ]
-    ).to_parquet(tmp_path / "homographies.parquet", index=False)
-    assert main(["run", "pitch"]) == 0
+        config = yaml.safe_load(f)
+    config["paths"] = {"camera_motion": "out/camera_motion.parquet"}
+    (tmp_path / "configs" / "stab.yaml").write_text(yaml.safe_dump(config))
+    assert main(["run", "stab"]) == 1
+    assert "no camera motion table: out/camera_motion.parquet" in capsys.readouterr().err
+
+    frames = np.arange(2, 8)
+    H = np.tile(np.eye(3), (6, 1, 1))
+    valid = np.array([False, True, True, True, True, True])
+    H[0] = np.nan
+    clip = ClipInfo("train", "SNGS-1", tmp_path / "SNGS-1", "Corner", 375)
+    (tmp_path / "out").mkdir()
+    motion_rows(clip, FrameMotion("SNGS-1", frames, H, valid), np.full(6, 50)).to_parquet(
+        tmp_path / "out" / "camera_motion.parquet", index=False
+    )
+    assert main(["run", "stab"]) == 0
     out = capsys.readouterr().out
-    assert "static test on the pitch plane: 50.0% of the track's boxes calibrated" in out
+    # One tracklet (boxes on 3 and 5, 2 px apart): stabilised, and static.
+    assert "static test on stabilised positions: 1 of 1 tracklets stabilised, 1 static" in out
     assert "pass rule Corner: hit 75.0%" in out.split("== ball track")[1]
 
 

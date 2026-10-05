@@ -356,6 +356,8 @@ Track (`bfcv run b3_ball_track_stab`): all 3,330 tracklets stabilised, 1,578 sta
 - Other gains over step A: SNGS-140 68.8% to 82.3%, 131 81.6% to 89.2%, 167 57.6% to 64.7%, 154 76.6% to 83.4%, 075 63.2% to 69.5%. Losses: SNGS-050 73.5% to 67.9% and 057 71.0% to 67.8%; no other clip loses more than a point.
 - Nothing was changed after the run.
 
+Decision 2026-10-05: the ball track stops here. The pass rule is recorded as not met (hit 72.9% and 70.3%, touches with a hit on both sides within ±5 71.7% and 69.6%, off the ball 23.0% and 28.9%). The contact rule starts from the round 3 track (`b3_ball_track_stab`, `outputs/b3_ball_track_stab/ball_track.parquet`) in its own plan. Known limits it inherits: bridged positions are on the ball in a third of their frames (column `observed` tells them apart), SNGS-193 follows a static object, SNGS-050 and 057 lost 3 to 6 points to the static rule, and the ground-truth ball box lags on a fast ball.
+
 ## B3: Rule-based contact v1
 
 - [ ] Foot-to-ball distance normalised by player height (image)

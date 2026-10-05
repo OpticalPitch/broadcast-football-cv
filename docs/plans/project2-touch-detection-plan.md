@@ -292,6 +292,34 @@ Result of round 2, 2026-10-05, 33 label windows:
 - Both configs give the same track table to the decimal (`b3_ball_track` rerun 2026-10-05), as they must with no valid homography. An earlier `b3_ball_track` output in the same sitting still showed round 1 and came from the code before step A.
 - Open decision: a camera motion source inside the windows. Either TVCalib over the windows (a calibration run, which the project rules allow only on an explicit task) or frame-to-frame motion from the images.
 
+### Round 3: camera motion from the images
+
+- [ ] Camera motion stage (`bfcv run b3_camera_motion`)
+- [ ] Static test on stabilised positions (`b3_ball_track_stab`), numbers
+
+Decided 2026-10-05, again with the cohort numbers known. The pass rule and its thresholds stay. The rule below is written down before its run.
+
+Premise check without ground truth (frame-to-frame homography from sparse optical flow; the tracklets the step A chain uses most on the four locked clips):
+
+| Clip | Tracklet (boxes) | Path extent in the image, diameters | After stabilisation |
+|---|---|---|---|
+| SNGS-193 | 72 | 6.9 | 0.6 |
+| SNGS-042 | 54 | 3.1 | 0.1 |
+| SNGS-156 | 55, 29 | 11.2, 4.9 | 0.9, 0.8 |
+| SNGS-198 | 65, 67 | 1.3, 25.8 | 0.3, 0.9 |
+| SNGS-198 | 178 | 30.0 | 3.3 |
+
+- The locked objects do not move once the camera motion is taken out. One 178-box tracklet lands at 3.3 diameters, just outside the bound of 3; the bound is not moved for it.
+- The motion estimate costs 4 to 5 ms per frame plus the frame load, finds a homography on every frame pair of the four clips, median inlier share 0.93 to 0.99.
+- Expectation before the run: the locked clips recover and fewer frames are off the ball. Bridging is untouched, so the 75% hit bound stays unlikely.
+
+Rule:
+
+- Camera motion per frame pair: grey frames at half size, 800 corners (quality 0.01, at least 8 px apart), pyramidal Lucas-Kanade (21 px window, 3 levels), RANSAC homography at 2 px, valid from 20 inliers. Usual values, not tuned. Stored once per clip and frame like the box cache.
+- A tracklet's box centres are mapped into the pixels of its first frame by composing the inverse motions. It is static if that stabilised path stays within 3 ball diameters: the round 1 rule and bound, on stabilised positions. Where a frame pair inside the tracklet's span has no valid motion, the image path is used as before.
+- Nothing else changes: tracklet step, chain costs, smoother and bridging are those of step A, and the track stays in raw image pixels.
+- The pitch-plane test of step B is removed from the code (no effect on real data; this rule does the same job without calibration).
+
 ## B3: Rule-based contact v1
 
 - [ ] Foot-to-ball distance normalised by player height (image)

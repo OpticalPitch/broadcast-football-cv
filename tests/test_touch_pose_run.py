@@ -138,6 +138,21 @@ def test_track_config_differs_from_the_ground_truth_one_only_in_the_ball() -> No
         PoseRunConfig.from_dict("x", raw)
 
 
+@pytest.mark.parametrize(
+    ("base", "wide"), [("b2_pose_gt", "b5_pose_gt_k5"), ("b3_pose_track", "b5_pose_track_k5")]
+)
+def test_wide_pose_configs_differ_only_in_nearest_k_and_output(base: str, wide: str) -> None:
+    raw = {}
+    for name in (base, wide):
+        with open(REPO_ROOT / "configs" / f"{name}.yaml") as f:
+            raw[name] = yaml.safe_load(f)
+    assert load_pose_run_config(REPO_ROOT / "configs" / f"{wide}.yaml").nearest_k == 5
+    assert raw[wide]["pose"].pop("nearest_k") == 5 and raw[base]["pose"].pop("nearest_k") == 2
+    assert raw[wide].pop("outputs") == {"pose": f"outputs/{wide}/pose.parquet"}
+    del raw[base]["outputs"]
+    assert raw[wide] == raw[base]
+
+
 def test_pose_clip_skips_missing_frames_and_handles_no_pose() -> None:
     clip = ClipInfo("train", "SNGS-1", Path("unused"), "Corner", 375)
     run = pose_clip(

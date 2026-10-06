@@ -1,0 +1,32 @@
+# B5 (Project 2), attribution step 2: pose for the 5 players nearest the pipeline ball
+# track, for the ranker of `b5_attr_track_k5`. As b3_pose_track except `nearest_k` and the
+# output; the touch detector keeps reading the b3_pose_track table. Player boxes stay
+# ground truth. Used by `bfcv run b5_pose_track_k5`, after `bfcv run b3_ball_track_stab`.
+
+paths:
+  ball_track: outputs/b3_ball_track_stab/ball_track.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  windows: data/labels/touch_windows.csv
+
+pose:
+  # RTMPose-m, Halpe26 skeleton (body plus heel and toes), through rtmlib on ONNX Runtime.
+  model_url: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7-halpe26_700e-256x192-4d3e73dd_20230605.zip
+  sha256: 26f3a19e61304a600dfb82d1001d41d24343b89fc70a33ffc84657e0b0bf2ecf  # of the .onnx file
+  input_size: [192, 256]  # width, height
+  device: cpu
+  # 5 instead of 2: the attribution ranks the 5 boxes nearest the ball, and at the wrong
+  # first contacts the labelled player is the 3rd box or further in 7 of 8 and 6 of 8 cases
+  # (diagnosis 2026-10-06), so with 2 that player has no pose.
+  nearest_k: 5
+  # Lost runs of the track up to 10 frames are interpolated, as contact.max_bridge: the
+  # contact rule reads the ball there, so the pose has to exist there.
+  ball_max_bridge: 10
+  min_keypoint_score: 0.3
+
+outputs:
+  pose: outputs/b5_pose_track_k5/pose.parquet

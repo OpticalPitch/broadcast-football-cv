@@ -995,7 +995,45 @@ Known limits, written down before the run:
 - At first contact the right player mostly has no pose in step 1, so the model has box geometry, size and motion there.
 - The ground-truth player boxes are used in both variants, as everywhere in Project 2.
 
-First numbers: not run yet.
+Step 1 numbers, 2026-10-06 (commit 70eef7c, matches held out, right player of the matched touches at ±5 frames; nothing was changed after the run):
+
+| | All | Kick | First contact | Later |
+|---|---|---|---|---|
+| **Ground-truth ball** | | | | |
+| Input touches (nearest box) | 274 of 316 (86.7%) | 27 of 28 | 16 of 24 (66.7%) | 231 of 264 (87.5%) |
+| Ranker | 289 of 316 (91.5%) | 28 of 28 | 19 of 24 (79.2%) | 242 of 264 (91.7%) |
+| Plain pose rule (diagnostic) | 286 of 316 (90.5%) | 28 of 28 | 18 of 24 | 240 of 264 |
+| Ranker without the pose features (diagnostic) | 287 of 316 (90.8%) | 28 of 28 | 17 of 24 | 242 of 264 |
+| **Track** | | | | |
+| Input touches (nearest box) | 225 of 269 (83.6%) | 26 of 26 | 13 of 21 (61.9%) | 186 of 222 (83.8%) |
+| Ranker | 234 of 269 (87.0%) | 26 of 26 | 13 of 21 (61.9%) | 195 of 222 (87.8%) |
+| Plain pose rule (diagnostic) | 236 of 269 (87.7%) | 26 of 26 | 13 of 21 | 197 of 222 |
+| Ranker without the pose features (diagnostic) | 229 of 269 (85.1%) | 26 of 26 | 12 of 21 | 191 of 222 |
+
+| | Ground-truth ball | Track |
+|---|---|---|
+| Touches, of them ranked | 440, 440 | 489, 456 |
+| Kept as they were: kicks from the rest / no ball position or no box | 0 / 0 | 27 / 6 |
+| Player changed | 36 | 45 |
+| Training rows, of the labelled player | 9112, 1840 | 8046, 1628 |
+| Precision and recall at ±5 (unchanged, checked by the eval) | 75.7% / 85.2% | 57.9% / 72.4% |
+
+- **Pass rule: met on both balls.** Ground-truth ball 91.5% against the bound 89.7%, first contacts right 19 against 16. Track 87.0% against 86.6%, first contacts right 13 against 13.
+- On the track it is met by the smallest margin there is: 234 right is the lowest count above the bound, and the first contacts are equal, not more. On the ground-truth ball the margin is 5 touches.
+- The ranker is not shown to be better than the plain pose rule. It is 3 touches ahead on the ground-truth ball and 2 behind on the track. Differences of this size are within what one touch more or less in a fold does; no test of significance was run.
+- The pose features carry the gain over the box features on the track (229 without them, 234 with them) and little on the ground-truth ball (287 and 289).
+- First contact on the track did not move (13 of 21). This is the case the diagnosis named: the right player is mostly outside the nearest 2 and has no pose. Step 2 is aimed at it.
+- The plain pose rule scores higher here than in the diagnosis (90.5% and 87.7% against 88.9% and 84.4%). The two are not the same rule: here it chooses among the 5 candidates over ±2 frames and falls back to the nearest box, there it took any posed player within ±1 frame.
+- The numbers confirm the build on the 33 clips the diagnosis was made on. Matches are held out, but the features and the candidate count were chosen after looking at these clips.
+
+Step 2, pose for the 5 nearest players (configs `b5_pose_gt_k5`, `b5_pose_track_k5`, `b5_attr_gt_k5`, `b5_attr_track_k5`), written down 2026-10-06 before the run:
+
+- The pose configs are `b2_pose_gt` and `b3_pose_track` with `nearest_k` 5 and their own output. No code changes. The touch detector keeps its pose tables, so the input touches are the same as in step 1.
+- The attribution configs are the step 1 configs with the new pose table and their own outputs. Candidates, training rows, features, model and pass rule are unchanged.
+- Kept only if it improves the eval against step 1 on the same touches: more touches with the right player overall and not fewer at first contact, on both balls. Otherwise it is recorded here and step 1 stays the default. With differences of a few touches the result is reported as counts, not as a ranking of the two.
+- Pose run time by estimate, not measured: 2.5 times the poses of the existing runs at 17 to 20 ms each, about 25 to 30 minutes per ball.
+
+Step 2 numbers: not run yet.
 
 ## B6: Body part
 

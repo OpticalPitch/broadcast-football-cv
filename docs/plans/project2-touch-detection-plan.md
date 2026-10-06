@@ -560,6 +560,51 @@ What a wider frame radius or bound would let through (share with a body point in
 - Where the touches are lost, of 391 labels within ±5: the trajectory change finds 61.1% on the ground-truth ball and the proximity test keeps 46.0%; on the track 51.9% and 39.4%. The largest single loss is the candidate step (39 points), before any proximity test.
 - Consequence: no second round on `max_dist` or the frame radius. On the ground-truth ball it would buy about 7 points of recall for 3 of precision and still miss the pass rule; on the track it loses. The levers are the candidate step (why the trajectory change misses 39% of the touches, mostly foot touches) and the ball track.
 
+Diagnosis of the missed touches, 2026-10-06 (script in the session scratchpad, aggregates only, nothing changed). Question: which labels does the trajectory change miss, and can the candidate step be fixed by its bound or its window. Labels not matched by a candidate within ±5: 152 of 391 on the ground-truth ball, 188 on the track.
+
+| | Ground-truth ball | Track |
+|---|---|---|
+| Missed: foot / head / other | 138 / 2 / 12 | 168 / 11 / 9 |
+| Share missed: foot / head / other | 43.8% / 4.3% / 40.0% | 53.3% / 23.9% / 30.0% |
+| Set-piece kick (first label of the clip) missed | 3 of 33 | 14 of 33 |
+| Why: change below the bound | 139 (91.4%) | 141 (75.0%) |
+| Why: ball not measured around the label | 7 (4.6%) | 39 (20.7%) |
+| Why: candidate nearby taken by another label, or no peak | 6 (3.9%) | 8 (4.3%) |
+| Largest change within ±2, median: found / missed (bound 0.70) | 1.62 / 0.31 | 1.72 / 0.26 |
+| Missed with a change of 0.50 to 0.70 / below 0.35 | 41 / 79 | 25 / 92 |
+| Ball speed before / after, median, found | 0.47 / 0.97 | 0.47 / 0.79 |
+| Ball speed before / after, median, missed | 0.24 / 0.30 | 0.19 / 0.26 |
+| Missed with speed before plus after below 0.70 | 86 of 141 | 99 of 125 |
+| Same player as the label before: found / missed | 26.8% / 54.6% | 28.6% / 47.3% |
+| Another label within 5 frames: found / missed | 3.0% / 5.9% | 3.5% / 4.8% |
+
+Speeds and changes in ball diameters per frame (1.0 is 5.5 m/s).
+
+Trajectory change alone at other bounds (diagnostic; detections, precision, recall within ±5):
+
+| Ball | `half_window` | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 1.0 |
+|---|---|---|---|---|---|---|---|---|
+| Ground truth | 5 | 1631, 21.5%, 89.5% | 1263, 25.7%, 82.9% | 834, 36.3%, 77.5% | 595, 47.9%, 72.9% | 476, 55.3%, 67.3% | **391, 61.1%, 61.1%** | 271, 70.8%, 49.1% |
+| Ground truth | 3 | 2141, 16.8%, 91.8% | 1550, 21.2%, 83.9% | 1114, 27.1%, 77.2% | 813, 34.8%, 72.4% | 613, 42.6%, 66.8% | 484, 50.0%, 61.9% | 286, 64.7%, 47.3% |
+| Track | 5 | 1253, 23.1%, 74.2% | 906, 29.8%, 69.1% | 765, 32.8%, 64.2% | 700, 32.7%, 58.6% | 657, 33.2%, 55.8% | **623, 32.6%, 51.9%** | 534, 31.3%, 42.7% |
+| Track | 3 | 714, 32.2%, 58.8% | 503, 39.8%, 51.2% | 423, 40.9%, 44.2% | 389, 41.1%, 40.9% | 365, 41.6%, 38.9% | 339, 40.1%, 34.8% | 287, 38.0%, 27.9% |
+
+- The missed touches are slow-ball foot touches. On the ground-truth ball 138 of 152 are `foot`, the ball moves at a median 0.24 diameters per frame before and 0.30 after (1.3 and 1.7 m/s), and for 86 of 141 the speeds before and after add up to less than the bound, so the change cannot reach it whatever the fit. Over half follow a touch of the same player: dribbling and carrying.
+- Fast-ball touches are found: 44 of 46 headers and 30 of 33 set-piece kicks on the ground-truth ball.
+- Crowded labels are not the cause (6% of the missed have another label within 5 frames), nor is the peak rule (6 of 152).
+- The bound is not the lever. On a perfect ball, lowering it from 0.7 to 0.5 buys 12 points of recall for 13 of precision, to 0.3 another 10 for 22. Below about 0.5 the change of a slow touch is not separable from the noise of the fits. A shorter window is worse at every bound.
+- On the track precision does not move with the bound at all (31% to 33% from 0.3 to 1.0): the false candidates are large jumps of the track, not weak kinks.
+- New on the track: the set-piece kick is missed in 14 of 33 clips (3 on the ground-truth ball), and for 39 missed labels the ball is not measured around the touch. Not looked at further; the resting ball before the kick is a candidate cause (the static rule of the ball track down-weights an object that does not move).
+- Consequence: the trajectory change has plateaued as a detector of all touches. It finds the touches that redirect a moving ball and cannot find the soft ones; no setting of rule v1 changes that. This is the condition the plan sets for B5 ("only if rules plateau"). What remains open is whether the soft touches matter for the applications, which are about first contact after a set piece.
+
+Eval by event type, added 2026-10-06 after both diagnoses (`bfcv.touch.contact_eval.EVENTS`, printed and stored by `bfcv eval` for every contact config):
+
+- A label's event type comes from its place among the clip's labels in frame order: `kick` is the first (the set-piece kick), `first_contact` the second (the first touch after it), `later` every other one. It is fixed by the labels alone, not by what was detected.
+- Per event type: labels, recall and attribution accuracy within ±2 and ±5. No precision: a detection without a label has no event type.
+- This split is post-hoc. It was chosen after the rule's numbers and the diagnoses showed that the fast-ball touches are found and the slow ones are not; it does not change the pass rule, which stays not met. Its purpose is to say whether rule v1 serves the applications, which ask who wins the first contact after a set piece.
+
+Numbers by event type: open, `bfcv eval` on `b3_kink_gt`, `b3_kink_track`, `b3_contact_gt`, `b3_contact_track` (no rerun of `bfcv run` needed).
+
 ## B4: Depth check
 
 ```python

@@ -19,6 +19,9 @@ from bfcv.touch.config import ContactPassRule
 from bfcv.touch.labels import TouchLabel, TouchWindow
 
 CHECK = "touch"
+# Event type of a label, from its place among the clip's labels in frame order: the
+# first is the set-piece kick, the second the first contact after it.
+EVENTS = ("kick", "first_contact", "later")
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,8 @@ class ContactCounts:
         n_matched_by_part: the same per labelled body part.
         n_attr_scored: matched labels that carry a ``track_id``.
         n_attr_right: of those, detections attributed to that player.
+        n_labels_by_event, n_matched_by_event, n_attr_scored_by_event,
+        n_attr_right_by_event: the same per event type (``EVENTS``).
     """
 
     n_labels: int = 0
@@ -59,6 +64,10 @@ class ContactCounts:
     n_matched_by_part: dict[int, dict[str, int]] = field(default_factory=dict)
     n_attr_scored: dict[int, int] = field(default_factory=dict)
     n_attr_right: dict[int, int] = field(default_factory=dict)
+    n_labels_by_event: dict[str, int] = field(default_factory=dict)
+    n_matched_by_event: dict[int, dict[str, int]] = field(default_factory=dict)
+    n_attr_scored_by_event: dict[int, dict[str, int]] = field(default_factory=dict)
+    n_attr_right_by_event: dict[int, dict[str, int]] = field(default_factory=dict)
 
 
 def _add(total: dict, value: dict) -> None:
@@ -117,13 +126,15 @@ def count_clip(
 
     Args:
         window: the labelled frame window, inclusive.
-        labels: its touch labels.
+        labels: its touch labels, ascending by frame (as ``load_touches`` gives them).
         detections: detected touches of the clip, on any frame.
         radii: matching radii in frames.
     """
     c = ContactCounts(n_labels=len(labels))
-    for t in labels:
+    event = [EVENTS[min(i, len(EVENTS) - 1)] for i in range(len(labels))]
+    for t, e in zip(labels, event, strict=True):
         c.n_labels_by_part[t.body_part] = c.n_labels_by_part.get(t.body_part, 0) + 1
+        c.n_labels_by_event[e] = c.n_labels_by_event.get(e, 0) + 1
     in_window = [window.start_frame <= d.frame_idx <= window.end_frame for d in detections]
     for r in radii:
         pairs = match([t.frame_idx for t in labels], [d.frame_idx for d in detections], r)
@@ -131,13 +142,20 @@ def count_clip(
         c.n_detections[r] = sum(in_window) + matched_outside
         c.n_matched[r] = len(pairs)
         by_part = c.n_matched_by_part.setdefault(r, {})
+        by_event = c.n_matched_by_event.setdefault(r, {})
+        scored = c.n_attr_scored_by_event.setdefault(r, {})
+        right = c.n_attr_right_by_event.setdefault(r, {})
         c.n_attr_scored[r] = c.n_attr_right[r] = 0
         for i, j in pairs:
-            label = labels[i]
+            label, e = labels[i], event[i]
             by_part[label.body_part] = by_part.get(label.body_part, 0) + 1
+            by_event[e] = by_event.get(e, 0) + 1
             if label.track_id is not None:
+                ok = detections[j].track_id == label.track_id
                 c.n_attr_scored[r] += 1
-                c.n_attr_right[r] += detections[j].track_id == label.track_id
+                c.n_attr_right[r] += ok
+                scored[e] = scored.get(e, 0) + 1
+                right[e] = right.get(e, 0) + ok
     return c
 
 
@@ -189,6 +207,37 @@ def summary_lines(
     return lines
 
 
+def event_lines(runs: Sequence[tuple[ClipInfo, ContactCounts]], radii: Sequence[int]) -> list[str]:
+    """Recall and attribution per event type, a row per action class and over all clips.
+
+    Columns per event (``EVENTS``): labels, then recall and attribution accuracy per
+    radius. Precision has no event type: a detection without a label belongs to none.
+    """
+    names = [f"{prefix}{r}" for r in radii for prefix in ("rec", "attr")]
+    head = f"{'scope':24s} " + "   ".join(
+        f"{e:>13s} " + " ".join(f"{n:>6s}" for n in names) for e in EVENTS
+    )
+    lines = [head]
+    scopes = [(f"ALL {a}", a) for a in sorted({clip.action_class for clip, _ in runs})]
+    for scope, action in [*scopes, ("ALL", None)]:
+        c = pool([c for clip, c in runs if action in (clip.action_class, None)])
+        cells = []
+        for e in EVENTS:
+            n = c.n_labels_by_event.get(e, 0)
+            part = [f"{n:13d}"]
+            for r in radii:
+                part.append(_pct(c.n_matched_by_event.get(r, {}).get(e, 0), n))
+                part.append(
+                    _pct(
+                        c.n_attr_right_by_event.get(r, {}).get(e, 0),
+                        c.n_attr_scored_by_event.get(r, {}).get(e, 0),
+                    )
+                )
+            cells.append(" ".join(part))
+        lines.append(f"{scope:24s} " + "   ".join(cells))
+    return lines
+
+
 def result_rows(
     runs: Sequence[tuple[ClipInfo, ContactCounts]], radii: Sequence[int]
 ) -> list[dict[str, object]]:
@@ -213,6 +262,14 @@ def result_rows(
             for part, n in sorted(c.n_labels_by_part.items()):
                 metrics[f"recall_{part}_{r}"] = _ratio(
                     c.n_matched_by_part.get(r, {}).get(part, 0), n
+                )
+            for e in EVENTS:
+                n = c.n_labels_by_event.get(e, 0)
+                metrics[f"n_labels_{e}"] = n
+                metrics[f"recall_{e}_{r}"] = _ratio(c.n_matched_by_event.get(r, {}).get(e, 0), n)
+                metrics[f"attribution_{e}_{r}"] = _ratio(
+                    c.n_attr_right_by_event.get(r, {}).get(e, 0),
+                    c.n_attr_scored_by_event.get(r, {}).get(e, 0),
                 )
         rows += [
             {"check": CHECK, "variant": scope, "metric": name, "value": float(value)}

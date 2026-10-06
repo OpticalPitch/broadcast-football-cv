@@ -17,6 +17,7 @@ from bfcv.touch.contact import TOUCH_COLUMNS
 from bfcv.touch.contact_eval import (
     Detection,
     count_clip,
+    event_lines,
     match,
     pass_rule_line,
     pool,
@@ -66,6 +67,44 @@ def test_count_clip_scores_timing_per_radius_and_body_part() -> None:
         5: {"foot": 1, "head": 1, "other": 1},
     }
     assert c.n_attr_scored == {2: 1, 5: 2} and c.n_attr_right == {2: 1, 5: 1}
+
+
+def test_count_clip_scores_by_event_type_from_the_label_order() -> None:
+    detections = [Detection(101, 7), Detection(124, 3), Detection(150, 5), Detection(160, 7)]
+    c = count_clip(WINDOW, LABELS, detections, (2, 5))
+    # Labels on 100, 120, 150, 180: the kick, the first contact, two later ones.
+    assert c.n_labels_by_event == {"kick": 1, "first_contact": 1, "later": 2}
+    assert c.n_matched_by_event[2] == {"kick": 1, "later": 1}
+    assert c.n_matched_by_event[5] == {"kick": 1, "first_contact": 1, "later": 1}
+    assert c.n_attr_scored_by_event[5] == {"kick": 1, "first_contact": 1}  # 150 has no id
+    assert c.n_attr_right_by_event[5] == {"kick": 1, "first_contact": 0}
+    one = count_clip(WINDOW, LABELS[:1], [], (2, 5))
+    assert one.n_labels_by_event == {"kick": 1} and one.n_matched_by_event == {2: {}, 5: {}}
+
+    total = pool([c, c])
+    assert total.n_labels_by_event == {"kick": 2, "first_contact": 2, "later": 4}
+    assert total.n_matched_by_event[5] == {"kick": 2, "first_contact": 2, "later": 2}
+    value = {(r["variant"], r["metric"]): r["value"] for r in result_rows([(CLIP, c)], (2, 5))}
+    assert value[("All", "n_labels_first_contact")] == 1.0
+    assert value[("All", "recall_first_contact_2")] == 0.0
+    assert value[("All", "recall_first_contact_5")] == 1.0
+    assert value[("All", "attribution_first_contact_5")] == 0.0
+    assert value[("Corner", "recall_later_5")] == 0.5
+    assert np.isnan(value[("All", "attribution_later_5")])
+
+    lines = event_lines([(CLIP, c)], (2, 5))
+    assert lines[0].split() == [
+        "scope",
+        "kick", "rec2", "attr2", "rec5", "attr5",
+        "first_contact", "rec2", "attr2", "rec5", "attr5",
+        "later", "rec2", "attr2", "rec5", "attr5",
+    ]  # fmt: skip
+    assert [line.split()[:2] for line in lines[1:]] == [["ALL", "Corner"], ["ALL", "1"]]
+    assert lines[2].split()[1:] == [
+        "1", "100.0%", "100.0%", "100.0%", "100.0%",
+        "1", "0.0%", "n/a", "100.0%", "0.0%",
+        "2", "50.0%", "n/a", "50.0%", "n/a",
+    ]  # fmt: skip
 
 
 def test_count_clip_counts_a_detection_outside_the_window_only_if_it_matches() -> None:
@@ -270,6 +309,11 @@ def test_run_and_eval_a_contact_config_on_the_ground_truth_ball(
         "2", "1", "100.0%", "50.0%", "100.0%", "100.0%", "50.0%", "100.0%",
     ]  # fmt: skip
     assert "self-check, labels scored against themselves: ok" in out
+    # The label on 20 is the kick (found), the one on 30 the first contact (missed).
+    events = out.split("== by event type")[1].splitlines()
+    assert events[2].split()[2:12] == [
+        "1", "100.0%", "100.0%", "100.0%", "100.0%", "1", "0.0%", "n/a", "0.0%", "n/a",
+    ]  # fmt: skip
     results = pd.read_parquet(contact_repo / "out" / "eval" / f"gt__{SHA[:12]}.parquet")
     assert list(results.columns) == RESULT_COLUMNS
     recall = results[(results["variant"] == "All") & (results["metric"] == "recall_2")]

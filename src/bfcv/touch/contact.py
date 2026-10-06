@@ -64,15 +64,15 @@ def _slope(frames: NDArray[np.int64], xy: NDArray[np.float64]) -> NDArray[np.flo
     return (t[:, None] * (xy - xy.mean(axis=0))).sum(axis=0) / (t * t).sum()
 
 
-def trajectory_change(
+def velocity_pair(
     series: BallSeries, motion: FrameMotion | None, cfg: ContactConfig
-) -> NDArray[np.float64]:
-    """Velocity change of the ball at every frame, in ball diameters per frame.
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Straight-line velocity of the ball before and after every frame.
 
     Only observed positions enter the fits: a bridge is a straight line and would put a
     kink at each of its ends. The positions of a window are mapped into the pixels of
-    its first observed frame (``stabilise``), so a camera pan is no velocity change;
-    where the motion is not valid over the window, image pixels are used as they are.
+    its first observed frame (``stabilise``), so a camera pan is no velocity; where the
+    motion is not valid over the window, image pixels are used as they are.
 
     Args:
         series: ball positions of a clip.
@@ -80,27 +80,53 @@ def trajectory_change(
         cfg: settings.
 
     Returns:
-        (T,) norm of velocity after minus velocity before, divided by the median
-        observed ball diameter of the window; NaN where either side has fewer than
-        ``cfg.min_samples`` observed positions.
+        ``(before, after, diameter)``: (T, 2) velocity in pixels per frame fitted to the
+        observed positions in [t - half_window, t] and in [t, t + half_window], each NaN
+        with fewer than ``cfg.min_samples`` of them, and (T,) the median observed ball
+        diameter of the window in pixels, NaN without an observed position.
     """
-    change = np.full(len(series), np.nan)
+    before = np.full((len(series), 2), np.nan)
+    after = np.full((len(series), 2), np.nan)
+    diameter = np.full(len(series), np.nan)
     obs = np.flatnonzero(series.observed)
     obs_frames = series.frame_idx[obs]
     for i, frame in enumerate(series.frame_idx.tolist()):
         lo, hi = np.searchsorted(obs_frames, [frame - cfg.half_window, frame + cfg.half_window + 1])
         idx = obs[lo:hi]
-        frames = series.frame_idx[idx]
-        before, after = frames <= frame, frames >= frame
-        if before.sum() < cfg.min_samples or after.sum() < cfg.min_samples:
+        if len(idx) == 0:
             continue
+        frames = series.frame_idx[idx]
         xy = series.xy_px[idx]
         if motion is not None:
             stable = stabilise(xy, frames, motion)
             xy = xy if stable is None else stable
-        dv = _slope(frames[after], xy[after]) - _slope(frames[before], xy[before])
-        change[i] = float(np.hypot(*dv)) / float(np.median(series.diameter_px[idx]))
-    return change
+        diameter[i] = float(np.median(series.diameter_px[idx]))
+        is_before, is_after = frames <= frame, frames >= frame
+        if is_before.sum() >= cfg.min_samples:
+            before[i] = _slope(frames[is_before], xy[is_before])
+        if is_after.sum() >= cfg.min_samples:
+            after[i] = _slope(frames[is_after], xy[is_after])
+    return before, after, diameter
+
+
+def trajectory_change(
+    series: BallSeries, motion: FrameMotion | None, cfg: ContactConfig
+) -> NDArray[np.float64]:
+    """Velocity change of the ball at every frame, in ball diameters per frame.
+
+    Args:
+        series: ball positions of a clip.
+        motion: camera motion of the clip, None for image pixels throughout.
+        cfg: settings.
+
+    Returns:
+        (T,) norm of velocity after minus velocity before (``velocity_pair``), divided
+        by the median observed ball diameter of the window; NaN where either side has
+        fewer than ``cfg.min_samples`` observed positions.
+    """
+    before, after, diameter = velocity_pair(series, motion, cfg)
+    dv = after - before
+    return np.hypot(dv[:, 0], dv[:, 1]) / diameter
 
 
 def candidate_frames(
@@ -130,6 +156,48 @@ def candidate_frames(
     return np.array(middles, dtype=np.int64)
 
 
+def nearest_box_rows(
+    clip: ClipInfo,
+    series: BallSeries,
+    indices: Sequence[int],
+    change: NDArray[np.float64],
+    boxes: Mapping[int, Sequence[GtBox]],
+) -> list[dict[str, Any]]:
+    """A touch row per index into the series, given to the player whose box is nearest.
+
+    Args:
+        clip: the clip.
+        series: its ball positions.
+        indices: indices into ``series.frame_idx`` of the touch frames.
+        change: (T,) ``trajectory_change`` of the series.
+        boxes: player boxes per frame.
+
+    Returns:
+        ``TOUCH_COLUMNS`` rows in the order of ``indices``; ``track_id`` is empty where
+        the frame has no ball position or no player box.
+    """
+    rows = []
+    for i in indices:
+        frame = int(series.frame_idx[i])
+        x, y = series.xy_px[i]
+        picked = (
+            [] if np.isnan(x) else nearest_players((float(x), float(y)), boxes.get(frame, ()), 1)
+        )
+        rows.append(
+            {
+                "split": clip.split,
+                "clip_id": clip.clip_id,
+                "action_class": clip.action_class,
+                "frame_idx": frame,
+                "track_id": picked[0][0].track_id if picked else pd.NA,
+                "body_point": pd.NA,
+                "dist_norm": np.nan,
+                "change_diam_per_frame": float(change[i]),
+            }
+        )
+    return rows
+
+
 def baseline_touches(
     clip: ClipInfo,
     series: BallSeries,
@@ -149,26 +217,8 @@ def baseline_touches(
     Returns:
         ``TOUCH_COLUMNS`` rows by frame.
     """
-    rows = []
-    for i in candidate_frames(series.frame_idx, change, cfg).tolist():
-        frame = int(series.frame_idx[i])
-        x, y = series.xy_px[i]
-        picked = (
-            [] if np.isnan(x) else nearest_players((float(x), float(y)), boxes.get(frame, ()), 1)
-        )
-        rows.append(
-            {
-                "split": clip.split,
-                "clip_id": clip.clip_id,
-                "action_class": clip.action_class,
-                "frame_idx": frame,
-                "track_id": picked[0][0].track_id if picked else pd.NA,
-                "body_point": pd.NA,
-                "dist_norm": np.nan,
-                "change_diam_per_frame": float(change[i]),
-            }
-        )
-    return touch_table(rows)
+    peaks = candidate_frames(series.frame_idx, change, cfg).tolist()
+    return touch_table(nearest_box_rows(clip, series, peaks, change, boxes))
 
 
 def touch_table(rows: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
@@ -198,15 +248,15 @@ def segment_distance_px(
     return float(np.linalg.norm(point - (a + w * ab)))
 
 
-def body_distance_norm(
+def body_point_distances(
     ball_xy_px: NDArray[np.float64],
     keypoints_px: NDArray[np.float64],
     score: NDArray[np.float64],
     height_px: float,
     box: GtBox | None,
     cfg: ProximityConfig,
-) -> tuple[str, float] | None:
-    """The body point of one posed player nearest the ball, and its distance.
+) -> dict[str, float]:
+    """Distance from the ball to every scored body point of one posed player.
 
     Args:
         ball_xy_px: (2,) ball centre, image pixels.
@@ -217,22 +267,91 @@ def body_distance_norm(
         cfg: settings.
 
     Returns:
+        body point (``BODY_POINTS``) -> distance in player heights, in the order of
+        ``BODY_POINTS``; empty if the height is missing or outside ``cfg``'s ratio to
+        the longer box side, or no body point is scored.
+    """
+    if box is None or np.isnan(height_px):
+        return {}
+    side = max(box.x2_px - box.x1_px, box.y2_px - box.y1_px)
+    if side <= 0 or not cfg.min_height_ratio <= height_px / side <= cfg.max_height_ratio:
+        return {}
+    return {
+        name: segment_distance_px(ball_xy_px, keypoints_px[i], keypoints_px[j]) / height_px
+        for name, (i, j) in BODY_POINTS.items()
+        if min(score[i], score[j]) >= cfg.min_keypoint_score
+    }
+
+
+def body_distance_norm(
+    ball_xy_px: NDArray[np.float64],
+    keypoints_px: NDArray[np.float64],
+    score: NDArray[np.float64],
+    height_px: float,
+    box: GtBox | None,
+    cfg: ProximityConfig,
+) -> tuple[str, float] | None:
+    """The body point of one posed player nearest the ball, and its distance.
+
+    Arguments as ``body_point_distances``.
+
+    Returns:
         ``(body point, distance in player heights)``, or None if the height is missing
         or outside ``cfg``'s ratio to the longer box side, or no body point is scored.
     """
-    if box is None or np.isnan(height_px):
-        return None
-    side = max(box.x2_px - box.x1_px, box.y2_px - box.y1_px)
-    if side <= 0 or not cfg.min_height_ratio <= height_px / side <= cfg.max_height_ratio:
-        return None
-    best: tuple[str, float] | None = None
-    for name, (i, j) in BODY_POINTS.items():
-        if min(score[i], score[j]) < cfg.min_keypoint_score:
+    found = body_point_distances(ball_xy_px, keypoints_px, score, height_px, box, cfg)
+    return min(found.items(), key=lambda item: item[1]) if found else None
+
+
+# One row per frame, posed player and scored body point.
+BODY_DISTANCE_COLUMNS = ["frame_idx", "track_id", "body_point", "dist_norm"]
+
+
+def body_distances(
+    series: BallSeries,
+    pose: pd.DataFrame,
+    boxes: Mapping[int, Sequence[GtBox]],
+    proximity: ProximityConfig,
+) -> pd.DataFrame:
+    """Distance from the ball to every body point of every posed player, on every frame.
+
+    Each frame is taken with its own ball position and poses.
+
+    Args:
+        series: ball positions of a clip.
+        pose: the clip's rows of a pose table (``bfcv.touch.run.POSE_COLUMNS``).
+        boxes: player boxes per frame, for the height bound.
+        proximity: distance settings; ``max_dist`` and ``frame_radius`` are not used.
+
+    Returns:
+        ``BODY_DISTANCE_COLUMNS`` rows, ``dist_norm`` in player heights; frames without
+        a ball position and poses that are not usable (``body_point_distances``) have
+        none.
+    """
+    row_of = {int(f): i for i, f in enumerate(series.frame_idx)}
+    rows: list[tuple[int, int, str, float]] = []
+    for f, players in pose.groupby("frame_idx"):
+        frame = int(f)
+        if frame not in row_of or np.isnan(series.xy_px[row_of[frame]]).any():
             continue
-        dist = segment_distance_px(ball_xy_px, keypoints_px[i], keypoints_px[j]) / height_px
-        if best is None or dist < best[1]:
-            best = (name, dist)
-    return best
+        box_of = {b.track_id: b for b in boxes.get(frame, ())}
+        keypoints = players[_KP_XY].to_numpy(dtype=np.float64).reshape(-1, N_KEYPOINTS, 2)
+        scores = players[_KP_SCORE].to_numpy(dtype=np.float64)
+        heights = players["keypoint_height_px"].to_numpy(dtype=np.float64)
+        for k, track_id in enumerate(players["track_id"].tolist()):
+            found = body_point_distances(
+                series.xy_px[row_of[frame]],
+                keypoints[k],
+                scores[k],
+                float(heights[k]),
+                box_of.get(int(track_id)),
+                proximity,
+            )
+            rows += [(frame, int(track_id), name, dist) for name, dist in found.items()]
+    df = pd.DataFrame(rows, columns=BODY_DISTANCE_COLUMNS)
+    return df.astype(
+        {"frame_idx": "int64", "track_id": "int64", "body_point": "string", "dist_norm": "float64"}
+    )
 
 
 def contact_candidates(

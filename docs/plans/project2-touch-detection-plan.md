@@ -849,6 +849,33 @@ Premise check 1, 2026-10-06 (script in the session scratchpad, nothing changed).
 - Finding the resting ball is the open part. A corner clip has a median 14 candidates (free kick 8), and no simple pick finds the ball in more than 7 of 17 corners. The ball's resting tracklet is a candidate in 12 of 17 corners and 16 of 16 free kicks; SNGS-067 and 145 rest for 3 boxes only.
 - Next, premise check 2: the resting position the Project 1 ball locator gives for every clip (frames 1 to 5), carried to the window by camera motion, as the pick. Whether the carry over 100 to 160 frames is accurate enough is not known.
 
+Premise check 2, 2026-10-06 (script in the session scratchpad, nothing changed). Question: does the resting position of the Project 1 ball locator, carried to the window, pick the resting ball. Seed: `x_pitch`, `y_pitch` of `outputs/a2_ball_fallback/ball_positions.parquet` mapped to pixels with the cached TVCalib homography of frame 1 (28 clips), or the analyst's click (5 clips). Carry: frame-to-frame homographies from the images (`LkCameraMotion`, the settings of `b3_camera_motion`) from the seed frame to the window, then the stored window motion. Pick: the candidate whose rest position is nearest the carried seed. The script reprints the ceiling of check 1 (12 of 14 and 12 of 16 within 2 frames), so it is checked.
+
+| The carry | Corner (17) | Free kick (16) |
+|---|---|---|
+| Frames from the seed to the window, median (max) | 121 (146) | 129.5 (148) |
+| Clips with a frame pair without motion on the way | 0 | 0 |
+| Carried seed to the ground-truth ball, diameters, median (quartiles, max) | 0.9 (0.4 / 2.5, 6.4) | 0.9 (0.4 / 2.2, 3.1) |
+| The same in pixels, median (max) | 8.9 (63.5) | 16.9 (70.1) |
+| Within 2 / within 5 diameters | 11 / 16 | 11 / 16 |
+| Seed to the ball's resting tracklet, diameters, median (max) | 0.8 (3.9) | 0.8 (2.3) |
+| Seed to the nearest other candidate, median (quartiles) | 13.2 (6.4 / 21.4) | 25.2 (11.4 / 42.5) |
+
+| Pick within a distance bound, kick = rest end + 1 | Corner: picks | the ball | another object | kick within 2 | within 5 | Free kick: picks | the ball | another object | kick within 2 | within 5 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2 diameters | 9 | 9 | 0 | 9 | 9 | 13 | 13 | 0 | 13 | 13 |
+| 5 diameters | 14 | 12 | 2 | 11 | 11 | 16 | 16 | 0 | 13 | 14 |
+| 10 diameters | 15 | 12 | 3 | 11 | 11 | 16 | 16 | 0 | 13 | 14 |
+| No bound | 17 | 12 | 5 | 11 | 11 | 16 | 16 | 0 | 13 | 14 |
+| For comparison, no seed: a player box at the ball when the rest ends | 13 | 10 | 3 | 10 | 10 | 12 | 11 | 1 | 10 | 10 |
+
+- The carry works. Over 90 to 148 frames no clip loses the chain, and the carried seed lies a median 0.9 ball diameters (9 to 17 px) from the ground-truth ball, within 5 diameters in 32 of 33 clips.
+- The pick is well separated. Where the ball has a resting tracklet among the candidates (28 clips) it is the nearest one in all 28, at 2.3 diameters or less in 27 and at 3.9 in SNGS-140. The nearest other candidate is a median 13 and 25 diameters away. The closest wrong picks are the corners without a resting ball among the candidates: SNGS-145 at 3.7, 116 at 3.8, 125 at 6.2.
+- A bound between 2.3 and 3.7 diameters would keep every ball but SNGS-140 and no other object: 11 picks at corners, all within 2 frames of the label, and 16 at free kicks, 13 within 2 and 14 within 5 (SNGS-100 ends 9 frames early, 057 18). This gap is read off these 33 clips; a bound placed in it is a value chosen on the cohort.
+- Against today: the classifier on the track finds 4 of 17 corner kicks and 14 of 16 free-kick kicks within 5 frames.
+- The seed beats the pick by a player box (10 and 10 within 5) and needs no rule about players.
+- Left out by any bound: SNGS-116, 125 and 199 (no box on the resting ball), 067 and 145 (a rest of 3 boxes).
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

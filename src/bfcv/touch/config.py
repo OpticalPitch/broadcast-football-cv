@@ -379,6 +379,44 @@ class ProximityConfig:
 
 
 @dataclass(frozen=True)
+class FeatureConfig:
+    """Per-frame features of the touch classifier (B5); all values in frames.
+
+    Attributes:
+        half_windows: half windows of the trajectory change, each as
+            ``ContactConfig.half_window``. The first is the primary one: speeds, the
+            turn angle and the observed counts are taken with it.
+        offsets: the trajectory change is also given this many frames before and after
+            the frame.
+        peak_radius: the trajectory change is compared with its largest value within
+            this many frames.
+        proximity_radii: the smallest body distance is also taken over this many frames
+            before and after the frame.
+        trend_offset: the foot distance is compared with the one this many frames
+            before and after the frame.
+    """
+
+    half_windows: tuple[int, ...]
+    offsets: tuple[int, ...]
+    peak_radius: int
+    proximity_radii: tuple[int, ...]
+    trend_offset: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> FeatureConfig:
+        half_windows = tuple(int(v) for v in d["half_windows"])
+        if not half_windows:
+            raise ValueError("features.half_windows must name at least one half window")
+        return cls(
+            half_windows=half_windows,
+            offsets=tuple(int(v) for v in d["offsets"]),
+            peak_radius=int(d["peak_radius"]),
+            proximity_radii=tuple(int(v) for v in d["proximity_radii"]),
+            trend_offset=int(d["trend_offset"]),
+        )
+
+
+@dataclass(frozen=True)
 class ContactPassRule:
     """Pass rule of the contact rule for one action class, at ``radius`` frames.
 

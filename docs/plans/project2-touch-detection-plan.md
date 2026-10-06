@@ -452,6 +452,17 @@ Pass rule of the contact rule, fixed 2026-10-06 after the baseline and before th
 
 Pose around the track ball (`bfcv run b3_pose_track`, config `b3_pose_track`): the pose stage of B2 with the players picked by the round 3 track instead of the ground-truth ball, same model and `nearest_k` 2, ground-truth player boxes. Lost runs of the track up to 10 frames are interpolated as in the contact rule, so a pose exists wherever the rule reads the ball. `b2_pose_gt` is unchanged (the ball positions are now an argument of `pose_clip`). Numbers: open, `bfcv run b3_pose_track`.
 
+Rule (`rule: contact`, configs `b3_contact_gt` and `b3_contact_track`, `bfcv.touch.contact.contact_candidates` and `select_touches`):
+
+- The candidates are those of the baseline: same trajectory change settings, same ball.
+- For a candidate on frame t the distance from the ball centre to each posed player's body points is taken on t - 1, t and t + 1, each with the ball position and the poses of that frame, in that player's keypoint heights. Body points: segment heel to big toe of each foot, segment head to neck; both keypoints at score 0.3 or more. A pose whose keypoint height over the longer side of the player box is outside 0.6 to 1.6 is not used.
+- The candidate is a touch if the smallest distance is at most `max_dist` 0.20. It goes to that player and body point (`left_foot`, `right_foot`, `head`).
+- Ground-truth variant: ball boxes and `outputs/b2_pose_gt/pose.parquet`. Pipeline variant: round 3 track and `outputs/b3_pose_track/pose.parquet`.
+- `bfcv run` also writes `candidates.parquet`: every peak from 0.5 diameters per frame with its nearest body point. `bfcv eval` prints the pass rule per action and a sweep over `min_change` 0.5, 0.7, 1.0 and `max_dist` 0.15, 0.20, 0.30 from that table. The sweep is a diagnostic; the rule's values are 0.7 and 0.20.
+- Further limit: the B2 pose table has no pose on frames without a ground-truth ball box (5.2% of the window frames), so a candidate inside such a gap has no pose on the ground-truth variant.
+
+Rule numbers: open, `bfcv run` and `bfcv eval` on `b3_contact_gt` and `b3_contact_track`.
+
 ## B4: Depth check
 
 ```python

@@ -12,7 +12,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field, fields
 
+import pandas as pd
+
 from bfcv.io import ClipInfo
+from bfcv.touch.config import ContactPassRule
 from bfcv.touch.labels import TouchLabel, TouchWindow
 
 CHECK = "touch"
@@ -24,6 +27,15 @@ class Detection:
 
     frame_idx: int
     track_id: int | None
+
+
+def detections_by_clip(touches: pd.DataFrame) -> dict[str, list[Detection]]:
+    """The rows of a touch table (``bfcv.touch.contact.TOUCH_COLUMNS``) per ``clip_id``."""
+    out: dict[str, list[Detection]] = {}
+    for r in touches.itertuples(index=False):
+        track_id = None if pd.isna(r.track_id) else int(r.track_id)
+        out.setdefault(str(r.clip_id), []).append(Detection(int(r.frame_idx), track_id))
+    return out
 
 
 @dataclass
@@ -207,3 +219,26 @@ def result_rows(
             for name, value in metrics.items()
         ]
     return rows
+
+
+def pass_rule_line(scope: str, c: ContactCounts, radius: int, rule: ContactPassRule) -> str:
+    """One line with the three conditions of the pass rule and the verdict."""
+    matched = c.n_matched.get(radius, 0)
+    checks = [
+        ("precision", matched, c.n_detections.get(radius, 0), rule.min_precision),
+        ("recall", matched, c.n_labels, rule.min_recall),
+        (
+            "attribution",
+            c.n_attr_right.get(radius, 0),
+            c.n_attr_scored.get(radius, 0),
+            rule.min_attribution,
+        ),
+    ]
+    parts, met = [], True
+    for name, a, b, bound in checks:
+        ratio = _ratio(a, b)
+        ok = bool(ratio >= bound)
+        met = met and ok
+        parts.append(f"{name} {100 * ratio:.1f}% (>= {100 * bound:.1f}%: {'yes' if ok else 'no'})")
+    verdict = "met" if met else "NOT met"
+    return f"pass rule {scope} +-{radius}: {', '.join(parts)} -> {verdict}"

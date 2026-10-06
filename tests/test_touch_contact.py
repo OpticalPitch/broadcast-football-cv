@@ -1,4 +1,4 @@
-"""Trajectory change and the contact baseline, on synthetic image-plane trajectories."""
+"""Trajectory change, the contact baseline and the contact rule, on synthetic trajectories."""
 
 from pathlib import Path
 
@@ -9,14 +9,20 @@ import pytest
 from bfcv.interfaces import FrameMotion
 from bfcv.io import ClipInfo
 from bfcv.touch.ball_series import BallSeries, fill_gaps, from_gt, from_track_rows
-from bfcv.touch.config import ContactConfig
+from bfcv.touch.config import ContactConfig, ProximityConfig
 from bfcv.touch.contact import (
     TOUCH_COLUMNS,
     baseline_touches,
+    body_distance_norm,
     candidate_frames,
+    contact_candidates,
+    segment_distance_px,
+    select_touches,
     trajectory_change,
 )
 from bfcv.touch.gt_boxes import GtBall, GtBox
+from bfcv.touch.pose import HEAD, L_BIG_TOE, L_HEEL, N_KEYPOINTS, NECK, R_BIG_TOE, R_HEEL
+from bfcv.touch.run import POSE_COLUMNS
 
 DIAM = 16.0  # px; a 0.22 m ball
 # Gravity in the image for a side-on camera at 25 fps: 9.81 m/s^2 in px per frame^2.
@@ -170,3 +176,114 @@ def test_baseline_attributes_each_candidate_to_the_nearest_box() -> None:
     assert no_box["track_id"].isna().all() and str(no_box["track_id"].dtype) == "Int64"
     empty = baseline_touches(CLIP, series, np.full(60, np.nan), boxes, CFG)
     assert len(empty) == 0 and list(empty.columns) == TOUCH_COLUMNS
+
+
+PROX = ProximityConfig(
+    max_dist=0.20,
+    frame_radius=1,
+    min_keypoint_score=0.3,
+    min_height_ratio=0.6,
+    max_height_ratio=1.6,
+)
+
+
+def _skeleton(foot_x: float, foot_y: float) -> np.ndarray:
+    """(26, 2) keypoints of a 100 px player: left foot at the given point, head 90 px above."""
+    kp = np.full((N_KEYPOINTS, 2), -1000.0)
+    kp[L_HEEL], kp[L_BIG_TOE] = (foot_x - 5, foot_y), (foot_x + 5, foot_y)
+    kp[R_HEEL], kp[R_BIG_TOE] = (foot_x - 45, foot_y), (foot_x - 35, foot_y)
+    kp[HEAD], kp[NECK] = (foot_x, foot_y - 100), (foot_x, foot_y - 85)
+    return kp
+
+
+def _box(track_id: int, foot_x: float, foot_y: float) -> GtBox:
+    return GtBox(track_id, "player", foot_x - 50, foot_y - 100, foot_x + 10, foot_y)
+
+
+def _pose_rows(players: list[tuple[int, int, float, float]], score: float = 0.9) -> pd.DataFrame:
+    """Pose rows for ``(frame, track_id, foot_x, foot_y)``, 100 px keypoint height."""
+    rows = []
+    for frame, track_id, foot_x, foot_y in players:
+        flat = np.concatenate([_skeleton(foot_x, foot_y), np.full((N_KEYPOINTS, 1), score)], axis=1)
+        rows.append(
+            ["train", "SNGS-1", "Corner", frame, track_id, 1, 0.0, 100.0, 100.0, *flat.ravel()]
+        )
+    return pd.DataFrame(rows, columns=POSE_COLUMNS)
+
+
+def test_segment_distance() -> None:
+    a, b = np.array([0.0, 0.0]), np.array([10.0, 0.0])
+    assert segment_distance_px(np.array([5.0, 3.0]), a, b) == pytest.approx(3.0)
+    assert segment_distance_px(np.array([13.0, 4.0]), a, b) == pytest.approx(5.0)  # past the end
+    assert segment_distance_px(np.array([3.0, 4.0]), a, a) == pytest.approx(5.0)  # a point
+
+
+def test_body_distance_takes_the_nearest_scored_body_point_in_player_heights() -> None:
+    kp, score, box = _skeleton(200.0, 300.0), np.full(N_KEYPOINTS, 0.9), _box(7, 200.0, 300.0)
+    at_foot = body_distance_norm(np.array([200.0, 290.0]), kp, score, 100.0, box, PROX)
+    assert at_foot == ("left_foot", pytest.approx(0.10))
+    at_head = body_distance_norm(np.array([212.0, 205.0]), kp, score, 100.0, box, PROX)
+    assert at_head == ("head", pytest.approx(0.12))
+    # An unscored left foot leaves the right foot, 30 px to the side.
+    score[L_BIG_TOE] = 0.1
+    other = body_distance_norm(np.array([200.0, 300.0]), kp, score, 100.0, box, PROX)
+    assert other == ("right_foot", pytest.approx(0.35))
+    assert body_distance_norm(np.zeros(2), kp, np.zeros(N_KEYPOINTS), 100.0, box, PROX) is None
+
+
+@pytest.mark.parametrize(("height", "usable"), [(59.0, False), (60.0, True), (160.0, True)])
+def test_body_distance_needs_a_plausible_keypoint_height(height: float, usable: bool) -> None:
+    kp, score, box = _skeleton(200.0, 300.0), np.full(N_KEYPOINTS, 0.9), _box(7, 200.0, 300.0)
+    found = body_distance_norm(np.array([200.0, 300.0]), kp, score, height, box, PROX)
+    assert (found is not None) == usable
+    too_tall = body_distance_norm(np.array([200.0, 300.0]), kp, score, 161.0, box, PROX)
+    no_box = body_distance_norm(np.array([200.0, 300.0]), kp, score, 100.0, None, PROX)
+    no_height = body_distance_norm(np.array([200.0, 300.0]), kp, score, np.nan, box, PROX)
+    assert too_tall is None and no_box is None and no_height is None
+
+
+def test_rule_keeps_a_kink_at_a_foot_and_gives_it_to_the_nearer_player() -> None:
+    series = _series(_kink())
+    change = trajectory_change(series, None, CFG)
+    x, y = series.xy_px[30]
+    # Player 4 has a foot 12 px from the ball on frame 31, player 9 one 35 px away.
+    pose = _pose_rows([(31, 9, x + 80, y), (31, 4, x + 12, y), (20, 9, 0.0, 0.0)])
+    boxes = {31: [_box(9, x + 80, y), _box(4, x + 12, y)], 20: [_box(9, 0.0, 0.0)]}
+    candidates = contact_candidates(CLIP, series, change, pose, boxes, CFG, PROX)
+    assert list(candidates.columns) == TOUCH_COLUMNS
+    assert candidates["frame_idx"].tolist() == [31]
+    assert candidates["track_id"].tolist() == [4]
+    assert candidates["body_point"].tolist() == ["left_foot"]
+    assert candidates["dist_norm"][0] == pytest.approx(0.07)  # 12 px less the 5 px half foot
+    assert len(select_touches(candidates, 0.7, 0.20)) == 1
+    assert len(select_touches(candidates, 0.7, 0.05)) == 0
+    assert len(select_touches(candidates, 5.0, 0.20)) == 0
+
+
+def test_rule_uses_the_frames_next_to_the_candidate() -> None:
+    series = _series(_kink())
+    change = trajectory_change(series, None, CFG)
+    x, y = series.xy_px[31]  # the ball on frame 32
+    pose = _pose_rows([(32, 4, x, y)])
+    candidates = contact_candidates(CLIP, series, change, pose, {32: [_box(4, x, y)]}, CFG, PROX)
+    assert candidates["track_id"].tolist() == [4] and candidates["dist_norm"][0] == 0.0
+    late = _pose_rows([(33, 4, *series.xy_px[32])])
+    boxes = {33: [_box(4, *series.xy_px[32])]}
+    far = contact_candidates(CLIP, series, change, late, boxes, CFG, PROX)
+    assert far["dist_norm"].isna().all()
+
+
+def test_rule_drops_a_kink_with_no_player_at_the_ball() -> None:
+    series = _series(_kink())
+    change = trajectory_change(series, None, CFG)
+    x, y = series.xy_px[30]
+    pose = _pose_rows([(31, 4, x + 200, y)])  # the nearest posed player is 2 heights away
+    candidates = contact_candidates(
+        CLIP, series, change, pose, {31: [_box(4, x + 200, y)]}, CFG, PROX
+    )
+    assert candidates["track_id"].tolist() == [4] and candidates["dist_norm"][0] > 1.5
+    assert len(select_touches(candidates, CFG.min_change, PROX.max_dist)) == 0
+    # No pose at all: the candidate stays in the table without a player and is no touch.
+    none = contact_candidates(CLIP, series, change, _pose_rows([]), {}, CFG, PROX)
+    assert none["frame_idx"].tolist() == [31] and none["track_id"].isna().all()
+    assert len(select_touches(none, CFG.min_change, PROX.max_dist)) == 0

@@ -346,6 +346,52 @@ class ContactConfig:
 
 
 @dataclass(frozen=True)
+class ProximityConfig:
+    """Body-to-ball distance settings of the contact rule.
+
+    Attributes:
+        max_dist: player heights; a candidate is a touch if a foot or the head of a posed
+            player is within this distance of the ball centre.
+        frame_radius: the distance is taken on the candidate frame and this many frames
+            before and after it.
+        min_keypoint_score: a body point whose keypoints score less is not used.
+        min_height_ratio, max_height_ratio: bounds of keypoint height over the longer
+            side of the player box; outside them the pose is not used (a cut-off or
+            hidden player gets an invented skeleton).
+    """
+
+    max_dist: float
+    frame_radius: int
+    min_keypoint_score: float
+    min_height_ratio: float
+    max_height_ratio: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ProximityConfig:
+        low, high = (float(v) for v in d["height_ratio"])
+        return cls(
+            max_dist=float(d["max_dist"]),
+            frame_radius=int(d["frame_radius"]),
+            min_keypoint_score=float(d["min_keypoint_score"]),
+            min_height_ratio=low,
+            max_height_ratio=high,
+        )
+
+
+@dataclass(frozen=True)
+class ContactPassRule:
+    """Pass rule of the contact rule for one action class, at ``radius`` frames.
+
+    Attributes:
+        min_precision, min_recall, min_attribution: lower bounds, as fractions.
+    """
+
+    min_precision: float
+    min_recall: float
+    min_attribution: float
+
+
+@dataclass(frozen=True)
 class ContactRunConfig:
     """B3 contact run over the touch label windows and its touch eval.
 
@@ -359,15 +405,25 @@ class ContactRunConfig:
         camera_motion: camera motion table (``bfcv.touch.camera_motion``), relative to
             the repo root; None takes the trajectory change in image pixels.
         rule: ``kink``, the baseline: every trajectory change peak is a touch of the
-            player whose box is nearest the ball.
+            player whose box is nearest the ball. ``contact``: a peak is a touch if a
+            foot or the head of a posed player is at the ball.
+        pose: pose table (``bfcv.touch.run.POSE_COLUMNS``) of the ``contact`` rule,
+            relative to the repo root; None for ``kink``.
+        proximity: distance settings of the ``contact`` rule; None for ``kink``.
         pad_frames: frames before and after a window that the ground-truth ball covers
             (the ball track is padded by the box cache), so a touch at the window's edge
             has positions on both sides.
         contact: trajectory change settings.
         touch_radii: matching radii of the eval in frames, ascending.
         results_dir: directory of the eval results tables.
+        pass_radius: matching radius of the pass rule, one of ``touch_radii``.
+        pass_rule: bounds per action class; empty for a run without a pass rule.
+        sweep_min_change, sweep_max_dist: threshold values of the diagnostic sweep of
+            the ``contact`` rule; empty for no sweep.
         output: detected touches (``bfcv.touch.contact.TOUCH_COLUMNS``), relative to the
             repo root.
+        candidates: all trajectory change peaks from the lowest sweep value with their
+            nearest body point, same columns; None for ``kink``.
     """
 
     name: str
@@ -379,11 +435,18 @@ class ContactRunConfig:
     ball_track: Path | None
     camera_motion: Path | None
     rule: str
+    pose: Path | None
+    proximity: ProximityConfig | None
     pad_frames: int
     contact: ContactConfig
     touch_radii: tuple[int, ...]
     results_dir: Path
+    pass_radius: int | None
+    pass_rule: Mapping[str, ContactPassRule]
+    sweep_min_change: tuple[float, ...]
+    sweep_max_dist: tuple[float, ...]
     output: Path
+    candidates: Path | None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> ContactRunConfig:
@@ -391,8 +454,22 @@ class ContactRunConfig:
         ball, rule = str(contact["ball"]), str(contact["rule"])
         if ball not in ("gt", "track"):
             raise ValueError(f"contact.ball must be gt or track, not {ball!r}")
-        if rule != "kink":
-            raise ValueError(f"contact.rule must be kink, not {rule!r}")
+        if rule not in ("kink", "contact"):
+            raise ValueError(f"contact.rule must be kink or contact, not {rule!r}")
+        pose, candidates = paths.get("pose"), d["outputs"].get("candidates")
+        if len({rule == "contact", pose is not None, "proximity" in d}) != 1:
+            raise ValueError(
+                "paths.pose and proximity are set if and only if contact.rule is contact"
+            )
+        if (rule == "contact") != (candidates is not None):
+            raise ValueError("outputs.candidates is set if and only if contact.rule is contact")
+        score = d["score"]
+        radii = tuple(sorted(int(r) for r in score["touch_radii"]))
+        raw_rule = dict(score.get("pass_rule", {}))
+        pass_radius = raw_rule.pop("radius", None)
+        if raw_rule and (pass_radius is None or int(pass_radius) not in radii):
+            raise ValueError("score.pass_rule.radius must be one of score.touch_radii")
+        sweep = score.get("sweep", {})
         ball_track, camera_motion = paths.get("ball_track"), paths.get("camera_motion")
         if (ball == "track") != (ball_track is not None):
             raise ValueError("paths.ball_track is set if and only if contact.ball is track")
@@ -406,9 +483,23 @@ class ContactRunConfig:
             ball_track=None if ball_track is None else Path(ball_track),
             camera_motion=None if camera_motion is None else Path(camera_motion),
             rule=rule,
+            pose=None if pose is None else Path(pose),
+            proximity=ProximityConfig.from_dict(d["proximity"]) if rule == "contact" else None,
             pad_frames=int(contact["pad_frames"]),
             contact=ContactConfig.from_dict(contact),
-            touch_radii=tuple(sorted(int(r) for r in d["score"]["touch_radii"])),
-            results_dir=Path(d["score"]["results_dir"]),
+            touch_radii=radii,
+            results_dir=Path(score["results_dir"]),
+            pass_radius=None if pass_radius is None else int(pass_radius),
+            pass_rule={
+                str(action): ContactPassRule(
+                    min_precision=float(b["min_precision"]),
+                    min_recall=float(b["min_recall"]),
+                    min_attribution=float(b["min_attribution"]),
+                )
+                for action, b in raw_rule.items()
+            },
+            sweep_min_change=tuple(float(v) for v in sweep.get("min_change", ())),
+            sweep_max_dist=tuple(float(v) for v in sweep.get("max_dist", ())),
             output=Path(d["outputs"]["touches"]),
+            candidates=None if candidates is None else Path(candidates),
         )

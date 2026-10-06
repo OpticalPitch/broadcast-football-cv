@@ -1,0 +1,75 @@
+# B3 (Project 2), contact rule v1 on the pipeline ball track: a peak of the ball's trajectory
+# change is a touch if a foot or the head of a posed player is at the ball; it goes to that
+# player and body point. `bfcv run b3_contact_track` writes the touches,
+# `bfcv eval b3_contact_track` scores them against the hand labels. Baseline: b3_kink_track.
+# Not a pipeline config; no detector runs.
+
+paths:
+  # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.
+  camera_motion: outputs/b3_camera_motion/camera_motion.parquet
+  # Written by `bfcv run b3_ball_track_stab` (round 3 of the ball track).
+  ball_track: outputs/b3_ball_track_stab/ball_track.parquet
+  # Written by `bfcv run b3_pose_track`: the 2 players nearest the track ball.
+  pose: outputs/b3_pose_track/pose.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+contact:  # all windows and gaps in frames
+  # Fixed on 2026-10-05 from physics and synthetic trajectories
+  # (tests/test_touch_contact.py) before the first run, not tuned on the labels.
+  ball: track  # the round 3 ball track; its bridged positions are not observed
+  rule: contact
+  pad_frames: 5  # as the ball box cache pads the windows
+  # Velocity before t from the observed positions in [t - 5, t], after t from [t, t + 5]:
+  # 0.2 s on each side at 25 fps.
+  half_window: 5
+  # 2 would allow a velocity from two neighbouring positions: with 4 px of position noise
+  # on a 16 px ball a straight flight of 60 frames then gives 0.34 false peaks, with 3
+  # it gives 0.01 (synthetic).
+  min_samples: 3
+  # Ball diameters per frame; 0.7 is 0.15 m per frame or 3.9 m/s. Gravity alone gives up
+  # to 0.35 between the two fit centres (0.07 per frame, 5 frames apart), position noise
+  # about 0.09 (1 sigma) with full windows. Softer touches are missed by design.
+  min_change: 0.7
+  nms_radius: 2  # a peak has no larger value within 2 frames, the tighter eval radius
+  max_bridge: 10  # as ball_track.max_bridge
+
+proximity:
+  # Fixed on 2026-10-05 with the trajectory change settings, before any run.
+  # Player heights, from the ball centre to the segment heel to big toe of a foot or head
+  # to neck: 0.36 m at 1.80 m, ball radius 0.11 m plus half a foot width 0.05 m plus
+  # twice about 0.1 m of keypoint and ball error.
+  max_dist: 0.20
+  frame_radius: 1  # the smallest distance over the candidate frame and one frame each side
+  min_keypoint_score: 0.3  # as pose.min_keypoint_score
+  # Keypoint height over the longer side of the player box; B2 median 0.93. Outside it
+  # the skeleton is invented (cut-off or hidden player) and the pose is not used.
+  height_ratio: [0.6, 1.6]
+
+score:
+  touch_radii: [2, 5]  # precision and recall at +-2 and +-5 frames
+  results_dir: outputs/eval
+  # Fixed on 2026-10-06 after the kink baseline (b3_kink_track) and before the first run
+  # of the rule: precision at least 15 points above the baseline, recall at most 5 points
+  # below it, attribution at least 80%. Holds per action.
+  pass_rule:
+    radius: 5
+    Corner: {min_precision: 0.499, min_recall: 0.469, min_attribution: 0.80}
+    Direct free-kick: {min_precision: 0.447, min_recall: 0.469, min_attribution: 0.80}
+  # Diagnostic only, printed by eval: the rule's thresholds above do not move.
+  sweep:
+    min_change: [0.5, 0.7, 1.0]
+    max_dist: [0.15, 0.20, 0.30]
+
+outputs:
+  # One row per detected touch: split, clip_id, action_class, frame_idx, track_id,
+  # body_point, dist_norm, change_diam_per_frame.
+  touches: outputs/b3_contact_track/touches.parquet
+  # Every peak from the lowest sweep min_change with its nearest body point, same columns.
+  candidates: outputs/b3_contact_track/candidates.parquet

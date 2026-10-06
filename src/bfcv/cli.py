@@ -62,6 +62,7 @@ from bfcv.touch.contact_eval import (
     ContactCounts,
     Detection,
     detections_by_clip,
+    event_lines,
     pass_rule_line,
     result_rows,
 )
@@ -523,9 +524,11 @@ def _eval_contact(cfg: ContactRunConfig) -> int:
         runs.append((clip, count_contact_clip(window, clip_labels, found, cfg.touch_radii)))
         as_found = [Detection(t.frame_idx, t.track_id) for t in clip_labels]
         check.append((clip, count_contact_clip(window, clip_labels, as_found, cfg.touch_radii)))
-    # The labels scored against themselves must be perfect, or the scorer is wrong.
+    # The labels scored against themselves must be perfect, or the scorer is wrong. A
+    # recall per body part or event type is undefined where the cohort has no such label.
+    overall = {f"{m}_{r}" for m in ("precision", "recall") for r in cfg.touch_radii}
     perfect = all(
-        row["value"] == 1.0
+        row["value"] == 1.0 or (row["metric"] not in overall and np.isnan(float(row["value"])))
         for row in result_rows(check, cfg.touch_radii)
         if row["variant"] == "All" and str(row["metric"]).startswith(("precision", "recall_"))
     )
@@ -537,6 +540,9 @@ def _eval_contact(cfg: ContactRunConfig) -> int:
         f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  ball {cfg.ball}  rule {cfg.rule}"
     )
     for line in contact_summary_lines(runs, cfg.touch_radii):
+        print(line)
+    print("== by event type (kick: first label of the clip, first_contact: second label)")
+    for line in event_lines(runs, cfg.touch_radii):
         print(line)
     if cfg.pass_radius is not None:
         for action, bounds in cfg.pass_rule.items():

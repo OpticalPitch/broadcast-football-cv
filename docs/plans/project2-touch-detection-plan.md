@@ -597,6 +597,14 @@ Trajectory change alone at other bounds (diagnostic; detections, precision, reca
 - New on the track: the set-piece kick is missed in 14 of 33 clips (3 on the ground-truth ball), and for 39 missed labels the ball is not measured around the touch. Not looked at further; the resting ball before the kick is a candidate cause (the static rule of the ball track down-weights an object that does not move).
 - Consequence: the trajectory change has plateaued as a detector of all touches. It finds the touches that redirect a moving ball and cannot find the soft ones; no setting of rule v1 changes that. This is the condition the plan sets for B5 ("only if rules plateau"). What remains open is whether the soft touches matter for the applications, which are about first contact after a set piece.
 
+Eval by event type, added 2026-10-06 after both diagnoses (`bfcv.touch.contact_eval.EVENTS`, printed and stored by `bfcv eval` for every contact config):
+
+- A label's event type comes from its place among the clip's labels in frame order: `kick` is the first (the set-piece kick), `first_contact` the second (the first touch after it), `later` every other one. It is fixed by the labels alone, not by what was detected.
+- Per event type: labels, recall and attribution accuracy within ±2 and ±5. No precision: a detection without a label has no event type.
+- This split is post-hoc. It was chosen after the rule's numbers and the diagnoses showed that the fast-ball touches are found and the slow ones are not; it does not change the pass rule, which stays not met. Its purpose is to say whether rule v1 serves the applications, which ask who wins the first contact after a set piece.
+
+Numbers by event type: open, `bfcv eval` on `b3_kink_gt`, `b3_kink_track`, `b3_contact_gt`, `b3_contact_track` (no rerun of `bfcv run` needed).
+
 ## B4: Depth check
 
 ```python

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -50,14 +51,27 @@ from bfcv.touch.config import (
     PoseRunConfig,
     load_touch_label_config,
 )
-from bfcv.touch.contact import baseline_touches, touch_table, trajectory_change
-from bfcv.touch.contact_eval import ContactCounts, Detection, result_rows
+from bfcv.touch.contact import (
+    baseline_touches,
+    contact_candidates,
+    select_touches,
+    touch_table,
+    trajectory_change,
+)
+from bfcv.touch.contact_eval import (
+    ContactCounts,
+    Detection,
+    detections_by_clip,
+    pass_rule_line,
+    result_rows,
+)
 from bfcv.touch.contact_eval import count_clip as count_contact_clip
+from bfcv.touch.contact_eval import pool as pool_contact
 from bfcv.touch.contact_eval import summary_lines as contact_summary_lines
 from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
-from bfcv.touch.run import ClipPoseRun, pose_clip, summary_lines
+from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Thesis reference outputs: `run` never writes here.
@@ -416,8 +430,21 @@ def _run_contact(cfg: ContactRunConfig) -> int:
             return 1
         table = pd.read_parquet(REPO_ROOT / cfg.ball_track)
         track_rows_of = {str(clip_id): rows for clip_id, rows in table.groupby("clip_id")}
+    pose_rows_of: dict[str, pd.DataFrame] = {}
+    floor = cfg.contact
+    if cfg.pose is not None:
+        if not (REPO_ROOT / cfg.pose).is_file():
+            print(f"bfcv run: no pose table: {cfg.pose}", file=sys.stderr)
+            return 1
+        pose = pd.read_parquet(REPO_ROOT / cfg.pose)
+        pose_rows_of = {str(clip_id): rows for clip_id, rows in pose.groupby("clip_id")}
+        # Candidates are kept from the lowest sweep value, so the eval can sweep.
+        floor = replace(
+            cfg.contact, min_change=min([cfg.contact.min_change, *cfg.sweep_min_change])
+        )
     print(f"config {cfg.name}  clips {len(clips)}  ball {cfg.ball}  rule {cfg.rule}", flush=True)
     tables: list[pd.DataFrame] = []
+    candidate_tables: list[pd.DataFrame] = []
     for i, clip in enumerate(clips):
         window = windows[clip.clip_id]
         labels = load_labels(clip.clip_path)
@@ -436,18 +463,40 @@ def _run_contact(cfg: ContactRunConfig) -> int:
             print(f"bfcv run: no ball track for {clip.clip_id}: {cfg.ball_track}", file=sys.stderr)
             return 1
         change = trajectory_change(series, motions.get(clip.clip_id), cfg.contact)
-        touches = baseline_touches(clip, series, change, gt_boxes_by_frame(labels), cfg.contact)
+        boxes = gt_boxes_by_frame(labels)
+        note = ""
+        if cfg.proximity is None:
+            touches = baseline_touches(clip, series, change, boxes, cfg.contact)
+        else:
+            clip_pose = pose_rows_of.get(clip.clip_id, pd.DataFrame(columns=POSE_COLUMNS))
+            candidates = contact_candidates(
+                clip, series, change, clip_pose, boxes, floor, cfg.proximity
+            )
+            candidate_tables.append(candidates)
+            touches = select_touches(candidates, cfg.contact.min_change, cfg.proximity.max_dist)
+            at_bound = candidates[candidates["change_diam_per_frame"] >= cfg.contact.min_change]
+            note = (
+                f" of {len(at_bound)} candidates "
+                f"({int(at_bound['dist_norm'].isna().sum())} without a usable pose)"
+            )
         tables.append(touches)
         print(
             f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(series)} frames, "
             f"{int(series.observed.sum())} with a measured ball, "
-            f"{int((~np.isnan(change)).sum())} with a trajectory change, {len(touches)} touches",
+            f"{int((~np.isnan(change)).sum())} with a trajectory change, "
+            f"{len(touches)} touches{note}",
             flush=True,
         )
     table = pd.concat(tables, ignore_index=True) if tables else touch_table([])
     out.parent.mkdir(parents=True, exist_ok=True)
     table.to_parquet(out, index=False)
     print(f"wrote: {cfg.output}")
+    if cfg.candidates is not None:
+        (REPO_ROOT / cfg.candidates).parent.mkdir(parents=True, exist_ok=True)
+        pd.concat(candidate_tables, ignore_index=True).to_parquet(
+            REPO_ROOT / cfg.candidates, index=False
+        )
+        print(f"wrote: {cfg.candidates}")
     for scope in [*sorted({c.action_class for c in clips}), "All"]:
         n_clips = sum(scope in (c.action_class, "All") for c in clips)
         n = len(table) if scope == "All" else int((table["action_class"] == scope).sum())
@@ -465,11 +514,7 @@ def _eval_contact(cfg: ContactRunConfig) -> int:
         return 1
     windows = load_windows(REPO_ROOT / cfg.windows)
     labels = load_touches(REPO_ROOT / cfg.touches)
-    table = pd.read_parquet(REPO_ROOT / cfg.output)
-    detected: dict[str, list[Detection]] = {}
-    for r in table.itertuples(index=False):
-        track_id = None if pd.isna(r.track_id) else int(r.track_id)
-        detected.setdefault(str(r.clip_id), []).append(Detection(int(r.frame_idx), track_id))
+    detected = detections_by_clip(pd.read_parquet(REPO_ROOT / cfg.output))
     runs: list[tuple[ClipInfo, ContactCounts]] = []
     check: list[tuple[ClipInfo, ContactCounts]] = []
     for clip in clips:
@@ -493,6 +538,44 @@ def _eval_contact(cfg: ContactRunConfig) -> int:
     )
     for line in contact_summary_lines(runs, cfg.touch_radii):
         print(line)
+    if cfg.pass_radius is not None:
+        for action, bounds in cfg.pass_rule.items():
+            pooled = pool_contact([c for clip, c in runs if clip.action_class == action])
+            print(pass_rule_line(action, pooled, cfg.pass_radius, bounds))
+    if cfg.candidates is not None and cfg.sweep_min_change and cfg.sweep_max_dist:
+        if not (REPO_ROOT / cfg.candidates).is_file():
+            print(f"bfcv eval: missing input: {cfg.candidates}", file=sys.stderr)
+            return 1
+        candidates = pd.read_parquet(REPO_ROOT / cfg.candidates)
+        radius = max(cfg.touch_radii)
+        print(
+            f"== sweep, diagnostic only (the rule's thresholds are fixed): "
+            f"precision / recall / attribution at +-{radius}, all clips"
+        )
+        for min_change in cfg.sweep_min_change:
+            cells = []
+            for max_dist in cfg.sweep_max_dist:
+                found = detections_by_clip(select_touches(candidates, min_change, max_dist))
+                c = pool_contact(
+                    [
+                        count_contact_clip(
+                            windows[clip.clip_id],
+                            labels.get(clip.clip_id, []),
+                            found.get(clip.clip_id, []),
+                            (radius,),
+                        )
+                        for clip in clips
+                    ]
+                )
+                n, dets = c.n_matched[radius], c.n_detections[radius]
+                scored, right = c.n_attr_scored[radius], c.n_attr_right[radius]
+                cells.append(
+                    f"max_dist {max_dist:.2f}: "
+                    f"{100 * n / dets if dets else float('nan'):5.1f}% / "
+                    f"{100 * n / c.n_labels if c.n_labels else float('nan'):5.1f}% / "
+                    f"{100 * right / scored if scored else float('nan'):5.1f}%"
+                )
+            print(f"min_change {min_change:.2f}   " + "   ".join(cells))
     print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
     print(f"results: {out}")
     return 0 if perfect else 1

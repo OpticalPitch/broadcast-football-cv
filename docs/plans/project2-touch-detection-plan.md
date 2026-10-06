@@ -360,11 +360,11 @@ Decision 2026-10-05: the ball track stops here. The pass rule is recorded as not
 
 ## B3: Rule-based contact v1
 
-- [ ] Foot-to-ball distance normalised by player height (image)
+- [x] Foot-to-ball distance normalised by player height (image)
 - [ ] Ground-plane distance via homography
-- [ ] Ball trajectory change (direction and speed) from the Project 1 ball tracker
-- [ ] Touch = peak of trajectory change while a foot is within threshold; attribute to nearest player and foot
-- [ ] First numbers through eval
+- [x] Ball trajectory change (direction and speed) from the Project 1 ball tracker
+- [x] Touch = peak of trajectory change while a foot is within threshold; attribute to nearest player and foot
+- [x] First numbers through eval
 
 Decided 2026-10-05, before any contact code ran on the cohort:
 
@@ -450,7 +450,76 @@ Pass rule of the contact rule, fixed 2026-10-06 after the baseline and before th
 - The rule is judged on precision and attribution: it cannot raise recall above the baseline, and the recall bound only limits what the proximity test may cost.
 - Raising recall (a lower `min_change`, another kink test) would now be chosen on the cohort numbers. It is not part of rule v1; if wanted, it is its own disclosed round after the rule's numbers.
 
-Pose around the track ball (`bfcv run b3_pose_track`, config `b3_pose_track`): the pose stage of B2 with the players picked by the round 3 track instead of the ground-truth ball, same model and `nearest_k` 2, ground-truth player boxes. Lost runs of the track up to 10 frames are interpolated as in the contact rule, so a pose exists wherever the rule reads the ball. `b2_pose_gt` is unchanged (the ball positions are now an argument of `pose_clip`). Numbers: open, `bfcv run b3_pose_track`.
+Pose around the track ball (`bfcv run b3_pose_track`, config `b3_pose_track`): the pose stage of B2 with the players picked by the round 3 track instead of the ground-truth ball, same model and `nearest_k` 2, ground-truth player boxes. Lost runs of the track up to 10 frames are interpolated as in the contact rule, so a pose exists wherever the rule reads the ball. `b2_pose_gt` is unchanged (the ball positions are now an argument of `pose_clip`). 
+Pose run on the track ball, 2026-10-06, all 33 windows:
+
+| | Window frames | Without a ball position | Poses | Both feet scored | At least one foot | Keypoint height | Median keypoint / box height |
+|---|---|---|---|---|---|---|---|
+| Corner | 10,053 | 521 (5.2%) | 19,029 | 90.3% | 97.4% | 95.5% | 0.93 |
+| Direct free-kick | 7,181 | 154 (2.1%) | 14,054 | 91.0% | 98.3% | 97.3% | 0.92 |
+| All | 17,234 | 675 (3.9%) | 33,083 | 90.6% | 97.8% | 96.3% | 0.93 |
+
+- Pose quality is the same as on the ground-truth ball (B2: both feet 90.2%, keypoint height 95.8%, ratio 0.93). 17 ms per pose.
+
+Rule (`rule: contact`, configs `b3_contact_gt` and `b3_contact_track`, `bfcv.touch.contact.contact_candidates` and `select_touches`):
+
+- The candidates are those of the baseline: same trajectory change settings, same ball.
+- For a candidate on frame t the distance from the ball centre to each posed player's body points is taken on t - 1, t and t + 1, each with the ball position and the poses of that frame, in that player's keypoint heights. Body points: segment heel to big toe of each foot, segment head to neck; both keypoints at score 0.3 or more. A pose whose keypoint height over the longer side of the player box is outside 0.6 to 1.6 is not used.
+- The candidate is a touch if the smallest distance is at most `max_dist` 0.20. It goes to that player and body point (`left_foot`, `right_foot`, `head`).
+- Ground-truth variant: ball boxes and `outputs/b2_pose_gt/pose.parquet`. Pipeline variant: round 3 track and `outputs/b3_pose_track/pose.parquet`.
+- `bfcv run` also writes `candidates.parquet`: every peak from 0.5 diameters per frame with its nearest body point. `bfcv eval` prints the pass rule per action and a sweep over `min_change` 0.5, 0.7, 1.0 and `max_dist` 0.15, 0.20, 0.30 from that table. The sweep is a diagnostic; the rule's values are 0.7 and 0.20.
+- Further limit: the B2 pose table has no pose on frames without a ground-truth ball box (5.2% of the window frames), so a candidate inside such a gap has no pose on the ground-truth variant.
+
+Rule result 2026-10-06 (`bfcv eval b3_contact_gt` and `b3_contact_track`, run on commit 61a09d1, the same code as 1fde816 after the rebase; 33 windows, 391 labels, self-check perfect in both runs):
+
+| Ball | Action | Detections | Precision ±2 | Recall ±2 | Attribution ±2 | Precision ±5 | Recall ±5 | Attribution ±5 |
+|---|---|---|---|---|---|---|---|---|
+| Ground truth | Corner | 126 | 82.5% | 44.6% | 92.3% | 86.5% | 46.8% | 91.7% |
+| Ground truth | Direct free-kick | 81 | 84.0% | 43.0% | 95.1% | 87.7% | 44.9% | 93.8% |
+| Ground truth | All | 207 | 83.1% | 44.0% | 93.3% | 87.0% | 46.0% | 92.5% |
+| Track | Corner | 160 | 48.8% | 33.5% | 86.8% | 55.6% | 38.2% | 82.8% |
+| Track | Direct free-kick | 149 | 38.9% | 36.7% | 75.0% | 43.6% | 41.1% | 71.9% |
+| Track | All | 309 | 44.0% | 34.8% | 82.0% | 49.8% | 39.4% | 78.5% |
+
+Recall within ±5 per labelled body part, baseline to rule:
+
+| Ball | Foot (315) | Head (46) | Other (30) |
+|---|---|---|---|
+| Ground truth | 56.2% to 45.1% | 95.7% to 65.2% | 60.0% to 26.7% |
+| Track | 46.7% to 37.1% | 76.1% to 58.7% | 70.0% to 33.3% |
+
+| Pass rule, ±5 | Precision | Recall | Attribution | |
+|---|---|---|---|---|
+| Ground truth, corner | 86.5% (>= 77.3%), yes | 46.8% (>= 58.9%), no | 91.7% (>= 90%), yes | not met |
+| Ground truth, direct free-kick | 87.7% (>= 74.2%), yes | 44.9% (>= 52.0%), no | 93.8% (>= 90%), yes | not met |
+| Track, corner | 55.6% (>= 49.9%), yes | 38.2% (>= 46.9%), no | 82.8% (>= 80%), yes | not met |
+| Track, direct free-kick | 43.6% (>= 44.7%), no | 41.1% (>= 46.9%), no | 71.9% (>= 80%), no | not met |
+
+- The pass rule is not met in any of the four cases, each time on recall. The thresholds and the bounds stay.
+- The proximity test does what it was built for on precision and attribution. On the ground-truth ball it removes 125 of the baseline's 152 false candidates (precision 61.1% to 87.0%) and attribution rises from 90.3% to 92.5%. On the track it removes 265 of 420 (precision 32.6% to 49.8%) and attribution rises from 67.0% to 78.5%.
+- It costs a quarter of the true touches: 59 of 239 matched labels on the ground-truth ball, 49 of 203 on the track. Allowed were 5 points of recall; the loss is 15 and 12.5 points.
+- Headers lose most among the body points the rule has: 44 of 46 found by the trajectory change, 30 left on the ground-truth ball. `other` drops from 18 to 8 of 30, as expected without a body point for hand, chest and thigh. Foot touches drop from 177 to 142 of 315.
+- Missing poses are not the cause: 5 of 391 candidates have no usable pose on the ground-truth ball, 1 of 623 on the track. The dropped touches have a pose and a distance above 0.20 heights. Why (the peak a frame or two off a fast ball, depth, keypoint error) has not been looked at per touch.
+- Free kicks on the track are the weakest case and fail all three bounds. SNGS-071 keeps 29 detections for 8 labels, SNGS-135 14 for 11 with 2 matched, SNGS-198 9 for 12 with 1 matched.
+- Sweep (diagnostic, all clips, ±5, precision / recall / attribution). Ground-truth ball:
+
+| `min_change` | `max_dist` 0.15 | 0.20 | 0.30 |
+|---|---|---|---|
+| 0.5 | 84.6% / 49.1% / 93.9% | 82.5% / 55.5% / 91.7% | 77.6% / 63.7% / 91.5% |
+| 0.7 | 87.8% / 40.7% / 94.1% | **87.0% / 46.0% / 92.5%** | 84.5% / 52.9% / 92.9% |
+| 1.0 | 90.5% / 31.7% / 93.2% | 91.1% / 36.8% / 91.2% | 89.7% / 42.5% / 91.7% |
+
+Track:
+
+| `min_change` | `max_dist` 0.15 | 0.20 | 0.30 |
+|---|---|---|---|
+| 0.5 | 51.6% / 40.9% / 77.5% | 51.4% / 45.5% / 79.8% | 48.4% / 48.8% / 80.0% |
+| 0.7 | 49.8% / 35.0% / 75.8% | **49.8% / 39.4% / 78.5%** | 47.4% / 42.7% / 78.8% |
+| 1.0 | 46.2% / 27.9% / 71.3% | 45.6% / 30.7% / 75.0% | 44.0% / 34.0% / 75.8% |
+
+- On the ground-truth ball both thresholds trade recall for precision as expected, and 0.5 with 0.30 would beat the kink baseline on both (77.6% and 63.7% against 61.1% and 61.1%). On the track precision hardly moves with either threshold (44% to 52%): the false detections there are not weak kinks far from a player, they are track errors next to players. The ball track, not the contact logic, bounds the pipeline variant.
+- The values in the sweep are read off the cohort. Taking any of them would be a disclosed second round, not rule v1.
+- Nothing was changed after the run.
 
 ## B4: Depth check
 

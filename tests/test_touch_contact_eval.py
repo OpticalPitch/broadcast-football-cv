@@ -12,17 +12,20 @@ from bfcv import cli
 from bfcv.cli import main
 from bfcv.eval.results import RESULT_COLUMNS, Revision
 from bfcv.io import ClipInfo
-from bfcv.touch.config import ContactRunConfig
+from bfcv.touch.config import ContactPassRule, ContactRunConfig
 from bfcv.touch.contact import TOUCH_COLUMNS
 from bfcv.touch.contact_eval import (
     Detection,
     count_clip,
     match,
+    pass_rule_line,
     pool,
     result_rows,
     summary_lines,
 )
 from bfcv.touch.labels import TouchLabel, TouchWindow
+from bfcv.touch.pose import L_BIG_TOE, L_HEEL, N_KEYPOINTS
+from bfcv.touch.run import POSE_COLUMNS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -121,14 +124,58 @@ def test_configs_load_and_check_the_ball_source() -> None:
     # Only the ball differs between the two baselines.
     assert gt.contact == track.contact and gt.camera_motion == track.camera_motion
     assert gt.output != track.output
+    assert gt.pose is None and gt.proximity is None and gt.candidates is None
+    assert gt.pass_rule == {} and gt.pass_radius is None and gt.sweep_max_dist == ()
     for key, value, message in [
         ("ball", "track", "paths.ball_track"),
         ("ball", "tvcalib", "contact.ball"),
         ("rule", "magic", "contact.rule"),
+        ("rule", "contact", "paths.pose and proximity"),
     ]:
         bad = {**raw, "contact": {**raw["contact"], key: value}}
         with pytest.raises(ValueError, match=message):
             ContactRunConfig.from_dict("x", bad)
+
+
+def test_contact_configs_share_the_baseline_settings_and_carry_the_pass_rule() -> None:
+    cfgs = {}
+    for name in ("kink_gt", "kink_track", "contact_gt", "contact_track"):
+        with open(REPO_ROOT / "configs" / f"b3_{name}.yaml") as f:
+            cfgs[name] = ContactRunConfig.from_dict(f"b3_{name}", yaml.safe_load(f))
+    gt, track = cfgs["contact_gt"], cfgs["contact_track"]
+    # The rule runs on the candidates of its baseline: same trajectory change settings.
+    assert gt.contact == cfgs["kink_gt"].contact == track.contact == cfgs["kink_track"].contact
+    assert gt.proximity == track.proximity and gt.proximity.max_dist == 0.20
+    assert gt.pose == Path("outputs/b2_pose_gt/pose.parquet")
+    assert track.pose == Path("outputs/b3_pose_track/pose.parquet")
+    assert track.ball_track == cfgs["kink_track"].ball_track
+    assert gt.pass_radius == track.pass_radius == 5
+    assert gt.pass_rule["Corner"] == ContactPassRule(0.773, 0.589, 0.90)
+    assert gt.pass_rule["Direct free-kick"] == ContactPassRule(0.742, 0.520, 0.90)
+    assert track.pass_rule["Corner"] == ContactPassRule(0.499, 0.469, 0.80)
+    assert track.pass_rule["Direct free-kick"] == ContactPassRule(0.447, 0.469, 0.80)
+    assert gt.sweep_min_change == (0.5, 0.7, 1.0) and gt.sweep_max_dist == (0.15, 0.20, 0.30)
+    with open(REPO_ROOT / "configs" / "b3_contact_gt.yaml") as f:
+        raw = yaml.safe_load(f)
+    raw["score"]["pass_rule"]["radius"] = 3
+    with pytest.raises(ValueError, match="pass_rule.radius"):
+        ContactRunConfig.from_dict("x", raw)
+    del raw["outputs"]["candidates"]
+    with pytest.raises(ValueError, match="outputs.candidates"):
+        ContactRunConfig.from_dict("x", raw)
+
+
+def test_pass_rule_line_reports_each_condition() -> None:
+    c = count_clip(WINDOW, LABELS, [Detection(101, 7), Detection(160, 7)], (2, 5))
+    line = pass_rule_line("Corner", c, 5, ContactPassRule(0.5, 0.3, 0.9))
+    assert line == (
+        "pass rule Corner +-5: precision 50.0% (>= 50.0%: yes), recall 25.0% (>= 30.0%: no), "
+        "attribution 100.0% (>= 90.0%: yes) -> NOT met"
+    )
+    assert pass_rule_line("Corner", c, 5, ContactPassRule(0.5, 0.25, 0.9)).endswith("-> met")
+    # No matched label with a player id: attribution is undefined and does not pass.
+    empty = count_clip(WINDOW, LABELS, [], (2, 5))
+    assert pass_rule_line("Corner", empty, 5, ContactPassRule(0.0, 0.0, 0.0)).endswith("NOT met")
 
 
 def _labels() -> dict:
@@ -269,3 +316,64 @@ def test_run_refuses_a_touch_output_under_data(
     (contact_repo / "configs" / "bad.yaml").write_text(yaml.safe_dump(config))
     assert main(["run", "bad"]) == 1
     assert "must not be under data/" in capsys.readouterr().err
+
+
+def test_run_and_eval_the_contact_rule(
+    contact_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open(REPO_ROOT / "configs" / "b3_contact_gt.yaml") as f:
+        config = yaml.safe_load(f)
+    config["touch_labels"] = {
+        "windows": "labels/touch_windows.csv",
+        "touches": "labels/touches.csv",
+    }
+    config["paths"] = {"pose": "out/pose.parquet"}
+    config["score"]["results_dir"] = "out/eval"
+    config["score"]["pass_rule"] = {
+        "radius": 5,
+        "Corner": {"min_precision": 0.9, "min_recall": 0.6, "min_attribution": 0.9},
+    }
+    config["outputs"] = {
+        "touches": "out/rule/touches.parquet",
+        "candidates": "out/rule/candidates.parquet",
+    }
+    (contact_repo / "configs" / "rule.yaml").write_text(yaml.safe_dump(config))
+    assert main(["run", "rule"]) == 1
+    assert "no pose table: out/pose.parquet" in capsys.readouterr().err
+
+    # Player 7 (box 190..220 x 120..210) with the left foot 3 px beside the ball on frame 21.
+    kp = np.full((N_KEYPOINTS, 2), -1000.0)
+    kp[L_HEEL], kp[L_BIG_TOE] = (198.0, 203.0), (208.0, 203.0)
+    flat = np.concatenate([kp, np.full((N_KEYPOINTS, 1), 0.9)], axis=1).ravel()
+    row = ["train", "SNGS-1", "Corner", 21, 7, 1, 0.0, 90.0, 90.0, *flat]
+    (contact_repo / "out").mkdir()
+    pd.DataFrame([row], columns=POSE_COLUMNS).to_parquet(
+        contact_repo / "out" / "pose.parquet", index=False
+    )
+    assert main(["run", "rule"]) == 0
+    out = capsys.readouterr().out
+    assert "config rule  clips 1  ball gt  rule contact" in out
+    assert "1 touches of 1 candidates (0 without a usable pose)" in out
+    assert "wrote: out/rule/candidates.parquet" in out
+    touches = pd.read_parquet(contact_repo / "out" / "rule" / "touches.parquet")
+    assert touches["frame_idx"].tolist() == [21] and touches["track_id"].tolist() == [7]
+    assert touches["body_point"].tolist() == ["left_foot"]
+    assert touches["dist_norm"][0] == pytest.approx(3.0 / 90.0)
+
+    assert main(["eval", "rule"]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "pass rule Corner +-5: precision 100.0% (>= 90.0%: yes), recall 50.0% (>= 60.0%: no), "
+        "attribution 100.0% (>= 90.0%: yes) -> NOT met"
+    ) in out
+    assert "== sweep, diagnostic only" in out
+    sweep = [line for line in out.splitlines() if line.startswith("min_change")]
+    assert [line.split()[1] for line in sweep] == ["0.50", "0.70", "1.00"]
+    assert "max_dist 0.20: 100.0% /  50.0% / 100.0%" in sweep[1]
+
+    # A pose table without the clip: the candidate has no pose and is no touch.
+    pd.DataFrame([row], columns=POSE_COLUMNS).assign(clip_id="SNGS-9").to_parquet(
+        contact_repo / "out" / "pose.parquet", index=False
+    )
+    assert main(["run", "rule"]) == 0
+    assert "0 touches of 1 candidates (1 without a usable pose)" in capsys.readouterr().out

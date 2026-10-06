@@ -961,7 +961,7 @@ By event type, wrong of matched, and where the labelled player stands among the 
 - At first contact the right player is not close in the image: third or further in 7 of 8 wrong cases on the ground-truth ball and 6 of 8 on the track. A choice among the nearest two tops out at 71%, among three at 81 to 83%. The ball arrives in a crowd and at head height, where the box nearest in the image is often a player in front of or behind the one who heads it.
 - The pose does not reach those players: it was run for the two boxes nearest the ball, so the labelled player has a pose in 3 of 8 wrong first contacts, against 30 of 33 at the later touches.
 - The pose as a rule (the player with the nearest foot or head) is a small gain on its own: it is right for 17 of the wrong and wrong for 10 of the right on the ground-truth ball (88.9% against 86.7%), and 17 against 15 on the track (84.4% against 83.6%).
-- Timing is part of it, not most of it. A detection three or more frames off is five times as frequent among the wrong, but the nearest box on the label frame, which is not known at run time, would only bring 16 for 5 on the ground-truth ball and nothing on the track.
+- Timing is part of it, not most of it. A detection three or more frames off is three to five times as frequent among the wrong, but the nearest box on the label frame, which is not known at run time, would only bring 16 for 5 on the ground-truth ball and nothing on the track.
 - First contact stays a small sample: 24 and 21 matched touches with a player id, 8 wrong on each ball. One touch is 4 to 5 points.
 
 ## B6: Body part

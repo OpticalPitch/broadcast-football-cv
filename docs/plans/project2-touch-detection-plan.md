@@ -896,7 +896,73 @@ Pass rule, fixed by the user on 2026-10-06 before the first run, at ±5 frames a
 - The bound of 3 diameters and the expectation come from the same 33 clips the rule is scored on. The pass rule therefore checks that the built rule does what the premise check measured, not that it holds on new clips. No value of the rule is fitted beyond that bound.
 - `bfcv eval` also prints, as a diagnostic outside the rule: the merged touches without those before the kick (a set piece has no touch before its kick).
 
-First numbers: not run yet.
+Result 2026-10-06 (`bfcv run b5_camera_motion_leadin`, then `bfcv run` and `bfcv eval` on `b5_touch_track_kick`, commit 8acd241, the branch tip with the same code as e8ea294 on main; 33 windows, 391 labels, self-check perfect). First run, nothing changed before or after it.
+
+Lead-in camera motion: 4,248 frames, a homography on all 4,215 frame pairs, median 797 inliers.
+
+Pick: 27 of 33 clips, 11 of 17 corners and 16 of 16 free kicks. Beyond the bound of 3 diameters: SNGS-067 (13.2), 116 (3.8), 125 (6.2), 140 (3.9), 145 (3.7), 199 (30.7), the six clips premise check 2 named.
+
+| Pipeline ball, ±5 frames | Classifier alone | With the kick from the rest |
+|---|---|---|
+| Corner kicks found | 4 of 17 | 12 of 17 |
+| Free-kick kicks found | 14 of 16 | 16 of 16 |
+| Kicks found within ±2, all | 16 of 33 | 26 of 33 |
+| Kick attribution | 100.0% | 100.0% |
+| Detections | 479 | 489 |
+| Precision / recall / F1, all touches | 57.0% / 69.8% / 62.8 | 57.9% / 72.4% / 64.3 |
+| Precision / recall / F1 at ±2 | 51.6% / 63.2% / 56.8 | 52.6% / 65.7% / 58.4 |
+| First contact recall, attribution | 77.4%, 61.9% | 77.4%, 61.9% |
+| Later touches recall, attribution | 70.6%, 83.8% | 70.6%, 83.8% |
+
+| Pass rule, ±5 | Bound | Result | |
+|---|---|---|---|
+| Corner kicks | >= 10 of 17 | 12 of 17 | yes |
+| Free-kick kicks | >= 14 of 16 | 16 of 16 | yes |
+| F1, all clips | >= 62.8% (classifier alone) | 64.3% | yes |
+
+- The pass rule is met, with the counts premise check 2 gave: 12 corner kicks and 16 free-kick kicks. As written down before the run, this confirms the build against the check on the same 33 clips; it is not a test on new clips.
+- The kick is now found in 28 of 33 clips on the pipeline ball (ground-truth ball: 30 of 33), every found kick with the right player.
+- Ten more labels are matched for ten more detections. Nothing else moves: first contact and later touches are the classifier's, to the decimal.
+- The five corner kicks still missed are clips without a pick: SNGS-116, 125 and 199 have no box on the resting ball, 067 and 145 a rest of 3 boxes. Of the six clips without a pick the classifier finds the kick in one, SNGS-140.
+- Dropping the touches before the kick (diagnostic, not in the rule) removes 2 detections: F1 64.5 against 64.3. There is little before the kick to remove.
+- Not better: who wins the first contact, 61.9% on the pipeline ball. That is the next step.
+- Nothing was changed after the run.
+
+### After B5: where the nearest-box attribution goes wrong
+
+Diagnosis 2026-10-06 (script in the session scratchpad, counts only, nothing changed). Question: for the touches the classifier finds, why is the player whose box is nearest the ball the wrong one, and what could a better choice reach. Taken over the labels with a player id that are matched within ±5: 316 on the ground-truth ball (`b5_touch_gt`), 269 on the pipeline ball (`b5_touch_track_kick`). The script reproduces the eval: 86.7% and 66.7% at first contact on the ground-truth ball, 83.6% and 61.9% on the track.
+
+| | Ground-truth ball | Track |
+|---|---|---|
+| Matched labels with a player id, wrong player | 316, 42 | 269, 44 |
+| Labelled player is the 2nd nearest box / 3rd / 4th or further / no box | 29 / 7 / 6 / 0 | 29 / 4 / 9 / 2 |
+| Ceiling of a choice among the nearest 2 / nearest 3 | 95.9% / 98.1% | 94.4% / 95.9% |
+| Nearest box on the label frame would be right, of the wrong (and wrong, of the right) | 16 (5) | 13 (13) |
+| Detection 3 or more frames off the label: wrong / right | 21.4% / 4.0% | 20.5% / 6.7% |
+| Ball inside 2 or more boxes: wrong / right | 9.5% / 0.7% | 13.6% / 1.3% |
+| Labelled player's box from the ball, box heights, median (quartiles), wrong | 0.21 (0.09 / 0.37) | 0.27 (0.13 / 0.57) |
+| Nearest foot or head names the labelled player: of the wrong / of the right | 17 of 40 / 264 of 274 | 17 of 44 / 210 of 225 |
+| Labelled player has a pose, of the wrong | 34 of 42 | 34 of 44 |
+
+By event type, wrong of matched, and where the labelled player stands among the boxes:
+
+| | Kick | First contact | Later |
+|---|---|---|---|
+| Ground-truth ball, wrong of matched | 1 of 28 | 8 of 24 | 33 of 264 |
+| 2nd / 3rd / 4th or further | 1 / 0 / 0 | 1 / 3 / 4 | 27 / 4 / 2 |
+| Ceiling among the nearest 2 / nearest 3 | 100% / 100% | 70.8% / 83.3% | 97.7% / 99.2% |
+| Labelled player has a pose, of the wrong | 1 of 1 | 3 of 8 | 30 of 33 |
+| Track, wrong of matched | 0 of 26 | 8 of 21 | 36 of 222 |
+| 2nd / 3rd / 4th or further / no box | | 2 / 2 / 4 / 0 | 27 / 2 / 5 / 2 |
+| Ceiling among the nearest 2 / nearest 3 | | 71.4% / 81.0% | 95.9% / 96.8% |
+| Labelled player has a pose, of the wrong | | 3 of 8 | 31 of 36 |
+
+- There are two different problems. At the later touches the right player is close: the second nearest box in 27 of 33 wrong cases on the ground-truth ball and 27 of 36 on the track, and a choice among the nearest two would reach 96 to 98%. That is a ranking problem with a high ceiling.
+- At first contact the right player is not close in the image: third or further in 7 of 8 wrong cases on the ground-truth ball and 6 of 8 on the track. A choice among the nearest two tops out at 71%, among three at 81 to 83%. The ball arrives in a crowd and at head height, where the box nearest in the image is often a player in front of or behind the one who heads it.
+- The pose does not reach those players: it was run for the two boxes nearest the ball, so the labelled player has a pose in 3 of 8 wrong first contacts, against 30 of 33 at the later touches.
+- The pose as a rule (the player with the nearest foot or head) is a small gain on its own: it is right for 17 of the wrong and wrong for 10 of the right on the ground-truth ball (88.9% against 86.7%), and 17 against 15 on the track (84.4% against 83.6%).
+- Timing is part of it, not most of it. A detection three or more frames off is three to five times as frequent among the wrong, but the nearest box on the label frame, which is not known at run time, would only bring 16 for 5 on the ground-truth ball and nothing on the track.
+- First contact stays a small sample: 24 and 21 matched touches with a player id, 8 wrong on each ball. One touch is 4 to 5 points.
 
 ## B6: Body part
 

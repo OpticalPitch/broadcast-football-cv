@@ -656,6 +656,36 @@ def depth_consistency(ball_diam_px: float, player_height_px: float, player_heigh
 
 - [ ] Compare: rules only / + size ratio / + Depth Anything. Keep only what improves eval
 
+B4 was taken up after B5, on 2026-10-06, for the attribution and not for the touch detector. The reason is the diagnosis of the wrong first contacts at the end of B5: in most wrong attributions another player's foot or head is nearer the ball in the image, the size ratio above is the same for the right and the wrong player, and the dataset holds no further set pieces to label. Depth is the one cue of this plan not yet tried against that cause.
+
+Depth stage (`bfcv.touch.depth`, `DepthEstimator` in `bfcv.interfaces`, configs `b4_depth_gt` and `b4_depth_track`), settings fixed before the first run on the cohort:
+
+| Setting | Value | Reason |
+|---|---|---|
+| Model | Depth Anything V2 Small through `transformers`, revision pinned ([model card](https://hf.co/depth-anything/Depth-Anything-V2-Small-hf)) | Apache 2.0; the Base and Large weights are non-commercial. `transformers` is already a dependency |
+| Output | relative inverse depth, larger is nearer | scale and offset differ per image, so only players of one frame are compared |
+| Frames | the frames of the stored touches (`b5_touch_gt`, `b5_touch_track_kick`) and each label frame with the 2 before and after it | the frames the attribution ranks and trains on |
+| Crop | a square around the ball, side twice the reach of the 5 candidate boxes, 518 to 1080 px, shifted into the frame at the border, resized to 518 px | on the whole frame a 10 px ball is under 3 px at the model's resolution |
+| Player depth | median over the middle 40% of the box width and 20% to 60% of its height | the torso, little background |
+| Ball depth | median over a square of the ball's diameter; the ring one diameter around it is stored beside it | the ring shows whether the ball stands out from what it is seen against |
+| Depth gap of a candidate | absolute difference of ball depth and player depth | the quantity the premise is about |
+
+Built differently from the approved plan in one point: the ball is read over a square of its diameter on both balls, not over the ground-truth box on one and a square on the other.
+
+Premise, fixed before the run, on the step 1 attributions (`b5_attr_gt`, `b5_attr_track`), matched touches at ±5 frames:
+
+1. Of the wrong ones where the labelled and the picked player are both candidates with a depth: the labelled player has the smaller depth gap.
+2. Of the right ones: the picked player has a smaller depth gap than the candidate with the second highest score.
+
+Depth goes into the ranker only if both shares are at least two thirds on both balls; chance is one half. Reported beside it and not gated: the same for first contact alone, how far the ball's depth is from its ring, and how often the smallest depth gap is the nearest box. If the premise fails, the numbers are recorded here and depth is not built into the ranker.
+
+If it holds, the ranker gets the depth as an optional feature group and is kept by the rule of attribution step 2: more touches right overall and not fewer at first contact, on both balls, against step 1.
+
+Known before the run:
+
+- The same 33 clips the diagnosis was made on.
+- A check of the stage on 43 frames of four clips, picked by frame number without labels or touches: 242 ms per frame on CPU; 96% of the candidates have a depth (a torso can lie outside the crop); the ball differs from its ring by 2.5% of the spread of the candidates' depths (median). The model hardly separates a ball of 8 to 19 px from what is behind it. At a touch that is the player the ball is in front of in the image, so the depth gap may only repeat the image distance. The premise check measures whether it does.
+
 ## B5: Learned classifier (only if rules plateau)
 
 - [x] Gradient-boosted trees (scikit-learn) on windowed rule features

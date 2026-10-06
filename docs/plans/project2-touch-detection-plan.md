@@ -1054,6 +1054,43 @@ Step 2 numbers, 2026-10-06 (commit 3299ac7, same touches, same protocol; nothing
 - Pose runs: 80,829 and 81,880 poses at 19 ms each, about 26 minutes per ball. Pose quality as in the runs for the nearest 2 (both feet 90.7% and 90.6%, keypoint height 95.9% and 96.0%, median keypoint to box height 0.93).
 - The step 2 configs stay in the repository as the record of the run.
 
+Diagnosis of the wrong first contacts, 2026-10-06 (scratchpad script on the stored touches and candidate tables of the four runs, counts only, nothing changed). Each wrong first contact gets one cause, the first that applies, on the detection frame:
+
+| Cause | GT ball, step 1 | GT ball, step 2 | Track, step 1 | Track, step 2 |
+|---|---|---|---|---|
+| Wrong first contacts, of matched | 5 of 24 | 6 of 24 | 8 of 21 | 8 of 21 |
+| Touch not ranked, or labelled player without a box | 0 | 0 | 0 | 0 |
+| Labelled player not among the 5 candidates | 1 | 1 | 2 | 2 |
+| Candidate without a usable pose | 2 | 0 | 3 | 0 |
+| Pose names him (nearest foot or head of the candidates), ranker chose another | 0 | 1 | 0 | 1 |
+| Another candidate's foot or head is nearer the ball in the image | 2 | 4 | 3 | 5 |
+
+Around it:
+
+| | GT ball, step 1 | Track, step 1 |
+|---|---|---|
+| First contact labels, with a player id, matched at ±5, right player | 31, 28, 24, 19 | 31, 28, 21, 13 |
+| Body distance in keypoint heights, median: labelled player when wrong / picked player when wrong / labelled player when right | 0.26 / 0.13 / 0.08 | 0.24 / 0.06 / 0.07 |
+| Labelled player's rank by score, wrong | 2nd 1, 3rd 2, 4th 1 | 4th 4, 5th 2 |
+| Size ratio, median: labelled player when wrong / picked player when wrong | 1.35 / 1.35 | 1.83 / 2.05 |
+| Detection 3 or more frames off the label: wrong / right | 1 of 5 / 0 of 19 | 4 of 8 / 2 of 13 |
+| Detection minus label, frames, the wrong ones | 2, −1, −3, 1, −2 | 0, −5, −3, −1, −2, −1, −4, −3 |
+| Labelled player is the nearest box on the label frame, of the wrong | 1 of 5 | 4 of 8 |
+| Ball position measured, not bridged, on the detection frame: wrong / right | 4 of 5 / 19 of 19 | 5 of 8 / 12 of 13 |
+
+- **Missing poses were not the cause.** Every wrong first contact whose labelled player had no pose in step 1 turned, with a pose in step 2, into a case where another candidate's foot or head is nearer the ball. That is why step 2 did not help.
+- **Most wrong first contacts are not near misses the model could turn.** The player the ranker picks has a body point as near the ball as the right player has in the right cases (0.13 and 0.06 against 0.08 and 0.07 keypoint heights), and the labelled player is 2 to 4 times further. In the image the wrong player looks like the one who touches. In step 1 there is no case where the pose names the labelled player and the ranker overrules it.
+- **The size ratio does not tell the two apart.** It is the same for the labelled and the picked player (1.35 and 1.35 on the ground-truth ball). As built it carries no depth here.
+- **The candidates are not the limit, the frame is.** Where the labelled player is not among the 5 he is the 7th or 8th box on the detection frame and the 1st to 3rd on the label frame; the detection is 2 to 4 frames early, on a bridged ball position in 2 of the 3 cases.
+- **On the track, timing and the ball are a second cause.** All eight wrong detections are on or before the label frame, half by 3 frames or more, and three sit on a bridged position. On the label frame the labelled player would be the nearest box in 4 of 8. The label frame is not known at run time.
+- **Mostly the same clips.** Four clips are wrong in all four runs (SNGS-075, SNGS-086, SNGS-116, SNGS-156); ten clips hold every wrong first contact.
+- **End to end**, the number the first-contact application depends on: of 28 first contacts with a player id the touch is found and given to the right player in 19 on the ground-truth ball and 13 on the track. On the track as many are lost to detection (7 not matched) as to attribution (8 wrong).
+
+What this does and does not show:
+
+- It is consistent with a ceiling for attribution from one broadcast image at first contact: in a crowd the body point nearest the ball in the image is often not the toucher's. It does not prove one. Not examined: the players' own motion (the jump), the frames after the touch, and whether a detection nearer the label frame would change the cause.
+- 5 and 8 cases from ten clips. Any feature built to fix them would be fitted to those clips by name. No further attribution round on this cohort without more labelled first contacts.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

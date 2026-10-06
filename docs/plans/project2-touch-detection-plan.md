@@ -1090,6 +1090,7 @@ What this does and does not show:
 
 - It is consistent with a ceiling for attribution from one broadcast image at first contact: in a crowd the body point nearest the ball in the image is often not the toucher's. It does not prove one. Not examined: the players' own motion (the jump), the frames after the touch, and whether a detection nearer the label frame would change the cause.
 - 5 and 8 cases from ten clips. Any feature built to fix them would be fitted to those clips by name. No further attribution round on this cohort without more labelled first contacts.
+- More labelled first contacts cannot come from this dataset. Count over the label files of SoccerNet GSR, 2026-10-06: 164 labelled clips in train, valid and test, of them 17 corners and 16 direct free kicks from 9 matches, and those are the 33 clips of the cohort. The 36 challenge clips have no label file, so no player boxes. The other action classes (clearance 18, shots off target 17, foul 16, goal 15, shots on target 15, kick-off 15, yellow card 14, offside 12, substitution 8, penalty 1) hold touches but no set-piece first contact.
 
 ## B6: Body part
 

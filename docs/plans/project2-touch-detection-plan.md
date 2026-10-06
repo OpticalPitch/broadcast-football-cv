@@ -603,7 +603,31 @@ Eval by event type, added 2026-10-06 after both diagnoses (`bfcv.touch.contact_e
 - Per event type: labels, recall and attribution accuracy within ±2 and ±5. No precision: a detection without a label has no event type.
 - This split is post-hoc. It was chosen after the rule's numbers and the diagnoses showed that the fast-ball touches are found and the slow ones are not; it does not change the pass rule, which stays not met. Its purpose is to say whether rule v1 serves the applications, which ask who wins the first contact after a set piece.
 
-Numbers by event type: open, `bfcv eval` on `b3_kink_gt`, `b3_kink_track`, `b3_contact_gt`, `b3_contact_track` (no rerun of `bfcv run` needed).
+Result by event type, 2026-10-06 (`bfcv eval` on the stored touches of the four configs, commit 7b79dce, the branch tip that became 172a79a on main; overall tables unchanged, self-check perfect). Recall and attribution within ±5, all clips; 33 kicks, 31 first contacts (two clips have one label), 327 later touches:
+
+| Config | Kick recall | Kick attribution | First contact recall | First contact attribution | Later recall | Later attribution |
+|---|---|---|---|---|---|---|
+| Kink, ground-truth ball | 90.9% | 96.4% | 83.9% | 78.3% | 56.0% | 90.9% |
+| Rule, ground-truth ball | 66.7% | 100.0% | 64.5% | 77.8% | 42.2% | 93.3% |
+| Kink, track | 57.6% | 82.4% | 74.2% | 50.0% | 49.2% | 67.5% |
+| Rule, track | 39.4% | 90.9% | 61.3% | 50.0% | 37.3% | 81.2% |
+
+Per action, recall within ±5:
+
+| Config | Kick, corner (17) | Kick, free kick (16) | First contact, corner (17) | First contact, free kick (14) |
+|---|---|---|---|---|
+| Kink, ground-truth ball | 82.4% | 100.0% | 88.2% | 78.6% |
+| Rule, ground-truth ball | 47.1% | 87.5% | 64.7% | 64.3% |
+| Kink, track | 41.2% | 75.0% | 70.6% | 78.6% |
+| Rule, track | 17.6% | 62.5% | 58.8% | 64.3% |
+
+- The trajectory change finds the two events the applications need on a perfect ball: 30 of 33 kicks and 26 of 31 first contacts, against 56% of the later touches. That part of the expectation holds.
+- The rule does not serve them. The proximity test takes the kick from 90.9% to 66.7% and the first contact from 83.9% to 64.5%, a larger loss than on the later touches. On corners it keeps 8 of 17 kicks: the taker stands at the edge of the pitch or of the image. Not looked at per clip.
+- Who wins the first contact is the hard attribution case. On the ground-truth ball 78% of the found first contacts go to the right player (18 of 23 with a player id), against 91 to 93% of the later touches, and the pose brings nothing over the nearest box there (77.8% against 78.3%). On the track it is 50%.
+- On the track the kick is the weak event, 41.2% of the corner kicks even before the proximity test. The resting ball in the corner is not in the track.
+- One first contact is 3.2 points of recall. These numbers order the cases; they do not carry a second digit.
+- Verdict: rule v1 is not fit for the first-contact application either. On a perfect ball it finds two of three first contacts and names the right player for about three of four of those; on the pipeline ball three of five and one of two. For these two events the kink baseline with the nearest box is the better detector (recall 84% and 91% at the same attribution), at 61% precision overall.
+- Nothing was changed after the run.
 
 ## B4: Depth check
 

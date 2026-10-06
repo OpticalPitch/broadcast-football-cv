@@ -784,6 +784,45 @@ Diagnostics printed by the same runs (not stored, not part of the pass rule), al
 
 Where B5 stands: the first checkbox is done and its pass rule met. The temporal model of the second checkbox is tied to the trees reaching a plateau, which these numbers do not show. Open, each its own decision: the resting ball before the kick in the ball track (corner kicks on the track 23.5%), a learned attribution for first contact (67% and 62%), and the applications, which need both.
 
+### After B5: why the track misses the set-piece kick
+
+Diagnosis 2026-10-06 (script in the session scratchpad, counts only, nothing changed). Question: the classifier on the track finds the kick in 4 of 17 corners and 14 of 16 free kicks; which step loses it. Four causes were written down before the run, with the fix each would need: (a) no box on the ball, (b) boxes but no tracklet, (c) a tracklet but the chain is elsewhere, (d) too few frames before the kick. Per kick (the first label of the clip) the script looks at the cached boxes, the tracklets and the chain of round 3 from the start of the box cache to the kick frame ("before") and in the 10 frames after it ("after"). On the ball means within one diameter of the ground-truth ball. A side counts with at least 3 such frames, what the trajectory features need.
+
+Check of the script: its found counts are those of the evals (classifier 4 of 17 and 14 of 16 on the track, 14 of 17 and 16 of 16 on the ground-truth ball; kink 7 of 17 and 12 of 16 on the track).
+
+| Kicks with at least 3 frames on the ball | Corner, missed (13) | Corner, found (4) | Free kick, found (14) | Free kick, missed (2) |
+|---|---|---|---|---|
+| A box before the kick (score >= 0.05) | 10 | 4 | 14 | 2 |
+| A box after the kick | 5 | 4 | 13 | 1 |
+| A tracklet box before | 10 | 4 | 14 | 2 |
+| A tracklet box after | 4 | 4 | 13 | 1 |
+| The chain before | 4 | 4 | 14 | 1 |
+| The chain after | 4 | 4 | 13 | 1 |
+| Frames in the cache before the kick, median (min to max) | 39 (10 to 64) | 38 (19 to 45) | 32.5 (15 to 66) | 25 (24 to 26) |
+| Resting ball in a tracklet, of those static | 10, 10 | 4, 1 | 14, 14 | 2, 2 |
+
+First cause per missed corner kick, in the order d, a, b, c (the plan said a to d; d has to come first or it shows up as a):
+
+| Cause | Kicks | Clips |
+|---|---|---|
+| a, no box after the kick | 6 | SNGS-067, 103, 110, 167, 040, 050 |
+| a, no box before and after | 2 | SNGS-125, 199 |
+| a, no box before | 1 | SNGS-116 |
+| b, no tracklet after | 1 | SNGS-154 |
+| c, chain elsewhere before | 2 | SNGS-075, 145 |
+| on the ball on both sides, missed anyway | 1 | SNGS-079 |
+| d, too few frames before | 0 | |
+
+- It is not the padding of the box cache: the windows start 10 to 66 frames before the kick, so the resting ball is in the cache. Cause d does not occur.
+- The main loss is the detector, after the kick. In 8 of the 13 missed corners the ball leaving the corner has a box in fewer than 3 of the next 10 frames, in 7 of them in none. With the 3 clips without a box on the resting ball that is 9 of 13 with cause a. No rule of the tracker can put the track on a ball that has no box.
+- The suspected static rule is real, but second. The resting ball is in a tracklet in 10 of the 13 missed corners and that tracklet is static in all 10; the chain is on it in 4 and on another tracklet in the other 6 (SNGS-067, 075, 103, 040, 050, 145). In the 4 found corners the ball's tracklet is static in 1. At free kicks the resting ball is static in all 16 and the chain is on it in 15: the down-weighting only costs where something else is there to take the chain, which is the corner.
+- Fixing the static rule alone would reach few kicks: of the 6 clips where the chain is off the resting ball, 4 have no box after the kick either (067, 103, 040, 050). It would help SNGS-075 and 145, where the ball is seen after the kick.
+- What the boxes do hold at corners is the rest, right up to the kick: SNGS-103 has a box on the ball in 55 of 56 frames before the kick, 110 in 46 of 48, 167 in 63 of 64, 154 in 37 of 39, 040 in 34 of 39, 079 in 33 of 36, and then nothing. The kick is visible in these boxes as the end of the rest, not as a change of a trajectory.
+- Free kicks: one missed kick is SNGS-193 (the track follows a static object, as before), the other SNGS-027 has the chain on the ball on both sides and is missed by the classifier.
+- Not measured here: whether the ball has boxes again later than 10 frames after the kick, and how many frames lie between the last box on the resting ball and the kick label.
+
+Consequence, as written down before the run for the outcome "mostly a": this is not a tracker fix, and the next step is a new decision. Nothing was changed.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

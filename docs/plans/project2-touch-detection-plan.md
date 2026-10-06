@@ -1033,7 +1033,26 @@ Step 2, pose for the 5 nearest players (configs `b5_pose_gt_k5`, `b5_pose_track_
 - Kept only if it improves the eval against step 1 on the same touches: more touches with the right player overall and not fewer at first contact, on both balls. Otherwise it is recorded here and step 1 stays the default. With differences of a few touches the result is reported as counts, not as a ranking of the two.
 - Pose run time by estimate, not measured: 2.5 times the poses of the existing runs at 17 to 20 ms each, about 25 to 30 minutes per ball.
 
-Step 2 numbers: not run yet.
+Step 2 numbers, 2026-10-06 (commit 3299ac7, same touches, same protocol; nothing was changed after the run):
+
+| | All | Kick | First contact | Later |
+|---|---|---|---|---|
+| **Ground-truth ball** | | | | |
+| Step 1 ranker (pose for the nearest 2) | 289 of 316 (91.5%) | 28 of 28 | 19 of 24 | 242 of 264 |
+| Step 2 ranker (pose for the nearest 5) | 290 of 316 (91.8%) | 28 of 28 | 18 of 24 | 244 of 264 |
+| Plain pose rule, step 2 (diagnostic) | 285 of 316 (90.2%) | 28 of 28 | 18 of 24 | 239 of 264 |
+| **Track** | | | | |
+| Step 1 ranker (pose for the nearest 2) | 234 of 269 (87.0%) | 26 of 26 | 13 of 21 | 195 of 222 |
+| Step 2 ranker (pose for the nearest 5) | 234 of 269 (87.0%) | 26 of 26 | 13 of 21 | 195 of 222 |
+| Plain pose rule, step 2 (diagnostic) | 237 of 269 (88.1%) | 26 of 26 | 14 of 21 | 197 of 222 |
+
+- **Step 2 is not kept; step 1 (`b5_attr_gt`, `b5_attr_track`) stays the default.** The rule written down before the run asked for more touches right overall and not fewer at first contact on both balls. On the ground-truth ball it is one more overall and one fewer at first contact; on the track the counts are the same.
+- The pass rule against the nearest box is met by step 2 as well (91.8% against 89.7% with 18 against 16; 87.0% against 86.6% with 13 against 13). That was not the question of step 2.
+- The same counts on the track are not the same attributions: single clips moved in both directions (SNGS-100 down, SNGS-057 up).
+- More poses did not help at first contact, the case step 2 was aimed at. On the ground-truth ball the labelled player now has a pose far more often, and the ranker still names him in 18 of 24. Why is not measured: whether the missing first contacts are outside the 5 candidates, posed badly in the crowd, or a ball that is at head height of several players in the image cannot be told from these tables.
+- The ranker and the plain pose rule remain within a few touches of each other: 290 against 285 on the ground-truth ball, 234 against 237 on the track.
+- Pose runs: 80,829 and 81,880 poses at 19 ms each, about 26 minutes per ball. Pose quality as in the runs for the nearest 2 (both feet 90.7% and 90.6%, keypoint height 95.9% and 96.0%, median keypoint to box height 0.93).
+- The step 2 configs stay in the repository as the record of the run.
 
 ## B6: Body part
 

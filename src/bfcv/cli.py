@@ -71,6 +71,7 @@ from bfcv.touch.config import (
     CameraMotionRunConfig,
     ClassifierRunConfig,
     ContactRunConfig,
+    DepthRunConfig,
     PoseRunConfig,
     RestKickRunConfig,
     load_ball_track_run_config,
@@ -102,6 +103,8 @@ from bfcv.touch.contact_eval import (
 from bfcv.touch.contact_eval import count_clip as count_contact_clip
 from bfcv.touch.contact_eval import pool as pool_contact
 from bfcv.touch.contact_eval import summary_lines as contact_summary_lines
+from bfcv.touch.depth import ClipDepthRun, TransformersDepthEstimator, depth_clip
+from bfcv.touch.depth import summary_lines as depth_summary_lines
 from bfcv.touch.features import feature_columns, feature_groups, frame_features, frame_targets
 from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
@@ -174,6 +177,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "depth" in raw:
+        return _run_depth(DepthRunConfig.from_dict(path.stem, raw))
     if "attribution" in raw:
         return _run_attribution(AttributionRunConfig.from_dict(path.stem, raw))
     if "rest_kick" in raw:
@@ -292,6 +297,78 @@ def _run_pose(cfg: PoseRunConfig) -> int:
     pd.concat([run.rows for _, run in runs], ignore_index=True).to_parquet(out, index=False)
     print(f"wrote: {cfg.output}")
     for line in summary_lines(runs, cfg):
+        print(line)
+    return 0
+
+
+def _run_depth(cfg: DepthRunConfig) -> int:
+    """B4: depth of the ball and of the boxes nearest it on the touch and label frames."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: depth output must not be under data/: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    for what, path in (("input touch table", cfg.input_touches), ("ball track", cfg.ball_track)):
+        if path is not None and not (REPO_ROOT / path).is_file():
+            print(f"bfcv run: no {what}: {path}", file=sys.stderr)
+            return 1
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    stored = pd.read_parquet(REPO_ROOT / cfg.input_touches)
+    track_rows_of: dict[str, pd.DataFrame] = {}
+    if cfg.ball_track is not None:
+        table = pd.read_parquet(REPO_ROOT / cfg.ball_track)
+        track_rows_of = {str(clip_id): rows for clip_id, rows in table.groupby("clip_id")}
+        missing = [c.clip_id for c in clips if c.clip_id not in track_rows_of]
+        if missing:
+            print(
+                f"bfcv run: no ball track for {', '.join(missing)}: {cfg.ball_track}",
+                file=sys.stderr,
+            )
+            return 1
+    estimator = TransformersDepthEstimator.from_config(cfg.model)
+    print(
+        f"config {cfg.name}  clips {len(clips)}  ball {cfg.ball}  "
+        f"candidates {cfg.depth.n_candidates}  model {cfg.model.model_id}",
+        flush=True,
+    )
+    runs: list[tuple[ClipInfo, ClipDepthRun]] = []
+    for i, clip in enumerate(clips):
+        labels = load_labels(clip.clip_path)
+        window = windows[clip.clip_id]
+        if cfg.ball == "gt":
+            span = np.arange(
+                max(1, window.start_frame - cfg.pad_frames),
+                window.end_frame + cfg.pad_frames + 1,
+                dtype=np.int64,
+            )
+            series = from_gt(clip.clip_id, gt_ball_by_frame(labels), span, cfg.max_bridge)
+        else:
+            series = from_track_rows(clip.clip_id, track_rows_of[clip.clip_id], cfg.max_bridge)
+        frames = set(stored.loc[stored["clip_id"] == clip.clip_id, "frame_idx"].astype(int))
+        for label in touch_labels.get(clip.clip_id, []):
+            frames.update(label.frame_idx + o for o in cfg.label_offsets)
+        run = depth_clip(
+            clip,
+            frames,
+            series,
+            gt_boxes_by_frame(labels),
+            lambda f, clip=clip: load_frame(clip.clip_path, f),
+            estimator,
+            cfg.depth,
+        )
+        runs.append((clip, run))
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {run.n_frames} frames, "
+            f"{len(run.rows)} candidates",
+            flush=True,
+        )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pd.concat([run.rows for _, run in runs], ignore_index=True).to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    for line in depth_summary_lines(runs):
         print(line)
     return 0
 
@@ -444,7 +521,11 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
 
 
 def _contact_clips(
-    cfg: ContactRunConfig | ClassifierRunConfig | RestKickRunConfig | AttributionRunConfig,
+    cfg: ContactRunConfig
+    | ClassifierRunConfig
+    | RestKickRunConfig
+    | AttributionRunConfig
+    | DepthRunConfig,
     command: str,
 ) -> list[ClipInfo] | None:
     """The labelled clips of a touch config, None (after a message) if there is none."""

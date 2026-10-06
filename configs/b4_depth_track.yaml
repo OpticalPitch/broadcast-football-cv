@@ -1,0 +1,53 @@
+# B4 (Project 2), depth check on the pipeline ball: relative depth of the ball and of the 5
+# boxes nearest it, from Depth Anything V2 Small on a crop around the ball. Runs on the
+# frames of the touches of `b5_touch_track_kick` and on each label frame with the 2 frames around it
+# (the frames the attribution trains on). `bfcv run b4_depth_track` writes the table; there
+# is no eval. Not a pipeline config; no detector runs.
+#
+# Every value below was fixed on 2026-10-06, before the first run on the cohort, and is not
+# tuned on the labels.
+
+paths:
+  # Written by `bfcv run b3_ball_track_stab` (round 3 of the ball track).
+  ball_track: outputs/b3_ball_track_stab/ball_track.parquet
+  # The touches whose frames get a depth; only clip and frame are read.
+  input_touches: outputs/b5_touch_track_kick/touches.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball:  # as b5_attr_track
+  source: track  # the round 3 ball track
+  pad_frames: 5
+  max_bridge: 10
+
+depth:
+  # Depth Anything V2 Small, Apache 2.0 (the Base and Large weights are non-commercial),
+  # through transformers: https://hf.co/depth-anything/Depth-Anything-V2-Small-hf
+  model_id: depth-anything/Depth-Anything-V2-Small-hf
+  revision: 5426e4f0f36572d16453bbda7a8389317b1bef99
+  input_px: 518  # the model's training resolution, 37 patches of 14 px
+  device: cpu
+  n_candidates: 5  # the candidates of the attribution
+  label_offsets: [-2, -1, 0, 1, 2]  # as attribution.train_offsets
+  # The model sees a square around the ball that holds the 5 boxes, not the whole frame:
+  # at 518 px a 1920 px frame would shrink a 10 px ball to under 3 px, a fifth of a patch.
+  # Not below the model input (no upscaling beyond it), not above the frame height.
+  crop_min_px: 518
+  crop_max_px: 1080
+  # The player's depth is read from the middle of the box: the middle 40% of its width
+  # and from 20% to 60% of its height, the torso, where little background shows.
+  torso_x: [0.3, 0.7]
+  torso_y: [0.2, 0.6]
+  # The ring around the ball, one diameter wide: what the ball is seen against.
+  ring_diam: 1.0
+
+outputs:
+  # One row per candidate of a frame: split, clip_id, action_class, frame_idx, track_id,
+  # box_rank, player_depth, ball_depth, ring_depth, ball_diameter_px, crop_side_px.
+  depth: outputs/b4_depth_track/depth.parquet

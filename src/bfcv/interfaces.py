@@ -394,6 +394,19 @@ class PoseEstimator(Protocol):
 
 
 @runtime_checkable
+class DepthEstimator(Protocol):
+    def estimate(self, image: Image) -> NDArray[np.float64]:
+        """Relative inverse depth of one (H, W, 3) BGR image.
+
+        Returns:
+            (H, W) float64, larger for what is nearer the camera. The scale and the
+            offset are unknown and differ between images, so values compare only
+            inside one image.
+        """
+        ...
+
+
+@runtime_checkable
 class FrameClassifier(Protocol):
     """Binary classifier over per-frame feature rows; NaN marks a missing feature."""
 

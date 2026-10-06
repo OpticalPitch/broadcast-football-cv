@@ -1100,3 +1100,130 @@ class AttributionRunConfig:
             output=Path(d["outputs"]["touches"]),
             candidates=Path(d["outputs"]["candidates"]),
         )
+
+
+@dataclass(frozen=True)
+class DepthModelConfig:
+    """The pinned depth model.
+
+    Attributes:
+        model_id: Hugging Face model id.
+        revision: commit of the model repository.
+        input_px: side of the square model input in pixels.
+        device: torch device.
+    """
+
+    model_id: str
+    revision: str
+    input_px: int
+    device: str
+
+
+@dataclass(frozen=True)
+class DepthConfig:
+    """Where the depth model looks and what is read from its map (B4).
+
+    Attributes:
+        n_candidates: boxes nearest the ball that get a depth, as the attribution's
+            candidates.
+        crop_min_px, crop_max_px: bounds of the side of the square crop around the ball.
+        torso_x, torso_y: the part of a player box read as the player's depth, as
+            ``(from, to)`` fractions of the box width and height.
+        ring_diam: width of the ring around the ball in ball diameters.
+    """
+
+    n_candidates: int
+    crop_min_px: int
+    crop_max_px: int
+    torso_x: tuple[float, float]
+    torso_y: tuple[float, float]
+    ring_diam: float
+
+
+@dataclass(frozen=True)
+class DepthRunConfig:
+    """Depth run on the touch frames (B4).
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        ball: ``gt`` or ``track``.
+        ball_track: ball track table, relative to the repo root; None for ``gt``.
+        pad_frames: frames of ground-truth ball read before and after a window.
+        max_bridge: lost runs of the ball up to this many frames are interpolated.
+        input_touches: touch table (``TOUCH_COLUMNS``) whose frames get a depth, relative
+            to the repo root.
+        label_offsets: frames around each label that get a depth too, the training
+            frames of the attribution.
+        model: the depth model.
+        depth: crop and region settings.
+        output: depth table (``bfcv.touch.depth.DEPTH_COLUMNS``), relative to the repo
+            root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    ball: str
+    ball_track: Path | None
+    pad_frames: int
+    max_bridge: int
+    input_touches: Path
+    label_offsets: tuple[int, ...]
+    model: DepthModelConfig
+    depth: DepthConfig
+    output: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> DepthRunConfig:
+        ball_cfg, paths, p = d["ball"], d["paths"], d["depth"]
+        ball = str(ball_cfg["source"])
+        if ball not in ("gt", "track"):
+            raise ValueError(f"ball.source must be gt or track, not {ball!r}")
+        ball_track = paths.get("ball_track")
+        if (ball == "track") != (ball_track is not None):
+            raise ValueError("paths.ball_track is set if and only if ball.source is track")
+        low, high = int(p["crop_min_px"]), int(p["crop_max_px"])
+        if not 0 < low <= high:
+            raise ValueError("depth.crop_min_px must be positive and at most depth.crop_max_px")
+        if int(p["n_candidates"]) < 2:
+            raise ValueError("depth.n_candidates must be at least 2")
+        regions = []
+        for key in ("torso_x", "torso_y"):
+            start, stop = (float(v) for v in p[key])
+            if not 0 <= start < stop <= 1:
+                raise ValueError(f"depth.{key} must be an ascending pair within 0 and 1")
+            regions.append((start, stop))
+        if float(p["ring_diam"]) <= 0:
+            raise ValueError("depth.ring_diam must be positive")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            ball=ball,
+            ball_track=None if ball_track is None else Path(ball_track),
+            pad_frames=int(ball_cfg["pad_frames"]),
+            max_bridge=int(ball_cfg["max_bridge"]),
+            input_touches=Path(paths["input_touches"]),
+            label_offsets=tuple(int(o) for o in p["label_offsets"]),
+            model=DepthModelConfig(
+                model_id=str(p["model_id"]),
+                revision=str(p["revision"]),
+                input_px=int(p["input_px"]),
+                device=str(p["device"]),
+            ),
+            depth=DepthConfig(
+                n_candidates=int(p["n_candidates"]),
+                crop_min_px=low,
+                crop_max_px=high,
+                torso_x=regions[0],
+                torso_y=regions[1],
+                ring_diam=float(p["ring_diam"]),
+            ),
+            output=Path(d["outputs"]["depth"]),
+        )

@@ -876,6 +876,28 @@ Premise check 2, 2026-10-06 (script in the session scratchpad, nothing changed).
 - The seed beats the pick by a player box (10 and 10 within 5) and needs no rule about players.
 - Left out by any bound: SNGS-116, 125 and 199 (no box on the resting ball), 067 and 145 (a rest of 3 boxes).
 
+Kick from the rest (`bfcv.touch.rest_kick`, config `b5_touch_track_kick`), fixed 2026-10-06 after the two premise checks and before its first run:
+
+- Seed: the resting position of the Project 1 ball locator mapped to pixels with the cached homography of the first valid frame of 1 to 5, or the analyst's click where the locator found no ball.
+- Carry: the seed is moved frame by frame through the camera motion, the lead-in table (`bfcv run b5_camera_motion_leadin`, frame 1 to the first frame of the box cache, same estimator settings as `b3_camera_motion`) joined to the window table.
+- Candidates: the tracklets of the round 3 tracker that rest for at least 10 boxes (rest: within 1 ball diameter of the median of the first 5 boxes, camera motion taken out).
+- Pick: the candidate whose rest position is nearest the carried seed, if within 3 ball diameters. The kick is the frame after its rest ends and goes to the player whose box is nearest the resting ball.
+- Merge: the kick is put into the `b5_touch_track` touches; classifier touches within 5 frames of it are the same event and are replaced. Without a pick the classifier touches stand as they are.
+- Ball track, classifier and their outputs are unchanged.
+
+| Setting | Value | Where it comes from |
+|---|---|---|
+| `rest_diam`, `seed_boxes`, `min_rest_boxes` | 1.0, 5, 10 | set before premise check 1 |
+| `max_seed_dist_diam` | 3.0 | read off the cohort in premise check 2 (ball at 2.3 or less in 27 of 28 clips, closest other pick at 3.7), chosen by the user; also the scale of the static rule |
+| `replace_radius` | 5 | the eval radius |
+
+Pass rule, fixed by the user on 2026-10-06 before the first run, at ±5 frames against `b5_touch_track` scored in the same eval: corner kicks found at least 10 of 17, free-kick kicks at least 14 of 16 (the classifier alone: 4 and 14), F1 over all clips not below the classifier alone. Expected from premise check 2: 12 and 16, with two extra false detections where the rest ends early (SNGS-100, 057).
+
+- The bound of 3 diameters and the expectation come from the same 33 clips the rule is scored on. The pass rule therefore checks that the built rule does what the premise check measured, not that it holds on new clips. No value of the rule is fitted beyond that bound.
+- `bfcv eval` also prints, as a diagnostic outside the rule: the merged touches without those before the kick (a set piece has no touch before its kick).
+
+First numbers: not run yet.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

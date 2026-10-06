@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, fields
 import pandas as pd
 
 from bfcv.io import ClipInfo
-from bfcv.touch.config import ClassifierPassRule, ContactPassRule
+from bfcv.touch.config import ClassifierPassRule, ContactPassRule, RestKickPassRule
 from bfcv.touch.labels import TouchLabel, TouchWindow
 
 CHECK = "touch"
@@ -339,3 +339,35 @@ def classifier_pass_line(c: ContactCounts, rule: ClassifierPassRule) -> str:
         parts.append(f"{name} {100 * value:.1f}% (>= {100 * bound:.1f}%: {'yes' if ok else 'no'})")
     verdict = "met" if met else "NOT met"
     return f"pass rule All +-{rule.radius}: {', '.join(parts)} -> {verdict}"
+
+
+def kick_recall(c: ContactCounts, radius: int) -> tuple[int, int]:
+    """Set-piece kicks found within ``radius`` frames, and kicks labelled."""
+    return c.n_matched_by_event.get(radius, {}).get("kick", 0), c.n_labels_by_event.get("kick", 0)
+
+
+def rest_kick_pass_line(
+    runs: Sequence[tuple[ClipInfo, ContactCounts]],
+    baseline: Sequence[tuple[ClipInfo, ContactCounts]],
+    rule: RestKickPassRule,
+) -> str:
+    """One line with the conditions of the kick-from-the-rest pass rule and the verdict.
+
+    Kick recall per action class against its bound, and F1 over all clips against the
+    F1 of ``baseline``, the classifier touches alone scored on the same clips.
+    """
+    r = rule.radius
+    parts, met = [], True
+    for action, bound in rule.min_kick_recall.items():
+        found, n = kick_recall(pool([c for clip, c in runs if clip.action_class == action]), r)
+        ok = bool(_ratio(found, n) >= bound)
+        met = met and ok
+        parts.append(f"kick {action} {found}/{n} (>= {100 * bound:.1f}%: {'yes' if ok else 'no'})")
+    f1 = []
+    for counts in (runs, baseline):
+        c = pool([c for _, c in counts])
+        f1.append(f1_score(c.n_matched.get(r, 0), c.n_detections.get(r, 0), c.n_labels))
+    ok = bool(f1[0] >= f1[1])
+    met = met and ok
+    parts.append(f"F1 {100 * f1[0]:.1f}% (>= {100 * f1[1]:.1f}%: {'yes' if ok else 'no'})")
+    return f"pass rule +-{r}: {', '.join(parts)} -> {'met' if met else 'NOT met'}"

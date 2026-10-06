@@ -200,3 +200,24 @@ def test_run_refuses_a_camera_motion_output_under_data(
     _repo(tmp_path, monkeypatch, "data/camera_motion.parquet")
     assert main(["run", "motion"]) == 1
     assert "must not be under data/" in capsys.readouterr().err
+
+
+def test_run_covers_the_lead_in_up_to_the_first_detector_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _repo(tmp_path, monkeypatch, "out/camera_motion.parquet")
+    with open(tmp_path / "configs" / "motion.yaml") as f:
+        config = yaml.safe_load(f)
+    config["lead_in"] = {"first_frame": 2}
+    config["outputs"]["camera_motion"] = "out/lead_in.parquet"
+    (tmp_path / "configs" / "lead.yaml").write_text(yaml.safe_dump(config))
+    np.savez(
+        tmp_path / "boxes" / "SNGS-1__tiles2x.npz",
+        run_frames=np.arange(6, 10),
+        det_frame=np.array([], dtype=np.int64),
+        det_bbox=np.zeros((0, 4)),
+        det_score=np.array([]),
+    )
+    assert main(["run", "lead"]) == 0
+    table = pd.read_parquet(tmp_path / "out" / "lead_in.parquet")
+    assert table["frame_idx"].tolist() == [2, 3, 4, 5, 6]  # the first detector frame included

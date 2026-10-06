@@ -1,5 +1,6 @@
 """Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
-run (B3) and the touch classifier (B5), loaded from ``configs/<name>.yaml``."""
+run (B3), the touch classifier and the kick from the rest (B5), loaded from
+``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -283,6 +284,9 @@ class CameraMotionRunConfig:
         windows: window file, relative to the repo root; only labelled clips run.
         boxes_dir, variant, class_id: the cached ball boxes, whose detector frames are
             the frames the motion is estimated on.
+        lead_in_first_frame: None for the detector frames. With a frame, the motion is
+            estimated on the lead-in instead: from that frame to the first detector
+            frame of each clip, both included.
         motion: estimator settings.
         output: camera motion table (``bfcv.touch.camera_motion.MOTION_COLUMNS``),
             relative to the repo root.
@@ -295,12 +299,14 @@ class CameraMotionRunConfig:
     boxes_dir: Path
     variant: str
     class_id: int
+    lead_in_first_frame: int | None
     motion: LkMotionConfig
     output: Path
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> CameraMotionRunConfig:
         boxes = d["ball_boxes"]
+        lead_in = d.get("lead_in")
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
@@ -309,6 +315,7 @@ class CameraMotionRunConfig:
             boxes_dir=Path(str(boxes["dir"])).expanduser(),
             variant=str(boxes["variant"]),
             class_id=int(boxes["class_id"]),
+            lead_in_first_frame=None if lead_in is None else int(lead_in["first_frame"]),
             motion=LkMotionConfig.from_dict(d["camera_motion"]),
             output=Path(d["outputs"]["camera_motion"]),
         )
@@ -786,4 +793,137 @@ class ClassifierRunConfig:
             ),
             output=Path(d["outputs"]["touches"]),
             frame_scores=Path(d["outputs"]["frame_scores"]),
+        )
+
+
+@dataclass(frozen=True)
+class RestKickConfig:
+    """The set-piece kick as the end of the ball's rest.
+
+    Attributes:
+        rest_diam: a tracklet rests while its boxes stay within this many ball diameters
+            of its rest position.
+        seed_boxes: the rest position is the median of this many first boxes.
+        min_rest_boxes: a tracklet is a candidate for the resting ball from this many
+            boxes at rest.
+        max_seed_dist_diam: the candidate nearest the carried resting position is the
+            ball if it lies within this many ball diameters of it.
+        seed_frames: frames whose homography may map the resting position of the ball
+            locator to pixels; the first valid one is used.
+        replace_radius: classifier touches within this many frames of the kick are
+            replaced by it.
+    """
+
+    rest_diam: float
+    seed_boxes: int
+    min_rest_boxes: int
+    max_seed_dist_diam: float
+    seed_frames: tuple[int, ...]
+    replace_radius: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> RestKickConfig:
+        return cls(
+            rest_diam=float(d["rest_diam"]),
+            seed_boxes=int(d["seed_boxes"]),
+            min_rest_boxes=int(d["min_rest_boxes"]),
+            max_seed_dist_diam=float(d["max_seed_dist_diam"]),
+            seed_frames=tuple(int(f) for f in d["seed_frames"]),
+            replace_radius=int(d["replace_radius"]),
+        )
+
+
+@dataclass(frozen=True)
+class RestKickPassRule:
+    """Pass rule of the kick from the rest, at ``radius`` frames.
+
+    Attributes:
+        radius: matching radius, one of the eval's ``touch_radii``.
+        min_kick_recall: lower bound of the kick recall per action class, as a fraction.
+            The third condition has no value here: F1 over all clips is not below that
+            of the classifier touches alone, scored in the same eval.
+    """
+
+    radius: int
+    min_kick_recall: Mapping[str, float]
+
+
+@dataclass(frozen=True)
+class RestKickRunConfig:
+    """B5: the classifier touches with the kick taken from the end of the ball's rest.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        ball: ``track``; printed by the eval.
+        ball_track_config: a ball track run config whose box cache, tracklet settings
+            and window camera motion are used, relative to the repo root.
+        lead_in_motion: camera motion from the seed frames to the box cache
+            (``bfcv.touch.camera_motion``), relative to the repo root.
+        ball_positions: resting ball per clip in pitch metres, written by a pipeline
+            run with a ball fallback, relative to the repo root.
+        homographies: the cached TVCalib homographies, relative to the repo root.
+        clicks: the analyst's ball clicks, relative to the repo root.
+        classifier_touches: touches of a classifier run (``TOUCH_COLUMNS``), relative to
+            the repo root.
+        rest_kick: settings.
+        touch_radii: matching radii of the eval in frames, ascending.
+        results_dir: directory of the eval results tables.
+        pass_rule: bounds; None for a run without a pass rule.
+        output: the merged touches (``TOUCH_COLUMNS``), relative to the repo root.
+        kicks: one row per clip (``bfcv.touch.rest_kick.KICK_COLUMNS``), relative to the
+            repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    ball: str
+    ball_track_config: Path
+    lead_in_motion: Path
+    ball_positions: Path
+    homographies: Path
+    clicks: Path
+    classifier_touches: Path
+    rest_kick: RestKickConfig
+    touch_radii: tuple[int, ...]
+    results_dir: Path
+    pass_rule: RestKickPassRule | None
+    output: Path
+    kicks: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> RestKickRunConfig:
+        paths, score = d["paths"], d["score"]
+        radii = tuple(sorted(int(r) for r in score["touch_radii"]))
+        raw_rule = score.get("pass_rule")
+        if raw_rule is not None and int(raw_rule["radius"]) not in radii:
+            raise ValueError("score.pass_rule.radius must be one of score.touch_radii")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            ball="track",
+            ball_track_config=Path(paths["ball_track_config"]),
+            lead_in_motion=Path(paths["lead_in_motion"]),
+            ball_positions=Path(paths["ball_positions"]),
+            homographies=Path(paths["homographies"]),
+            clicks=Path(paths["clicks"]),
+            classifier_touches=Path(paths["classifier_touches"]),
+            rest_kick=RestKickConfig.from_dict(d["rest_kick"]),
+            touch_radii=radii,
+            results_dir=Path(score["results_dir"]),
+            pass_rule=None
+            if raw_rule is None
+            else RestKickPassRule(
+                radius=int(raw_rule["radius"]),
+                min_kick_recall={str(a): float(v) for a, v in raw_rule["min_kick_recall"].items()},
+            ),
+            output=Path(d["outputs"]["touches"]),
+            kicks=Path(d["outputs"]["kicks"]),
         )

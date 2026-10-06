@@ -438,6 +438,18 @@ Recall within ±5 per labelled body part:
 - Nearest-box attribution is right in 90% of the matched touches on the ground-truth ball, as B2 measured at the label frames (89.5%), and in 67% on the track.
 - Nothing was changed after the run.
 
+Pass rule of the contact rule, fixed 2026-10-06 after the baseline and before the rule's first run. Per variant and action, within ±5 frames, against the kink baseline of the same variant and action: precision at least 15 points higher, recall at most 5 points lower, attribution at least 90% on the ground-truth ball and 80% on the track. All three hold or the rule is not met; the bounds do not move.
+
+| Ball | Action | Precision ±5 | Recall ±5 | Attribution ±5 |
+|---|---|---|---|---|
+| Ground truth | Corner | >= 77.3% | >= 58.9% | >= 90% |
+| Ground truth | Direct free-kick | >= 74.2% | >= 52.0% | >= 90% |
+| Track | Corner | >= 49.9% | >= 46.9% | >= 80% |
+| Track | Direct free-kick | >= 44.7% | >= 46.9% | >= 80% |
+
+- The rule is judged on precision and attribution: it cannot raise recall above the baseline, and the recall bound only limits what the proximity test may cost.
+- Raising recall (a lower `min_change`, another kink test) would now be chosen on the cohort numbers. It is not part of rule v1; if wanted, it is its own disclosed round after the rule's numbers.
+
 ## B4: Depth check
 
 ```python

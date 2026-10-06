@@ -521,6 +521,45 @@ Track:
 - The values in the sweep are read off the cohort. Taking any of them would be a disclosed second round, not rule v1.
 - Nothing was changed after the run.
 
+Diagnosis of the dropped touches, 2026-10-06 (script in the session scratchpad, aggregates only, nothing changed). Question: why does the proximity test drop a quarter of the touches the trajectory change finds. Taken over the kink candidates matched to a label within ±5: 239 on the ground-truth ball (179 kept, 60 dropped), 203 on the track (149 kept, 54 dropped).
+
+| | Ground-truth ball | Track |
+|---|---|---|
+| Dropped: foot / head / other | 36 / 14 / 10 | 34 / 8 / 12 |
+| Share dropped: foot / head / other | 20.3% / 31.8% / 55.6% | 23.1% / 22.9% / 57.1% |
+| Distance of the dropped, p25 / p50 / p75 (bound 0.20) | 0.24 / 0.31 / 0.42 | 0.31 / 0.40 / 0.84 |
+| Dropped within 0.25 / within 0.30 | 19 / 27 of 60 | 8 / 13 of 54 |
+| Dropped beyond 0.50 | 10 | 23 |
+| Candidate within 1 frame of the label: kept / dropped | 84.9% / 71.7% | 77.2% / 53.7% |
+| Labelled player has no pose at the candidate ±1 | 0 | 17 (31.5%) |
+| Pose of the labelled player not usable (height) | 6 (10.0%) | 0 |
+| Nearest body point is the labelled player's | 78.2% | 45.1% |
+| Ball measured on the candidate frame: kept / dropped | 99.4% / 96.7% | 71.8% / 70.4% |
+| Ball step at the label, diameters per frame, median: kept / dropped | 1.00 / 0.83 | 0.87 / 1.02 |
+
+What a wider frame radius or bound would let through (share with a body point inside the bound; the rule is radius 1, bound 0.20):
+
+| Ball | Group | Bound | r = 1 | r = 2 | r = 3 | r = 5 |
+|---|---|---|---|---|---|---|
+| Ground truth | Dropped touches (60) | 0.20 | 0.0% | 11.7% | 26.7% | 35.0% |
+| Ground truth | False candidates (152) | 0.20 | 18.4% | 22.4% | 24.3% | 38.8% |
+| Ground truth | Dropped touches (60) | 0.30 | 45.0% | 56.7% | 63.3% | 71.7% |
+| Ground truth | False candidates (152) | 0.30 | 25.7% | 30.9% | 35.5% | 48.7% |
+| Track | Dropped touches (54) | 0.20 | 0.0% | 16.7% | 42.6% | 59.3% |
+| Track | False candidates (420) | 0.20 | 38.1% | 47.1% | 55.7% | 69.0% |
+| Track | Dropped touches (54) | 0.30 | 24.1% | 51.9% | 74.1% | 79.6% |
+| Track | False candidates (420) | 0.30 | 45.2% | 52.9% | 62.6% | 75.7% |
+
+- Ground-truth ball: the dropped touches are near misses, not far misses. Half lie within 0.31 heights, a third within 0.25; only 10 of 60 are beyond 0.50. The bound of 0.20 is tight rather than the idea wrong.
+- The guess that the peak sits a frame or two off a fast ball explains little. Timing is somewhat worse for the dropped (71.7% within a frame against 84.9%), but a radius of 2 at the same bound brings back 7 of 60 and the ball is not faster at the dropped touches (0.83 against 1.00 diameters per frame).
+- Headers are dropped at 0.22 to 0.42 (median 0.26). The bound was derived for a foot. For a header the ball centre is a ball radius (0.11 m) plus about a head radius (0.10 m) from the head-to-neck segment before any error, 0.12 heights, which leaves 0.08 for keypoint and ball error where the foot has 0.11. This reasoning comes after the numbers.
+- `other` loses 10 of 18, as designed: no body point for hand, chest and thigh.
+- Pose is a small part: 6 of 60 have no usable pose of the labelled player, and for 12 of 55 the nearest body point belongs to another player.
+- On the ground-truth ball the best the two knobs give is about 84% precision at 53% recall (bound 0.30, radius 1, the sweep's cell). The corner recall bound of 58.9% is 2.5 points under what the kink alone finds (61.4% of 233 would be the ceiling of the rule there), so no setting of the proximity test meets the pass rule without giving the precision back.
+- Track: the loss is the ball, not the bound. For 17 of 54 dropped touches the toucher was never posed because the track sat elsewhere, 23 are beyond 0.50, and the nearest body point is the toucher's in 45%. Of the 420 false candidates 38% have a body point within 0.20 already: the track's wrong boxes are boots, heads and gloves (seen in the crops of B3 step 1), so a false kink next to a body part passes a proximity test by construction. Every widening lets through more false candidates than touches (radius 3 at 0.20: 23 touches against 74 false candidates).
+- Where the touches are lost, of 391 labels within ±5: the trajectory change finds 61.1% on the ground-truth ball and the proximity test keeps 46.0%; on the track 51.9% and 39.4%. The largest single loss is the candidate step (39 points), before any proximity test.
+- Consequence: no second round on `max_dist` or the frame radius. On the ground-truth ball it would buy about 7 points of recall for 3 of precision and still miss the pass rule; on the track it loses. The levers are the candidate step (why the trajectory change misses 39% of the touches, mostly foot touches) and the ball track.
+
 ## B4: Depth check
 
 ```python

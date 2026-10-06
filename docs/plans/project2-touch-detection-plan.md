@@ -686,6 +686,32 @@ Known before the run:
 - The same 33 clips the diagnosis was made on.
 - A check of the stage on 43 frames of four clips, picked by frame number without labels or touches: 242 ms per frame on CPU; 96% of the candidates have a depth (a torso can lie outside the crop); the ball differs from its ring by 2.5% of the spread of the candidates' depths (median). The model hardly separates a ball of 8 to 19 px from what is behind it. At a touch that is the player the ball is in front of in the image, so the depth gap may only repeat the image distance. The premise check measures whether it does.
 
+Depth runs and premise, 2026-10-06 (commit of the stage: #55; nothing was changed after the run):
+
+| | Ground-truth ball | Track |
+|---|---|---|
+| Frames asked for, run | 2054, 2034 | 2163, 2120 |
+| Candidates, with a player depth | 10,074, 94.2% | 10,500, 94.8% |
+| Median crop side, median ball diameter | 690 px, 16.0 px | 688 px, 22.0 px |
+| Time per frame on CPU | 362 ms | 403 ms |
+| Matched touches with a player id: right, wrong (step 1 attribution) | 289, 27 | 234, 35 |
+| **1. Wrong: labelled player has the smaller depth gap than the picked one** | **10 of 26 (38%)** | **14 of 26 (54%)** |
+| **2. Right: picked player has the smaller depth gap than the runner-up** | **212 of 266 (80%)** | **151 of 206 (73%)** |
+| Premise (both at least 67%) | does not hold | does not hold |
+| First contact alone: 1. / 2. | 0 of 4 / 14 of 19 | 2 of 6 / 8 of 13 |
+| Smallest depth gap of the candidates is the labelled player (the stored attribution on the same touches) | 192 of 316, 61% (91%) | 134 of 244, 55% (86%) |
+| Smallest depth gap is the nearest box | 62% | 57% |
+| Ball against its ring, over the spread of the candidates' depths, median | 0.017 | 0.013 |
+
+- **The premise does not hold on either ball. Depth is not built into the ranker.** Where the attribution is wrong, the depth gap points to the labelled player in 38% and 54% of the cases, at or below chance. It says nothing the ranker does not have where the ranker fails.
+- Where the attribution is right the depth gap agrees with it in 73 to 80%. So the map is not noise; it mostly repeats what the image distance already gives, and it is weaker: as a rule on its own it names the labelled player in 61% and 55%, against 86.7% and 83.6% for the nearest box.
+- At first contact it is worst: 0 of 4 and 2 of 6, and the labelled player is fourth or fifth by depth gap in all four wrong cases on the ground-truth ball.
+- The ball is not resolved. Its depth differs from the ring around it by under 2% of the spread of the candidates' depths. The value read at the ball is the depth of what the ball is seen against.
+- What was not tested: depth as a feature inside the ranker (stopped by the premise rule), the larger Depth Anything weights (non-commercial), a metric depth model, and a player-only depth order without the ball.
+- Time per frame was 362 and 403 ms, above the 242 ms of the check on 43 frames.
+
+Outcome for the comparison this section asks for, on the matched touches at ±5 frames: nearest box 86.7% and 83.6%; the ranker with the size ratio among its features 91.5% and 87.0% (the ranker without the size ratio was not run on its own); Depth Anything stopped at the premise. The checkbox above stays open for the user to close. The depth stage and its configs stay in the repository as the record.
+
 ## B5: Learned classifier (only if rules plateau)
 
 - [x] Gradient-boosted trees (scikit-learn) on windowed rule features

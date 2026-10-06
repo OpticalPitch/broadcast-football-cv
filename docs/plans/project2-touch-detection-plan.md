@@ -823,6 +823,32 @@ First cause per missed corner kick, in the order d, a, b, c (the plan said a to 
 
 Consequence, as written down before the run for the outcome "mostly a": this is not a tracker fix, and the next step is a new decision. Nothing was changed.
 
+Decision 2026-10-06 (user): detect the kick as the end of the ball's rest, since that is what the boxes hold. Learned attribution comes after it.
+
+Premise check 1, 2026-10-06 (script in the session scratchpad, nothing changed). Question: does the end of the rest time the kick, and can the resting ball be found without ground truth. Definitions, set before the run: a tracklet rests while its boxes stay within 1 ball diameter of the median of its first 5 boxes, camera motion taken out; the rest end is the frame of the last such box; a candidate rests for at least 10 boxes. The ball's own resting tracklet is picked with the ground truth (at least 3 boxes on the ball up to the kick), so the first table is a ceiling.
+
+| Rest end against the kick label | Corner (17) | Free kick (16) |
+|---|---|---|
+| Clips with a resting tracklet on the ball | 14 | 16 |
+| Within 2 frames | 12 | 12 |
+| Within 5 frames | 12 | 14 |
+| Within 10 frames | 13 | 15 |
+| Median rest end minus label | -1 | -1 |
+| Classifier on the track today, within 5 | 4 | 14 |
+
+| Pick without ground truth, among the candidates | Corner: is the ball | Corner: within 5 | Free kick: is the ball | Free kick: within 5 |
+|---|---|---|---|---|
+| Longest rest | 4 | 5 | 2 | 2 |
+| Highest score sum | 4 | 4 | 10 | 8 |
+| Highest mean score | 4 | 4 | 14 | 12 |
+| Earliest start | 7 | 7 | 15 | 14 |
+| First to end | 6 | 5 | 12 | 11 |
+
+- The premise holds for timing. The rest ends one frame before the labelled contact, and for 12 of 17 corner kicks it lies within 2 frames of the label, against 4 of 17 found today.
+- The misses of the ceiling: three corners without a box on the resting ball (SNGS-116, 125, 199), and rests that end early (SNGS-145 and 057 by 19 frames, 100 by 10) or late (140 by 7).
+- Finding the resting ball is the open part. A corner clip has a median 14 candidates (free kick 8), and no simple pick finds the ball in more than 7 of 17 corners. The ball's resting tracklet is a candidate in 12 of 17 corners and 16 of 16 free kicks; SNGS-067 and 145 rest for 3 boxes only.
+- Next, premise check 2: the resting position the Project 1 ball locator gives for every clip (frames 1 to 5), carried to the window by camera motion, as the pick. Whether the carry over 100 to 160 frames is accurate enough is not known.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

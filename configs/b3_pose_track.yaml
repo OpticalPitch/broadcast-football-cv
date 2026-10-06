@@ -1,0 +1,31 @@
+# B3 (Project 2): pose for the players nearest the pipeline ball track, for the contact
+# rule on the track (b3_contact_track). As b2_pose_gt, but the players are picked by the
+# track's position, so no ground-truth ball enters the pipeline variant. Player boxes
+# stay ground truth. Used by `bfcv run b3_pose_track`, after `bfcv run b3_ball_track_stab`.
+
+paths:
+  ball_track: outputs/b3_ball_track_stab/ball_track.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  windows: data/labels/touch_windows.csv
+
+pose:
+  # RTMPose-m, Halpe26 skeleton (body plus heel and toes), through rtmlib on ONNX Runtime.
+  model_url: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7-halpe26_700e-256x192-4d3e73dd_20230605.zip
+  sha256: 26f3a19e61304a600dfb82d1001d41d24343b89fc70a33ffc84657e0b0bf2ecf  # of the .onnx file
+  input_size: [192, 256]  # width, height
+  device: cpu
+  # Selection check 2026-10-04: the touching player is among the nearest 2 in 98.6%
+  # (corners) and 100% (free kicks) of the labelled touches.
+  nearest_k: 2
+  # Lost runs of the track up to 10 frames are interpolated, as contact.max_bridge: the
+  # contact rule reads the ball there, so the pose has to exist there.
+  ball_max_bridge: 10
+  min_keypoint_score: 0.3
+
+outputs:
+  pose: outputs/b3_pose_track/pose.parquet

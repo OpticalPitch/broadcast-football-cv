@@ -160,7 +160,7 @@ def _run(config: str) -> int:
 
 
 def _run_pose(cfg: PoseRunConfig) -> int:
-    """B2: pose the players nearest the ball inside the label windows."""
+    """B2, B3: pose the players nearest the ball inside the label windows."""
     out = REPO_ROOT / cfg.output
     if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
         print(f"bfcv run: pose output must not be under data/: {cfg.output}", file=sys.stderr)
@@ -177,14 +177,43 @@ def _run_pose(cfg: PoseRunConfig) -> int:
     if not clips:
         print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
         return 1
+    track_rows_of: dict[str, pd.DataFrame] = {}
+    if cfg.ball_track is not None:
+        if not (REPO_ROOT / cfg.ball_track).is_file():
+            print(f"bfcv run: no ball track table: {cfg.ball_track}", file=sys.stderr)
+            return 1
+        table = pd.read_parquet(REPO_ROOT / cfg.ball_track)
+        track_rows_of = {str(clip_id): rows for clip_id, rows in table.groupby("clip_id")}
+        missing = [c.clip_id for c in clips if c.clip_id not in track_rows_of]
+        if missing:
+            print(
+                f"bfcv run: no ball track for {', '.join(missing)}: {cfg.ball_track}",
+                file=sys.stderr,
+            )
+            return 1
     estimator = RtmlibPoseEstimator.from_config(cfg.model)
-    print(f"config {cfg.name}  clips {len(clips)}  nearest_k {cfg.nearest_k}", flush=True)
+    ball = "gt" if cfg.ball_track is None else "track"
+    print(
+        f"config {cfg.name}  clips {len(clips)}  nearest_k {cfg.nearest_k}  ball {ball}",
+        flush=True,
+    )
     runs: list[tuple[ClipInfo, ClipPoseRun]] = []
     for i, clip in enumerate(clips):
+        labels = load_labels(clip.clip_path)
+        if cfg.ball_track is None or cfg.ball_max_bridge is None:
+            ball_xy = {f: b.centre_px for f, b in gt_ball_by_frame(labels).items()}
+        else:
+            series = from_track_rows(clip.clip_id, track_rows_of[clip.clip_id], cfg.ball_max_bridge)
+            ball_xy = {
+                int(f): (float(x), float(y))
+                for f, (x, y) in zip(series.frame_idx, series.xy_px, strict=True)
+                if not np.isnan(x)
+            }
         run = pose_clip(
             clip,
             windows[clip.clip_id],
-            load_labels(clip.clip_path),
+            labels,
+            ball_xy,
             lambda f, clip=clip: load_frame(clip.clip_path, f),
             estimator,
             cfg,

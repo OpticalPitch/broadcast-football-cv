@@ -450,6 +450,8 @@ Pass rule of the contact rule, fixed 2026-10-06 after the baseline and before th
 - The rule is judged on precision and attribution: it cannot raise recall above the baseline, and the recall bound only limits what the proximity test may cost.
 - Raising recall (a lower `min_change`, another kink test) would now be chosen on the cohort numbers. It is not part of rule v1; if wanted, it is its own disclosed round after the rule's numbers.
 
+Pose around the track ball (`bfcv run b3_pose_track`, config `b3_pose_track`): the pose stage of B2 with the players picked by the round 3 track instead of the ground-truth ball, same model and `nearest_k` 2, ground-truth player boxes. Lost runs of the track up to 10 frames are interpolated as in the contact rule, so a pose exists wherever the rule reads the ball. `b2_pose_gt` is unchanged (the ball positions are now an argument of `pose_clip`). Numbers: open, `bfcv run b3_pose_track`.
+
 ## B4: Depth check
 
 ```python

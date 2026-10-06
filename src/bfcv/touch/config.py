@@ -116,13 +116,18 @@ class PoseModelConfig:
 
 @dataclass(frozen=True)
 class PoseRunConfig:
-    """B2 pose run over the touch label windows.
+    """Pose run over the touch label windows (B2 on the ground-truth ball, B3 on the track).
 
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
         windows: window file (``bfcv.touch.labels.WINDOW_COLUMNS``), relative to the
             repo root; pose runs on the frames inside the windows.
+        ball_track: ball track table (``bfcv.touch.ball_track.TRACK_COLUMNS``) whose
+            positions pick the players, relative to the repo root; None takes the
+            ground-truth ball boxes.
+        ball_max_bridge: lost runs of the track up to this many frames are interpolated,
+            as the contact rule does (``ContactConfig.max_bridge``); None without a track.
         model: the pose model.
         nearest_k: players posed per frame, the ones nearest the ball.
         min_keypoint_score: keypoints below this score are not used for the height.
@@ -133,6 +138,8 @@ class PoseRunConfig:
     splits: tuple[str, ...]
     actions: tuple[str, ...]
     windows: Path
+    ball_track: Path | None
+    ball_max_bridge: int | None
     model: PoseModelConfig
     nearest_k: int
     min_keypoint_score: float
@@ -144,11 +151,16 @@ class PoseRunConfig:
         width, height = (int(v) for v in p["input_size"])
         if int(p["nearest_k"]) < 1:
             raise ValueError("pose.nearest_k must be at least 1")
+        ball_track, max_bridge = d.get("paths", {}).get("ball_track"), p.get("ball_max_bridge")
+        if (ball_track is None) != (max_bridge is None):
+            raise ValueError("paths.ball_track and pose.ball_max_bridge are set together")
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
+            ball_track=None if ball_track is None else Path(ball_track),
+            ball_max_bridge=None if max_bridge is None else int(max_bridge),
             model=PoseModelConfig(
                 model_url=str(p["model_url"]),
                 sha256=str(p["sha256"]),

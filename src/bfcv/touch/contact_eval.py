@@ -1,0 +1,209 @@
+"""Score detected touches against the hand labels (B3): timing and attribution.
+
+Detections and labels of a clip are matched one to one by ascending frame distance,
+within a radius. A clip is labelled exhaustively inside its window, so a detection in
+the window without a label is a false positive. A detection up to the radius outside
+the window may still match a label at the window's edge; unmatched there, it is not
+counted at all. Counts are taken per clip and pooled before any ratio.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field, fields
+
+from bfcv.io import ClipInfo
+from bfcv.touch.labels import TouchLabel, TouchWindow
+
+CHECK = "touch"
+
+
+@dataclass(frozen=True)
+class Detection:
+    """One detected touch: its frame and the player it is attributed to, if any."""
+
+    frame_idx: int
+    track_id: int | None
+
+
+@dataclass
+class ContactCounts:
+    """Counts of one clip, or pooled over clips; dicts are keyed by the radius in frames.
+
+    Attributes:
+        n_labels: labelled touches.
+        n_labels_by_part: the same per labelled body part.
+        n_detections: detections that count: inside the window, or matched.
+        n_matched: labels matched to a detection.
+        n_matched_by_part: the same per labelled body part.
+        n_attr_scored: matched labels that carry a ``track_id``.
+        n_attr_right: of those, detections attributed to that player.
+    """
+
+    n_labels: int = 0
+    n_labels_by_part: dict[str, int] = field(default_factory=dict)
+    n_detections: dict[int, int] = field(default_factory=dict)
+    n_matched: dict[int, int] = field(default_factory=dict)
+    n_matched_by_part: dict[int, dict[str, int]] = field(default_factory=dict)
+    n_attr_scored: dict[int, int] = field(default_factory=dict)
+    n_attr_right: dict[int, int] = field(default_factory=dict)
+
+
+def _add(total: dict, value: dict) -> None:
+    for key, n in value.items():
+        if isinstance(n, dict):
+            _add(total.setdefault(key, {}), n)
+        else:
+            total[key] = total.get(key, 0) + n
+
+
+def pool(counts: Sequence[ContactCounts]) -> ContactCounts:
+    """The sum of the counts of several clips."""
+    out = ContactCounts()
+    for c in counts:
+        for f in fields(ContactCounts):
+            value = getattr(c, f.name)
+            if isinstance(value, dict):
+                _add(getattr(out, f.name), value)
+            else:
+                setattr(out, f.name, getattr(out, f.name) + value)
+    return out
+
+
+def match(
+    label_frames: Sequence[int], detection_frames: Sequence[int], radius: int
+) -> list[tuple[int, int]]:
+    """One-to-one pairs ``(label index, detection index)`` within ``radius`` frames.
+
+    Pairs are taken by ascending frame distance; equal distances by label, then by
+    detection, so the result does not depend on the input order of equal frames.
+    """
+    pairs = sorted(
+        (abs(lf - df), i, j)
+        for i, lf in enumerate(label_frames)
+        for j, df in enumerate(detection_frames)
+        if abs(lf - df) <= radius
+    )
+    used_labels: set[int] = set()
+    used_detections: set[int] = set()
+    out = []
+    for _, i, j in pairs:
+        if i not in used_labels and j not in used_detections:
+            used_labels.add(i)
+            used_detections.add(j)
+            out.append((i, j))
+    return out
+
+
+def count_clip(
+    window: TouchWindow,
+    labels: Sequence[TouchLabel],
+    detections: Sequence[Detection],
+    radii: Sequence[int],
+) -> ContactCounts:
+    """Counts of one clip.
+
+    Args:
+        window: the labelled frame window, inclusive.
+        labels: its touch labels.
+        detections: detected touches of the clip, on any frame.
+        radii: matching radii in frames.
+    """
+    c = ContactCounts(n_labels=len(labels))
+    for t in labels:
+        c.n_labels_by_part[t.body_part] = c.n_labels_by_part.get(t.body_part, 0) + 1
+    in_window = [window.start_frame <= d.frame_idx <= window.end_frame for d in detections]
+    for r in radii:
+        pairs = match([t.frame_idx for t in labels], [d.frame_idx for d in detections], r)
+        matched_outside = sum(not in_window[j] for _, j in pairs)
+        c.n_detections[r] = sum(in_window) + matched_outside
+        c.n_matched[r] = len(pairs)
+        by_part = c.n_matched_by_part.setdefault(r, {})
+        c.n_attr_scored[r] = c.n_attr_right[r] = 0
+        for i, j in pairs:
+            label = labels[i]
+            by_part[label.body_part] = by_part.get(label.body_part, 0) + 1
+            if label.track_id is not None:
+                c.n_attr_scored[r] += 1
+                c.n_attr_right[r] += detections[j].track_id == label.track_id
+    return c
+
+
+def _ratio(a: int, b: int) -> float:
+    return a / b if b else float("nan")
+
+
+def _pct(a: int, b: int) -> str:
+    return "   n/a" if b == 0 else f"{100 * a / b:5.1f}%"
+
+
+def _row(scope: str, c: ContactCounts, radii: Sequence[int], parts: Sequence[str]) -> str:
+    cells = [f"{c.n_labels:6d}", f"{c.n_detections.get(max(radii), 0):6d}"]
+    for r in radii:
+        cells += [
+            _pct(c.n_matched.get(r, 0), c.n_detections.get(r, 0)),
+            _pct(c.n_matched.get(r, 0), c.n_labels),
+            _pct(c.n_attr_right.get(r, 0), c.n_attr_scored.get(r, 0)),
+        ]
+    r = max(radii)
+    cells += [
+        _pct(c.n_matched_by_part.get(r, {}).get(p, 0), c.n_labels_by_part.get(p, 0)) for p in parts
+    ]
+    return f"{scope:24s} " + " ".join(cells)
+
+
+def summary_lines(
+    runs: Sequence[tuple[ClipInfo, ContactCounts]], radii: Sequence[int]
+) -> list[str]:
+    """A row per clip, per action class and over all clips.
+
+    Columns: labels, detections, then per radius precision, recall and attribution
+    accuracy (of the matched labels with a player id), then recall per labelled body
+    part at the largest radius.
+    """
+    total = pool([c for _, c in runs])
+    parts = sorted(total.n_labels_by_part)
+    names = ["labels", "dets"]
+    for r in radii:
+        names += [f"prec{r}", f"rec{r}", f"attr{r}"]
+    names += [p[:6] for p in parts]
+    lines = [f"{'scope':24s} " + " ".join(f"{n:>6s}" for n in names)]
+    for clip, counts in runs:
+        lines.append(_row(f"{clip.clip_id} {clip.action_class[:12]}", counts, radii, parts))
+    for action in sorted({clip.action_class for clip, _ in runs}):
+        pooled = pool([c for clip, c in runs if clip.action_class == action])
+        lines.append(_row(f"ALL {action}", pooled, radii, parts))
+    lines.append(_row("ALL", total, radii, parts))
+    return lines
+
+
+def result_rows(
+    runs: Sequence[tuple[ClipInfo, ContactCounts]], radii: Sequence[int]
+) -> list[dict[str, object]]:
+    """Results table rows (``check``, ``variant``, ``metric``, ``value``) per action and All."""
+    scopes = {
+        a: [c for clip, c in runs if clip.action_class == a]
+        for a in sorted({clip.action_class for clip, _ in runs})
+    }
+    scopes["All"] = [c for _, c in runs]
+    rows: list[dict[str, object]] = []
+    for scope, counts in scopes.items():
+        c = pool(counts)
+        metrics: dict[str, float] = {"n_labels": c.n_labels}
+        for r in radii:
+            matched = c.n_matched.get(r, 0)
+            metrics[f"n_detections_{r}"] = c.n_detections.get(r, 0)
+            metrics[f"precision_{r}"] = _ratio(matched, c.n_detections.get(r, 0))
+            metrics[f"recall_{r}"] = _ratio(matched, c.n_labels)
+            metrics[f"attribution_{r}"] = _ratio(
+                c.n_attr_right.get(r, 0), c.n_attr_scored.get(r, 0)
+            )
+            for part, n in sorted(c.n_labels_by_part.items()):
+                metrics[f"recall_{part}_{r}"] = _ratio(
+                    c.n_matched_by_part.get(r, {}).get(part, 0), n
+                )
+        rows += [
+            {"check": CHECK, "variant": scope, "metric": name, "value": float(value)}
+            for name, value in metrics.items()
+        ]
+    return rows

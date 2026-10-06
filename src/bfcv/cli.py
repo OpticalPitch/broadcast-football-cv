@@ -32,6 +32,7 @@ from bfcv.io import (
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.ball_boxes import load_ball_boxes, top_box_positions
+from bfcv.touch.ball_series import from_gt, from_track_rows
 from bfcv.touch.ball_track import ChainBallTracker, track_rows
 from bfcv.touch.ball_track_eval import TrackCounts, count_clip
 from bfcv.touch.ball_track_eval import summary_lines as track_summary_lines
@@ -45,9 +46,14 @@ from bfcv.touch.camera_motion import (
 from bfcv.touch.config import (
     BallTrackRunConfig,
     CameraMotionRunConfig,
+    ContactRunConfig,
     PoseRunConfig,
     load_touch_label_config,
 )
+from bfcv.touch.contact import baseline_touches, touch_table, trajectory_change
+from bfcv.touch.contact_eval import ContactCounts, Detection, result_rows
+from bfcv.touch.contact_eval import count_clip as count_contact_clip
+from bfcv.touch.contact_eval import summary_lines as contact_summary_lines
 from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
@@ -110,6 +116,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "contact" in raw:
+        return _run_contact(ContactRunConfig.from_dict(path.stem, raw))
     if "camera_motion" in raw:
         return _run_camera_motion(CameraMotionRunConfig.from_dict(path.stem, raw))
     if "pose" in raw:
@@ -339,10 +347,136 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     return 0
 
 
+def _contact_clips(cfg: ContactRunConfig, command: str) -> list[ClipInfo] | None:
+    """The labelled clips of a contact config, None (after a message) if there is none."""
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv {command}: {e}", file=sys.stderr)
+        return None
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    clips = [
+        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
+    ]
+    if not clips:
+        print(f"bfcv {command}: no labelled clip in {cfg.windows}", file=sys.stderr)
+        return None
+    return clips
+
+
+def _run_contact(cfg: ContactRunConfig) -> int:
+    """B3: detect touches over the label windows from the ball's trajectory change."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: touch output must not be under data/: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    motions: dict[str, FrameMotion] = {}
+    if cfg.camera_motion is not None:
+        if not (REPO_ROOT / cfg.camera_motion).is_file():
+            print(f"bfcv run: no camera motion table: {cfg.camera_motion}", file=sys.stderr)
+            return 1
+        motions = load_motion(REPO_ROOT / cfg.camera_motion)
+    track_rows_of: dict[str, pd.DataFrame] = {}
+    if cfg.ball_track is not None:
+        if not (REPO_ROOT / cfg.ball_track).is_file():
+            print(f"bfcv run: no ball track table: {cfg.ball_track}", file=sys.stderr)
+            return 1
+        table = pd.read_parquet(REPO_ROOT / cfg.ball_track)
+        track_rows_of = {str(clip_id): rows for clip_id, rows in table.groupby("clip_id")}
+    print(f"config {cfg.name}  clips {len(clips)}  ball {cfg.ball}  rule {cfg.rule}", flush=True)
+    tables: list[pd.DataFrame] = []
+    for i, clip in enumerate(clips):
+        window = windows[clip.clip_id]
+        labels = load_labels(clip.clip_path)
+        if cfg.ball == "gt":
+            frames = np.arange(
+                max(1, window.start_frame - cfg.pad_frames),
+                window.end_frame + cfg.pad_frames + 1,
+                dtype=np.int64,
+            )
+            series = from_gt(clip.clip_id, gt_ball_by_frame(labels), frames, cfg.contact.max_bridge)
+        elif clip.clip_id in track_rows_of:
+            series = from_track_rows(
+                clip.clip_id, track_rows_of[clip.clip_id], cfg.contact.max_bridge
+            )
+        else:
+            print(f"bfcv run: no ball track for {clip.clip_id}: {cfg.ball_track}", file=sys.stderr)
+            return 1
+        change = trajectory_change(series, motions.get(clip.clip_id), cfg.contact)
+        touches = baseline_touches(clip, series, change, gt_boxes_by_frame(labels), cfg.contact)
+        tables.append(touches)
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(series)} frames, "
+            f"{int(series.observed.sum())} with a measured ball, "
+            f"{int((~np.isnan(change)).sum())} with a trajectory change, {len(touches)} touches",
+            flush=True,
+        )
+    table = pd.concat(tables, ignore_index=True) if tables else touch_table([])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    for scope in [*sorted({c.action_class for c in clips}), "All"]:
+        n_clips = sum(scope in (c.action_class, "All") for c in clips)
+        n = len(table) if scope == "All" else int((table["action_class"] == scope).sum())
+        print(f"{scope}: {n_clips} clips, {n} touches")
+    return 0
+
+
+def _eval_contact(cfg: ContactRunConfig) -> int:
+    """B3: score the stored touches of a contact run against the hand labels."""
+    if not (REPO_ROOT / cfg.output).is_file():
+        print(f"bfcv eval: missing input: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "eval")
+    if clips is None:
+        return 1
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    labels = load_touches(REPO_ROOT / cfg.touches)
+    table = pd.read_parquet(REPO_ROOT / cfg.output)
+    detected: dict[str, list[Detection]] = {}
+    for r in table.itertuples(index=False):
+        track_id = None if pd.isna(r.track_id) else int(r.track_id)
+        detected.setdefault(str(r.clip_id), []).append(Detection(int(r.frame_idx), track_id))
+    runs: list[tuple[ClipInfo, ContactCounts]] = []
+    check: list[tuple[ClipInfo, ContactCounts]] = []
+    for clip in clips:
+        window, clip_labels = windows[clip.clip_id], labels.get(clip.clip_id, [])
+        found = detected.get(clip.clip_id, [])
+        runs.append((clip, count_contact_clip(window, clip_labels, found, cfg.touch_radii)))
+        as_found = [Detection(t.frame_idx, t.track_id) for t in clip_labels]
+        check.append((clip, count_contact_clip(window, clip_labels, as_found, cfg.touch_radii)))
+    # The labels scored against themselves must be perfect, or the scorer is wrong.
+    perfect = all(
+        row["value"] == 1.0
+        for row in result_rows(check, cfg.touch_radii)
+        if row["variant"] == "All" and str(row["metric"]).startswith(("precision", "recall_"))
+    )
+    revision = git_revision(REPO_ROOT)
+    df = results_table(result_rows(runs, cfg.touch_radii), cfg.name, revision)
+    out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(
+        f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  ball {cfg.ball}  rule {cfg.rule}"
+    )
+    for line in contact_summary_lines(runs, cfg.touch_radii):
+        print(line)
+    print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
+    print(f"results: {out}")
+    return 0 if perfect else 1
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
         return 1
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    if "contact" in raw:
+        return _eval_contact(ContactRunConfig.from_dict(path.stem, raw))
     cfg = load_eval_config(path)
     try:
         rows = run_eval(cfg, REPO_ROOT)

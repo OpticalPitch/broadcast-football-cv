@@ -366,6 +366,90 @@ Decision 2026-10-05: the ball track stops here. The pass rule is recorded as not
 - [ ] Touch = peak of trajectory change while a foot is within threshold; attribute to nearest player and foot
 - [ ] First numbers through eval
 
+Decided 2026-10-05, before any contact code ran on the cohort:
+
+- **Players:** ground-truth player boxes in both variants. The pipeline variant gets its own pose run on the 2 players nearest the track ball (the B2 table picks them by the ground-truth ball), so only the ball differs between the variants.
+- **Body points:** both feet (segment heel to big toe) and the head (segment head to neck). Feet alone would cap recall near 81%: 315 of the 391 labels are `foot`, 46 `head`, 30 `other`. The 30 `other` touches have no body point in v1.
+- **Thresholds:** from physics and synthetic trajectories, written down here before the first run and not moved after it. A sweep around them is printed as a diagnostic only.
+- **Ground plane:** measured on the ground-truth variant only, with the homographies fitted from the labels (`bfcv.eval.gt_homography`), as a reported feature and not as a gate. There is no calibration inside the windows for the pipeline variant; this shows whether the feature is worth a calibration run.
+- **Pass bounds:** set after the baseline numbers below exist and before the first run of the rule. The ball track's 85% touch bound was set above what the raw boxes could reach; that is not repeated.
+- **Order:** baseline (trajectory change only, no pose), pass bounds, pose around the track ball, the rule, ground plane. One PR each.
+
+Ball positions (`bfcv.touch.ball_series`): both sources are brought into one form, a position per frame with an `observed` flag, so the same code runs on both.
+
+- Ground truth: centre and longer side of the ball box, over the window padded by 5 frames. Runs of up to 10 frames without a box are interpolated and not observed.
+- Pipeline: the round 3 track (`outputs/b3_ball_track_stab/ball_track.parquet`). Its bridged positions are not observed.
+
+Trajectory change (`bfcv.touch.contact.trajectory_change`), per frame t:
+
+- A straight-line velocity is fitted to the observed positions in [t - 5, t] and to those in [t, t + 5], at least 3 on each side. The change is the length of the difference of the two velocities, in ball diameters per frame (median observed diameter of the window). Direction and speed are one number.
+- The positions of a window are first mapped into the pixels of its first frame with the round 3 camera motion (`stabilise`), so a pan is not a change. Without valid motion over the window the image positions are used.
+- Only observed positions enter the fits: a bridge is a straight line and would put a kink at each of its ends.
+- A candidate is a frame at `min_change` or more with no larger value within 2 frames; a run of frames sharing the peak value counts as its middle frame.
+- This is not the track's acceleration column, as the checkbox says: the tracker ends a tracklet at a kick and smooths each piece on its own, and the ground truth has no such column.
+
+Thresholds, fixed 2026-10-05:
+
+| Setting | Value | Reason |
+|---|---|---|
+| `half_window` | 5 frames | 0.2 s on each side at 25 fps |
+| `min_samples` | 3 | see below |
+| `min_change` | 0.7 diameters per frame | 0.15 m per frame, 3.9 m/s |
+| `nms_radius` | 2 frames | the tighter eval radius |
+| `max_dist` (rule, next step) | 0.20 player heights | 0.36 m at 1.80 m: ball radius 0.11 m, half a foot width 0.05 m, twice about 0.1 m of keypoint and ball error |
+| Pose height bound (rule, next step) | keypoint height over the longer box side within 0.6 to 1.6 | B2: median 0.93, a cut-off player gives several times the box |
+
+- `min_change`: gravity alone gives up to 0.35 between the two fits (0.07 diameters per frame each frame for a side-on camera, fit centres 5 frames apart), position noise of 4 px on a 16 px ball about 0.09 (1 sigma). Touches that change the ball's velocity by less than 3.9 m/s are missed by design.
+- Synthetic check (60 frames, 400 seeds, 16 px ball): no candidate on a straight flight or on a parabola under gravity with 1 px of noise; a kink of 1.0 or 2.0 diameters per frame gives one candidate within 2 frames in every run, also with 4 px of noise; a kink of exactly 0.7 is found in about 60% of the runs; with 30% of the frames missing a kink of 2.0 is found in 96%.
+- `min_samples` was 2 in the approved plan and is 3: with 4 px of noise a straight flight gave 0.34 false candidates per 60 frames with 2 and 0.01 with 3 (a velocity from two neighbouring positions is too noisy). Changed on the synthetic check, before any run on the cohort.
+
+Baseline (`rule: kink`, configs `b3_kink_gt` and `b3_kink_track`): every candidate is a touch of the player whose ground-truth box is nearest the ball on that frame (k = 1, right in 89.5% of the labelled touches, B2). No pose. `bfcv run <config>` writes `outputs/<config>/touches.parquet`.
+
+Eval (`bfcv.touch.contact_eval`, `bfcv eval <config>`): detections and labels of a clip are matched one to one by ascending frame distance within 2 and within 5 frames. Precision is matched over detections, recall matched over labels, attribution accuracy the share of matched labels with a `track_id` whose detection names that player. A detection inside the window without a label is a false positive; one up to the radius outside the window counts only if it matches a label at the window's edge. Counts are pooled per action before any ratio. The results table carries config and commit like the Project 1 eval. Each eval also scores the labels against themselves, which must be perfect.
+
+Known limits, written down before the run:
+
+- A bounce next to a player is a touch for the rule. Depth is not checked (B4).
+- Two touches less than 3 frames apart give one candidate.
+- The pipeline ball is off the ball in 23.0% and 28.9% of the ground-truth frames, SNGS-193 follows a static object, and the ground-truth ball box lags on a fast ball.
+
+Baseline result 2026-10-06 (`bfcv eval b3_kink_gt` and `b3_kink_track`, commit 127853f, 33 windows, 391 labels; the labels scored against themselves are perfect in both runs):
+
+| Ball | Action | Labels | Detections | Precision ±2 | Recall ±2 | Attribution ±2 | Precision ±5 | Recall ±5 | Attribution ±5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Ground truth | Corner | 233 | 239 | 59.8% | 61.4% | 92.2% | 62.3% | 63.9% | 91.8% |
+| Ground truth | Direct free-kick | 158 | 152 | 56.6% | 54.4% | 89.5% | 59.2% | 57.0% | 87.5% |
+| Ground truth | All | 391 | 391 | 58.6% | 58.6% | 91.2% | 61.1% | 61.1% | 90.3% |
+| Track | Corner | 233 | 347 | 30.8% | 45.9% | 71.4% | 34.9% | 51.9% | 67.2% |
+| Track | Direct free-kick | 158 | 276 | 26.4% | 46.2% | 68.8% | 29.7% | 51.9% | 66.7% |
+| Track | All | 391 | 623 | 28.9% | 46.0% | 70.4% | 32.6% | 51.9% | 67.0% |
+
+Recall within ±5 per labelled body part:
+
+| Ball | Foot (315) | Head (46) | Other (30) |
+|---|---|---|---|
+| Ground truth | 56.2% | 95.7% | 60.0% |
+| Track | 46.7% | 76.1% | 70.0% |
+
+- With a perfect ball the trajectory change alone finds 61% of the touches, and 61% of its candidates are touches. This is the ceiling of rule v1 on recall: the proximity test only removes candidates.
+- Headers are found (96%), foot touches are the loss (56%). The clips with many short foot touches are the weakest: SNGS-109 26.1% (23 labels, 6 detections), 100 20.0%, 198 25.0%, 122 41.2%, 050 40.0%. Consistent with the stated limit of `min_change` (touches below 3.9 m/s) and of two touches inside one fit window; not looked at per touch.
+- Timing is not the problem: ±2 and ±5 differ by 2.5 points on the ground-truth ball. A candidate is either on the touch or not near one.
+- The pipeline ball costs 9 points of recall (51.9% against 61.1%) and half of the precision (32.6% against 61.1%): 623 candidates against 391, the extra ones come from the track (jumps between objects, piece ends). SNGS-103 has 47 candidates for 13 labels, 071 41 for 8, 135 32 for 11.
+- Nearest-box attribution is right in 90% of the matched touches on the ground-truth ball, as B2 measured at the label frames (89.5%), and in 67% on the track.
+- Nothing was changed after the run.
+
+Pass rule of the contact rule, fixed 2026-10-06 after the baseline and before the rule's first run. Per variant and action, within ±5 frames, against the kink baseline of the same variant and action: precision at least 15 points higher, recall at most 5 points lower, attribution at least 90% on the ground-truth ball and 80% on the track. All three hold or the rule is not met; the bounds do not move.
+
+| Ball | Action | Precision ±5 | Recall ±5 | Attribution ±5 |
+|---|---|---|---|---|
+| Ground truth | Corner | >= 77.3% | >= 58.9% | >= 90% |
+| Ground truth | Direct free-kick | >= 74.2% | >= 52.0% | >= 90% |
+| Track | Corner | >= 49.9% | >= 46.9% | >= 80% |
+| Track | Direct free-kick | >= 44.7% | >= 46.9% | >= 80% |
+
+- The rule is judged on precision and attribution: it cannot raise recall above the baseline, and the recall bound only limits what the proximity test may cost.
+- Raising recall (a lower `min_change`, another kink test) would now be chosen on the cohort numbers. It is not part of rule v1; if wanted, it is its own disclosed round after the rule's numbers.
+
 ## B4: Depth check
 
 ```python

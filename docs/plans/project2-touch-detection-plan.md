@@ -361,7 +361,7 @@ Decision 2026-10-05: the ball track stops here. The pass rule is recorded as not
 ## B3: Rule-based contact v1
 
 - [x] Foot-to-ball distance normalised by player height (image)
-- [ ] Ground-plane distance via homography
+- [ ] Ground-plane distance via homography (not built, see the decision of 2026-10-06 at the end of this section)
 - [x] Ball trajectory change (direction and speed) from the Project 1 ball tracker
 - [x] Touch = peak of trajectory change while a foot is within threshold; attribute to nearest player and foot
 - [x] First numbers through eval
@@ -628,6 +628,14 @@ Per action, recall within ±5:
 - One first contact is 3.2 points of recall. These numbers order the cases; they do not carry a second digit.
 - Verdict: rule v1 is not fit for the first-contact application either. On a perfect ball it finds two of three first contacts and names the right player for about three of four of those; on the pipeline ball three of five and one of two. For these two events the kink baseline with the nearest box is the better detector (recall 84% and 91% at the same attribution), at 61% precision overall.
 - Nothing was changed after the run.
+
+Decision 2026-10-06: B3 closes here. P2-M1 (B1 to B3, first measured numbers) is reached.
+
+- Rule v1 is built and measured on the ground-truth ball and on the pipeline ball. Its pass rule is recorded as not met in all four cases, each time on recall, and it is not fit for the first-contact application either. No threshold or bound was moved after a run.
+- What the numbers say: the trajectory change finds the touches that redirect a moving ball and misses soft foot touches (61% of all touches on a perfect ball); the proximity test as a gate buys precision (61% to 87%) and costs a quarter of the true touches; the pipeline variant is bound by the ball track, not by the contact logic.
+- The ground-plane distance is not built. It was planned as a reported feature on the ground-truth variant; the losses are recall and attribution, not precision, so it would not address them. It can come back as a feature of B5.
+- For the same reason B4 (depth check, a precision tool) is not the next step. Next is B5, planned in its own session: the plan's condition "only if rules plateau" is met and documented above. Starting points: proximity as a feature instead of a gate, the trajectory change at every frame instead of only at its peaks, and an evaluation that holds out whole clips (391 labels on 33 clips).
+- Open beside B5, small and independent: the ball track misses the resting ball before the kick (41% of the corner kicks found on the track).
 
 ## B4: Depth check
 

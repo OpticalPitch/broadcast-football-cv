@@ -964,6 +964,39 @@ By event type, wrong of matched, and where the labelled player stands among the 
 - Timing is part of it, not most of it. A detection three or more frames off is three to five times as frequent among the wrong, but the nearest box on the label frame, which is not known at run time, would only bring 16 for 5 on the ground-truth ball and nothing on the track.
 - First contact stays a small sample: 24 and 21 matched touches with a player id, 8 wrong on each ball. One touch is 4 to 5 points.
 
+Learned attribution (`bfcv.touch.attribution`, configs `b5_attr_gt` and `b5_attr_track`), decided 2026-10-06 after the diagnosis and before any attribution code ran on the cohort:
+
+- **Scope (user):** step 1, a ranker over the 5 boxes nearest the ball with the poses that exist (nearest 2); step 2, pose for the nearest 5 and the ranker again, measured against step 1. Only what improves the eval is kept.
+- **What is ranked:** every stored touch of `b5_touch_gt` and of `b5_touch_track_kick`. The frames stay, only `track_id` is rewritten, so precision and recall cannot change. A kick taken from the rest keeps its player: the resting ball is not in the track there, and those kicks are 100% right.
+- **Pass rule (user)**, per ball at ±5 frames, against the input touches scored in the same eval: attribution at least 3 points higher (86.7% and 83.6% today), and the first contacts with the right player not fewer (16 of 24 and 13 of 21). The rate at first contact is reported, not gated: one touch is 4 to 5 points.
+
+Fixed with it, before the first run:
+
+| Setting | Value | Reason |
+|---|---|---|
+| Candidates | the 5 boxes nearest the ball on the touch frame | the labelled player is among the nearest 3 in 96 to 98% of the matched touches, at first contact in 81 to 83% |
+| Training rows | each label with a player id on its own frame and 1 and 2 frames before and after it, one row per candidate, positive for the labelled player | a detection is rarely exactly on the label; a shifted frame whose candidates do not hold the labelled player gives no rows |
+| Held out | one match at a time, 9 folds | as the touch classifier |
+| Model | the B5 trees and settings (200 iterations, learning rate 0.05, 8 leaves, 20 samples per leaf, L2 1.0, balanced classes, seed 0) | no search |
+| Choice | the candidate with the highest score, of equal scores the nearer box | no threshold |
+
+Features per candidate (18, NaN where a value cannot be measured), all relative; no frame index, clip, player id or team:
+
+- Box (11): distance from the ball to the box in box heights and its rank; the smallest and the mean distance and the share of frames as nearest box of all over ±2 frames; distance minus the nearest candidate's; ball inside the box; ball height in the box; distance 3 frames before and after against the frame; number of candidates within half a box height.
+- Size (1): ball diameter over box height against 0.22 m over 1.80 m, the size ratio of B4 as a feature. No depth model.
+- Motion (1): cosine between the ball's velocity after the frame and the direction from the box centre to the ball.
+- Pose (5): foot and head distance in keypoint heights on the frame and the smallest over ±2 frames; has a pose. Empty for the candidates beyond the two posed players.
+
+Printed by `bfcv run` as diagnostics, not stored and not gated: the plain pose rule (the candidate with the nearest foot or head, else the nearest box) and the ranker without the pose features.
+
+Known limits, written down before the run:
+
+- 373 labels with a player id from 33 clips and 9 matches; about 40 wrong attributions per ball to learn from.
+- At first contact the right player mostly has no pose in step 1, so the model has box geometry, size and motion there.
+- The ground-truth player boxes are used in both variants, as everywhere in Project 2.
+
+First numbers: not run yet.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

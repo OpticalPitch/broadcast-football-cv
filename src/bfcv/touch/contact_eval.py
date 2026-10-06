@@ -15,7 +15,12 @@ from dataclasses import dataclass, field, fields
 import pandas as pd
 
 from bfcv.io import ClipInfo
-from bfcv.touch.config import ClassifierPassRule, ContactPassRule, RestKickPassRule
+from bfcv.touch.config import (
+    AttributionPassRule,
+    ClassifierPassRule,
+    ContactPassRule,
+    RestKickPassRule,
+)
 from bfcv.touch.labels import TouchLabel, TouchWindow
 
 CHECK = "touch"
@@ -371,3 +376,41 @@ def rest_kick_pass_line(
     met = met and ok
     parts.append(f"F1 {100 * f1[0]:.1f}% (>= {100 * f1[1]:.1f}%: {'yes' if ok else 'no'})")
     return f"pass rule +-{r}: {', '.join(parts)} -> {'met' if met else 'NOT met'}"
+
+
+def attribution_line(name: str, c: ContactCounts, radius: int) -> str:
+    """Attribution accuracy over all matched labels with a player id and per event type."""
+    cells = [f"all {_count_pct(c.n_attr_right.get(radius, 0), c.n_attr_scored.get(radius, 0))}"]
+    for e in EVENTS:
+        right = c.n_attr_right_by_event.get(radius, {}).get(e, 0)
+        scored = c.n_attr_scored_by_event.get(radius, {}).get(e, 0)
+        cells.append(f"{e} {_count_pct(right, scored)}")
+    return f"{name}, right player at +-{radius}: " + "; ".join(cells)
+
+
+def _count_pct(a: int, b: int) -> str:
+    return f"{a}/{b}" + (f" ({100 * a / b:.1f}%)" if b else "")
+
+
+def attribution_pass_line(
+    c: ContactCounts, baseline: ContactCounts, rule: AttributionPassRule
+) -> str:
+    """One line with the two conditions of the attribution pass rule and the verdict.
+
+    Both against ``baseline``, the input touches scored on the same clips: attribution
+    accuracy at least ``rule.min_gain`` higher, first contacts with the right player
+    not fewer.
+    """
+    r = rule.radius
+    acc = _ratio(c.n_attr_right.get(r, 0), c.n_attr_scored.get(r, 0))
+    base = _ratio(baseline.n_attr_right.get(r, 0), baseline.n_attr_scored.get(r, 0))
+    first = c.n_attr_right_by_event.get(r, {}).get("first_contact", 0)
+    base_first = baseline.n_attr_right_by_event.get(r, {}).get("first_contact", 0)
+    ok_acc, ok_first = bool(acc >= base + rule.min_gain), first >= base_first
+    verdict = "met" if ok_acc and ok_first else "NOT met"
+    return (
+        f"pass rule +-{r}: attribution {100 * acc:.1f}% "
+        f"(>= {100 * (base + rule.min_gain):.1f}%: {'yes' if ok_acc else 'no'}), "
+        f"first contact right {first} (>= {base_first}: {'yes' if ok_first else 'no'}) "
+        f"-> {verdict}"
+    )

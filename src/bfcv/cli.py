@@ -32,6 +32,19 @@ from bfcv.io import (
 )
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 from bfcv.touch.annotate import TouchSession, run_annotate_window
+from bfcv.touch.attribution import (
+    ATTRIBUTION_FEATURE_GROUPS,
+    ATTRIBUTION_FEATURES,
+    CANDIDATE_COLUMNS,
+    ClipAttribution,
+    TouchCandidates,
+    build_scene,
+    candidate_features,
+    candidate_rows,
+    held_out_attribution,
+    pose_rule_pick,
+    training_rows,
+)
 from bfcv.touch.ball_boxes import load_ball_boxes, top_box_positions
 from bfcv.touch.ball_series import BallSeries, from_gt, from_track_rows
 from bfcv.touch.ball_track import ChainBallTracker, track_rows
@@ -53,6 +66,7 @@ from bfcv.touch.classifier import (
     with_columns,
 )
 from bfcv.touch.config import (
+    AttributionRunConfig,
     BallTrackRunConfig,
     CameraMotionRunConfig,
     ClassifierRunConfig,
@@ -73,6 +87,8 @@ from bfcv.touch.contact import (
 from bfcv.touch.contact_eval import (
     ContactCounts,
     Detection,
+    attribution_line,
+    attribution_pass_line,
     classifier_pass_line,
     detections_by_clip,
     event_lines,
@@ -158,6 +174,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "attribution" in raw:
+        return _run_attribution(AttributionRunConfig.from_dict(path.stem, raw))
     if "rest_kick" in raw:
         return _run_rest_kick(RestKickRunConfig.from_dict(path.stem, raw))
     if "classifier" in raw:
@@ -426,7 +444,8 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
 
 
 def _contact_clips(
-    cfg: ContactRunConfig | ClassifierRunConfig | RestKickRunConfig, command: str
+    cfg: ContactRunConfig | ClassifierRunConfig | RestKickRunConfig | AttributionRunConfig,
+    command: str,
 ) -> list[ClipInfo] | None:
     """The labelled clips of a touch config, None (after a message) if there is none."""
     try:
@@ -445,7 +464,7 @@ def _contact_clips(
 
 
 def _touch_tables(
-    cfg: ContactRunConfig | ClassifierRunConfig,
+    cfg: ContactRunConfig | ClassifierRunConfig | AttributionRunConfig,
 ) -> tuple[dict[str, FrameMotion], dict[str, pd.DataFrame], dict[str, pd.DataFrame]] | None:
     """Camera motion, ball track rows and pose rows by ``clip_id``, as far as the config
     names them; None (after a message) if a named table is missing."""
@@ -473,7 +492,7 @@ def _touch_tables(
 
 
 def _ball_series(
-    cfg: ContactRunConfig | ClassifierRunConfig,
+    cfg: ContactRunConfig | ClassifierRunConfig | AttributionRunConfig,
     clip: ClipInfo,
     window: TouchWindow,
     labels: dict,
@@ -566,7 +585,9 @@ def _run_contact(cfg: ContactRunConfig) -> int:
 
 
 def _eval_touch_table(
-    cfg: ContactRunConfig | ClassifierRunConfig | RestKickRunConfig, header: str, with_f1: bool
+    cfg: ContactRunConfig | ClassifierRunConfig | RestKickRunConfig | AttributionRunConfig,
+    header: str,
+    with_f1: bool,
 ) -> tuple[list[ClipInfo], list[tuple[ClipInfo, ContactCounts]], bool, Path] | None:
     """Score the stored touches of a touch config against the hand labels.
 
@@ -987,12 +1008,207 @@ def _eval_rest_kick(cfg: RestKickRunConfig) -> int:
     return 0 if perfect else 1
 
 
+def _run_attribution(cfg: AttributionRunConfig) -> int:
+    """B5: give every stored touch to one of the boxes nearest the ball, chosen by a
+    model that saw no label of the touch's clip or match."""
+    for target in (cfg.output, cfg.candidates):
+        if (REPO_ROOT / target).resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+            print(f"bfcv run: touch output must not be under data/: {target}", file=sys.stderr)
+            return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    for what, path in (("input touch table", cfg.input_touches), ("kick table", cfg.kicks)):
+        if path is not None and not (REPO_ROOT / path).is_file():
+            print(f"bfcv run: no {what}: {path}", file=sys.stderr)
+            return 1
+    tables = _touch_tables(cfg)
+    if tables is None:
+        return 1
+    motions, track_rows_of, pose_rows_of = tables
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    stored = pd.read_parquet(REPO_ROOT / cfg.input_touches)
+    kick_of: dict[str, int] = {}
+    if cfg.kicks is not None:
+        kicks = pd.read_parquet(REPO_ROOT / cfg.kicks).dropna(subset=["kick_frame"])
+        kick_of = dict(zip(kicks["clip_id"], kicks["kick_frame"].astype(int), strict=True))
+    att = cfg.attribution
+    print(
+        f"config {cfg.name}  clips {len(clips)}  ball {cfg.ball}  "
+        f"candidates {att.n_candidates}  held out by {att.fold_by}",
+        flush=True,
+    )
+
+    data: list[ClipAttribution] = []
+    own_of: dict[str, pd.DataFrame] = {}
+    n_kept_kicks = n_no_candidates = 0
+    for clip in clips:
+        window = windows[clip.clip_id]
+        labels = load_labels(clip.clip_path)
+        series = _ball_series(cfg, clip, window, labels, track_rows_of)
+        if series is None:
+            return 1
+        scene = build_scene(
+            series,
+            motions.get(clip.clip_id),
+            pose_rows_of.get(clip.clip_id, pd.DataFrame(columns=POSE_COLUMNS)),
+            gt_boxes_by_frame(labels),
+            cfg.contact,
+            cfg.proximity,
+        )
+        game_id = labels.get("info", {}).get("game_id")
+        if att.fold_by == "match" and game_id is None:
+            print(f"bfcv run: no game_id in the labels of {clip.clip_id}", file=sys.stderr)
+            return 1
+        own = stored[stored["clip_id"] == clip.clip_id].reset_index(drop=True)
+        own_of[clip.clip_id] = own
+        touches: list[TouchCandidates] = []
+        for index, frame in enumerate(own["frame_idx"].astype(int).tolist()):
+            if kick_of.get(clip.clip_id) == frame:
+                n_kept_kicks += 1  # the kick from the rest keeps its player
+                continue
+            found = candidate_features(scene, frame, att)
+            if found is None:
+                n_no_candidates += 1
+                continue
+            touches.append(TouchCandidates(index, frame, found[0], found[1]))
+        train_x, train_y = training_rows(scene, touch_labels.get(clip.clip_id, []), att)
+        group = clip.clip_id if att.fold_by == "clip" else f"{clip.split}/{game_id}"
+        data.append(ClipAttribution(clip.clip_id, group, train_x, train_y, touches))
+    n_touches = sum(len(c.touches) for c in data)
+    print(
+        f"{len(stored)} touches, {n_touches} with candidates, {n_kept_kicks} kicks from the "
+        f"rest kept, {n_no_candidates} without a ball position or a box kept; "
+        f"{sum(len(c.train_y) for c in data)} training rows, "
+        f"{sum(int(c.train_y.sum()) for c in data)} of the labelled player, "
+        f"{len({c.group for c in data})} held-out groups",
+        flush=True,
+    )
+
+    def make_model() -> HistGbFrameClassifier:
+        return HistGbFrameClassifier(att.model)
+
+    def counts(pick: dict[str, dict[int, int]]) -> ContactCounts:
+        """Score the touches with the given player per clip and touch row."""
+        per_clip = []
+        for clip in clips:
+            own = own_of[clip.clip_id]
+            ids = [None if pd.isna(t) else int(t) for t in own["track_id"]]
+            for index, track_id in pick.get(clip.clip_id, {}).items():
+                ids[index] = track_id
+            found = [Detection(int(f), t) for f, t in zip(own["frame_idx"], ids, strict=True)]
+            per_clip.append(
+                count_contact_clip(
+                    windows[clip.clip_id],
+                    touch_labels.get(clip.clip_id, []),
+                    found,
+                    cfg.touch_radii,
+                )
+            )
+        return pool_contact(per_clip)
+
+    results = held_out_attribution(data, make_model)
+    touch_tables: list[pd.DataFrame] = []
+    candidate_tables: list[pd.DataFrame] = []
+    for clip, clip_data in zip(clips, data, strict=True):
+        own = own_of[clip.clip_id].copy()
+        for touch, result in zip(clip_data.touches, results[clip.clip_id], strict=True):
+            own.loc[touch.index, "track_id"] = result.track_id
+            candidate_tables.append(
+                candidate_rows(clip.split, clip.clip_id, clip.action_class, touch, result)
+            )
+        touch_tables.append(own)
+    candidates = (
+        pd.concat(candidate_tables, ignore_index=True)
+        if candidate_tables
+        else pd.DataFrame(columns=CANDIDATE_COLUMNS)
+    )
+    for target, table in (
+        (cfg.output, pd.concat(touch_tables, ignore_index=True)),
+        (cfg.candidates, candidates),
+    ):
+        (REPO_ROOT / target).parent.mkdir(parents=True, exist_ok=True)
+        table.to_parquet(REPO_ROOT / target, index=False)
+        print(f"wrote: {target}")
+
+    radius = max(cfg.touch_radii) if cfg.pass_rule is None else cfg.pass_rule.radius
+    ranker = {c: {r.index: r.track_id for r in rows} for c, rows in results.items()}
+    no_pose = [
+        i
+        for i, name in enumerate(ATTRIBUTION_FEATURES)
+        if name not in ATTRIBUTION_FEATURE_GROUPS["pose"]
+    ]
+    without_pose = {
+        c: {r.index: r.track_id for r in rows}
+        for c, rows in held_out_attribution(data, make_model, no_pose).items()
+    }
+    pose_rule = {c.clip_id: {t.index: pose_rule_pick(t) for t in c.touches} for c in data}
+    changed = 0
+    for c in data:
+        before = own_of[c.clip_id]["track_id"].tolist()
+        changed += sum(
+            pd.isna(before[r.index]) or int(before[r.index]) != r.track_id
+            for r in results[c.clip_id]
+        )
+    print(f"player changed for {changed} of {n_touches} touches")
+    print(attribution_line("input touches (nearest box)", counts({}), radius))
+    print(attribution_line("ranker", counts(ranker), radius))
+    print("== diagnostics, not stored and not part of the pass rule")
+    print(attribution_line("plain pose rule", counts(pose_rule), radius))
+    print(attribution_line("ranker without the pose features", counts(without_pose), radius))
+    return 0
+
+
+def _eval_attribution(cfg: AttributionRunConfig) -> int:
+    """B5: score the touches of an attribution run beside the touches it started from."""
+    if not (REPO_ROOT / cfg.input_touches).is_file():
+        print(f"bfcv eval: missing input: {cfg.input_touches}", file=sys.stderr)
+        return 1
+    scored = _eval_touch_table(cfg, f"attribution, held out by {cfg.attribution.fold_by}", True)
+    if scored is None:
+        return 1
+    clips, runs, perfect, out = scored
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    labels = load_touches(REPO_ROOT / cfg.touches)
+    found = detections_by_clip(pd.read_parquet(REPO_ROOT / cfg.input_touches))
+    baseline = pool_contact(
+        [
+            count_contact_clip(
+                windows[clip.clip_id],
+                labels.get(clip.clip_id, []),
+                found.get(clip.clip_id, []),
+                cfg.touch_radii,
+            )
+            for clip in clips
+        ]
+    )
+    pooled = pool_contact([c for _, c in runs])
+    radius = max(cfg.touch_radii) if cfg.pass_rule is None else cfg.pass_rule.radius
+    print("== against the input touches")
+    print(attribution_line("input touches (nearest box)", baseline, radius))
+    print(attribution_line("learned attribution", pooled, radius))
+    same = all(
+        pooled.n_matched.get(r) == baseline.n_matched.get(r)
+        and pooled.n_detections.get(r) == baseline.n_detections.get(r)
+        for r in cfg.touch_radii
+    )
+    print(f"detections and matches as the input touches: {'yes' if same else 'NO'}")
+    if cfg.pass_rule is not None:
+        print(attribution_pass_line(pooled, baseline, cfg.pass_rule))
+    print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
+    print(f"results: {out}")
+    return 0 if perfect and same else 1
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "attribution" in raw:
+        return _eval_attribution(AttributionRunConfig.from_dict(path.stem, raw))
     if "rest_kick" in raw:
         return _eval_rest_kick(RestKickRunConfig.from_dict(path.stem, raw))
     if "classifier" in raw:

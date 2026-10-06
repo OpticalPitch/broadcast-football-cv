@@ -234,13 +234,13 @@ def test_configs_load_and_carry_the_fixed_protocol_and_pass_rule() -> None:
     for field in same:
         assert repr(getattr(gt, field)) == repr(getattr(track, field)), field
     c = gt.classifier
-    assert (c.label_radius, c.nms_radius, c.fold_by, c.inner_folds) == (2, 2, "clip", 4)
+    assert (c.label_radius, c.nms_radius, c.fold_by, c.inner_folds) == (2, 2, "match", 4)
     assert c.feature_groups == ("trajectory", "proximity") and c.threshold_radius == 5
     assert c.threshold_grid == tuple(round(0.05 * i, 2) for i in range(1, 20))
     assert c.model == HistGbConfig(200, 0.05, 8, 20, 1.0, "balanced", 0)
     assert [(d.feature_groups, d.fold_by) for d in c.diagnostics] == [
-        (("trajectory",), "clip"),
-        (("trajectory", "proximity"), "match"),
+        (("trajectory",), "match"),
+        (("trajectory", "proximity"), "clip"),
     ]
     assert gt.features.half_windows == (5, 3) and gt.contact.half_window == 5
     assert (gt.contact.min_samples, gt.contact.nms_radius, gt.contact.max_bridge) == (3, 2, 10)
@@ -325,6 +325,16 @@ def classifier_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     }
     config["paths"] = {"pose": "out/pose.parquet"}
     config["classifier"]["inner_folds"] = 2
+    # Four clips from three matches: one clip is held out at a time here.
+    config["classifier"]["fold_by"] = "clip"
+    config["classifier"]["diagnostics"] = [
+        {"name": "trajectory only", "feature_groups": ["trajectory"], "fold_by": "clip"},
+        {
+            "name": "match held out",
+            "feature_groups": ["trajectory", "proximity"],
+            "fold_by": "match",
+        },
+    ]
     config["classifier"]["threshold_grid"] = [0.3, 0.5, 0.7]
     config["classifier"]["model"] = {
         "max_iter": 30,

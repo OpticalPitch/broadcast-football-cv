@@ -682,9 +682,9 @@ Protocol (`bfcv.touch.classifier.held_out_scores`), fixed 2026-10-06 and written
 
 | Setting | Value | Reason |
 |---|---|---|
-| Held out | one clip at a time, 33 folds | 391 labels on 33 clips; every stored touch comes from a model that did not see its clip |
+| Held out | one match at a time, 9 folds | the 33 clips come from 9 matches; every stored touch comes from a model that did not see its match |
 | Target | frame within 2 frames of a label | the tighter eval radius; about 5 positive frames per touch |
-| Threshold | per fold, grid 0.05 to 0.95 in steps of 0.05, best F1 at ±5 on out-of-fold scores of the 32 training clips (4 folds by clip), of equal ones the lowest | the held-out clip never enters it |
+| Threshold | per fold, grid 0.05 to 0.95 in steps of 0.05, best F1 at ±5 on out-of-fold scores of the clips of the 8 training matches (4 folds by match), of equal ones the lowest | the held-out match never enters it |
 | Peak | score at the threshold or more, no larger value within 2 frames | the B3 peak rule (`candidate_frames`) |
 | Model | `max_iter` 200, `learning_rate` 0.05, `max_leaf_nodes` 8, `min_samples_leaf` 20, `l2_regularization` 1.0, `class_weight` balanced, no early stopping, `random_state` 0 | small and regularised for about 2,000 positive frames; no search over these values |
 
@@ -695,12 +695,12 @@ Features (`bfcv.touch.features.frame_features`, 39 columns, NaN where a value ca
 - Not a feature: frame index, place in the window, clip, match, action class. The kick sits at frame 152 to 176 in every clip, a position feature would learn that.
 - One difference to the approved plan: it listed the ratio of the two speeds. Built is the balance, because the plain ratio has no value for a resting ball before the kick.
 
-Found while building, before any run: the 33 clips come from 9 matches (3 or 4 clips each, `game_id` of the GSR labels). Leave one clip out therefore trains on other clips of the same match: same teams, stadium and camera. The features are geometric, not appearance, so the expected effect is small, but it is not measured yet. The pass rule stays on leave one clip out as decided. `bfcv run` prints the same protocol with whole matches held out (9 folds) as a diagnostic, and `classifier.fold_by: match` makes it the stored run.
+Found while building, before any run: the 33 clips come from 9 matches (3 or 4 clips each, `game_id` of the GSR labels). Leave one clip out, as first approved, would train on other clips of the same match: same teams, stadium and camera. Decided by the user on 2026-10-06, before the first run: whole matches are held out (`classifier.fold_by: match`), and the pass rule is judged on that run. The bounds are unchanged; the baselines they come from are rules without training, so the protocol does not touch them.
 
 Diagnostics printed by `bfcv run`, not stored and not part of the pass rule:
 
-- Trajectory group alone, one clip held out: what the distance to the players adds as a feature.
-- Both groups, whole matches held out: what the shared matches are worth.
+- Trajectory group alone, matches held out: what the distance to the players adds as a feature.
+- Both groups, one clip held out (33 folds): what sharing a match is worth.
 
 Known limits, written down before the run:
 

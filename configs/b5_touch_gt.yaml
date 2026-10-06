@@ -43,11 +43,12 @@ features:  # all values in frames
 classifier:
   label_radius: 2  # a frame is a positive within 2 frames of a label, the tighter eval radius
   nms_radius: 2  # a touch is a score peak with no larger value within 2 frames, as B3
-  # Each clip is scored by a model trained on the other 32 (leave one clip out).
-  fold_by: clip
+  # The 33 clips come from 9 matches (3 or 4 each). All clips of a match are held out
+  # together, so a clip is scored by a model trained on the other 8 matches.
+  fold_by: match
   feature_groups: [trajectory, proximity]
-  # The score threshold used on a held-out clip is the grid value with the best F1 at
-  # +-5 on out-of-fold scores of its 32 training clips (4 folds by clip).
+  # The score threshold used on a held-out match is the grid value with the best F1 at
+  # +-5 on out-of-fold scores of the clips of its 8 training matches (4 folds by match).
   inner_folds: 4
   threshold_radius: 5
   threshold_grid: [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50,
@@ -65,9 +66,9 @@ classifier:
   # Printed by `bfcv run`, not stored and not part of the pass rule.
   diagnostics:
     # What the distance to the players adds as a feature.
-    - {name: trajectory only, feature_groups: [trajectory], fold_by: clip}
-    # The 33 clips come from 9 matches; here all clips of a match are held out together.
-    - {name: match held out, feature_groups: [trajectory, proximity], fold_by: match}
+    - {name: trajectory only, feature_groups: [trajectory], fold_by: match}
+    # What sharing a match is worth: one clip held out, the other 32 train.
+    - {name: clip held out, feature_groups: [trajectory, proximity], fold_by: clip}
 
 score:
   touch_radii: [2, 5]  # precision and recall at +-2 and +-5 frames
@@ -78,7 +79,7 @@ score:
   pass_rule: {radius: 5, min_f1: 0.661, min_precision: 0.611, min_recall: 0.611}
 
 outputs:
-  # One row per detected touch, each from a model that was not trained on its clip: split,
+  # One row per detected touch, each from a model that was not trained on its match: split,
   # clip_id, action_class, frame_idx, track_id (nearest box), body_point and dist_norm
   # (empty), change_diam_per_frame.
   touches: outputs/b5_touch_gt/touches.parquet

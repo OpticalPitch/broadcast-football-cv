@@ -703,7 +703,7 @@ class ClassifierRunConfig:
         results_dir: directory of the eval results tables.
         pass_rule: bounds over all clips; None for a run without a pass rule.
         output: detected touches (``bfcv.touch.contact.TOUCH_COLUMNS``), every one from
-            a model that was not trained on its clip, relative to the repo root.
+            a model that was not trained on its held-out unit, relative to the repo root.
         frame_scores: the out-of-fold score of every window frame
             (``bfcv.touch.classifier.SCORE_COLUMNS``), relative to the repo root.
     """

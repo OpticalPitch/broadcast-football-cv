@@ -927,3 +927,176 @@ class RestKickRunConfig:
             output=Path(d["outputs"]["touches"]),
             kicks=Path(d["outputs"]["kicks"]),
         )
+
+
+@dataclass(frozen=True)
+class AttributionConfig:
+    """Learned attribution of a touch to a player; all radii and offsets in frames.
+
+    Attributes:
+        n_candidates: the boxes nearest the ball on the touch frame that are ranked.
+        train_offsets: a label trains on its own frame shifted by each of these offsets,
+            since a detected touch is rarely exactly on the label.
+        window_radius: the box distance is also summarised over this many frames before
+            and after the frame.
+        trend_offset: the box distance is compared with the one this many frames before
+            and after the frame.
+        pose_radius: the smallest body distance is also taken over this many frames
+            before and after the frame.
+        near_height: a candidate counts as near the ball within this many box heights.
+        ball_diameter_m, player_height_m: real sizes behind the size ratio of ball
+            diameter over box height.
+        fold_by: ``clip`` or ``match``, the unit held out together.
+        model: model settings.
+    """
+
+    n_candidates: int
+    train_offsets: tuple[int, ...]
+    window_radius: int
+    trend_offset: int
+    pose_radius: int
+    near_height: float
+    ball_diameter_m: float
+    player_height_m: float
+    fold_by: str
+    model: HistGbConfig
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> AttributionConfig:
+        offsets = tuple(int(v) for v in d["train_offsets"])
+        if 0 not in offsets:
+            raise ValueError("attribution.train_offsets must contain 0, the label frame")
+        if int(d["n_candidates"]) < 2:
+            raise ValueError("attribution.n_candidates must be at least 2")
+        return cls(
+            n_candidates=int(d["n_candidates"]),
+            train_offsets=offsets,
+            window_radius=int(d["window_radius"]),
+            trend_offset=int(d["trend_offset"]),
+            pose_radius=int(d["pose_radius"]),
+            near_height=float(d["near_height"]),
+            ball_diameter_m=float(d["ball_diameter_m"]),
+            player_height_m=float(d["player_height_m"]),
+            fold_by=_fold_by(d["fold_by"]),
+            model=HistGbConfig.from_dict(d["model"]),
+        )
+
+
+@dataclass(frozen=True)
+class AttributionPassRule:
+    """Pass rule of the learned attribution, at ``radius`` frames.
+
+    Both conditions are taken against the input touches (the nearest box) scored in the
+    same eval: attribution accuracy at least ``min_gain`` higher, and the number of
+    first contacts with the right player not lower.
+
+    Attributes:
+        radius: matching radius, one of the eval's ``touch_radii``.
+        min_gain: lower bound of the gain in attribution accuracy, as a fraction.
+    """
+
+    radius: int
+    min_gain: float
+
+
+@dataclass(frozen=True)
+class AttributionRunConfig:
+    """B5 learned attribution over the touches of an earlier run, and its touch eval.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        ball, ball_track, camera_motion, pose, pad_frames: the ball, the camera motion
+            and the poses the features are taken from, as in ``ClassifierRunConfig``.
+        contact: trajectory settings for the ball's velocity; ``min_change`` and
+            ``nms_radius`` are not used.
+        proximity: body distance settings; ``max_dist`` and ``frame_radius`` are not used.
+        input_touches: the touches to attribute (``TOUCH_COLUMNS``), relative to the
+            repo root. Their frames are kept, only ``track_id`` is rewritten.
+        kicks: kick table of a kick-from-the-rest run
+            (``bfcv.touch.rest_kick.KICK_COLUMNS``), relative to the repo root, or None.
+            A touch on a clip's kick frame keeps its player.
+        attribution: candidate, feature and model settings.
+        touch_radii: matching radii of the eval in frames, ascending.
+        results_dir: directory of the eval results tables.
+        pass_rule: bounds; None for a run without a pass rule.
+        output: the touches with the learned ``track_id``, relative to the repo root.
+        candidates: every candidate of every touch with its score
+            (``bfcv.touch.attribution.CANDIDATE_COLUMNS``), relative to the repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    ball: str
+    ball_track: Path | None
+    camera_motion: Path | None
+    pose: Path
+    pad_frames: int
+    contact: ContactConfig
+    proximity: ProximityConfig
+    input_touches: Path
+    kicks: Path | None
+    attribution: AttributionConfig
+    touch_radii: tuple[int, ...]
+    results_dir: Path
+    pass_rule: AttributionPassRule | None
+    output: Path
+    candidates: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> AttributionRunConfig:
+        ball_cfg, paths, score = d["ball"], d["paths"], d["score"]
+        ball = str(ball_cfg["source"])
+        if ball not in ("gt", "track"):
+            raise ValueError(f"ball.source must be gt or track, not {ball!r}")
+        ball_track, camera_motion = paths.get("ball_track"), paths.get("camera_motion")
+        if (ball == "track") != (ball_track is not None):
+            raise ValueError("paths.ball_track is set if and only if ball.source is track")
+        radii = tuple(sorted(int(r) for r in score["touch_radii"]))
+        raw_rule = score.get("pass_rule")
+        if raw_rule is not None and int(raw_rule["radius"]) not in radii:
+            raise ValueError("score.pass_rule.radius must be one of score.touch_radii")
+        low, high = (float(v) for v in d["proximity"]["height_ratio"])
+        kicks = paths.get("kicks")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            ball=ball,
+            ball_track=None if ball_track is None else Path(ball_track),
+            camera_motion=None if camera_motion is None else Path(camera_motion),
+            pose=Path(paths["pose"]),
+            pad_frames=int(ball_cfg["pad_frames"]),
+            contact=ContactConfig(
+                half_window=int(ball_cfg["half_window"]),
+                min_samples=int(ball_cfg["min_samples"]),
+                min_change=float("nan"),
+                nms_radius=0,
+                max_bridge=int(ball_cfg["max_bridge"]),
+            ),
+            proximity=ProximityConfig(
+                max_dist=float("nan"),
+                frame_radius=0,
+                min_keypoint_score=float(d["proximity"]["min_keypoint_score"]),
+                min_height_ratio=low,
+                max_height_ratio=high,
+            ),
+            input_touches=Path(paths["input_touches"]),
+            kicks=None if kicks is None else Path(kicks),
+            attribution=AttributionConfig.from_dict(d["attribution"]),
+            touch_radii=radii,
+            results_dir=Path(score["results_dir"]),
+            pass_rule=None
+            if raw_rule is None
+            else AttributionPassRule(
+                radius=int(raw_rule["radius"]), min_gain=float(raw_rule["min_gain"])
+            ),
+            output=Path(d["outputs"]["touches"]),
+            candidates=Path(d["outputs"]["candidates"]),
+        )

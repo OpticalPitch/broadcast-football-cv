@@ -309,6 +309,19 @@ def test_configs_load_and_differ_only_in_the_ball_and_the_inputs() -> None:
     assert gt.pass_rule == AttributionPassRule(radius=5, min_gain=0.03)
 
 
+@pytest.mark.parametrize("ball", ["gt", "track"])
+def test_step_2_configs_differ_from_step_1_only_in_the_pose_and_the_outputs(ball: str) -> None:
+    one, two = _config(ball), _config(f"{ball}_k5")
+    assert two["paths"].pop("pose") == f"outputs/b5_pose_{ball}_k5/pose.parquet"
+    assert two.pop("outputs") == {
+        "touches": f"outputs/b5_attr_{ball}_k5/touches.parquet",
+        "candidates": f"outputs/b5_attr_{ball}_k5/candidates.parquet",
+    }
+    del one["paths"]["pose"], one["outputs"]
+    assert two == one
+    AttributionRunConfig.from_dict(f"b5_attr_{ball}_k5", _config(f"{ball}_k5"))
+
+
 @pytest.mark.parametrize(
     ("section", "key", "value", "message"),
     [

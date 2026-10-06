@@ -413,7 +413,30 @@ Known limits, written down before the run:
 - Two touches less than 3 frames apart give one candidate.
 - The pipeline ball is off the ball in 23.0% and 28.9% of the ground-truth frames, SNGS-193 follows a static object, and the ground-truth ball box lags on a fast ball.
 
-Baseline numbers: open, `bfcv run` and `bfcv eval` on `b3_kink_gt` and `b3_kink_track`.
+Baseline result 2026-10-06 (`bfcv eval b3_kink_gt` and `b3_kink_track`, commit 127853f, 33 windows, 391 labels; the labels scored against themselves are perfect in both runs):
+
+| Ball | Action | Labels | Detections | Precision ±2 | Recall ±2 | Attribution ±2 | Precision ±5 | Recall ±5 | Attribution ±5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Ground truth | Corner | 233 | 239 | 59.8% | 61.4% | 92.2% | 62.3% | 63.9% | 91.8% |
+| Ground truth | Direct free-kick | 158 | 152 | 56.6% | 54.4% | 89.5% | 59.2% | 57.0% | 87.5% |
+| Ground truth | All | 391 | 391 | 58.6% | 58.6% | 91.2% | 61.1% | 61.1% | 90.3% |
+| Track | Corner | 233 | 347 | 30.8% | 45.9% | 71.4% | 34.9% | 51.9% | 67.2% |
+| Track | Direct free-kick | 158 | 276 | 26.4% | 46.2% | 68.8% | 29.7% | 51.9% | 66.7% |
+| Track | All | 391 | 623 | 28.9% | 46.0% | 70.4% | 32.6% | 51.9% | 67.0% |
+
+Recall within ±5 per labelled body part:
+
+| Ball | Foot (315) | Head (46) | Other (30) |
+|---|---|---|---|
+| Ground truth | 56.2% | 95.7% | 60.0% |
+| Track | 46.7% | 76.1% | 70.0% |
+
+- With a perfect ball the trajectory change alone finds 61% of the touches, and 61% of its candidates are touches. This is the ceiling of rule v1 on recall: the proximity test only removes candidates.
+- Headers are found (96%), foot touches are the loss (56%). The clips with many short foot touches are the weakest: SNGS-109 26.1% (23 labels, 6 detections), 100 20.0%, 198 25.0%, 122 41.2%, 050 40.0%. Consistent with the stated limit of `min_change` (touches below 3.9 m/s) and of two touches inside one fit window; not looked at per touch.
+- Timing is not the problem: ±2 and ±5 differ by 2.5 points on the ground-truth ball. A candidate is either on the touch or not near one.
+- The pipeline ball costs 9 points of recall (51.9% against 61.1%) and half of the precision (32.6% against 61.1%): 623 candidates against 391, the extra ones come from the track (jumps between objects, piece ends). SNGS-103 has 47 candidates for 13 labels, 071 41 for 8, 135 32 for 11.
+- Nearest-box attribution is right in 90% of the matched touches on the ground-truth ball, as B2 measured at the label frames (89.5%), and in 67% on the track.
+- Nothing was changed after the run.
 
 ## B4: Depth check
 

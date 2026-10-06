@@ -39,6 +39,7 @@ from bfcv.touch.ball_track_eval import TrackCounts, count_clip
 from bfcv.touch.ball_track_eval import summary_lines as track_summary_lines
 from bfcv.touch.camera_motion import (
     LkCameraMotion,
+    join_motion,
     load_motion,
     motion_clip,
     motion_rows,
@@ -57,6 +58,8 @@ from bfcv.touch.config import (
     ClassifierRunConfig,
     ContactRunConfig,
     PoseRunConfig,
+    RestKickRunConfig,
+    load_ball_track_run_config,
     load_touch_label_config,
 )
 from bfcv.touch.contact import (
@@ -75,7 +78,9 @@ from bfcv.touch.contact_eval import (
     event_lines,
     f1_rows,
     f1_score,
+    kick_recall,
     pass_rule_line,
+    rest_kick_pass_line,
     result_rows,
 )
 from bfcv.touch.contact_eval import count_clip as count_contact_clip
@@ -85,6 +90,15 @@ from bfcv.touch.features import feature_columns, feature_groups, frame_features,
 from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
+from bfcv.touch.rest_kick import (
+    kick_from_rest,
+    kick_row,
+    kick_table,
+    kick_touch,
+    merge_kick,
+    seed_from_click,
+    seed_from_pitch,
+)
 from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -144,6 +158,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "rest_kick" in raw:
+        return _run_rest_kick(RestKickRunConfig.from_dict(path.stem, raw))
     if "classifier" in raw:
         return _run_classifier(ClassifierRunConfig.from_dict(path.stem, raw))
     if "contact" in raw:
@@ -291,6 +307,9 @@ def _run_camera_motion(cfg: CameraMotionRunConfig) -> int:
         except FileNotFoundError as e:
             print(f"bfcv run: {e}", file=sys.stderr)
             return 1
+        if cfg.lead_in_first_frame is not None:
+            # The lead-in: up to and including the first detector frame.
+            frames = np.arange(cfg.lead_in_first_frame, int(frames[0]) + 1, dtype=np.int64)
         motion, n_inliers = motion_clip(
             clip.clip_id, frames, lambda f, clip=clip: load_frame(clip.clip_path, f), estimator
         )
@@ -407,7 +426,7 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
 
 
 def _contact_clips(
-    cfg: ContactRunConfig | ClassifierRunConfig, command: str
+    cfg: ContactRunConfig | ClassifierRunConfig | RestKickRunConfig, command: str
 ) -> list[ClipInfo] | None:
     """The labelled clips of a touch config, None (after a message) if there is none."""
     try:
@@ -547,7 +566,7 @@ def _run_contact(cfg: ContactRunConfig) -> int:
 
 
 def _eval_touch_table(
-    cfg: ContactRunConfig | ClassifierRunConfig, header: str, with_f1: bool
+    cfg: ContactRunConfig | ClassifierRunConfig | RestKickRunConfig, header: str, with_f1: bool
 ) -> tuple[list[ClipInfo], list[tuple[ClipInfo, ContactCounts]], bool, Path] | None:
     """Score the stored touches of a touch config against the hand labels.
 
@@ -824,12 +843,158 @@ def _eval_classifier(cfg: ClassifierRunConfig) -> int:
     return 0 if perfect else 1
 
 
+def _run_rest_kick(cfg: RestKickRunConfig) -> int:
+    """B5: put the set-piece kick, taken from the end of the ball's rest, into the
+    classifier touches."""
+    for target in (cfg.output, cfg.kicks):
+        if (REPO_ROOT / target).resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+            print(f"bfcv run: touch output must not be under data/: {target}", file=sys.stderr)
+            return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    if not (REPO_ROOT / cfg.ball_track_config).is_file():
+        print(f"bfcv run: no ball track config: {cfg.ball_track_config}", file=sys.stderr)
+        return 1
+    track_cfg = load_ball_track_run_config(REPO_ROOT / cfg.ball_track_config)
+    inputs = {
+        "window camera motion table": track_cfg.camera_motion,
+        "lead-in camera motion table": cfg.lead_in_motion,
+        "ball position table": cfg.ball_positions,
+        "homography cache": cfg.homographies,
+        "classifier touch table": cfg.classifier_touches,
+    }
+    for what, path in inputs.items():
+        if path is None or not (REPO_ROOT / path).is_file():
+            print(f"bfcv run: no {what}: {path}", file=sys.stderr)
+            return 1
+    window_motion = load_motion(REPO_ROOT / track_cfg.camera_motion)
+    lead_motion = load_motion(REPO_ROOT / cfg.lead_in_motion)
+    positions = pd.read_parquet(REPO_ROOT / cfg.ball_positions).set_index("clip_id")
+    calib = TVCalibCache(REPO_ROOT / cfg.homographies)
+    clicks = load_ball_clicks(REPO_ROOT / cfg.clicks)
+    classifier = pd.read_parquet(REPO_ROOT / cfg.classifier_touches)
+    tracker = ChainBallTracker(track_cfg.track)
+    print(f"config {cfg.name}  clips {len(clips)}  ball {cfg.ball}", flush=True)
+    touch_tables: list[pd.DataFrame] = []
+    kick_rows: list[dict[str, object]] = []
+    for i, clip in enumerate(clips):
+        try:
+            detections, frames = load_ball_boxes(
+                track_cfg.boxes_dir, clip.clip_id, track_cfg.variant, track_cfg.class_id
+            )
+        except FileNotFoundError as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        if clip.clip_id not in window_motion or clip.clip_id not in lead_motion:
+            print(f"bfcv run: no camera motion for {clip.clip_id}", file=sys.stderr)
+            return 1
+        try:
+            motion = join_motion(lead_motion[clip.clip_id], window_motion[clip.clip_id])
+        except ValueError as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        seed = None
+        if clip.clip_id in clicks:
+            seed = seed_from_click(clicks[clip.clip_id])
+        elif clip.clip_id in positions.index and clip.clip_id in calib.clip_ids:
+            row = positions.loc[clip.clip_id]
+            seed = seed_from_pitch(
+                (float(row["x_pitch"]), float(row["y_pitch"])),
+                calib.homographies(clip.clip_id),
+                cfg.rest_kick.seed_frames,
+            )
+        kick = kick_from_rest(tracker.tracklets(detections, frames), seed, motion, cfg.rest_kick)
+        touch = kick_touch(clip, kick, gt_boxes_by_frame(load_labels(clip.clip_path)))
+        own = classifier[classifier["clip_id"] == clip.clip_id]
+        merged = merge_kick(own, touch, cfg.rest_kick.replace_radius)
+        touch_tables.append(merged)
+        kick_rows.append(kick_row(clip, kick, touch))
+        dist = "" if np.isnan(kick.seed_dist_diam) else f", nearest {kick.seed_dist_diam:.1f} diam"
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {kick.status}, "
+            f"seed {'none' if seed is None else seed.source}, "
+            f"{kick.n_candidates} candidates{dist}, "
+            f"{len(own)} classifier touches, {len(merged)} after the merge",
+            flush=True,
+        )
+    kicks = kick_table(kick_rows)
+    for target, table in (
+        (cfg.output, pd.concat(touch_tables, ignore_index=True)),
+        (cfg.kicks, kicks),
+    ):
+        (REPO_ROOT / target).parent.mkdir(parents=True, exist_ok=True)
+        table.to_parquet(REPO_ROOT / target, index=False)
+        print(f"wrote: {target}")
+    for scope in [*sorted({c.action_class for c in clips}), "All"]:
+        part = kicks if scope == "All" else kicks[kicks["action_class"] == scope]
+        counts = ", ".join(f"{k} {v}" for k, v in sorted(part["status"].value_counts().items()))
+        print(f"{scope}: {len(part)} clips, {counts}")
+    return 0
+
+
+def _eval_rest_kick(cfg: RestKickRunConfig) -> int:
+    """B5: score the merged touches of a kick-from-the-rest run, beside the classifier alone."""
+    for path in (cfg.classifier_touches, cfg.kicks):
+        if not (REPO_ROOT / path).is_file():
+            print(f"bfcv eval: missing input: {path}", file=sys.stderr)
+            return 1
+    scored = _eval_touch_table(cfg, "classifier touches with the kick from the rest", True)
+    if scored is None:
+        return 1
+    clips, runs, perfect, out = scored
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    labels = load_touches(REPO_ROOT / cfg.touches)
+
+    def count(table: pd.DataFrame) -> list[tuple[ClipInfo, ContactCounts]]:
+        found = detections_by_clip(table)
+        return [
+            (
+                clip,
+                count_contact_clip(
+                    windows[clip.clip_id],
+                    labels.get(clip.clip_id, []),
+                    found.get(clip.clip_id, []),
+                    cfg.touch_radii,
+                ),
+            )
+            for clip in clips
+        ]
+
+    baseline = count(pd.read_parquet(REPO_ROOT / cfg.classifier_touches))
+    # Diagnostic: a set piece has no touch before its kick.
+    merged = pd.read_parquet(REPO_ROOT / cfg.output)
+    kicks = pd.read_parquet(REPO_ROOT / cfg.kicks).dropna(subset=["kick_frame"])
+    kick_of = dict(zip(kicks["clip_id"], kicks["kick_frame"].astype(int), strict=True))
+    first = merged["clip_id"].map(kick_of)
+    from_kick = count(merged[first.isna() | (merged["frame_idx"] >= first)])
+    radius = max(cfg.touch_radii) if cfg.pass_rule is None else cfg.pass_rule.radius
+    print(f"== against the classifier alone; kicks found within +-{radius}")
+    names = ("classifier alone", "with the kick from the rest", "also no touch before the kick")
+    for name, counts in zip(names, (baseline, runs, from_kick), strict=True):
+        cells = []
+        for action in sorted({clip.action_class for clip in clips}):
+            pooled = pool_contact([c for clip, c in counts if clip.action_class == action])
+            found, n = kick_recall(pooled, radius)
+            cells.append(f"{action} {found}/{n}")
+        print(f"{name}: kicks " + ", ".join(cells))
+        print(_prf_line(f"{name}, all touches", [c for _, c in counts], cfg.touch_radii))
+    print("(the last pair of lines is a diagnostic, not part of the rule or the stored touches)")
+    if cfg.pass_rule is not None:
+        print(rest_kick_pass_line(runs, baseline, cfg.pass_rule))
+    print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
+    print(f"results: {out}")
+    return 0 if perfect else 1
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "rest_kick" in raw:
+        return _eval_rest_kick(RestKickRunConfig.from_dict(path.stem, raw))
     if "classifier" in raw:
         return _eval_classifier(ClassifierRunConfig.from_dict(path.stem, raw))
     if "contact" in raw:

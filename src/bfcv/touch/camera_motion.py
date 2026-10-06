@@ -175,6 +175,57 @@ def stabilise(
     return out if np.isfinite(out).all() else None
 
 
+def carry(
+    xy_px: NDArray[np.float64], frame: int, motion: FrameMotion
+) -> dict[int, NDArray[np.float64]]:
+    """Where a point that is fixed in the scene lies on the frames after ``frame``.
+
+    Args:
+        xy_px: (2,) position in the pixels of ``frame``.
+        frame: a frame of ``motion``.
+        motion: camera motion of the clip.
+
+    Returns:
+        frame -> (2,) position in that frame's pixels, from ``frame`` itself up to the
+        frame before the first pair without valid motion; empty if ``frame`` is not in
+        ``motion``.
+    """
+    rows = np.flatnonzero(motion.frame_idx == frame)
+    if len(rows) == 0:
+        return {}
+    out = {int(frame): np.asarray(xy_px, dtype=np.float64)}
+    p = np.array([xy_px[0], xy_px[1], 1.0])
+    for row in range(int(rows[0]) + 1, len(motion)):
+        if not motion.valid[row]:
+            break
+        p = motion.H[row] @ p
+        if not np.isfinite(p).all() or p[2] == 0:
+            break
+        out[int(motion.frame_idx[row])] = p[:2] / p[2]
+    return out
+
+
+def join_motion(lead: FrameMotion, window: FrameMotion) -> FrameMotion:
+    """One motion over the frames of ``lead`` followed by the later frames of ``window``.
+
+    ``lead`` has to end on a frame of ``window``, so the first row taken from ``window``
+    maps from the last frame of ``lead``.
+
+    Raises:
+        ValueError: if the last frame of ``lead`` is not a frame of ``window``.
+    """
+    last = int(lead.frame_idx[-1])
+    if last not in set(window.frame_idx.tolist()):
+        raise ValueError(f"{lead.clip_id}: lead-in motion ends on frame {last}, not in the window")
+    later = window.frame_idx > last
+    return FrameMotion(
+        clip_id=window.clip_id,
+        frame_idx=np.concatenate([lead.frame_idx, window.frame_idx[later]]),
+        H=np.concatenate([lead.H, window.H[later]]),
+        valid=np.concatenate([lead.valid, window.valid[later]]),
+    )
+
+
 def motion_rows(clip: ClipInfo, motion: FrameMotion, n_inliers: NDArray[np.int64]) -> pd.DataFrame:
     """The camera motion of one clip as ``MOTION_COLUMNS`` rows."""
     rows = pd.DataFrame(motion.H.reshape(-1, 9), columns=_H_COLUMNS)

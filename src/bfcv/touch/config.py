@@ -1,5 +1,5 @@
 """Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
-run (B3), loaded from ``configs/<name>.yaml``."""
+run (B3) and the touch classifier (B5), loaded from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -540,4 +540,250 @@ class ContactRunConfig:
             sweep_max_dist=tuple(float(v) for v in sweep.get("max_dist", ())),
             output=Path(d["outputs"]["touches"]),
             candidates=None if candidates is None else Path(candidates),
+        )
+
+
+@dataclass(frozen=True)
+class HistGbConfig:
+    """``sklearn.ensemble.HistGradientBoostingClassifier`` arguments, all passed explicitly.
+
+    Early stopping is off, so every fit runs ``max_iter`` iterations and uses no
+    validation split.
+    """
+
+    max_iter: int
+    learning_rate: float
+    max_leaf_nodes: int
+    min_samples_leaf: int
+    l2_regularization: float
+    class_weight: str | None
+    random_state: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> HistGbConfig:
+        class_weight = d["class_weight"]
+        return cls(
+            max_iter=int(d["max_iter"]),
+            learning_rate=float(d["learning_rate"]),
+            max_leaf_nodes=int(d["max_leaf_nodes"]),
+            min_samples_leaf=int(d["min_samples_leaf"]),
+            l2_regularization=float(d["l2_regularization"]),
+            class_weight=None if class_weight is None else str(class_weight),
+            random_state=int(d["random_state"]),
+        )
+
+
+FOLD_UNITS = ("clip", "match")
+FEATURE_GROUP_NAMES = ("trajectory", "proximity")
+
+
+def _fold_by(value: Any) -> str:
+    if value not in FOLD_UNITS:
+        raise ValueError(f"fold_by must be one of {FOLD_UNITS}, not {value!r}")
+    return str(value)
+
+
+def _feature_groups(value: Any) -> tuple[str, ...]:
+    groups = tuple(str(g) for g in value)
+    if not groups or any(g not in FEATURE_GROUP_NAMES for g in groups):
+        raise ValueError(f"feature_groups must be taken from {FEATURE_GROUP_NAMES}, not {groups}")
+    return groups
+
+
+@dataclass(frozen=True)
+class ClassifierDiagnostic:
+    """A second pass of the protocol that is printed and not stored.
+
+    Attributes:
+        name: label of the printed line.
+        feature_groups: feature groups the model sees (``bfcv.touch.features``).
+        fold_by: unit that is held out, as ``ClassifierConfig.fold_by``.
+    """
+
+    name: str
+    feature_groups: tuple[str, ...]
+    fold_by: str
+
+
+@dataclass(frozen=True)
+class ClassifierConfig:
+    """Protocol of the touch classifier; all radii in frames.
+
+    Attributes:
+        label_radius: a frame is a positive if a label lies within this many frames.
+        nms_radius: a detected touch is a frame whose score has no larger value within
+            this many frames.
+        fold_by: ``clip`` holds out one clip at a time, ``match`` all clips of one match.
+        feature_groups: feature groups the model sees.
+        inner_folds: folds over the training units that give the out-of-fold scores the
+            threshold is picked from.
+        threshold_grid: score thresholds to pick from, ascending.
+        threshold_radius: the threshold with the best F1 at this matching radius is
+            taken; of equal ones the lowest.
+        model: model settings.
+        diagnostics: further passes printed by ``bfcv run``.
+    """
+
+    label_radius: int
+    nms_radius: int
+    fold_by: str
+    feature_groups: tuple[str, ...]
+    inner_folds: int
+    threshold_grid: tuple[float, ...]
+    threshold_radius: int
+    model: HistGbConfig
+    diagnostics: tuple[ClassifierDiagnostic, ...]
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ClassifierConfig:
+        grid = tuple(sorted(float(v) for v in d["threshold_grid"]))
+        if not grid:
+            raise ValueError("classifier.threshold_grid must name at least one threshold")
+        if int(d["inner_folds"]) < 2:
+            raise ValueError("classifier.inner_folds must be at least 2")
+        return cls(
+            label_radius=int(d["label_radius"]),
+            nms_radius=int(d["nms_radius"]),
+            fold_by=_fold_by(d["fold_by"]),
+            feature_groups=_feature_groups(d["feature_groups"]),
+            inner_folds=int(d["inner_folds"]),
+            threshold_grid=grid,
+            threshold_radius=int(d["threshold_radius"]),
+            model=HistGbConfig.from_dict(d["model"]),
+            diagnostics=tuple(
+                ClassifierDiagnostic(
+                    name=str(g["name"]),
+                    feature_groups=_feature_groups(g["feature_groups"]),
+                    fold_by=_fold_by(g["fold_by"]),
+                )
+                for g in d.get("diagnostics", ())
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class ClassifierPassRule:
+    """Pass rule of the touch classifier over all clips, at ``radius`` frames.
+
+    Attributes:
+        radius: matching radius, one of the eval's ``touch_radii``.
+        min_f1, min_precision, min_recall: lower bounds, as fractions.
+    """
+
+    radius: int
+    min_f1: float
+    min_precision: float
+    min_recall: float
+
+
+@dataclass(frozen=True)
+class ClassifierRunConfig:
+    """B5 touch classifier over the touch label windows and its touch eval.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        ball: ``gt`` for the ground-truth ball boxes, ``track`` for a ball track table.
+        ball_track: the table (``bfcv.touch.ball_track.TRACK_COLUMNS``) if ``ball`` is
+            ``track``, relative to the repo root.
+        camera_motion: camera motion table (``bfcv.touch.camera_motion``), relative to
+            the repo root; None takes the trajectory features in image pixels.
+        pose: pose table (``bfcv.touch.run.POSE_COLUMNS``), relative to the repo root.
+        pad_frames: frames before and after a window that the ground-truth ball covers,
+            as in ``ContactRunConfig``.
+        contact: trajectory settings of the features. ``half_window`` is the first of
+            ``features.half_windows`` and ``nms_radius`` that of the classifier;
+            ``min_change`` is not used, the score threshold takes its place.
+        proximity: body distance settings of the features; ``max_dist`` and
+            ``frame_radius`` are not used, the distance is a feature and no gate.
+        features: feature settings.
+        classifier: protocol and model settings.
+        touch_radii: matching radii of the eval in frames, ascending.
+        results_dir: directory of the eval results tables.
+        pass_rule: bounds over all clips; None for a run without a pass rule.
+        output: detected touches (``bfcv.touch.contact.TOUCH_COLUMNS``), every one from
+            a model that was not trained on its clip, relative to the repo root.
+        frame_scores: the out-of-fold score of every window frame
+            (``bfcv.touch.classifier.SCORE_COLUMNS``), relative to the repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    ball: str
+    ball_track: Path | None
+    camera_motion: Path | None
+    pose: Path
+    pad_frames: int
+    contact: ContactConfig
+    proximity: ProximityConfig
+    features: FeatureConfig
+    classifier: ClassifierConfig
+    touch_radii: tuple[int, ...]
+    results_dir: Path
+    pass_rule: ClassifierPassRule | None
+    output: Path
+    frame_scores: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> ClassifierRunConfig:
+        ball_cfg, paths = d["ball"], d["paths"]
+        ball = str(ball_cfg["source"])
+        if ball not in ("gt", "track"):
+            raise ValueError(f"ball.source must be gt or track, not {ball!r}")
+        ball_track, camera_motion = paths.get("ball_track"), paths.get("camera_motion")
+        if (ball == "track") != (ball_track is not None):
+            raise ValueError("paths.ball_track is set if and only if ball.source is track")
+        features = FeatureConfig.from_dict(d["features"])
+        classifier = ClassifierConfig.from_dict(d["classifier"])
+        score = d["score"]
+        radii = tuple(sorted(int(r) for r in score["touch_radii"]))
+        if classifier.threshold_radius not in radii:
+            raise ValueError("classifier.threshold_radius must be one of score.touch_radii")
+        raw_rule = score.get("pass_rule")
+        if raw_rule is not None and int(raw_rule["radius"]) not in radii:
+            raise ValueError("score.pass_rule.radius must be one of score.touch_radii")
+        low, high = (float(v) for v in d["proximity"]["height_ratio"])
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            ball=ball,
+            ball_track=None if ball_track is None else Path(ball_track),
+            camera_motion=None if camera_motion is None else Path(camera_motion),
+            pose=Path(paths["pose"]),
+            pad_frames=int(ball_cfg["pad_frames"]),
+            contact=ContactConfig(
+                half_window=features.half_windows[0],
+                min_samples=int(ball_cfg["min_samples"]),
+                min_change=float("nan"),
+                nms_radius=classifier.nms_radius,
+                max_bridge=int(ball_cfg["max_bridge"]),
+            ),
+            proximity=ProximityConfig(
+                max_dist=float("nan"),
+                frame_radius=0,
+                min_keypoint_score=float(d["proximity"]["min_keypoint_score"]),
+                min_height_ratio=low,
+                max_height_ratio=high,
+            ),
+            features=features,
+            classifier=classifier,
+            touch_radii=radii,
+            results_dir=Path(score["results_dir"]),
+            pass_rule=None
+            if raw_rule is None
+            else ClassifierPassRule(
+                radius=int(raw_rule["radius"]),
+                min_f1=float(raw_rule["min_f1"]),
+                min_precision=float(raw_rule["min_precision"]),
+                min_recall=float(raw_rule["min_recall"]),
+            ),
+            output=Path(d["outputs"]["touches"]),
+            frame_scores=Path(d["outputs"]["frame_scores"]),
         )

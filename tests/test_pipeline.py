@@ -353,9 +353,9 @@ def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) 
 
 
 def _pipeline_config_paths() -> list[Path]:
-    """Every experiment config; ``b1_*`` to ``b3_*`` are touch configs without a pipeline."""
+    """Every experiment config; ``b1_*`` to ``b5_*`` are touch configs without a pipeline."""
     paths = sorted((REPO_ROOT / "configs").glob("*.yaml"))
-    return [p for p in paths if not p.stem.startswith(("b1_", "b2_", "b3_"))]
+    return [p for p in paths if not p.stem.startswith(("b1_", "b2_", "b3_", "b5_"))]
 
 
 def test_every_config_sets_the_player_margin() -> None:

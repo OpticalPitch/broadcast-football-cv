@@ -658,8 +658,58 @@ def depth_consistency(ball_diam_px: float, player_height_px: float, player_heigh
 
 ## B5: Learned classifier (only if rules plateau)
 
-- [ ] LightGBM on windowed rule features
-- [ ] Small temporal model (1D CNN or GRU) if LightGBM plateaus
+- [ ] Gradient-boosted trees (scikit-learn) on windowed rule features
+- [ ] Small temporal model (1D CNN or GRU) if the trees plateau
+
+The condition is met: B3 closed with the trajectory change at its plateau (61% of the touches on a perfect ball) and the proximity test costing a quarter of the true touches as a gate.
+
+Decided 2026-10-06, before any classifier code ran on the cohort:
+
+- **What is scored:** every frame of a label window (17,234), not only the peaks of the trajectory change. A touch is a peak of the model's score. Attribution stays the nearest player box, as in the kink baseline; a learned attribution is decided after these numbers.
+- **Model:** `HistGradientBoostingClassifier` of the pinned scikit-learn 1.8.0 (BSD-3) instead of LightGBM, which this section named before. Same family of model, no new dependency, `uv.lock` unchanged next to the bit-exact goldens. It sits behind `FrameClassifier` (`bfcv.interfaces`); scikit-learn is used only by the adapter `HistGbFrameClassifier`.
+- **Both balls**, as in B3: `b5_touch_gt` (ground-truth ball boxes, `b2_pose_gt` poses) and `b5_touch_track` (round 3 track, `b3_pose_track` poses). Ground-truth player boxes in both.
+- **Pass rule**, per ball over all clips at ±5 frames, out of fold: F1 at least 5 points above the better of the two B3 baselines, and precision and recall each not below the kink baseline. All three hold or the rule is not met; the bounds do not move.
+
+| Ball | Kink (precision / recall / F1) | Rule v1 | F1 | Precision | Recall |
+|---|---|---|---|---|---|
+| Ground truth | 61.1% / 61.1% / 61.1 | 87.0% / 46.0% / 60.2 | >= 66.1% | >= 61.1% | >= 61.1% |
+| Track | 32.6% / 51.9% / 40.0 | 49.8% / 39.4% / 44.0 | >= 49.0% | >= 32.6% | >= 51.9% |
+
+- Per action, body part and event type are reported and not gated: 31 first contacts, one is 3 points.
+- Nothing is known yet about what a model can reach, so unlike the B3 bounds these are not checked against a ceiling. The precision and recall bounds are the kink's own numbers and therefore reachable.
+
+Protocol (`bfcv.touch.classifier.held_out_scores`), fixed 2026-10-06 and written into both configs:
+
+| Setting | Value | Reason |
+|---|---|---|
+| Held out | one clip at a time, 33 folds | 391 labels on 33 clips; every stored touch comes from a model that did not see its clip |
+| Target | frame within 2 frames of a label | the tighter eval radius; about 5 positive frames per touch |
+| Threshold | per fold, grid 0.05 to 0.95 in steps of 0.05, best F1 at ±5 on out-of-fold scores of the 32 training clips (4 folds by clip), of equal ones the lowest | the held-out clip never enters it |
+| Peak | score at the threshold or more, no larger value within 2 frames | the B3 peak rule (`candidate_frames`) |
+| Model | `max_iter` 200, `learning_rate` 0.05, `max_leaf_nodes` 8, `min_samples_leaf` 20, `l2_regularization` 1.0, `class_weight` balanced, no early stopping, `random_state` 0 | small and regularised for about 2,000 positive frames; no search over these values |
+
+Features (`bfcv.touch.features.frame_features`, 39 columns, NaN where a value cannot be measured; the trees take NaN as it is):
+
+- Trajectory group (25), in ball diameters per frame with the camera motion taken out: the trajectory change with half windows 5 and 3, at the frame and 1, 2 and 3 frames before and after, and its height over the largest value within 2 frames; speed before and after, their balance (after minus before over their sum), the angle between the two velocities; observed positions in each fit, ball observed, frames to the nearest observed position, ball diameter in pixels.
+- Proximity group (14), in player keypoint heights with the B3 pose bound of 0.6 to 1.6: the smallest foot and head distance over the posed players at the frame, over ±1 and ±2 frames, and for the second nearest posed player; foot distance 3 frames before and after against the frame; distance to the nearest and second nearest player box in box heights, ball height inside the nearest box; a usable pose exists.
+- Not a feature: frame index, place in the window, clip, match, action class. The kick sits at frame 152 to 176 in every clip, a position feature would learn that.
+- One difference to the approved plan: it listed the ratio of the two speeds. Built is the balance, because the plain ratio has no value for a resting ball before the kick.
+
+Found while building, before any run: the 33 clips come from 9 matches (3 or 4 clips each, `game_id` of the GSR labels). Leave one clip out therefore trains on other clips of the same match: same teams, stadium and camera. The features are geometric, not appearance, so the expected effect is small, but it is not measured yet. The pass rule stays on leave one clip out as decided. `bfcv run` prints the same protocol with whole matches held out (9 folds) as a diagnostic, and `classifier.fold_by: match` makes it the stored run.
+
+Diagnostics printed by `bfcv run`, not stored and not part of the pass rule:
+
+- Trajectory group alone, one clip held out: what the distance to the players adds as a feature.
+- Both groups, whole matches held out: what the shared matches are worth.
+
+Known limits, written down before the run:
+
+- The label radius of 2 and the eval radius of 5 differ: the model is trained to be within 2 frames and judged within 5.
+- The threshold maximises F1; a use that needs recall (first contact) may want a lower one. `frame_scores.parquet` keeps every frame's score, so other thresholds can be read off without a new run. Doing so on the cohort is a diagnostic, not a result.
+- Attribution is the nearest box and cannot be better than it was for the kink (90% on the ground-truth ball, 67% on the track; 78% and 50% at first contact).
+- On the track the ball bounds the result as in B3: wrong boxes are boots, heads and gloves, so a false kink next to a body part looks like a touch to any model on these features.
+
+`bfcv run b5_touch_gt` writes `outputs/b5_touch_gt/touches.parquet` and `frame_scores.parquet`; `bfcv eval b5_touch_gt` scores the touches like a B3 config, adds F1 to the results table and prints the pass rule. Same for `b5_touch_track`. First numbers: not run yet.
 
 ## B6: Body part
 

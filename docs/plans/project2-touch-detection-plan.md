@@ -658,7 +658,7 @@ def depth_consistency(ball_diam_px: float, player_height_px: float, player_heigh
 
 ## B5: Learned classifier (only if rules plateau)
 
-- [ ] Gradient-boosted trees (scikit-learn) on windowed rule features
+- [x] Gradient-boosted trees (scikit-learn) on windowed rule features
 - [ ] Small temporal model (1D CNN or GRU) if the trees plateau
 
 The condition is met: B3 closed with the trajectory change at its plateau (61% of the touches on a perfect ball) and the proximity test costing a quarter of the true touches as a gate.
@@ -709,7 +709,80 @@ Known limits, written down before the run:
 - Attribution is the nearest box and cannot be better than it was for the kink (90% on the ground-truth ball, 67% on the track; 78% and 50% at first contact).
 - On the track the ball bounds the result as in B3: wrong boxes are boots, heads and gloves, so a false kink next to a body part looks like a touch to any model on these features.
 
-`bfcv run b5_touch_gt` writes `outputs/b5_touch_gt/touches.parquet` and `frame_scores.parquet`; `bfcv eval b5_touch_gt` scores the touches like a B3 config, adds F1 to the results table and prints the pass rule. Same for `b5_touch_track`. First numbers: not run yet.
+`bfcv run b5_touch_gt` writes `outputs/b5_touch_gt/touches.parquet` and `frame_scores.parquet`; `bfcv eval b5_touch_gt` scores the touches like a B3 config, adds F1 to the results table and prints the pass rule. Same for `b5_touch_track`.
+
+Result 2026-10-06 (`bfcv run` and `bfcv eval` on `b5_touch_gt` and `b5_touch_track`, commit 160c0d1, the branch tip with the same code as 691abd1 on main; 33 windows, 17,234 frames, 1,933 positive frames, 391 labels, 9 matches held out in turn; self-check perfect in both runs). First run of each config, nothing changed before or after it.
+
+| Ball | Action | Labels | Detections | Precision ±2 | Recall ±2 | Attribution ±2 | Precision ±5 | Recall ±5 | Attribution ±5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Ground truth | Corner | 233 | 258 | 71.7% | 79.4% | 87.7% | 77.1% | 85.4% | 85.5% |
+| Ground truth | Direct free-kick | 158 | 182 | 70.3% | 81.0% | 90.6% | 73.6% | 84.8% | 88.6% |
+| Ground truth | All | 391 | 440 | 71.1% | 80.1% | 88.9% | 75.7% | 85.2% | 86.7% |
+| Track | Corner | 233 | 264 | 55.3% | 62.7% | 84.4% | 61.4% | 69.5% | 83.4% |
+| Track | Direct free-kick | 158 | 215 | 47.0% | 63.9% | 86.3% | 51.6% | 70.3% | 82.5% |
+| Track | All | 391 | 479 | 51.6% | 63.2% | 85.2% | 57.0% | 69.8% | 83.1% |
+
+| Pass rule, all clips, ±5 | F1 | Precision | Recall | |
+|---|---|---|---|---|
+| Ground truth | 80.1% (>= 66.1%), yes | 75.7% (>= 61.1%), yes | 85.2% (>= 61.1%), yes | met |
+| Track | 62.8% (>= 49.0%), yes | 57.0% (>= 32.6%), yes | 69.8% (>= 51.9%), yes | met |
+
+Against the B3 detectors, all clips, ±5 (precision / recall / F1):
+
+| Ball | Kink | Rule v1 | Classifier |
+|---|---|---|---|
+| Ground truth | 61.1% / 61.1% / 61.1 | 87.0% / 46.0% / 60.2 | 75.7% / 85.2% / 80.1 |
+| Track | 32.6% / 51.9% / 40.0 | 49.8% / 39.4% / 44.0 | 57.0% / 69.8% / 62.8 |
+
+Recall within ±5 per labelled body part, kink baseline to classifier:
+
+| Ball | Foot (315) | Head (46) | Other (30) |
+|---|---|---|---|
+| Ground truth | 56.2% to 86.3% | 95.7% to 93.5% | 60.0% to 60.0% |
+| Track | 46.7% to 71.7% | 76.1% to 76.1% | 70.0% to 40.0% |
+
+By event type, recall and attribution within ±5, all clips (33 kicks, 31 first contacts, 327 later touches):
+
+| Config | Kick recall | Kick attribution | First contact recall | First contact attribution | Later recall | Later attribution |
+|---|---|---|---|---|---|---|
+| Kink, ground-truth ball | 90.9% | 96.4% | 83.9% | 78.3% | 56.0% | 90.9% |
+| Classifier, ground-truth ball | 90.9% | 96.4% | 87.1% | 66.7% | 84.4% | 87.5% |
+| Kink, track | 57.6% | 82.4% | 74.2% | 50.0% | 49.2% | 67.5% |
+| Classifier, track | 54.5% | 100.0% | 77.4% | 61.9% | 70.6% | 83.8% |
+
+Per action, recall within ±5:
+
+| Config | Kick, corner (17) | Kick, free kick (16) | First contact, corner (17) | First contact, free kick (14) |
+|---|---|---|---|---|
+| Classifier, ground-truth ball | 82.4% | 100.0% | 88.2% | 85.7% |
+| Classifier, track | 23.5% | 87.5% | 82.4% | 71.4% |
+
+Diagnostics printed by the same runs (not stored, not part of the pass rule), all clips, ±5:
+
+| Ball | Pass | Detections | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| Ground truth | both groups, match held out (the stored run) | 440 | 75.7% | 85.2% | 80.1 |
+| Ground truth | trajectory group only, match held out | 389 | 68.6% | 68.3% | 68.5 |
+| Ground truth | both groups, clip held out | 440 | 76.1% | 85.7% | 80.6 |
+| Track | both groups, match held out (the stored run) | 479 | 57.0% | 69.8% | 62.8 |
+| Track | trajectory group only, match held out | 485 | 48.9% | 60.6% | 54.1 |
+| Track | both groups, clip held out | 452 | 60.0% | 69.3% | 64.3 |
+
+- The pass rule is met on both balls, with every bound cleared by more than 13 points. F1 rises by 19 points over the better B3 detector on the ground-truth ball and by 19 on the track.
+- The gain is where B3 lost: foot touches go from 56% to 86% on the ground-truth ball and from 47% to 72% on the track, the later touches from 56% to 84% and from 49% to 71%. Headers were found before and still are.
+- Proximity as a feature does what it could not do as a gate. It adds 12 points of F1 on the ground-truth ball and 9 on the track over the trajectory group alone, raising precision and recall together, where the gate bought 26 points of precision for 15 of recall.
+- The trajectory group alone already beats the kink (F1 68.5 against 61.1, 54.1 against 40.0): the change at every frame and at two windows carries more than its peak over one bound.
+- Sharing a match is worth little: with one clip held out F1 is 80.6 against 80.1 and 64.3 against 62.8. The stored numbers are the stricter ones.
+- Timing: ±2 costs 5.1 points of recall on the ground-truth ball (80.1% against 85.2%) and 6.6 on the track; for the kink it was 2.5 and 5.9. On the ground-truth ball the score peak is less sharp in time than the trajectory change peak.
+- The thresholds picked per held-out match lie at 0.75 to 0.85 on both balls, so the choice inside the training matches is stable.
+- Attribution did not improve and on the ground-truth ball it is lower: 86.7% against 90.3% for the kink with the same nearest-box rule. A likely reason, not checked: the touches it finds beyond the kink are the soft ones in a crowd, where the nearest box is less often the toucher. On the track it is 83.1% against 67.0%; why has not been looked at.
+- First contact: recall 87.1% on the ground-truth ball (27 of 31) and 77.4% on the track (24 of 31), a little above the kink. Who wins it stays the weak point: 66.7% right on the ground-truth ball and 61.9% on the track. One touch is 3 to 5 points here; the order of the cases holds, the digits do not.
+- Not improved, on the track: the corner kick is found in 4 of 17 clips (kink 7 of 17). The resting ball in the corner is not in the track, as noted in B3, and the classifier cannot find a touch of a ball it does not have. Touches labelled `other` drop from 70.0% to 40.0% (21 to 12 of 30); not looked at.
+- Weak clips. Ground-truth ball: SNGS-100 recall 46.7%, 050 50.0%, 040 66.7%; 100 and 050 were among the kink's weakest too. Track: SNGS-071 36 detections for 8 labels, 066 33 for 12, 103 32 for 13; 071 and 103 had the most false candidates in B3 as well. SNGS-193 has none (the track follows a static object).
+- Limits of these numbers: 391 labels by one annotator on 33 clips from 9 matches; ground-truth player boxes in both variants, so the track variant is not yet the pipeline; model settings fixed in advance and not searched, so the result is not tuned and also not the best these features can give.
+- Nothing was changed after the run.
+
+Where B5 stands: the first checkbox is done and its pass rule met. The temporal model of the second checkbox is tied to the trees reaching a plateau, which these numbers do not show. Open, each its own decision: the resting ball before the kick in the ball track (corner kicks on the track 23.5%), a learned attribution for first contact (67% and 62%), and the applications, which need both.
 
 ## B6: Body part
 

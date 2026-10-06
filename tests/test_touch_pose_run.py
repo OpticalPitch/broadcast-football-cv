@@ -12,6 +12,7 @@ from bfcv import cli
 from bfcv.cli import main
 from bfcv.io import ClipInfo
 from bfcv.touch.config import PoseRunConfig, load_pose_run_config
+from bfcv.touch.gt_boxes import gt_ball_by_frame
 from bfcv.touch.labels import TouchWindow
 from bfcv.touch.pose import N_KEYPOINTS
 from bfcv.touch.run import POSE_COLUMNS, pose_clip, summary_lines
@@ -71,6 +72,10 @@ def _labels() -> dict:
     }
 
 
+def _balls() -> dict[int, tuple[float, float]]:
+    return {f: b.centre_px for f, b in gt_ball_by_frame(_labels()).items()}
+
+
 def _config() -> PoseRunConfig:
     return load_pose_run_config(REPO_ROOT / "configs" / "b2_pose_gt.yaml")
 
@@ -79,7 +84,13 @@ def test_pose_clip_poses_the_nearest_players_inside_the_window() -> None:
     clip = ClipInfo("train", "SNGS-1", Path("unused"), "Corner", 375)
     fake = FakePose()
     run = pose_clip(
-        clip, TouchWindow("train", "SNGS-1", 2, 5), _labels(), lambda f: IMAGE, fake, _config()
+        clip,
+        TouchWindow("train", "SNGS-1", 2, 5),
+        _labels(),
+        _balls(),
+        lambda f: IMAGE,
+        fake,
+        _config(),
     )
     assert list(run.rows.columns) == POSE_COLUMNS
     assert (run.n_frames, run.n_no_ball, run.n_no_player) == (4, 1, 1)
@@ -94,10 +105,49 @@ def test_pose_clip_poses_the_nearest_players_inside_the_window() -> None:
     assert (rows["action_class"] == "Corner").all()
 
 
+def test_pose_clip_picks_the_players_by_the_given_ball_positions() -> None:
+    """A track that sits elsewhere than the labelled ball picks other players."""
+    clip = ClipInfo("train", "SNGS-1", Path("unused"), "Corner", 375)
+    track = {2: (320.0, 150.0), 3: (120.0, 150.0)}  # frame 2 inside box 2, frame 3 has no GT ball
+    run = pose_clip(
+        clip, TouchWindow("train", "SNGS-1", 2, 5), _labels(), track, lambda f: IMAGE, FakePose(),
+        _config(),
+    )  # fmt: skip
+    assert (run.n_frames, run.n_no_ball, run.n_no_player) == (4, 2, 0)
+    assert run.rows["frame_idx"].tolist() == [2, 2, 3]
+    assert run.rows["track_id"].tolist() == [2, 3, 1]
+    assert run.rows["ball_dist_px"].tolist() == pytest.approx([0.0, 80.0, 0.0])
+
+
+def test_track_config_differs_from_the_ground_truth_one_only_in_the_ball() -> None:
+    gt = _config()
+    track = load_pose_run_config(REPO_ROOT / "configs" / "b3_pose_track.yaml")
+    assert gt.ball_track is None and gt.ball_max_bridge is None
+    assert track.ball_track == Path("outputs/b3_ball_track_stab/ball_track.parquet")
+    assert track.ball_max_bridge == 10
+    assert (track.model, track.nearest_k, track.min_keypoint_score) == (
+        gt.model,
+        gt.nearest_k,
+        gt.min_keypoint_score,
+    )
+    assert track.output != gt.output
+    with open(REPO_ROOT / "configs" / "b3_pose_track.yaml") as f:
+        raw = yaml.safe_load(f)
+    del raw["pose"]["ball_max_bridge"]
+    with pytest.raises(ValueError, match="set together"):
+        PoseRunConfig.from_dict("x", raw)
+
+
 def test_pose_clip_skips_missing_frames_and_handles_no_pose() -> None:
     clip = ClipInfo("train", "SNGS-1", Path("unused"), "Corner", 375)
     run = pose_clip(
-        clip, TouchWindow("train", "SNGS-1", 3, 4), _labels(), lambda f: None, FakePose(), _config()
+        clip,
+        TouchWindow("train", "SNGS-1", 3, 4),
+        _labels(),
+        _balls(),
+        lambda f: None,
+        FakePose(),
+        _config(),
     )
     assert run.n_frames == 0 and run.rows.empty
     assert list(run.rows.columns) == POSE_COLUMNS
@@ -112,10 +162,12 @@ def test_summary_lines_report_per_action_and_all() -> None:
     for clip_id, action in (("SNGS-1", "Corner"), ("SNGS-2", "Direct free-kick")):
         clip = ClipInfo("train", clip_id, Path("unused"), action, 375)
         window = TouchWindow("train", clip_id, 1, 5)
-        runs.append((clip, pose_clip(clip, window, _labels(), lambda f: IMAGE, fake, cfg)))
+        runs.append(
+            (clip, pose_clip(clip, window, _labels(), _balls(), lambda f: IMAGE, fake, cfg))
+        )
     lines = summary_lines(runs, cfg)
     assert [line.split(":")[0] for line in lines] == ["Corner", "Direct free-kick", "All"]
-    assert "5 window frames, 1 without a ball box, 1 without a player box, 4 poses" in lines[0]
+    assert "5 window frames, 1 without a ball position, 1 without a player box, 4 poses" in lines[0]
     assert "both feet 100.0%" in lines[0] and "keypoint height 100.0%" in lines[0]
     assert "2 clips, 10 window frames" in lines[2] and "8 poses" in lines[2]
 
@@ -150,9 +202,41 @@ def test_run_dispatches_a_pose_config(
     assert table["clip_id"].unique().tolist() == ["SNGS-1"]
     assert len(table) == 3
     out = capsys.readouterr().out
-    assert "config pose  clips 1  nearest_k 2" in out
+    assert "config pose  clips 1  nearest_k 2  ball gt" in out
     assert "wrote: out/pose.parquet" in out
     assert "All: 1 clips, 4 window frames" in out
+
+    # The same run on a ball track: frame 3 is lost between 2 and 4 and interpolated.
+    config["paths"] = {"ball_track": "out/ball_track.parquet"}
+    config["pose"]["ball_max_bridge"] = 10
+    config["outputs"]["pose"] = "out/pose_track.parquet"
+    (tmp_path / "configs" / "track.yaml").write_text(yaml.safe_dump(config))
+    assert main(["run", "track"]) == 1
+    assert "no ball track table: out/ball_track.parquet" in capsys.readouterr().err
+    track = pd.DataFrame(
+        {
+            "clip_id": "SNGS-1",
+            "frame_idx": [2, 3, 4, 5],
+            "x_px": [110.0, np.nan, 130.0, np.nan],
+            "y_px": [150.0, np.nan, 150.0, np.nan],
+            "diameter_px": [10.0, np.nan, 10.0, np.nan],
+            "observed": [True, False, True, False],
+        }
+    )
+    track.to_parquet(tmp_path / "out" / "ball_track.parquet", index=False)
+    assert main(["run", "track"]) == 0
+    out = capsys.readouterr().out
+    assert "config track  clips 1  nearest_k 2  ball track" in out
+    table = pd.read_parquet(tmp_path / "out" / "pose_track.parquet")
+    # Frame 2: players 1 and 3; frame 3 (interpolated ball): player 1; frame 4 has no
+    # player box; frame 5 no ball position.
+    assert table["frame_idx"].tolist() == [2, 2, 3]
+    assert table["track_id"].tolist() == [1, 3, 1]
+    assert "4 window frames, 1 without a ball position, 1 without a player box" in out
+
+    track.assign(clip_id="SNGS-9").to_parquet(tmp_path / "out" / "ball_track.parquet", index=False)
+    assert main(["run", "track"]) == 1
+    assert "no ball track for SNGS-1" in capsys.readouterr().err
 
 
 def test_run_refuses_a_pose_output_under_data(

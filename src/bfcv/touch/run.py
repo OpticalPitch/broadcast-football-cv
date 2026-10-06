@@ -1,4 +1,4 @@
-"""B2 pose run: pose the players nearest the ground-truth ball inside the label windows."""
+"""Pose run (B2, B3): pose the players nearest the ball inside the label windows."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pandas as pd
 from bfcv.interfaces import Image, PoseEstimator
 from bfcv.io import ClipInfo
 from bfcv.touch.config import PoseRunConfig
-from bfcv.touch.gt_boxes import gt_ball_by_frame, gt_boxes_by_frame
+from bfcv.touch.gt_boxes import gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow
 from bfcv.touch.pose import N_KEYPOINTS, feet_scored, keypoint_height_px, nearest_players
 
@@ -43,8 +43,8 @@ class ClipPoseRun:
     Attributes:
         rows: ``POSE_COLUMNS``.
         n_frames: window frames with an image.
-        n_no_ball: of those, frames without a ground-truth ball box (no pose).
-        n_no_player: frames with a ball box and no player box (no pose).
+        n_no_ball: of those, frames without a ball position (no pose).
+        n_no_player: frames with a ball position and no player box (no pose).
         pose_s: seconds spent in the pose estimator.
     """
 
@@ -59,6 +59,7 @@ def pose_clip(
     clip: ClipInfo,
     window: TouchWindow,
     labels: Mapping[str, Any],
+    ball_xy_px: Mapping[int, tuple[float, float]],
     load: Callable[[int], Image | None],
     estimator: PoseEstimator,
     cfg: PoseRunConfig,
@@ -68,12 +69,14 @@ def pose_clip(
     Args:
         clip: the clip.
         window: its labelled frame window, inclusive.
-        labels: its ``Labels-GameState.json``.
+        labels: its ``Labels-GameState.json``, for the player boxes.
+        ball_xy_px: ball centre per frame in image pixels, from the labels or from a
+            ball track; frames without one get no pose.
         load: frame_idx -> (H, W, 3) BGR image, None if the frame is missing.
         estimator: the pose stage.
         cfg: run config.
     """
-    boxes, balls = gt_boxes_by_frame(labels), gt_ball_by_frame(labels)
+    boxes = gt_boxes_by_frame(labels)
     parts: list[pd.DataFrame] = []
     n_frames = n_no_ball = n_no_player = 0
     pose_s = 0.0
@@ -82,10 +85,10 @@ def pose_clip(
         if image is None:
             continue
         n_frames += 1
-        if frame not in balls:
+        if frame not in ball_xy_px:
             n_no_ball += 1
             continue
-        picked = nearest_players(balls[frame].centre_px, boxes.get(frame, ()), cfg.nearest_k)
+        picked = nearest_players(ball_xy_px[frame], boxes.get(frame, ()), cfg.nearest_k)
         if not picked:
             n_no_player += 1
             continue
@@ -127,7 +130,7 @@ def summary_lines(runs: Sequence[tuple[ClipInfo, ClipPoseRun]], cfg: PoseRunConf
         n_frames = sum(run.n_frames for run in part)
         line = (
             f"{scope}: {len(part)} clips, {n_frames} window frames, "
-            f"{sum(run.n_no_ball for run in part)} without a ball box, "
+            f"{sum(run.n_no_ball for run in part)} without a ball position, "
             f"{sum(run.n_no_player for run in part)} without a player box, "
             f"{len(rows)} poses"
         )

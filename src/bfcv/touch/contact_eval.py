@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, fields
 import pandas as pd
 
 from bfcv.io import ClipInfo
-from bfcv.touch.config import ContactPassRule
+from bfcv.touch.config import ClassifierPassRule, ContactPassRule
 from bfcv.touch.labels import TouchLabel, TouchWindow
 
 CHECK = "touch"
@@ -163,6 +163,11 @@ def _ratio(a: int, b: int) -> float:
     return a / b if b else float("nan")
 
 
+def f1_score(n_matched: int, n_detections: int, n_labels: int) -> float:
+    """Harmonic mean of precision and recall; NaN without a detection and without a label."""
+    return _ratio(2 * n_matched, n_detections + n_labels)
+
+
 def _pct(a: int, b: int) -> str:
     return "   n/a" if b == 0 else f"{100 * a / b:5.1f}%"
 
@@ -299,3 +304,38 @@ def pass_rule_line(scope: str, c: ContactCounts, radius: int, rule: ContactPassR
         parts.append(f"{name} {100 * ratio:.1f}% (>= {100 * bound:.1f}%: {'yes' if ok else 'no'})")
     verdict = "met" if met else "NOT met"
     return f"pass rule {scope} +-{radius}: {', '.join(parts)} -> {verdict}"
+
+
+def f1_rows(
+    runs: Sequence[tuple[ClipInfo, ContactCounts]], radii: Sequence[int]
+) -> list[dict[str, object]]:
+    """Results table rows ``f1_<radius>`` per action and All, beside ``result_rows``."""
+    scopes = {
+        a: [c for clip, c in runs if clip.action_class == a]
+        for a in sorted({clip.action_class for clip, _ in runs})
+    }
+    scopes["All"] = [c for _, c in runs]
+    rows: list[dict[str, object]] = []
+    for scope, counts in scopes.items():
+        c = pool(counts)
+        for r in radii:
+            value = f1_score(c.n_matched.get(r, 0), c.n_detections.get(r, 0), c.n_labels)
+            rows.append({"check": CHECK, "variant": scope, "metric": f"f1_{r}", "value": value})
+    return rows
+
+
+def classifier_pass_line(c: ContactCounts, rule: ClassifierPassRule) -> str:
+    """One line with the three conditions of the classifier's pass rule and the verdict."""
+    matched, dets = c.n_matched.get(rule.radius, 0), c.n_detections.get(rule.radius, 0)
+    checks = [
+        ("F1", f1_score(matched, dets, c.n_labels), rule.min_f1),
+        ("precision", _ratio(matched, dets), rule.min_precision),
+        ("recall", _ratio(matched, c.n_labels), rule.min_recall),
+    ]
+    parts, met = [], True
+    for name, value, bound in checks:
+        ok = bool(value >= bound)
+        met = met and ok
+        parts.append(f"{name} {100 * value:.1f}% (>= {100 * bound:.1f}%: {'yes' if ok else 'no'})")
+    verdict = "met" if met else "NOT met"
+    return f"pass rule All +-{rule.radius}: {', '.join(parts)} -> {verdict}"

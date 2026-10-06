@@ -33,7 +33,7 @@ from bfcv.io import (
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.ball_boxes import load_ball_boxes, top_box_positions
-from bfcv.touch.ball_series import from_gt, from_track_rows
+from bfcv.touch.ball_series import BallSeries, from_gt, from_track_rows
 from bfcv.touch.ball_track import ChainBallTracker, track_rows
 from bfcv.touch.ball_track_eval import TrackCounts, count_clip
 from bfcv.touch.ball_track_eval import summary_lines as track_summary_lines
@@ -44,9 +44,17 @@ from bfcv.touch.camera_motion import (
     motion_rows,
     stabilise,
 )
+from bfcv.touch.classifier import (
+    ClipFrames,
+    HistGbFrameClassifier,
+    held_out_scores,
+    score_rows,
+    with_columns,
+)
 from bfcv.touch.config import (
     BallTrackRunConfig,
     CameraMotionRunConfig,
+    ClassifierRunConfig,
     ContactRunConfig,
     PoseRunConfig,
     load_touch_label_config,
@@ -54,6 +62,7 @@ from bfcv.touch.config import (
 from bfcv.touch.contact import (
     baseline_touches,
     contact_candidates,
+    nearest_box_rows,
     select_touches,
     touch_table,
     trajectory_change,
@@ -61,14 +70,18 @@ from bfcv.touch.contact import (
 from bfcv.touch.contact_eval import (
     ContactCounts,
     Detection,
+    classifier_pass_line,
     detections_by_clip,
     event_lines,
+    f1_rows,
+    f1_score,
     pass_rule_line,
     result_rows,
 )
 from bfcv.touch.contact_eval import count_clip as count_contact_clip
 from bfcv.touch.contact_eval import pool as pool_contact
 from bfcv.touch.contact_eval import summary_lines as contact_summary_lines
+from bfcv.touch.features import feature_columns, feature_groups, frame_features, frame_targets
 from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
@@ -131,6 +144,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "classifier" in raw:
+        return _run_classifier(ClassifierRunConfig.from_dict(path.stem, raw))
     if "contact" in raw:
         return _run_contact(ContactRunConfig.from_dict(path.stem, raw))
     if "camera_motion" in raw:
@@ -391,8 +406,10 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     return 0
 
 
-def _contact_clips(cfg: ContactRunConfig, command: str) -> list[ClipInfo] | None:
-    """The labelled clips of a contact config, None (after a message) if there is none."""
+def _contact_clips(
+    cfg: ContactRunConfig | ClassifierRunConfig, command: str
+) -> list[ClipInfo] | None:
+    """The labelled clips of a touch config, None (after a message) if there is none."""
     try:
         root = gsr_root(REPO_ROOT / ".env")
     except RuntimeError as e:
@@ -408,6 +425,56 @@ def _contact_clips(cfg: ContactRunConfig, command: str) -> list[ClipInfo] | None
     return clips
 
 
+def _touch_tables(
+    cfg: ContactRunConfig | ClassifierRunConfig,
+) -> tuple[dict[str, FrameMotion], dict[str, pd.DataFrame], dict[str, pd.DataFrame]] | None:
+    """Camera motion, ball track rows and pose rows by ``clip_id``, as far as the config
+    names them; None (after a message) if a named table is missing."""
+    motions: dict[str, FrameMotion] = {}
+    if cfg.camera_motion is not None:
+        if not (REPO_ROOT / cfg.camera_motion).is_file():
+            print(f"bfcv run: no camera motion table: {cfg.camera_motion}", file=sys.stderr)
+            return None
+        motions = load_motion(REPO_ROOT / cfg.camera_motion)
+    track_rows_of: dict[str, pd.DataFrame] = {}
+    if cfg.ball_track is not None:
+        if not (REPO_ROOT / cfg.ball_track).is_file():
+            print(f"bfcv run: no ball track table: {cfg.ball_track}", file=sys.stderr)
+            return None
+        table = pd.read_parquet(REPO_ROOT / cfg.ball_track)
+        track_rows_of = {str(clip_id): rows for clip_id, rows in table.groupby("clip_id")}
+    pose_rows_of: dict[str, pd.DataFrame] = {}
+    if cfg.pose is not None:
+        if not (REPO_ROOT / cfg.pose).is_file():
+            print(f"bfcv run: no pose table: {cfg.pose}", file=sys.stderr)
+            return None
+        pose = pd.read_parquet(REPO_ROOT / cfg.pose)
+        pose_rows_of = {str(clip_id): rows for clip_id, rows in pose.groupby("clip_id")}
+    return motions, track_rows_of, pose_rows_of
+
+
+def _ball_series(
+    cfg: ContactRunConfig | ClassifierRunConfig,
+    clip: ClipInfo,
+    window: TouchWindow,
+    labels: dict,
+    track_rows_of: dict[str, pd.DataFrame],
+) -> BallSeries | None:
+    """The ball positions of a clip from the config's source, None (after a message) if
+    the ball track has no row for it."""
+    if cfg.ball == "gt":
+        frames = np.arange(
+            max(1, window.start_frame - cfg.pad_frames),
+            window.end_frame + cfg.pad_frames + 1,
+            dtype=np.int64,
+        )
+        return from_gt(clip.clip_id, gt_ball_by_frame(labels), frames, cfg.contact.max_bridge)
+    if clip.clip_id in track_rows_of:
+        return from_track_rows(clip.clip_id, track_rows_of[clip.clip_id], cfg.contact.max_bridge)
+    print(f"bfcv run: no ball track for {clip.clip_id}: {cfg.ball_track}", file=sys.stderr)
+    return None
+
+
 def _run_contact(cfg: ContactRunConfig) -> int:
     """B3: detect touches over the label windows from the ball's trajectory change."""
     out = REPO_ROOT / cfg.output
@@ -418,27 +485,12 @@ def _run_contact(cfg: ContactRunConfig) -> int:
     if clips is None:
         return 1
     windows = load_windows(REPO_ROOT / cfg.windows)
-    motions: dict[str, FrameMotion] = {}
-    if cfg.camera_motion is not None:
-        if not (REPO_ROOT / cfg.camera_motion).is_file():
-            print(f"bfcv run: no camera motion table: {cfg.camera_motion}", file=sys.stderr)
-            return 1
-        motions = load_motion(REPO_ROOT / cfg.camera_motion)
-    track_rows_of: dict[str, pd.DataFrame] = {}
-    if cfg.ball_track is not None:
-        if not (REPO_ROOT / cfg.ball_track).is_file():
-            print(f"bfcv run: no ball track table: {cfg.ball_track}", file=sys.stderr)
-            return 1
-        table = pd.read_parquet(REPO_ROOT / cfg.ball_track)
-        track_rows_of = {str(clip_id): rows for clip_id, rows in table.groupby("clip_id")}
-    pose_rows_of: dict[str, pd.DataFrame] = {}
+    loaded = _touch_tables(cfg)
+    if loaded is None:
+        return 1
+    motions, track_rows_of, pose_rows_of = loaded
     floor = cfg.contact
     if cfg.pose is not None:
-        if not (REPO_ROOT / cfg.pose).is_file():
-            print(f"bfcv run: no pose table: {cfg.pose}", file=sys.stderr)
-            return 1
-        pose = pd.read_parquet(REPO_ROOT / cfg.pose)
-        pose_rows_of = {str(clip_id): rows for clip_id, rows in pose.groupby("clip_id")}
         # Candidates are kept from the lowest sweep value, so the eval can sweep.
         floor = replace(
             cfg.contact, min_change=min([cfg.contact.min_change, *cfg.sweep_min_change])
@@ -449,19 +501,8 @@ def _run_contact(cfg: ContactRunConfig) -> int:
     for i, clip in enumerate(clips):
         window = windows[clip.clip_id]
         labels = load_labels(clip.clip_path)
-        if cfg.ball == "gt":
-            frames = np.arange(
-                max(1, window.start_frame - cfg.pad_frames),
-                window.end_frame + cfg.pad_frames + 1,
-                dtype=np.int64,
-            )
-            series = from_gt(clip.clip_id, gt_ball_by_frame(labels), frames, cfg.contact.max_bridge)
-        elif clip.clip_id in track_rows_of:
-            series = from_track_rows(
-                clip.clip_id, track_rows_of[clip.clip_id], cfg.contact.max_bridge
-            )
-        else:
-            print(f"bfcv run: no ball track for {clip.clip_id}: {cfg.ball_track}", file=sys.stderr)
+        series = _ball_series(cfg, clip, window, labels, track_rows_of)
+        if series is None:
             return 1
         change = trajectory_change(series, motions.get(clip.clip_id), cfg.contact)
         boxes = gt_boxes_by_frame(labels)
@@ -505,14 +546,23 @@ def _run_contact(cfg: ContactRunConfig) -> int:
     return 0
 
 
-def _eval_contact(cfg: ContactRunConfig) -> int:
-    """B3: score the stored touches of a contact run against the hand labels."""
+def _eval_touch_table(
+    cfg: ContactRunConfig | ClassifierRunConfig, header: str, with_f1: bool
+) -> tuple[list[ClipInfo], list[tuple[ClipInfo, ContactCounts]], bool, Path] | None:
+    """Score the stored touches of a touch config against the hand labels.
+
+    Writes the results table and prints the tables per clip, action and event type.
+
+    Returns:
+        ``(clips, counts per clip, labels scored against themselves are perfect, path
+        of the results table)``, None (after a message) without touches or clips.
+    """
     if not (REPO_ROOT / cfg.output).is_file():
         print(f"bfcv eval: missing input: {cfg.output}", file=sys.stderr)
-        return 1
+        return None
     clips = _contact_clips(cfg, "eval")
     if clips is None:
-        return 1
+        return None
     windows = load_windows(REPO_ROOT / cfg.windows)
     labels = load_touches(REPO_ROOT / cfg.touches)
     detected = detections_by_clip(pd.read_parquet(REPO_ROOT / cfg.output))
@@ -533,17 +583,29 @@ def _eval_contact(cfg: ContactRunConfig) -> int:
         if row["variant"] == "All" and str(row["metric"]).startswith(("precision", "recall_"))
     )
     revision = git_revision(REPO_ROOT)
-    df = results_table(result_rows(runs, cfg.touch_radii), cfg.name, revision)
+    rows = result_rows(runs, cfg.touch_radii)
+    if with_f1:
+        rows += f1_rows(runs, cfg.touch_radii)
+    df = results_table(rows, cfg.name, revision)
     out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
     dirty = " (dirty)" if revision.dirty else ""
-    print(
-        f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  ball {cfg.ball}  rule {cfg.rule}"
-    )
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  ball {cfg.ball}  {header}")
     for line in contact_summary_lines(runs, cfg.touch_radii):
         print(line)
     print("== by event type (kick: first label of the clip, first_contact: second label)")
     for line in event_lines(runs, cfg.touch_radii):
         print(line)
+    return clips, runs, perfect, out
+
+
+def _eval_contact(cfg: ContactRunConfig) -> int:
+    """B3: score the stored touches of a contact run against the hand labels."""
+    scored = _eval_touch_table(cfg, f"rule {cfg.rule}", with_f1=False)
+    if scored is None:
+        return 1
+    clips, runs, perfect, out = scored
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    labels = load_touches(REPO_ROOT / cfg.touches)
     if cfg.pass_radius is not None:
         for action, bounds in cfg.pass_rule.items():
             pooled = pool_contact([c for clip, c in runs if clip.action_class == action])
@@ -587,12 +649,189 @@ def _eval_contact(cfg: ContactRunConfig) -> int:
     return 0 if perfect else 1
 
 
+def _prf_line(name: str, counts: list[ContactCounts], radii: tuple[int, ...]) -> str:
+    """Precision, recall and F1 over all clips per radius, one line."""
+    c = pool_contact(counts)
+    cells = []
+    for r in radii:
+        matched, dets = c.n_matched.get(r, 0), c.n_detections.get(r, 0)
+        cells.append(
+            f"+-{r}: {dets} detections, "
+            f"precision {100 * matched / dets if dets else float('nan'):.1f}%, "
+            f"recall {100 * matched / c.n_labels if c.n_labels else float('nan'):.1f}%, "
+            f"F1 {100 * f1_score(matched, dets, c.n_labels):.1f}"
+        )
+    return f"{name}: " + "; ".join(cells)
+
+
+def _run_classifier(cfg: ClassifierRunConfig) -> int:
+    """B5: score every window frame with a model that never saw its clip, and take the
+    peaks of the score as touches."""
+    for target in (cfg.output, cfg.frame_scores):
+        if (REPO_ROOT / target).resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+            print(f"bfcv run: touch output must not be under data/: {target}", file=sys.stderr)
+            return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    tables = _touch_tables(cfg)
+    if tables is None:
+        return 1
+    motions, track_rows_of, pose_rows_of = tables
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    groups = feature_groups(cfg.features)
+    columns = feature_columns(cfg.features)
+    change_column = f"change_w{cfg.features.half_windows[0]}"
+    print(
+        f"config {cfg.name}  clips {len(clips)}  ball {cfg.ball}  "
+        f"features {len(columns)}  held out by {cfg.classifier.fold_by}",
+        flush=True,
+    )
+
+    frames_of: list[ClipFrames] = []
+    series_of: dict[str, BallSeries] = {}
+    change_of: dict[str, np.ndarray] = {}
+    boxes_of: dict[str, dict] = {}
+    unit_of: dict[str, dict[str, str]] = {"clip": {}, "match": {}}
+    for clip in clips:
+        window = windows[clip.clip_id]
+        labels = load_labels(clip.clip_path)
+        series = _ball_series(cfg, clip, window, labels, track_rows_of)
+        if series is None:
+            return 1
+        boxes = gt_boxes_by_frame(labels)
+        table = frame_features(
+            window,
+            series,
+            motions.get(clip.clip_id),
+            pose_rows_of.get(clip.clip_id, pd.DataFrame(columns=POSE_COLUMNS)),
+            boxes,
+            cfg.contact,
+            cfg.proximity,
+            cfg.features,
+        )
+        frame_idx = table["frame_idx"].to_numpy(dtype=np.int64)
+        clip_labels = touch_labels.get(clip.clip_id, [])
+        game_id = labels.get("info", {}).get("game_id")
+        unit_of["clip"][clip.clip_id] = clip.clip_id
+        unit_of["match"][clip.clip_id] = f"{clip.split}/{game_id}"
+        if game_id is None and "match" in {
+            cfg.classifier.fold_by,
+            *(d.fold_by for d in cfg.classifier.diagnostics),
+        }:
+            print(f"bfcv run: no game_id in the labels of {clip.clip_id}", file=sys.stderr)
+            return 1
+        frames_of.append(
+            ClipFrames(
+                clip_id=clip.clip_id,
+                group=unit_of[cfg.classifier.fold_by][clip.clip_id],
+                window=window,
+                labels=clip_labels,
+                frame_idx=frame_idx,
+                x=table[columns].to_numpy(dtype=np.float64),
+                y=frame_targets(
+                    frame_idx, [t.frame_idx for t in clip_labels], cfg.classifier.label_radius
+                ),
+            )
+        )
+        # The trajectory change at the series' frames, for the touch rows.
+        change = np.full(len(series), np.nan)
+        change[np.searchsorted(series.frame_idx, frame_idx)] = table[change_column].to_numpy()
+        series_of[clip.clip_id], change_of[clip.clip_id] = series, change
+        boxes_of[clip.clip_id] = boxes
+    n_frames = sum(len(c.frame_idx) for c in frames_of)
+    n_positive = sum(int(c.y.sum()) for c in frames_of)
+    n_matches = len(set(unit_of["match"].values()))
+    print(
+        f"{n_frames} window frames, {n_positive} positives "
+        f"(within {cfg.classifier.label_radius} frames of a label), "
+        f"{sum(len(c.labels) for c in frames_of)} labels, {n_matches} matches",
+        flush=True,
+    )
+
+    def make_model() -> HistGbFrameClassifier:
+        return HistGbFrameClassifier(cfg.classifier.model)
+
+    def run_pass(feature_group_names: tuple[str, ...], fold_by: str) -> list:
+        keep = [
+            i for i, name in enumerate(columns) for g in feature_group_names if name in groups[g]
+        ]
+        subset = [with_columns(c, keep, unit_of[fold_by][c.clip_id]) for c in frames_of]
+        return held_out_scores(subset, make_model, cfg.classifier)
+
+    def pass_counts(scores: list) -> list[ContactCounts]:
+        return [
+            count_contact_clip(
+                c.window,
+                c.labels,
+                [Detection(int(f), None) for f in c.frame_idx[s.peaks]],
+                cfg.touch_radii,
+            )
+            for c, s in zip(frames_of, scores, strict=True)
+        ]
+
+    scores = run_pass(cfg.classifier.feature_groups, cfg.classifier.fold_by)
+    touch_tables: list[pd.DataFrame] = []
+    score_tables: list[pd.DataFrame] = []
+    for i, (clip, frames, clip_scores) in enumerate(zip(clips, frames_of, scores, strict=True)):
+        series = series_of[clip.clip_id]
+        at = np.searchsorted(series.frame_idx, frames.frame_idx[clip_scores.peaks]).tolist()
+        touch_tables.append(
+            touch_table(
+                nearest_box_rows(clip, series, at, change_of[clip.clip_id], boxes_of[clip.clip_id])
+            )
+        )
+        score_tables.append(score_rows(clip.split, clip.action_class, frames, clip_scores))
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(frames.frame_idx)} frames, "
+            f"{len(frames.labels)} labels, threshold {clip_scores.threshold:.2f}, "
+            f"{len(clip_scores.peaks)} touches",
+            flush=True,
+        )
+    for target, table in (
+        (cfg.output, pd.concat(touch_tables, ignore_index=True)),
+        (cfg.frame_scores, pd.concat(score_tables, ignore_index=True)),
+    ):
+        (REPO_ROOT / target).parent.mkdir(parents=True, exist_ok=True)
+        table.to_parquet(REPO_ROOT / target, index=False)
+        print(f"wrote: {target}")
+    name = f"{'+'.join(cfg.classifier.feature_groups)}, held out by {cfg.classifier.fold_by}"
+    print(_prf_line(name, pass_counts(scores), cfg.touch_radii), flush=True)
+    if cfg.classifier.diagnostics:
+        print("== diagnostics, not stored and not part of the pass rule")
+    for diagnostic in cfg.classifier.diagnostics:
+        counts = pass_counts(run_pass(diagnostic.feature_groups, diagnostic.fold_by))
+        name = (
+            f"{diagnostic.name} ({'+'.join(diagnostic.feature_groups)}, "
+            f"held out by {diagnostic.fold_by})"
+        )
+        print(_prf_line(name, counts, cfg.touch_radii), flush=True)
+    return 0
+
+
+def _eval_classifier(cfg: ClassifierRunConfig) -> int:
+    """B5: score the stored out-of-fold touches of a classifier run against the hand labels."""
+    scored = _eval_touch_table(cfg, f"classifier, held out by {cfg.classifier.fold_by}", True)
+    if scored is None:
+        return 1
+    _, runs, perfect, out = scored
+    print(_prf_line("All", [c for _, c in runs], cfg.touch_radii))
+    if cfg.pass_rule is not None:
+        print(classifier_pass_line(pool_contact([c for _, c in runs]), cfg.pass_rule))
+    print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
+    print(f"results: {out}")
+    return 0 if perfect else 1
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "classifier" in raw:
+        return _eval_classifier(ClassifierRunConfig.from_dict(path.stem, raw))
     if "contact" in raw:
         return _eval_contact(ContactRunConfig.from_dict(path.stem, raw))
     cfg = load_eval_config(path)

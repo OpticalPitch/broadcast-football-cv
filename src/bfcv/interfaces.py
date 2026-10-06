@@ -391,3 +391,16 @@ class PoseEstimator(Protocol):
             frame pixels.
         """
         ...
+
+
+@runtime_checkable
+class FrameClassifier(Protocol):
+    """Binary classifier over per-frame feature rows; NaN marks a missing feature."""
+
+    def fit(self, x: NDArray[np.float64], y: NDArray[np.bool_]) -> None:
+        """Train on (N, F) feature rows and their (N,) targets, forgetting any earlier fit."""
+        ...
+
+    def score(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Return the (N,) score in [0, 1] of the positive class for (N, F) feature rows."""
+        ...

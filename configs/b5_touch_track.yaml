@@ -1,0 +1,90 @@
+# B5 (Project 2), learned touch classifier on the pipeline ball track: gradient-boosted trees
+# score every frame of a label window from the signals of the B3 rule, a touch is a peak of
+# the score. `bfcv run b5_touch_track` trains and scores out of fold and writes the touches,
+# `bfcv eval b5_touch_track` scores them against the hand labels. Baselines: b3_kink_track and
+# b3_contact_track. Not a pipeline config; no detector runs.
+#
+# Every value below was fixed on 2026-10-06, before the first run on the cohort, and is not
+# tuned on the labels.
+
+paths:
+  # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.
+  camera_motion: outputs/b3_camera_motion/camera_motion.parquet
+  # Written by `bfcv run b3_ball_track_stab` (round 3 of the ball track).
+  ball_track: outputs/b3_ball_track_stab/ball_track.parquet
+  # Written by `bfcv run b3_pose_track`: the 2 players nearest the track ball.
+  pose: outputs/b3_pose_track/pose.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball:  # as the contact block of b3_contact_track
+  source: track  # the round 3 ball track; its bridged positions are not observed
+  pad_frames: 5
+  min_samples: 3
+  max_bridge: 10
+
+proximity:  # as b3_contact_track; the distance is a feature here, there is no max_dist
+  min_keypoint_score: 0.3
+  height_ratio: [0.6, 1.6]
+
+features:  # all values in frames
+  # Trajectory change with 0.2 s and 0.12 s on each side at 25 fps. The first is the B3
+  # setting; speeds, turn angle and observed counts are taken with it.
+  half_windows: [5, 3]
+  offsets: [1, 2, 3]  # the trajectory change is also given 1 to 3 frames before and after
+  peak_radius: 2  # change minus its largest value within 2 frames, as the B3 peak rule
+  proximity_radii: [1, 2]  # smallest body distance over +-1 (the B3 rule) and +-2 frames
+  trend_offset: 3  # foot distance 3 frames before and after, against the frame itself
+
+classifier:
+  label_radius: 2  # a frame is a positive within 2 frames of a label, the tighter eval radius
+  nms_radius: 2  # a touch is a score peak with no larger value within 2 frames, as B3
+  # The 33 clips come from 9 matches (3 or 4 each). All clips of a match are held out
+  # together, so a clip is scored by a model trained on the other 8 matches.
+  fold_by: match
+  feature_groups: [trajectory, proximity]
+  # The score threshold used on a held-out match is the grid value with the best F1 at
+  # +-5 on out-of-fold scores of the clips of its 8 training matches (4 folds by match).
+  inner_folds: 4
+  threshold_radius: 5
+  threshold_grid: [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50,
+                   0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
+  # sklearn HistGradientBoostingClassifier, small and regularised for about 2,000 positive
+  # frames from 33 clips. No search over these values.
+  model:
+    max_iter: 200
+    learning_rate: 0.05
+    max_leaf_nodes: 8
+    min_samples_leaf: 20
+    l2_regularization: 1.0
+    class_weight: balanced
+    random_state: 0
+  # Printed by `bfcv run`, not stored and not part of the pass rule.
+  diagnostics:
+    # What the distance to the players adds as a feature.
+    - {name: trajectory only, feature_groups: [trajectory], fold_by: match}
+    # What sharing a match is worth: one clip held out, the other 32 train.
+    - {name: clip held out, feature_groups: [trajectory, proximity], fold_by: clip}
+
+score:
+  touch_radii: [2, 5]  # precision and recall at +-2 and +-5 frames
+  results_dir: outputs/eval
+  # Fixed on 2026-10-06 before the first run, over all clips at +-5: F1 at least 5 points
+  # above the better baseline (rule v1 44.0, kink 40.0), precision and recall each not
+  # below the kink baseline (32.6% / 51.9%).
+  pass_rule: {radius: 5, min_f1: 0.490, min_precision: 0.326, min_recall: 0.519}
+
+outputs:
+  # One row per detected touch, each from a model that was not trained on its match: split,
+  # clip_id, action_class, frame_idx, track_id (nearest box), body_point and dist_norm
+  # (empty), change_diam_per_frame.
+  touches: outputs/b5_touch_track/touches.parquet
+  # One row per window frame: split, clip_id, action_class, frame_idx, fold, threshold,
+  # score, target.
+  frame_scores: outputs/b5_touch_track/frame_scores.parquet

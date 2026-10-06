@@ -896,7 +896,37 @@ Pass rule, fixed by the user on 2026-10-06 before the first run, at ±5 frames a
 - The bound of 3 diameters and the expectation come from the same 33 clips the rule is scored on. The pass rule therefore checks that the built rule does what the premise check measured, not that it holds on new clips. No value of the rule is fitted beyond that bound.
 - `bfcv eval` also prints, as a diagnostic outside the rule: the merged touches without those before the kick (a set piece has no touch before its kick).
 
-First numbers: not run yet.
+Result 2026-10-06 (`bfcv run b5_camera_motion_leadin`, then `bfcv run` and `bfcv eval` on `b5_touch_track_kick`, commit 8acd241, the branch tip with the same code as e8ea294 on main; 33 windows, 391 labels, self-check perfect). First run, nothing changed before or after it.
+
+Lead-in camera motion: 4,248 frames, a homography on all 4,215 frame pairs, median 797 inliers.
+
+Pick: 27 of 33 clips, 11 of 17 corners and 16 of 16 free kicks. Beyond the bound of 3 diameters: SNGS-067 (13.2), 116 (3.8), 125 (6.2), 140 (3.9), 145 (3.7), 199 (30.7), the six clips premise check 2 named.
+
+| Pipeline ball, ±5 frames | Classifier alone | With the kick from the rest |
+|---|---|---|
+| Corner kicks found | 4 of 17 | 12 of 17 |
+| Free-kick kicks found | 14 of 16 | 16 of 16 |
+| Kicks found within ±2, all | 16 of 33 | 26 of 33 |
+| Kick attribution | 100.0% | 100.0% |
+| Detections | 479 | 489 |
+| Precision / recall / F1, all touches | 57.0% / 69.8% / 62.8 | 57.9% / 72.4% / 64.3 |
+| Precision / recall / F1 at ±2 | 51.6% / 63.2% / 56.8 | 52.6% / 65.7% / 58.4 |
+| First contact recall, attribution | 77.4%, 61.9% | 77.4%, 61.9% |
+| Later touches recall, attribution | 70.6%, 83.8% | 70.6%, 83.8% |
+
+| Pass rule, ±5 | Bound | Result | |
+|---|---|---|---|
+| Corner kicks | >= 10 of 17 | 12 of 17 | yes |
+| Free-kick kicks | >= 14 of 16 | 16 of 16 | yes |
+| F1, all clips | >= 62.8% (classifier alone) | 64.3% | yes |
+
+- The pass rule is met, with the counts premise check 2 gave: 12 corner kicks and 16 free-kick kicks. As written down before the run, this confirms the build against the check on the same 33 clips; it is not a test on new clips.
+- The kick is now found in 28 of 33 clips on the pipeline ball (ground-truth ball: 30 of 33), every found kick with the right player.
+- Ten more labels are matched for ten more detections. Nothing else moves: first contact and later touches are the classifier's, to the decimal.
+- The five corner kicks still missed are clips without a pick: SNGS-116, 125 and 199 have no box on the resting ball, 067 and 145 a rest of 3 boxes. Of the six clips without a pick the classifier finds the kick in one, SNGS-140.
+- Dropping the touches before the kick (diagnostic, not in the rule) removes 2 detections: F1 64.5 against 64.3. There is little before the kick to remove.
+- Not better: who wins the first contact, 61.9% on the pipeline ball. That is the next step.
+- Nothing was changed after the run.
 
 ## B6: Body part
 

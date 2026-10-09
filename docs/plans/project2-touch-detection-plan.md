@@ -1154,7 +1154,7 @@ What this does and does not show:
 
 ## Applications
 
-- [ ] First contact at corners and free kicks: who wins it, where, with what Pitch Control
+- [x] First contact at corners and free kicks: who wins it, where, with what Pitch Control (built and measured 2026-10-09; side right in 20 and 16 of 27 clips against 19 for "always defending", see below)
 - [ ] Pitch Control at pass reception
 - [ ] Pressure at receipt: nearest opponent distance and closing speed
 - [ ] Streamlit demo with pitch-view output
@@ -1218,6 +1218,53 @@ Known limits, written down before the run:
 - The reference has no first contact for SNGS-042 and 193 (one label), for labels without a player id, and where the labelled taker or toucher has no box on his frame.
 - A header's spot is where the player's feet were last seen under his box, a jump shifts the box bottom up the image and the spot away from the camera.
 - 33 clips from 9 matches. Whether Pitch Control on the kick frame tells who wins the first contact is described by counts and medians, not tested.
+
+Result 2026-10-09 (`bfcv run` and `bfcv eval` of both configs, commit 8d5cf0b, 33 clips; the labels scored against themselves are perfect in both runs; nothing was changed after the run).
+
+What the labels say (reference, 27 of 33 clips have a first contact with a side and a spot):
+
+| | Clips with a first contact | Attacking side wins | Defending side wins | Median PC at the spot on the kick frame, attacking wins / defending wins | Same on the contact frame |
+|---|---|---|---|---|---|
+| Corner | 16 of 17 | 6 | 10 | 0.46 / 0.41 | 0.93 / 0.19 |
+| Direct free-kick | 11 of 16 | 2 | 9 | 0.36 / 0.25 | 0.70 / 0.13 |
+| All | 27 of 33 | 8 | 19 | 0.41 / 0.29 | 0.83 / 0.17 |
+
+- Six clips have no reference: SNGS-042 and 193 (one label), two whose labelled taker has no box with a team on the kick frame, one whose labelled toucher has no box, SNGS-125 (no label boxes on the contact frame).
+- The defending side wins 19 of 27 first contacts.
+- On the kick frame the attacking side's control at the later contact spot is a little higher where it goes on to win (0.41 against 0.29, 8 against 19 clips). With these counts that is a description, not a finding.
+- On the contact frame the value mostly restates who is there (0.83 against 0.17): the player on the ball controls the spot.
+
+The runs against the reference, counts over the 27 clips:
+
+| | Ground-truth ball, label homography | Pipeline ball, carried homography |
+|---|---|---|
+| Clips with a picked first contact, all / with a reference | 30 / 27 | 31 / 27 |
+| Kick within 5 frames of the labelled one | 24 | 20 |
+| First contact within 5 frames (found) | 19 | 13 |
+| Found, player right | 15 | 9 |
+| Found, side right | 15 | 8 |
+| Side right on any frame, of 27 | 20 | 16 |
+| Spot error of the found, median | 0.21 m | 1.35 m |
+| Spot error over 5 m | 2 | 0 |
+| Pitch Control difference of the found, median, kick frame / contact frame | 0.023 / 0.018 | 0.118 / 0.132 |
+| Attacking side wins, by the run's own table | 14 of 30 | 14 of 31 |
+
+Per action, found / player right / side right / side right on any frame:
+
+| | Ground-truth ball | Pipeline ball |
+|---|---|---|
+| Corner (16 with a reference) | 12 / 9 / 9 / 11 | 10 / 7 / 6 / 9 |
+| Direct free-kick (11 with a reference) | 7 / 6 / 6 / 9 | 3 / 2 / 2 / 7 |
+
+- **The application does not answer who wins the first contact.** The side is right in 20 of 27 clips on the ground-truth ball and in 16 of 27 on the pipeline ball. Saying "defending" for every clip is right in 19 of 27.
+- **It overstates the attacking side.** Both runs give 14 first contacts to the attacking side; the labels have 8 of 27.
+- **End to end the first contact is found with the right player in 15 of 27 clips on the ground-truth ball and in 9 of 27 on the pipeline ball.** As expected this is below B5's 19 and 13 of 28, which matched the label to any detection: here the second touch of the clip has to be the first contact.
+- **Where the first contact is found, the loss is the player.** On the ground-truth ball every found first contact with the wrong player also has the wrong side (15 and 15 of 19): the player it goes to is an opponent in the duel, the case the first contact diagnosis of B5 described. On the pipeline ball one more side is wrong with the right player (8 against 9), so the taker's team is wrong there.
+- **Free kicks on the pipeline ball are lost at the pick:** 9 of 11 kicks found, 3 first contacts. Single clips take a touch far from the first contact as the second one (SNGS-135 frame 470, 131 frame 313, 167 frame 311, 187 frame 255 against labels at 178, 206, 207, 179).
+- **Calibration is not the limit.** With a found first contact the spot is off by a median of 1.35 m and Pitch Control by 0.12 to 0.13 on the carried homography, as the premise check gave for the calibration alone (0.86 m and 1.55 m, 0.06 to 0.09), and no spot is over 5 m. On the ground-truth ball the two spots over 5 m are found first contacts given to another player.
+- Counts from 27 clips of 9 matches; one clip is 4 points.
+
+Verdict: the application is built and measured, and on this cohort it is not usable for "who wins it" on either ball. Where and with what Pitch Control hold only for the first contacts that are found with the right player, 15 and 9 of 27. The limit is the touch side (the pick of the second touch and the attribution in the duel), not the homography. No change was made after the run; any rule for picking the first contact differently would now be chosen on these numbers and needs its own decision.
 
 ## Milestones
 

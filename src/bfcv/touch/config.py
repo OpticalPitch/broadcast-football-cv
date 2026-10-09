@@ -1,6 +1,6 @@
 """Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
 run (B3), the touch classifier and the kick from the rest (B5) and the first contact
-application, loaded from ``configs/<name>.yaml``."""
+and pass reception applications, loaded from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -1318,4 +1318,86 @@ class FirstContactRunConfig:
             far_m=float(d["score"]["far_m"]),
             results_dir=Path(d["score"]["results_dir"]),
             output=Path(d["outputs"]["first_contacts"]),
+        )
+
+
+@dataclass(frozen=True)
+class PassRule:
+    """Bounds of the pass reception application over all clips.
+
+    Attributes:
+        min_precision: least share of the found passes that are labelled passes with
+            both players right.
+        min_recall: least share of the labelled passes found with both players right.
+    """
+
+    min_precision: float
+    min_recall: float
+
+
+@dataclass(frozen=True)
+class PassReceptionRunConfig:
+    """Pitch Control at pass reception, from a touch table.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        input_touches: touch table (``TOUCH_COLUMNS``) the passes are taken from,
+            relative to the repo root.
+        pitch_control: model settings; the attacking team is the passer's.
+        radius: a pass with both frames within this many frames of a labelled pass
+            is matched.
+        far_m: spot errors above this many metres are counted.
+        pass_rule: the bounds, None without a pass rule.
+        results_dir: where ``bfcv eval`` writes its table, relative to the repo root.
+        output: pass table (``PASS_COLUMNS``), relative to the repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    input_touches: Path
+    pitch_control: PitchControlConfig
+    radius: int
+    far_m: float
+    pass_rule: PassRule | None
+    results_dir: Path
+    output: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> PassReceptionRunConfig:
+        pc, score = d["pitch_control"], d["score"]
+        source = str(d["pass_reception"]["homography"])
+        if source != "labels":
+            raise ValueError(f"pass_reception.homography must be labels, not {source!r}")
+        if int(score["radius"]) < 0 or float(score["far_m"]) <= 0:
+            raise ValueError("score.radius must not be negative and score.far_m positive")
+        rule = score.get("pass_rule")
+        if rule is not None:
+            rule = PassRule(float(rule["min_precision"]), float(rule["min_recall"]))
+            if not (0 <= rule.min_precision <= 1 and 0 <= rule.min_recall <= 1):
+                raise ValueError("score.pass_rule bounds must be within 0 and 1")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            input_touches=Path(d["paths"]["input_touches"]),
+            pitch_control=PitchControlConfig(
+                track=name,
+                grid_nx=int(pc["grid_nx"]),
+                grid_ny=int(pc["grid_ny"]),
+                max_speed=float(pc["max_speed"]),
+                reaction_time=float(pc["reaction_time"]),
+                sigma=float(pc["sigma"]),
+            ),
+            radius=int(score["radius"]),
+            far_m=float(score["far_m"]),
+            pass_rule=rule,
+            results_dir=Path(score["results_dir"]),
+            output=Path(d["outputs"]["passes"]),
         )

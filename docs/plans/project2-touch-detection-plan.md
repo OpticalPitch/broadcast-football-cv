@@ -1155,7 +1155,7 @@ What this does and does not show:
 ## Applications
 
 - [x] First contact at corners and free kicks: who wins it, where, with what Pitch Control (built and measured 2026-10-09; side right in 20 and 16 of 27 clips against 19 for "always defending", see below)
-- [ ] Pitch Control at pass reception
+- [x] Pitch Control at pass reception (built and measured 2026-10-09; pass rule not met on precision, 47.2% on the ground-truth ball and 24.2% on the pipeline ball, see below)
 - [ ] Pressure at receipt: nearest opponent distance and closing speed
 - [ ] Streamlit demo with pitch-view output
 
@@ -1337,6 +1337,42 @@ Known limits, written down before the run:
 - With the label homography in both variants and a reception found within 5 frames, the spot error of a right pass is only the receiver's movement over those frames. It does not measure calibration.
 - A turnover is a pair of two teams, whatever happened in between: a tackle, a deflection, a clearance to an opponent.
 - Teams and player boxes are ground truth. 94 labelled passes from 33 clips of 9 matches.
+
+Result 2026-10-09 (`bfcv run` and `bfcv eval` of both configs, commit 74ed9ff, 33 clips; the labels scored against themselves are perfect in both runs; nothing was changed after the run).
+
+Pairs of consecutive touches:
+
+| | Touch pairs | Pass | Turnover | Same player | Unknown |
+|---|---|---|---|---|---|
+| Labels | 358 | 94 | 93 | 147 | 24 |
+| Ground-truth ball (`b5_attr_gt`) | 407 | 127 | 103 | 177 | 0 |
+| Pipeline ball (`b5_attr_track`) | 456 | 132 | 133 | 183 | 8 |
+
+Found passes against the labelled ones, at 5 frames:
+
+| Ball | Action | Labelled | Found | Both frames matched | Both players right | Precision | Recall |
+|---|---|---|---|---|---|---|---|
+| Ground truth | Corner | 56 | 76 | 35 | 34 | 44.7% | 60.7% |
+| Ground truth | Direct free-kick | 38 | 51 | 26 | 26 | 51.0% | 68.4% |
+| Ground truth | All | 94 | 127 | 61 | 60 | 47.2% | 63.8% |
+| Pipeline | Corner | 56 | 76 | 23 | 22 | 28.9% | 39.3% |
+| Pipeline | Direct free-kick | 38 | 56 | 11 | 10 | 17.9% | 26.3% |
+| Pipeline | All | 94 | 132 | 34 | 32 | 24.2% | 34.0% |
+
+| Pass rule, all clips | Precision | Recall | |
+|---|---|---|---|
+| Ground-truth ball | 47.2% (>= 70%), no | 63.8% (>= 55%), yes | not met |
+| Pipeline ball | 24.2% (>= 50%), no | 34.0% (>= 30%), yes | not met |
+
+- **The pass rule is not met on either ball, each time on precision.** The bounds stay. Of the passes the rule lists, fewer than half are labelled passes on the ground-truth ball and a quarter on the pipeline ball.
+- **The false passes are a matter of the touches, not of the players.** Where both frames of a found pass match a labelled pass, both players are right in 60 of 61 and 32 of 34. The other 66 and 98 found passes have no labelled pass at their two frames: a false touch or a missed one changes which touches are neighbours. The touch detector lists 440 and 489 touches for 391 labels at a precision of 76% and 58% (B5); a pass needs two right neighbours, so its losses compound. Which of the two (false touch, missed touch) costs more was not counted.
+- **Recall is as the premise said:** 60 and 32 of 94, against 57 and 32 from the count of right pairs with no detection between (the pass matching pairs a few more on the ground-truth ball).
+- Free kicks on the pipeline ball are weakest: 10 of 38 passes found, 10 of 56 listed passes real.
+- Spot and Pitch Control of the right passes agree with the reference (median spot error 0.11 m and 0.10 m, Pitch Control difference 0.000), as they must on the same homography within 5 frames. One right free-kick pass on the ground-truth ball has a spot more than 5 m off; not looked at.
+- On the labels the passing team controls the reception spot already on the pass frame (median 0.88, reception frame 0.97). Whether that separates passes from turnovers was not computed: the turnover spots are not in the table.
+- 94 labelled passes from 33 clips of 9 matches; one pass is about 1 point of recall.
+
+Verdict: built and measured, not usable as a pass list on this cohort. A pass found with the right players has the right spot and Pitch Control, but the list holds more false passes than real ones. The limit is again the touch side, here the precision of the touch detector, which the pair rule squares. No change was made after the run; a rule that filters the pairs (gap, ball travel between the touches) would now be chosen on these numbers and needs its own decision.
 
 ## Milestones
 

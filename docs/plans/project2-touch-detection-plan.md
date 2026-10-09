@@ -1148,6 +1148,99 @@ What this does and does not show:
 - 5 and 8 cases from ten clips. Any feature built to fix them would be fitted to those clips by name. No further attribution round on this cohort without more labelled first contacts.
 - More labelled first contacts cannot come from this dataset. Count over the label files of SoccerNet GSR, 2026-10-06: 164 labelled clips in train, valid and test, of them 17 corners and 16 direct free kicks from 9 matches, and those are the 33 clips of the cohort. The 36 challenge clips have no label file, so no player boxes. The other action classes (clearance 18, shots off target 17, foul 16, goal 15, shots on target 15, kick-off 15, yellow card 14, offside 12, substitution 8, penalty 1) hold touches but no set-piece first contact.
 
+### Touch precision: the false touches of the tree classifier
+
+Why now, 2026-10-09: all three applications are limited by the touch detector, the pass list most (precision 47.2% and 24.2%), so the user moved the second B5 checkbox forward. The plateau of the trees that the checkbox asks for is not shown. Decided by the user: a diagnosis of the false touches first, then the temporal model, with a pass rule fixed after the diagnosis and before the model's first run.
+
+Diagnosis 2026-10-09 (scratchpad script on the stored tables of `b5_touch_gt` and `b5_touch_track`, no model run, aggregates only; within 5 frames).
+
+One threshold for all clips instead of the one picked per held-out match (a diagnostic on out-of-fold scores, not a result):
+
+| Threshold | GT ball: detections | Precision | Recall | F1 | Track: detections | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|---|
+| 0.70 | 542 | 67.0% | 92.8% | 77.8 | 674 | 47.8% | 82.4% | 60.5 |
+| 0.75 | 504 | 69.8% | 90.0% | 78.7 | 558 | 53.6% | 76.5% | 63.0 |
+| 0.80 | 469 | 72.9% | 87.5% | 79.5 | 417 | 62.6% | 66.8% | 64.6 |
+| 0.85 | 410 | 78.3% | 82.1% | 80.1 | 308 | 70.5% | 55.5% | 62.1 |
+| 0.90 | 328 | 85.1% | 71.4% | 77.6 | 194 | 83.0% | 41.2% | 55.0 |
+| 0.95 | 232 | 89.7% | 53.2% | 66.8 | 63 | 93.7% | 15.1% | 26.0 |
+| Stored run (per fold, 0.75 to 0.85) | 440 | 75.7% | 85.2% | 80.1 | 479 | 57.0% | 69.8% | 62.8 |
+
+- **The threshold only trades.** F1 is flat at 78 to 80 from 0.75 to 0.90 on the ground-truth ball and at 62 to 65 from 0.75 to 0.85 on the track. Ten points of precision cost 14 points of recall on the ground-truth ball (0.85 to 0.90: 78.3% to 85.1%, 82.1% to 71.4%) and more on the track.
+- At the low end nearly every label has a score peak near it (recall 99.2% and 98.7% at 0.05): the model sees the touches, it does not separate them from the rest.
+
+What the false touches are (stored touches inside the window with no label within 5 frames; first cause that applies):
+
+| Cause | GT ball | Track |
+|---|---|---|
+| False touches | 107 | 206 |
+| Second detection of a label that is found, within 10 frames of it | 49 | 62 |
+| 6 to 10 frames from a label that is missed | 1 | 11 |
+| Between two labelled touches of the same player, given to him | 16 | 9 |
+| Ball not observed on the frame | 1 | 29 |
+| Other | 40 | 95 |
+| Score less than 0.05 / 0.05 to 0.15 / more than 0.15 above the fold threshold | 35 / 53 / 19 | 86 / 98 / 22 |
+| In the five clips with the most | 31 | 98 |
+
+- **On the ground-truth ball nearly half of the false touches are a touch counted twice** (49 of 107): a second score peak 6 to 10 frames from a label that another detection already has. The peak rule only suppresses within 2 frames. Without them, and with nothing else changed, precision would be 333 of 391, 85.2%, at the same recall. That is a ceiling for this cause, not a result: a wider suppression also removes real touches that follow each other within its radius, and how many labels do so was not counted.
+- On the track it is 62 of 206 (ceiling 273 of 417, 65.5%). There the larger part is elsewhere: 95 false touches with none of the causes, 29 on a bridged ball position, and 98 of the 206 in five clips (SNGS-071 28, 066 22, 103 22, 110 14, 057 12), the clips with the most false candidates since B3. That part is the ball track, not the classifier.
+- A further 16 and 9 lie inside a dribble of the same player and may be touches the labels do not hold; not looked at.
+- Most false touches are not marginal: 72 of 107 and 120 of 206 score 0.05 or more above their threshold.
+- Missed labels: 58 and 118. The highest score within 2 frames of them has a median of 0.72 and 0.64; 39 and 87 reach 0.5, 23 and 41 are within 0.1 under their threshold. Most misses are near misses of the threshold.
+
+What this says for the next step:
+
+- The cause a temporal model can address is the double count: a model that sees 15 frames can learn that one event gives one peak. The same cause may fall to a plain change of the peak rule (suppression over more frames) with no new model. Any gain of a temporal model has to be shown against that, or it is credited with what a wider suppression gives.
+- On the track a temporal model on the same features has less to work with: the ball positions bound it as in B3 and B5.
+
+Peak suppression on the stored scores, 2026-10-09 (second scratchpad script, decided by the user before any model: the baseline a temporal model has to beat). Same scores and the stored thresholds per held-out match; only the radius of the peak rule changes (a touch is a score peak with no larger value within that many frames). Radius 2 reproduces the stored runs. Within 5 frames, all clips:
+
+| Peak radius | GT ball: detections | Precision | Recall | F1 | Track: detections | Precision | Recall | F1 | Labels at most that many frames after the previous one |
+|---|---|---|---|---|---|---|---|---|---|
+| 2 (stored) | 440 | 75.7% | 85.2% | 80.1 | 479 | 57.0% | 69.8% | 62.8 | 4 |
+| 3 | 416 | 79.8% | 84.9% | 82.3 | 447 | 60.9% | 69.6% | 64.9 | 6 |
+| 4 | 407 | 81.1% | 84.4% | 82.7 | 432 | 63.0% | 69.6% | 66.1 | 7 |
+| 5 | 396 | 82.8% | 83.9% | 83.4 | 422 | 64.2% | 69.3% | 66.7 | 8 |
+| 6 | 390 | 83.6% | 83.4% | 83.5 | 405 | 66.4% | 68.8% | 67.6 | 10 |
+| 8 | 378 | 85.2% | 82.4% | 83.7 | 376 | 70.2% | 67.5% | 68.8 | 15 |
+| 10 | 372 | 86.0% | 81.8% | 83.9 | 360 | 72.5% | 66.8% | 69.5 | 19 |
+| 12 | 358 | 86.6% | 79.3% | 82.8 | 349 | 73.4% | 65.5% | 69.2 | 28 |
+
+- **A wider peak rule alone gives most of what the double counts cost.** At radius 5 precision rises by 7.1 points on the ground-truth ball and 7.2 on the track for 1.3 and 0.5 points of recall; at radius 10 by 10.3 and 15.5 points for 3.4 and 3.0. F1 goes from 80.1 to 83.4 to 83.9 and from 62.8 to 66.7 to 69.5. No model is trained for this.
+- The cost is as counted from the labels: 8 of 391 labels follow the previous label within 5 frames (1 by the same player), 19 within 10 (9 by the same player). The gap between consecutive labels has a median of 35 frames, a tenth are within 14.
+- Within 2 frames the gain is smaller (F1 75.3 to 77.3 to 77.6 on the ground-truth ball, 56.8 to 59.0 to 61.5 on the track): the wider rule keeps one of two peaks, not always the one nearer the label.
+- Per action the picture is the same; free kicks on the track gain most (precision 51.6% to 59.0% at radius 5, 69.1% at radius 10).
+- These rows are a diagnostic on the cohort: the thresholds were picked with radius 2, and a radius read off this table would be tuned on the labels. A radius has to be argued from outside the table and then run through `bfcv run`, where the threshold is picked with it.
+
+Decided by the user 2026-10-09 after the sweep:
+
+- **Peak radius 5 for the trees, as a disclosed round** (configs `b5_touch_gt_nms5`, `b5_touch_track_nms5`, the radius-2 configs with `nms_radius` 5 and their own outputs; no code change). The argument from outside the table: 5 frames is the eval radius, two detections within it are one event at the eval's resolution. The choice was made with the sweep on the table, so the run is not a blind result. Bounds written into the configs before the run (Claude's wording), at 5 frames against the stored radius-2 run: F1 and precision not lower, recall at most 2 points lower.
+- **The temporal model is built after it** and judged against this run, with the same peak radius: at 5 frames, matches held out, on both balls F1 at least 3 points above the trees of the radius-5 run and precision not below theirs. The numbers are entered once the radius-5 run exists and before the temporal model's first run. Expectation written down now: with the double counts gone, what is left on the ground-truth ball is mostly the 40 false touches without a named cause, so the gain may be small.
+
+Result of the peak radius 5 round, 2026-10-09 (`bfcv run` and `bfcv eval` of `b5_touch_gt_nms5` and `b5_touch_track_nms5`, commit b9ddbcf, matches held out, self-check perfect in both runs; nothing was changed after the run). All clips:
+
+| Ball | Run | Detections | Precision ±2 | Recall ±2 | F1 ±2 | Precision ±5 | Recall ±5 | F1 ±5 | Attribution ±5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Ground truth | Radius 2 (stored) | 440 | 71.1% | 80.1% | 75.3 | 75.7% | 85.2% | 80.1 | 86.7% |
+| Ground truth | Radius 5 | 424 | 74.5% | 80.8% | 77.5 | 80.4% | 87.2% | 83.7 | 87.7% |
+| Track | Radius 2 (stored) | 479 | 51.6% | 63.2% | 56.8 | 57.0% | 69.8% | 62.8 | 83.1% |
+| Track | Radius 5 | 495 | 51.1% | 64.7% | 57.1 | 58.8% | 74.4% | 65.7 | 81.7% |
+
+| Bounds, ±5 | F1 | Precision | Recall | |
+|---|---|---|---|---|
+| Ground truth | 83.7% (>= 80.1%), yes | 80.4% (>= 75.7%), yes | 87.2% (>= 83.2%), yes | met |
+| Track | 65.7% (>= 62.8%), yes | 58.8% (>= 57.0%), yes | 74.4% (>= 67.8%), yes | met |
+
+- **The bounds are met on both balls; F1 rises by 3.6 and 2.9 points.**
+- **The run is not the sweep.** The sweep kept the thresholds picked with radius 2 and gave 82.8% / 83.9% and 64.2% / 69.3%. In the run the threshold is picked with radius 5 for the best F1, and it comes out lower (0.65 to 0.85 against 0.75 to 0.85 on the ground-truth ball, 0.60 to 0.80 against 0.75 to 0.80 on the track): with the double counts suppressed, a lower threshold costs fewer false touches, and the choice takes the room as recall. On the ground-truth ball both rise (precision +4.7, recall +2.0). On the track nearly all of it goes to recall (+4.6) and precision gains 1.8 points, with more detections than before (495 against 479).
+- For the pass list the precision is what counts, so on the track this round does little for it. The threshold rule optimises F1; a rule that asks for precision would be its own decision.
+- Within 2 frames the track does not gain (F1 56.8 to 57.1).
+- By event type at 5 frames: first contact recall 96.8% on the ground-truth ball (30 of 31) and 80.6% on the track; kick on the track 57.6% (this config has no kick from the rest). Attribution is the nearest box, as in the radius-2 run.
+- Diagnostics of the same runs: trajectory group alone F1 69.9 and 56.5; one clip held out 81.5 and 66.4.
+- Weak clips are the known ones: SNGS-071 39 detections for 8 labels, 066 34 for 12 on the track; SNGS-100 and 050 at 60% recall on the ground-truth ball.
+
+Pass rule of the temporal model with these numbers, as fixed before (F1 at least 3 points above, precision not below; at 5 frames, all clips, matches held out): ground-truth ball F1 >= 86.7% and precision >= 80.4%; track F1 >= 68.7% and precision >= 58.8%. No bound on recall.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

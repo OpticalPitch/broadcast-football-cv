@@ -1148,6 +1148,51 @@ What this does and does not show:
 - 5 and 8 cases from ten clips. Any feature built to fix them would be fitted to those clips by name. No further attribution round on this cohort without more labelled first contacts.
 - More labelled first contacts cannot come from this dataset. Count over the label files of SoccerNet GSR, 2026-10-06: 164 labelled clips in train, valid and test, of them 17 corners and 16 direct free kicks from 9 matches, and those are the 33 clips of the cohort. The 36 challenge clips have no label file, so no player boxes. The other action classes (clearance 18, shots off target 17, foul 16, goal 15, shots on target 15, kick-off 15, yellow card 14, offside 12, substitution 8, penalty 1) hold touches but no set-piece first contact.
 
+### Touch precision: the false touches of the tree classifier
+
+Why now, 2026-10-09: all three applications are limited by the touch detector, the pass list most (precision 47.2% and 24.2%), so the user moved the second B5 checkbox forward. The plateau of the trees that the checkbox asks for is not shown. Decided by the user: a diagnosis of the false touches first, then the temporal model, with a pass rule fixed after the diagnosis and before the model's first run.
+
+Diagnosis 2026-10-09 (scratchpad script on the stored tables of `b5_touch_gt` and `b5_touch_track`, no model run, aggregates only; within 5 frames).
+
+One threshold for all clips instead of the one picked per held-out match (a diagnostic on out-of-fold scores, not a result):
+
+| Threshold | GT ball: detections | Precision | Recall | F1 | Track: detections | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|---|---|
+| 0.70 | 542 | 67.0% | 92.8% | 77.8 | 674 | 47.8% | 82.4% | 60.5 |
+| 0.75 | 504 | 69.8% | 90.0% | 78.7 | 558 | 53.6% | 76.5% | 63.0 |
+| 0.80 | 469 | 72.9% | 87.5% | 79.5 | 417 | 62.6% | 66.8% | 64.6 |
+| 0.85 | 410 | 78.3% | 82.1% | 80.1 | 308 | 70.5% | 55.5% | 62.1 |
+| 0.90 | 328 | 85.1% | 71.4% | 77.6 | 194 | 83.0% | 41.2% | 55.0 |
+| 0.95 | 232 | 89.7% | 53.2% | 66.8 | 63 | 93.7% | 15.1% | 26.0 |
+| Stored run (per fold, 0.75 to 0.85) | 440 | 75.7% | 85.2% | 80.1 | 479 | 57.0% | 69.8% | 62.8 |
+
+- **The threshold only trades.** F1 is flat at 78 to 80 from 0.75 to 0.90 on the ground-truth ball and at 62 to 65 from 0.75 to 0.85 on the track. Ten points of precision cost 14 points of recall on the ground-truth ball (0.85 to 0.90: 78.3% to 85.1%, 82.1% to 71.4%) and more on the track.
+- At the low end nearly every label has a score peak near it (recall 99.2% and 98.7% at 0.05): the model sees the touches, it does not separate them from the rest.
+
+What the false touches are (stored touches inside the window with no label within 5 frames; first cause that applies):
+
+| Cause | GT ball | Track |
+|---|---|---|
+| False touches | 107 | 206 |
+| Second detection of a label that is found, within 10 frames of it | 49 | 62 |
+| 6 to 10 frames from a label that is missed | 1 | 11 |
+| Between two labelled touches of the same player, given to him | 16 | 9 |
+| Ball not observed on the frame | 1 | 29 |
+| Other | 40 | 95 |
+| Score less than 0.05 / 0.05 to 0.15 / more than 0.15 above the fold threshold | 35 / 53 / 19 | 86 / 98 / 22 |
+| In the five clips with the most | 31 | 98 |
+
+- **On the ground-truth ball nearly half of the false touches are a touch counted twice** (49 of 107): a second score peak 6 to 10 frames from a label that another detection already has. The peak rule only suppresses within 2 frames. Without them, and with nothing else changed, precision would be 333 of 391, 85.2%, at the same recall. That is a ceiling for this cause, not a result: a wider suppression also removes real touches that follow each other within its radius, and how many labels do so was not counted.
+- On the track it is 62 of 206 (ceiling 273 of 417, 65.5%). There the larger part is elsewhere: 95 false touches with none of the causes, 29 on a bridged ball position, and 98 of the 206 in five clips (SNGS-071 28, 066 22, 103 22, 110 14, 057 12), the clips with the most false candidates since B3. That part is the ball track, not the classifier.
+- A further 16 and 9 lie inside a dribble of the same player and may be touches the labels do not hold; not looked at.
+- Most false touches are not marginal: 72 of 107 and 120 of 206 score 0.05 or more above their threshold.
+- Missed labels: 58 and 118. The highest score within 2 frames of them has a median of 0.72 and 0.64; 39 and 87 reach 0.5, 23 and 41 are within 0.1 under their threshold. Most misses are near misses of the threshold.
+
+What this says for the next step:
+
+- The cause a temporal model can address is the double count: a model that sees 15 frames can learn that one event gives one peak. The same cause may fall to a plain change of the peak rule (suppression over more frames) with no new model. Any gain of a temporal model has to be shown against that, or it is credited with what a wider suppression gives.
+- On the track a temporal model on the same features has less to work with: the ball positions bound it as in B3 and B5.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

@@ -1374,6 +1374,24 @@ Found passes against the labelled ones, at 5 frames:
 
 Verdict: built and measured, not usable as a pass list on this cohort. A pass found with the right players has the right spot and Pitch Control, but the list holds more false passes than real ones. The limit is again the touch side, here the precision of the touch detector, which the pair rule squares. No change was made after the run; a rule that filters the pairs (gap, ball travel between the touches) would now be chosen on these numbers and needs its own decision.
 
+### Pressure at receipt
+
+Decided 2026-10-09, before any code. Order for the work after the pass reception result, set by the user: pressure at receipt, then the touch detector's precision (the temporal model of B5), a disclosed round on the pair rule, a calibration run over the windows, the demo, A5; each with its own plan.
+
+- **Events:** the receptions of the passes in the pass tables (`outputs/app_pass_reception_gt/passes.parquet`, `outputs/app_pass_reception_track/passes.parquet`). No new event detector.
+- **Opponent:** a player box on the reception frame with a team other than the passing team's.
+- **Distance:** between the bottom centres of the receiver's and the nearest opponent's box on the pitch, metres, label homography of the frame.
+- **Closing speed:** for the opponent nearest on the reception frame t, the distance on frame t - 10 minus the distance on t, over 0.4 s (10 frames at 25 fps); positive when he comes nearer. Both positions on t - 10 with that frame's homography; empty where one of the two boxes or the homography is missing there. Only frames before the reception.
+- **Judged by counts and medians, no pass rule:** the pass list is scored by the pass reception eval. `bfcv eval` compares, on the passes found with both players right, the nearest opponent, the distance and the closing speed with the same values from the hand labels, and prints the distribution for the labels and for the run.
+- `bfcv.touch.pressure`, configs `app_pressure_gt` and `app_pressure_track`, output `outputs/<config>/pressure.parquet`: one row per pass with `opponent_id`, `opp_dist_m`, `closing_mps`.
+
+Known limits, written down before the run:
+
+- It inherits the pass list: the values hold for the passes found with the right players, 60 and 32 of 94; the lists hold more false passes than real ones.
+- Ground-truth boxes and teams and the label homography in both variants. The comparison measures how much a reception up to 5 frames off moves the values, not calibration or tracking.
+- The position is the box bottom: 0.1 m of error at one end is 0.25 m/s of closing speed, and a jumping player's box bottom leaves the ground.
+- The lookback of 10 frames is a choice, not checked against anything.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

@@ -1201,6 +1201,24 @@ Premise check of the carried homography, 2026-10-09 (scratchpad script, aggregat
 - Not scored: SNGS-125 (no label boxes on any of the three frames), SNGS-042 and 193 (one label, no first contact), and three free kicks whose taker or toucher has no box, so Pitch Control has 27 clips.
 - The numbers are from the 33 clips of the cohort and one seed frame (31); earlier seed frames were not tried.
 
+Decision 2026-10-09 after the premise check: the pipeline variant is built on the carried homography.
+
+Build (`bfcv.touch.first_contact`, configs `app_first_contact_gt` and `app_first_contact_track`), written down before the first run:
+
+- `bfcv run <config>` reads a touch table and writes `outputs/<config>/first_contacts.parquet`, one row per clip: `status`, `kick_frame`, `contact_frame`, `track_id`, `side` (`attacking` or `defending`), `x_m`, `y_m`, `pc_kick`, `pc_contact`. A clip without a first contact keeps its row with the reason: fewer than 2 touches, the taker without a team (no box of his on the kick frame), the toucher without a box, no homography.
+- `app_first_contact_gt`: the touches of `b5_attr_gt`, homographies fitted from the label boxes of the frame. `app_first_contact_track`: the touches of `b5_attr_track`, the cached TVCalib homography of frame 31 carried by the camera motion (`carry_homography`, `max_seed_frame` 31). Both use the ground-truth player boxes and teams.
+- Pitch Control: every player box with a team on the frame, projected by its bottom centre; the attacking team is the kick taker's, the other team defends; the value is read at the grid point nearest the spot (60 by 40 grid, 5.0 m/s, 0.7 s, 0.45 s, as `a2_ball_fallback`). On the kick frame the spot is the same, the players are those of the kick frame.
+- `bfcv eval <config>` builds the same table from the hand labels (label frames, labelled players, label homographies) and compares, per action and over all clips, as counts: clips with a reference, clips with a picked first contact, kick and first contact within 5 frames of the labelled ones; of the found first contacts the player right, the side right, the median spot error and the number over 5 m, the median absolute Pitch Control difference on both frames. The side is also counted over every clip where both tables have a first contact, whatever the frame. It prints how often the attacking side wins and the median Pitch Control of the won and the lost first contacts, for the labels and for the run. The labels scored against themselves must be perfect.
+- One change against the approved plan: the label homographies are fitted from the label boxes of the two frames a clip needs (`label_homography`), not read from `data/reference/gt_homographies_labels.parquet`. Same fit, no cache file.
+
+Known limits, written down before the run:
+
+- The run takes the second touch of the clip. A false touch between the kick and the first contact, or a missed kick, makes another touch the first contact; the touch eval of B5 matched labels to any detection. So the first contacts found here are not expected to equal B5's 19 and 13 of 28 found and right; the number here is the end-to-end one.
+- Teams and player boxes are ground truth. The pipeline's own teams and players do not reach into the label windows.
+- The reference has no first contact for SNGS-042 and 193 (one label), for labels without a player id, and where the labelled taker or toucher has no box on his frame.
+- A header's spot is where the player's feet were last seen under his box, a jump shifts the box bottom up the image and the spot away from the camera.
+- 33 clips from 9 matches. Whether Pitch Control on the kick frame tells who wins the first contact is described by counts and medians, not tested.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

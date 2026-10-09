@@ -1,6 +1,6 @@
 """Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
-run (B3), the touch classifier and the kick from the rest (B5), loaded from
-``configs/<name>.yaml``."""
+run (B3), the touch classifier and the kick from the rest (B5) and the first contact
+application, loaded from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 
 import yaml
 
+from bfcv.pitch_control import PitchControlConfig
 from bfcv.touch.ball_track import ChainBallConfig
 from bfcv.touch.camera_motion import LkMotionConfig
 
@@ -1226,4 +1227,95 @@ class DepthRunConfig:
                 ring_diam=float(p["ring_diam"]),
             ),
             output=Path(d["outputs"]["depth"]),
+        )
+
+
+@dataclass(frozen=True)
+class FirstContactRunConfig:
+    """First contact at the set piece: who, where, with what Pitch Control.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        input_touches: touch table (``TOUCH_COLUMNS``) the first contact is taken from,
+            relative to the repo root.
+        homography: ``labels`` (fitted from the label boxes of the frame) or ``carried``
+            (the cached homography of the first frames, carried on by the camera motion).
+        homographies: cached TVCalib homographies, relative to the repo root; None for
+            ``labels``.
+        lead_in_motion, camera_motion: camera motion tables up to the label window and
+            over it, relative to the repo root; None for ``labels``.
+        max_seed_frame: the carried homography starts from the last valid cached frame
+            up to this one; None for ``labels``.
+        pitch_control: model settings; the attacking team is the kick taker's.
+        radius: a first contact within this many frames of the labelled one is found.
+        far_m: spot errors above this many metres are counted.
+        results_dir: where ``bfcv eval`` writes its table, relative to the repo root.
+        output: first contact table (``FIRST_CONTACT_COLUMNS``), relative to the repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    input_touches: Path
+    homography: str
+    homographies: Path | None
+    lead_in_motion: Path | None
+    camera_motion: Path | None
+    max_seed_frame: int | None
+    pitch_control: PitchControlConfig
+    radius: int
+    far_m: float
+    results_dir: Path
+    output: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> FirstContactRunConfig:
+        paths, fc, pc = d["paths"], d["first_contact"], d["pitch_control"]
+        source = str(fc["homography"])
+        if source not in ("labels", "carried"):
+            raise ValueError(f"first_contact.homography must be labels or carried, not {source!r}")
+        carried = {
+            "paths.homographies": paths.get("homographies"),
+            "paths.lead_in_motion": paths.get("lead_in_motion"),
+            "paths.camera_motion": paths.get("camera_motion"),
+            "first_contact.max_seed_frame": fc.get("max_seed_frame"),
+        }
+        for key, value in carried.items():
+            if (source == "carried") != (value is not None):
+                raise ValueError(f"{key} is set if and only if the homography is carried")
+        if int(d["score"]["radius"]) < 0 or float(d["score"]["far_m"]) <= 0:
+            raise ValueError("score.radius must not be negative and score.far_m positive")
+
+        def path(key: str) -> Path | None:
+            return None if carried[key] is None else Path(carried[key])
+
+        seed = carried["first_contact.max_seed_frame"]
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            input_touches=Path(paths["input_touches"]),
+            homography=source,
+            homographies=path("paths.homographies"),
+            lead_in_motion=path("paths.lead_in_motion"),
+            camera_motion=path("paths.camera_motion"),
+            max_seed_frame=None if seed is None else int(seed),
+            pitch_control=PitchControlConfig(
+                track=name,
+                grid_nx=int(pc["grid_nx"]),
+                grid_ny=int(pc["grid_ny"]),
+                max_speed=float(pc["max_speed"]),
+                reaction_time=float(pc["reaction_time"]),
+                sigma=float(pc["sigma"]),
+            ),
+            radius=int(d["score"]["radius"]),
+            far_m=float(d["score"]["far_m"]),
+            results_dir=Path(d["score"]["results_dir"]),
+            output=Path(d["outputs"]["first_contacts"]),
         )

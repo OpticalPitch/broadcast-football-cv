@@ -31,6 +31,7 @@ from bfcv.io import (
     save_ball_click,
 )
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
+from bfcv.pitch_control import PitchGrid
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.attribution import (
     ATTRIBUTION_FEATURE_GROUPS,
@@ -72,6 +73,7 @@ from bfcv.touch.config import (
     ClassifierRunConfig,
     ContactRunConfig,
     DepthRunConfig,
+    FirstContactRunConfig,
     PoseRunConfig,
     RestKickRunConfig,
     load_ball_track_run_config,
@@ -106,6 +108,20 @@ from bfcv.touch.contact_eval import summary_lines as contact_summary_lines
 from bfcv.touch.depth import ClipDepthRun, TransformersDepthEstimator, depth_clip
 from bfcv.touch.depth import summary_lines as depth_summary_lines
 from bfcv.touch.features import feature_columns, feature_groups, frame_features, frame_targets
+from bfcv.touch.first_contact import (
+    OK,
+    HomographyOf,
+    carried_homography,
+    compare,
+    compare_lines,
+    describe,
+    describe_lines,
+    first_contact,
+    first_contact_row,
+    first_contact_table,
+    label_homography,
+)
+from bfcv.touch.first_contact import result_rows as first_contact_result_rows
 from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
@@ -177,6 +193,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "first_contact" in raw:
+        return _run_first_contact(FirstContactRunConfig.from_dict(path.stem, raw))
     if "depth" in raw:
         return _run_depth(DepthRunConfig.from_dict(path.stem, raw))
     if "attribution" in raw:
@@ -525,7 +543,8 @@ def _contact_clips(
     | ClassifierRunConfig
     | RestKickRunConfig
     | AttributionRunConfig
-    | DepthRunConfig,
+    | DepthRunConfig
+    | FirstContactRunConfig,
     command: str,
 ) -> list[ClipInfo] | None:
     """The labelled clips of a touch config, None (after a message) if there is none."""
@@ -1282,12 +1301,159 @@ def _eval_attribution(cfg: AttributionRunConfig) -> int:
     return 0 if perfect and same else 1
 
 
+def _run_first_contact(cfg: FirstContactRunConfig) -> int:
+    """Application: the first contact of every clip, from a touch table."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    inputs = {"input touch table": cfg.input_touches}
+    if cfg.homography == "carried":
+        inputs |= {
+            "homography cache": cfg.homographies,
+            "lead-in camera motion table": cfg.lead_in_motion,
+            "window camera motion table": cfg.camera_motion,
+        }
+    for what, path in inputs.items():
+        if path is None or not (REPO_ROOT / path).is_file():
+            print(f"bfcv run: no {what}: {path}", file=sys.stderr)
+            return 1
+    touches = pd.read_parquet(REPO_ROOT / cfg.input_touches)
+    calib: TVCalibCache | None = None
+    lead_motion: dict[str, FrameMotion] = {}
+    window_motion: dict[str, FrameMotion] = {}
+    if cfg.homography == "carried":
+        calib = TVCalibCache(REPO_ROOT / cfg.homographies)
+        lead_motion = load_motion(REPO_ROOT / cfg.lead_in_motion)
+        window_motion = load_motion(REPO_ROOT / cfg.camera_motion)
+    grid = PitchGrid.build(cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny)
+    print(f"config {cfg.name}  clips {len(clips)}  homography {cfg.homography}", flush=True)
+    rows: list[dict[str, object]] = []
+    for i, clip in enumerate(clips):
+        labels = load_labels(clip.clip_path)
+        homography_of: HomographyOf
+        if calib is None:
+            homography_of = label_homography(labels)
+        else:
+            if clip.clip_id not in window_motion or clip.clip_id not in lead_motion:
+                print(f"bfcv run: no camera motion for {clip.clip_id}", file=sys.stderr)
+                return 1
+            if clip.clip_id not in calib.clip_ids:
+                print(f"bfcv run: no cached homography for {clip.clip_id}", file=sys.stderr)
+                return 1
+            try:
+                motion = join_motion(lead_motion[clip.clip_id], window_motion[clip.clip_id])
+            except ValueError as e:
+                print(f"bfcv run: {e}", file=sys.stderr)
+                return 1
+            homography_of = carried_homography(
+                calib.homographies(clip.clip_id), motion, cfg.max_seed_frame
+            )
+        own = touches[touches["clip_id"] == clip.clip_id]
+        found = first_contact(
+            [
+                (int(f), None if pd.isna(t) else int(t))
+                for f, t in zip(own["frame_idx"], own["track_id"], strict=True)
+            ],
+            gt_boxes_by_frame(labels),
+            homography_of,
+            grid,
+            cfg.pitch_control,
+        )
+        rows.append(first_contact_row(clip, found, cfg.homography))
+        detail = ""
+        if found.status == OK:
+            detail = (
+                f", kick {found.kick_frame}, contact {found.contact_frame}, player "
+                f"{found.track_id}, {found.side}, PC kick {found.pc_kick:.2f}, "
+                f"contact {found.pc_contact:.2f}"
+            )
+        print(f"  [{i + 1}] {clip.split}/{clip.clip_id}: {found.status}{detail}", flush=True)
+    table = first_contact_table(rows)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    for scope in [*sorted({c.action_class for c in clips}), "All"]:
+        part = table if scope == "All" else table[table["action_class"] == scope]
+        counts = ", ".join(f"{k} {v}" for k, v in sorted(part["status"].value_counts().items()))
+        print(f"{scope}: {len(part)} clips, {counts}")
+    return 0
+
+
+def _eval_first_contact(cfg: FirstContactRunConfig) -> int:
+    """Application: score the stored first contacts against those of the hand labels."""
+    if not (REPO_ROOT / cfg.output).is_file():
+        print(f"bfcv eval: missing input: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "eval")
+    if clips is None:
+        return 1
+    found = pd.read_parquet(REPO_ROOT / cfg.output)
+    missing = sorted({c.clip_id for c in clips} - set(found["clip_id"]))
+    if missing:
+        print(f"bfcv eval: no row for {', '.join(missing)}: {cfg.output}", file=sys.stderr)
+        return 1
+    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    grid = PitchGrid.build(cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny)
+    rows = []
+    for clip in clips:
+        labels = load_labels(clip.clip_path)
+        reference = first_contact(
+            [(t.frame_idx, t.track_id) for t in touch_labels.get(clip.clip_id, [])],
+            gt_boxes_by_frame(labels),
+            label_homography(labels),
+            grid,
+            cfg.pitch_control,
+        )
+        rows.append(first_contact_row(clip, reference, "labels"))
+    reference_table = first_contact_table(rows)
+    found = found[found["clip_id"].isin(reference_table["clip_id"])]
+    compared = compare(found, reference_table, cfg.radius, cfg.far_m)
+    check = compare(reference_table, reference_table, cfg.radius, cfg.far_m)["All"]
+    perfect = (
+        check["n_found"] == check["n_reference"]
+        and check["n_side_right"] == check["n_found"]
+        and check["n_spot_error_far"] == 0
+        and not check["spot_error_median_m"] > 0
+        and not check["pc_contact_abs_diff_median"] > 0
+    )
+    revision = git_revision(REPO_ROOT)
+    df = results_table(first_contact_result_rows(describe(found), compared), cfg.name, revision)
+    out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(
+        f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  "
+        f"homography {cfg.homography}  first contact against the hand labels"
+    )
+    print("== what the tables say")
+    for line in describe_lines("labels", describe(reference_table)):
+        print(line)
+    for line in describe_lines("found", describe(found)):
+        print(line)
+    print("== found against the labels, counts")
+    for line in compare_lines(compared, cfg.radius, cfg.far_m):
+        print(line)
+    reasons = reference_table.loc[reference_table["status"] != OK, "status"].value_counts()
+    if len(reasons):
+        print(
+            "labels without a first contact: " + ", ".join(f"{k} {v}" for k, v in reasons.items())
+        )
+    print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
+    print(f"results: {out}")
+    return 0 if perfect else 1
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "first_contact" in raw:
+        return _eval_first_contact(FirstContactRunConfig.from_dict(path.stem, raw))
     if "attribution" in raw:
         return _eval_attribution(AttributionRunConfig.from_dict(path.stem, raw))
     if "rest_kick" in raw:

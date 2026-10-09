@@ -1,6 +1,6 @@
 """Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
 run (B3), the touch classifier and the kick from the rest (B5) and the first contact
-and pass reception applications, loaded from ``configs/<name>.yaml``."""
+pass reception and pressure applications, loaded from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -1400,4 +1400,75 @@ class PassReceptionRunConfig:
             pass_rule=rule,
             results_dir=Path(score["results_dir"]),
             output=Path(d["outputs"]["passes"]),
+        )
+
+
+@dataclass(frozen=True)
+class PressureConfig:
+    """How the pressure at a reception is read.
+
+    Attributes:
+        lookback_frames: the closing speed compares the distance on the reception frame
+            with the one this many frames earlier.
+        fps: clip frame rate in frames per second.
+    """
+
+    lookback_frames: int
+    fps: float
+
+
+@dataclass(frozen=True)
+class PressureRunConfig:
+    """Pressure at receipt for the passes of a pass table.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
+        passes: pass table (``PASS_COLUMNS``) of a pass reception run, relative to the
+            repo root.
+        pressure: lookback and frame rate.
+        radius: passes pair with the labelled ones as in the pass eval, both frames
+            within this many frames.
+        near_m: an opponent within this many metres is counted as near.
+        far_m: distance differences above this many metres are counted.
+        results_dir: where ``bfcv eval`` writes its table, relative to the repo root.
+        output: pressure table (``PRESSURE_COLUMNS``), relative to the repo root.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    passes: Path
+    pressure: PressureConfig
+    radius: int
+    near_m: float
+    far_m: float
+    results_dir: Path
+    output: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> PressureRunConfig:
+        p, score = d["pressure"], d["score"]
+        if int(p["lookback_frames"]) < 1 or float(p["fps"]) <= 0:
+            raise ValueError(
+                "pressure.lookback_frames must be at least 1 and pressure.fps positive"
+            )
+        if int(score["radius"]) < 0 or float(score["near_m"]) <= 0 or float(score["far_m"]) <= 0:
+            raise ValueError("score.radius must not be negative, near_m and far_m positive")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            passes=Path(d["paths"]["passes"]),
+            pressure=PressureConfig(int(p["lookback_frames"]), float(p["fps"])),
+            radius=int(score["radius"]),
+            near_m=float(score["near_m"]),
+            far_m=float(score["far_m"]),
+            results_dir=Path(score["results_dir"]),
+            output=Path(d["outputs"]["pressure"]),
         )

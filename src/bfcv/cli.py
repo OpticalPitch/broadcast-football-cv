@@ -31,8 +31,8 @@ from bfcv.io import (
     save_ball_click,
 )
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
-from bfcv.pitch_control import PitchGrid
-from bfcv.touch import pass_reception
+from bfcv.pitch_control import PitchControlConfig, PitchGrid
+from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.attribution import (
     ATTRIBUTION_FEATURE_GROUPS,
@@ -77,6 +77,7 @@ from bfcv.touch.config import (
     FirstContactRunConfig,
     PassReceptionRunConfig,
     PoseRunConfig,
+    PressureRunConfig,
     RestKickRunConfig,
     load_ball_track_run_config,
     load_touch_label_config,
@@ -124,7 +125,7 @@ from bfcv.touch.first_contact import (
     label_homography,
 )
 from bfcv.touch.first_contact import result_rows as first_contact_result_rows
-from bfcv.touch.gt_boxes import GtBall, gt_ball_by_frame, gt_boxes_by_frame
+from bfcv.touch.gt_boxes import GtBall, GtBox, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
 from bfcv.touch.pose import RtmlibPoseEstimator
 from bfcv.touch.rest_kick import (
@@ -195,6 +196,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "pressure" in raw:
+        return _run_pressure(PressureRunConfig.from_dict(path.stem, raw))
     if "pass_reception" in raw:
         return _run_pass_reception(PassReceptionRunConfig.from_dict(path.stem, raw))
     if "first_contact" in raw:
@@ -549,7 +552,8 @@ def _contact_clips(
     | AttributionRunConfig
     | DepthRunConfig
     | FirstContactRunConfig
-    | PassReceptionRunConfig,
+    | PassReceptionRunConfig
+    | PressureRunConfig,
     command: str,
 ) -> list[ClipInfo] | None:
     """The labelled clips of a touch config, None (after a message) if there is none."""
@@ -1452,19 +1456,24 @@ def _eval_first_contact(cfg: FirstContactRunConfig) -> int:
 
 
 def _clip_passes(
-    cfg: PassReceptionRunConfig,
+    pitch_control: PitchControlConfig,
     clip: ClipInfo,
     touches: list[tuple[int, int | None]],
     grid: PitchGrid,
-) -> tuple[list[pass_reception.TouchPair], list[dict[str, object]]]:
-    """The touch pairs of one clip and the rows of its passes, on the label homography."""
+) -> tuple[
+    list[pass_reception.TouchPair],
+    list[dict[str, object]],
+    dict[int, list[GtBox]],
+    HomographyOf,
+]:
+    """The touch pairs of one clip and the rows of its passes, on the label homography,
+    with the clip's player boxes and homographies."""
     labels = load_labels(clip.clip_path)
     boxes = gt_boxes_by_frame(labels)
+    homography_of = label_homography(labels)
     pairs = pass_reception.touch_pairs(touches, boxes)
-    rows = pass_reception.pass_rows(
-        clip, pairs, boxes, label_homography(labels), grid, cfg.pitch_control
-    )
-    return pairs, rows
+    rows = pass_reception.pass_rows(clip, pairs, boxes, homography_of, grid, pitch_control)
+    return pairs, rows, boxes, homography_of
 
 
 def _run_pass_reception(cfg: PassReceptionRunConfig) -> int:
@@ -1486,8 +1495,8 @@ def _run_pass_reception(cfg: PassReceptionRunConfig) -> int:
     kinds: dict[str, dict[str, int]] = {}
     for i, clip in enumerate(clips):
         own = touches[touches["clip_id"] == clip.clip_id]
-        pairs, clip_rows = _clip_passes(
-            cfg,
+        pairs, clip_rows, _, _ = _clip_passes(
+            cfg.pitch_control,
             clip,
             [
                 (int(f), None if pd.isna(t) else int(t))
@@ -1533,7 +1542,7 @@ def _eval_pass_reception(cfg: PassReceptionRunConfig) -> int:
     rows: list[dict[str, object]] = []
     for clip in clips:
         labelled = [(t.frame_idx, t.track_id) for t in touch_labels.get(clip.clip_id, [])]
-        rows += _clip_passes(cfg, clip, labelled, grid)[1]
+        rows += _clip_passes(cfg.pitch_control, clip, labelled, grid)[1]
     reference = pass_reception.pass_table(rows)
     compared = pass_reception.compare(found, reference, clips, cfg.radius, cfg.far_m)
     check = pass_reception.compare(reference, reference, clips, cfg.radius, cfg.far_m)["All"]
@@ -1566,12 +1575,113 @@ def _eval_pass_reception(cfg: PassReceptionRunConfig) -> int:
     return 0 if perfect else 1
 
 
+def _run_pressure(cfg: PressureRunConfig) -> int:
+    """Application: the pressure on the receiver of every pass of a pass table."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    if not (REPO_ROOT / cfg.passes).is_file():
+        print(f"bfcv run: no pass table: {cfg.passes}", file=sys.stderr)
+        return 1
+    passes = pd.read_parquet(REPO_ROOT / cfg.passes)
+    print(
+        f"config {cfg.name}  clips {len(clips)}  passes {len(passes)}  "
+        f"lookback {cfg.pressure.lookback_frames} frames",
+        flush=True,
+    )
+    rows: list[dict[str, object]] = []
+    for i, clip in enumerate(clips):
+        labels = load_labels(clip.clip_path)
+        clip_rows = pressure.pressure_rows(
+            passes[passes["clip_id"] == clip.clip_id],
+            gt_boxes_by_frame(labels),
+            label_homography(labels),
+            cfg.pressure,
+        )
+        rows += clip_rows
+        n_ok = sum(r["status"] == pressure.OK for r in clip_rows)
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(clip_rows)} passes, "
+            f"{n_ok} with a nearest opponent",
+            flush=True,
+        )
+    table = pressure.pressure_table(rows)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    for line in pressure.describe_lines(
+        "found", pressure.describe(table, clips, cfg.near_m), cfg.near_m
+    ):
+        print(line)
+    return 0
+
+
+def _eval_pressure(cfg: PressureRunConfig) -> int:
+    """Application: score the stored pressure against the one of the labelled passes."""
+    if not (REPO_ROOT / cfg.output).is_file():
+        print(f"bfcv eval: missing input: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "eval")
+    if clips is None:
+        return 1
+    found = pd.read_parquet(REPO_ROOT / cfg.output)
+    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    # The reference passes need no Pitch Control; the grid only has to exist.
+    pitch_control = PitchControlConfig(cfg.name, 2, 2, max_speed=1.0, reaction_time=0.0, sigma=1.0)
+    grid = PitchGrid.build(pitch_control.grid_nx, pitch_control.grid_ny)
+    rows: list[dict[str, object]] = []
+    for clip in clips:
+        labelled = [(t.frame_idx, t.track_id) for t in touch_labels.get(clip.clip_id, [])]
+        _, pass_rows, boxes, homography_of = _clip_passes(pitch_control, clip, labelled, grid)
+        rows += pressure.pressure_rows(
+            pass_reception.pass_table(pass_rows), boxes, homography_of, cfg.pressure
+        )
+    reference = pressure.pressure_table(rows)
+    compared = pressure.compare(found, reference, clips, cfg.radius, cfg.far_m)
+    check = pressure.compare(reference, reference, clips, cfg.radius, cfg.far_m)["All"]
+    perfect = (
+        check["n_right"] == len(reference)
+        and check["n_same_opponent"] == check["n_compared"]
+        and check["n_dist_far"] == 0
+        and not check["opp_dist_abs_diff_median_m"] > 0
+        and not check["closing_abs_diff_median_mps"] > 0
+    )
+    revision = git_revision(REPO_ROOT)
+    described = pressure.describe(found, clips, cfg.near_m)
+    df = results_table(pressure.result_rows(described, compared), cfg.name, revision)
+    out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(
+        f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  "
+        f"pressure at receipt against the hand labels"
+    )
+    print("== what the tables say")
+    for line in pressure.describe_lines(
+        "labels", pressure.describe(reference, clips, cfg.near_m), cfg.near_m
+    ):
+        print(line)
+    for line in pressure.describe_lines("found", described, cfg.near_m):
+        print(line)
+    print(f"== found against the labels, passes within +-{cfg.radius} with both players right")
+    for line in pressure.compare_lines(compared, cfg.far_m):
+        print(line)
+    print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
+    print(f"results: {out}")
+    return 0 if perfect else 1
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "pressure" in raw:
+        return _eval_pressure(PressureRunConfig.from_dict(path.stem, raw))
     if "pass_reception" in raw:
         return _eval_pass_reception(PassReceptionRunConfig.from_dict(path.stem, raw))
     if "first_contact" in raw:

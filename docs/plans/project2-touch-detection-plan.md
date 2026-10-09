@@ -1156,7 +1156,7 @@ What this does and does not show:
 
 - [x] First contact at corners and free kicks: who wins it, where, with what Pitch Control (built and measured 2026-10-09; side right in 20 and 16 of 27 clips against 19 for "always defending", see below)
 - [x] Pitch Control at pass reception (built and measured 2026-10-09; pass rule not met on precision, 47.2% on the ground-truth ball and 24.2% on the pipeline ball, see below)
-- [ ] Pressure at receipt: nearest opponent distance and closing speed
+- [x] Pressure at receipt: nearest opponent distance and closing speed (built and measured 2026-10-09; right where the pass is right, limited by the pass list, see below)
 - [ ] Streamlit demo with pitch-view output
 
 ### First contact: definitions and the homography inside the windows
@@ -1373,6 +1373,52 @@ Found passes against the labelled ones, at 5 frames:
 - 94 labelled passes from 33 clips of 9 matches; one pass is about 1 point of recall.
 
 Verdict: built and measured, not usable as a pass list on this cohort. A pass found with the right players has the right spot and Pitch Control, but the list holds more false passes than real ones. The limit is again the touch side, here the precision of the touch detector, which the pair rule squares. No change was made after the run; a rule that filters the pairs (gap, ball travel between the touches) would now be chosen on these numbers and needs its own decision.
+
+### Pressure at receipt
+
+Decided 2026-10-09, before any code. Order for the work after the pass reception result, set by the user: pressure at receipt, then the touch detector's precision (the temporal model of B5), a disclosed round on the pair rule, a calibration run over the windows, the demo, A5; each with its own plan.
+
+- **Events:** the receptions of the passes in the pass tables (`outputs/app_pass_reception_gt/passes.parquet`, `outputs/app_pass_reception_track/passes.parquet`). No new event detector.
+- **Opponent:** a player box on the reception frame with a team other than the passing team's.
+- **Distance:** between the bottom centres of the receiver's and the nearest opponent's box on the pitch, metres, label homography of the frame.
+- **Closing speed:** for the opponent nearest on the reception frame t, the distance on frame t - 10 minus the distance on t, over 0.4 s (10 frames at 25 fps); positive when he comes nearer. Both positions on t - 10 with that frame's homography; empty where one of the two boxes or the homography is missing there. Only frames before the reception.
+- **Judged by counts and medians, no pass rule:** the pass list is scored by the pass reception eval. `bfcv eval` compares, on the passes found with both players right, the nearest opponent, the distance and the closing speed with the same values from the hand labels, and prints the distribution for the labels and for the run.
+- `bfcv.touch.pressure`, configs `app_pressure_gt` and `app_pressure_track`, output `outputs/<config>/pressure.parquet`: one row per pass with `opponent_id`, `opp_dist_m`, `closing_mps`.
+
+Known limits, written down before the run:
+
+- It inherits the pass list: the values hold for the passes found with the right players, 60 and 32 of 94; the lists hold more false passes than real ones.
+- Ground-truth boxes and teams and the label homography in both variants. The comparison measures how much a reception up to 5 frames off moves the values, not calibration or tracking.
+- The position is the box bottom: 0.1 m of error at one end is 0.25 m/s of closing speed, and a jumping player's box bottom leaves the ground.
+- The lookback of 10 frames is a choice, not checked against anything.
+
+Result 2026-10-09 (`bfcv run` and `bfcv eval` of both configs, commit 3242f29, 33 clips; the labels scored against themselves are perfect in both runs; nothing was changed after the run).
+
+What the tables say:
+
+| | Passes | With a nearest opponent | Median distance | Opponent within 2 m | With a closing speed | Median closing speed | Closing in |
+|---|---|---|---|---|---|---|---|
+| Labels, corner | 56 | 52 | 5.32 m | 6 | 50 | 2.98 m/s | 42 |
+| Labels, direct free-kick | 38 | 36 | 4.87 m | 9 | 35 | 1.83 m/s | 29 |
+| Labels, all | 94 | 88 | 5.19 m | 15 | 85 | 2.73 m/s | 71 |
+| Ground-truth ball, all found passes | 127 | 120 | 4.22 m | 25 | 115 | 1.88 m/s | 83 |
+| Pipeline ball, all found passes | 132 | 127 | 4.36 m | 33 | 122 | 1.07 m/s | 80 |
+
+The passes found with both players right against the labels:
+
+| | Right passes | Compared | Same nearest opponent | Distance difference, median | Over 1 m | Closing speed difference, median (n) |
+|---|---|---|---|---|---|---|
+| Ground-truth ball, corner / free kick | 34 / 26 | 31 / 24 | 30 / 24 | 0.02 m / 0.06 m | 0 / 0 | 0.14 m/s (29) / 0.17 m/s (23) |
+| Ground-truth ball, all | 60 | 55 | 54 | 0.04 m | 0 | 0.16 m/s (52) |
+| Pipeline ball, corner / free kick | 22 / 10 | 19 / 8 | 19 / 8 | 0.02 m / 0.01 m | 0 / 0 | 0.09 m/s (18) / 0.03 m/s (8) |
+| Pipeline ball, all | 32 | 27 | 27 | 0.02 m | 0 | 0.07 m/s (26) |
+
+- **Where the pass is right, the pressure is right.** The nearest opponent is the same in 54 of 55 and 27 of 27 passes, the distance differs by a few centimetres and never by more than 1 m, the closing speed by 0.07 to 0.16 m/s. A reception up to 5 frames off does not move the values.
+- **The run's own list misstates the pressure.** Over all found passes the nearest opponent is nearer than in the labels (4.2 m and 4.4 m against 5.2 m), within 2 m twice as often on the pipeline ball (33 of 127 against 15 of 88), and closes more slowly (1.9 and 1.1 m/s against 2.7 m/s). The false passes of the list sit in tighter play than the real ones. Read as a distribution, the output of the run is not the labels' distribution.
+- On the labels: the nearest opponent is a median of 5.2 m from the receiver and closes in on 71 of 85 receptions at a median of 2.7 m/s; corners 3.0 m/s, free kicks 1.8 m/s. A description of 94 passes, not a finding.
+- Six labelled passes have no nearest opponent on the reception frame (88 of 94); the reason per pass (no label homography, no opponent box) was not listed. Five and five of the right passes are not compared for the same reason on either side.
+
+Verdict: built and measured. The pressure values are sound wherever the pass is, and they inherit the pass list: 60 and 32 of 94 passes, in lists where more than half of the entries are not passes. The limit is the touch detector's precision, the next step in the order above.
 
 ## Milestones
 

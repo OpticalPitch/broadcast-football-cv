@@ -1159,6 +1159,48 @@ What this does and does not show:
 - [ ] Pressure at receipt: nearest opponent distance and closing speed
 - [ ] Streamlit demo with pitch-view output
 
+### First contact: definitions and the homography inside the windows
+
+Decided 2026-10-09, before any application code:
+
+- **First contact:** the second touch of a clip inside its window; the first is the set-piece kick. Same rule as the event type `first_contact` of the eval (second label).
+- **Who:** the touch's `track_id`. The team comes from the GSR label (`attributes.team`, `left` or `right`); the attacking side is the team of the kick's player. Ground-truth player boxes and teams in both variants, as everywhere in Project 2.
+- **Where:** the bottom centre of the toucher's box, projected to the pitch. Not the ball: a ball in the air projects to the wrong place.
+- **Pitch Control:** the attacking side's control at that spot, once on the kick frame (before the delivery) and once on the contact frame. The zero-velocity model and settings of Project 1 (`control_surface`), unchanged.
+- **Reference:** the labelled first contact (label frame, labelled player) with the pitch positions of the labels (`bbox_pitch_raw`).
+- **Homography of the pipeline variant:** the TVCalib cache ends at frame 31. Its last homography is carried to a later frame t by the camera motion from the images, `H(t) = H(31) · M(31→t)^-1`, with the lead-in and window motion tables joined (`join_motion`). No calibration run. Checked before it is built, below.
+- **Judged by counts, no pass rule:** 28 first contacts carry a player id, one is 3 to 4 points.
+- Only this application. Pass reception, pressure at receipt and the demo stay open.
+
+Premise check of the carried homography, 2026-10-09 (scratchpad script, aggregates only, no package code). On each frame the bottom centre of every ground-truth player box is projected and compared with the label's `bbox_pitch_raw`. Frame 31 is the TVCalib homography itself; the kick and first contact frames are the labelled ones.
+
+| Action | Frame | Player boxes | Median error | p90 | Over 2 m | Over 5 m |
+|---|---|---|---|---|---|---|
+| Corner | 31 (TVCalib itself) | 300 | 0.63 m | 1.37 m | 5.3% | 1.3% |
+| Corner | Kick | 300 | 0.97 m | 1.65 m | 5.3% | 1.0% |
+| Corner | First contact | 287 | 1.00 m | 1.79 m | 4.9% | 0.7% |
+| Direct free-kick | 31 (TVCalib itself) | 304 | 0.66 m | 1.78 m | 7.9% | 0.0% |
+| Direct free-kick | Kick | 308 | 0.99 m | 2.38 m | 12.7% | 1.0% |
+| Direct free-kick | First contact | 252 | 1.53 m | 2.47 m | 19.4% | 0.8% |
+
+| | Corner | Direct free-kick |
+|---|---|---|
+| Frames carried to the first contact, median / max | 174 / 186 | 170 / 187 |
+| Clips scored on the first contact frame | 16 of 17 | 14 of 16 |
+| Per-clip median error on the first contact frame, median / max over clips | 0.91 m / 1.84 m | 1.30 m / 3.67 m |
+| Clips with a median over 2 m: frame 31 / kick / first contact | 1 / 0 / 0 | 1 / 1 / 1 |
+| Labelled first-contact player alone, n, median, p90 | 16, 0.86 m, 1.65 m | 11, 1.55 m, 1.90 m |
+| Pitch Control at the contact spot, carried against labels, kick frame: n, median, p90, over 0.2 | 16, 0.077, 0.139, 1 | 11, 0.093, 0.139, 1 |
+| Same on the contact frame | 16, 0.081, 0.185, 2 | 11, 0.061, 0.134, 0 |
+
+- The carry never breaks: all 33 clips have a valid homography on frame 31 and valid motion on every frame pair up to the first contact, 170 to 190 frames later.
+- Carrying costs about 0.35 m at corners (median 0.63 m to 1.00 m) and about 0.9 m at free kicks (0.66 m to 1.53 m). At corners the error does not grow between the kick and the first contact; at free kicks it does (0.99 m to 1.53 m, a fifth of the boxes over 2 m).
+- No clip drifts away: the largest per-clip median on the first contact frame is 3.67 m (SNGS-131, 4.40 m on its kick frame, 0.83 m on frame 31). Every other clip stays under 2 m. Boxes over 5 m are about 1% on every frame, as in TVCalib itself.
+- The spot of the first contact is off by a median of 0.86 m (corners) and 1.55 m (free kicks), none over 5 m.
+- Pitch Control at the spot differs from the label reference by a median of 0.06 to 0.09 and by 0.13 to 0.19 at p90, on a scale of 0 to 1; 4 of 54 values differ by more than 0.2. This is the calibration share alone, with the labelled frames and player: the touch detector's error comes on top.
+- Not scored: SNGS-125 (no label boxes on any of the three frames), SNGS-042 and 193 (one label, no first contact), and three free kicks whose taker or toucher has no box, so Pitch Control has 27 clips.
+- The numbers are from the 33 clips of the cohort and one seed frame (31); earlier seed frames were not tried.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

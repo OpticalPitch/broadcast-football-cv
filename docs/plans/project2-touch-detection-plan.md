@@ -1241,6 +1241,16 @@ Result of the peak radius 5 round, 2026-10-09 (`bfcv run` and `bfcv eval` of `b5
 
 Pass rule of the temporal model with these numbers, as fixed before (F1 at least 3 points above, precision not below; at 5 frames, all clips, matches held out): ground-truth ball F1 >= 86.7% and precision >= 80.4%; track F1 >= 68.7% and precision >= 58.8%. No bound on recall.
 
+Temporal model, built 2026-10-09 and fixed before any run on the cohort (`bfcv.touch.temporal`, configs `b5_touch_gt_temporal` and `b5_touch_track_temporal`):
+
+- **Input:** the 39 frame features as they are, each frame's row carrying the rows of the 7 frames before and after it (`stack_window`, 15 frames, 0.6 s; empty where the window leaves the clip). The model stays behind `FrameClassifier`, so folds, threshold choice and peak rule are those of the trees (`held_out_scores` unchanged), with the peak radius 5 of the new tree run.
+- **Model:** two 1D convolutions over the 15 frames (kernel 3, 32 channels) and a linear layer over all 15 positions, dropout 0.2. A missing feature enters as 0 after standardising, with a second set of channels that marks it; mean and spread come from the training rows of each fit. 30 epochs of Adam (learning rate 0.001, weight decay 0.0001, batches of 256), positives weighted as the trees' balanced weights, seed 0, CPU. No early stopping, no search over these values.
+- **Control,** printed and not stored: the trees with their settings on the same 15-frame rows. It separates what the frames around a frame add from what the kind of model adds.
+- One change against the approved plan, made before any run: the plan named global max pooling after the convolutions. That discards where in the window a pattern sits, so a touch 7 frames away would score like one on the frame and the score could not peak. The linear layer over all positions keeps the place.
+- The two diagnostics of the tree configs (trajectory only, clip held out) are not repeated here.
+- Cost: 45 fits per config at about 24 s each on the CPU, about 20 minutes, plus the control.
+- Tests are synthetic: the model learns a rule that depends on the value two frames earlier, which the trees on single frames cannot; two fits give the same scores.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

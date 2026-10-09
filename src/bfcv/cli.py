@@ -18,7 +18,7 @@ from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
 from bfcv.eval.results import git_revision, results_table, write_results
-from bfcv.interfaces import FrameMotion
+from bfcv.interfaces import FrameClassifier, FrameMotion
 from bfcv.io import (
     ClipInfo,
     OutputPaths,
@@ -73,8 +73,10 @@ from bfcv.touch.config import (
     CameraMotionRunConfig,
     ClassifierRunConfig,
     ContactRunConfig,
+    Conv1dConfig,
     DepthRunConfig,
     FirstContactRunConfig,
+    ModelConfig,
     PassReceptionRunConfig,
     PoseRunConfig,
     PressureRunConfig,
@@ -110,7 +112,13 @@ from bfcv.touch.contact_eval import pool as pool_contact
 from bfcv.touch.contact_eval import summary_lines as contact_summary_lines
 from bfcv.touch.depth import ClipDepthRun, TransformersDepthEstimator, depth_clip
 from bfcv.touch.depth import summary_lines as depth_summary_lines
-from bfcv.touch.features import feature_columns, feature_groups, frame_features, frame_targets
+from bfcv.touch.features import (
+    feature_columns,
+    feature_groups,
+    frame_features,
+    frame_targets,
+    stack_window,
+)
 from bfcv.touch.first_contact import (
     OK,
     HomographyOf,
@@ -138,6 +146,7 @@ from bfcv.touch.rest_kick import (
     seed_from_pitch,
 )
 from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
+from bfcv.touch.temporal import Conv1dFrameClassifier
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Thesis reference outputs: `run` never writes here.
@@ -834,7 +843,12 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
     change_column = f"change_w{cfg.features.half_windows[0]}"
     print(
         f"config {cfg.name}  clips {len(clips)}  ball {cfg.ball}  "
-        f"features {len(columns)}  held out by {cfg.classifier.fold_by}",
+        f"features {len(columns)}  held out by {cfg.classifier.fold_by}"
+        + (
+            f"  model conv1d over {2 * cfg.classifier.window_radius + 1} frames"
+            if isinstance(cfg.classifier.model, Conv1dConfig)
+            else ""
+        ),
         flush=True,
     )
 
@@ -899,14 +913,24 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
         flush=True,
     )
 
-    def make_model() -> HistGbFrameClassifier:
-        return HistGbFrameClassifier(cfg.classifier.model)
+    radius = cfg.classifier.window_radius
 
-    def run_pass(feature_group_names: tuple[str, ...], fold_by: str) -> list:
+    def run_pass(
+        feature_group_names: tuple[str, ...], fold_by: str, model: ModelConfig | None = None
+    ) -> list:
+        settings = cfg.classifier.model if model is None else model
         keep = [
             i for i, name in enumerate(columns) for g in feature_group_names if name in groups[g]
         ]
         subset = [with_columns(c, keep, unit_of[fold_by][c.clip_id]) for c in frames_of]
+        if radius > 0:
+            subset = [replace(c, x=stack_window(c.x, radius)) for c in subset]
+
+        def make_model() -> FrameClassifier:
+            if isinstance(settings, Conv1dConfig):
+                return Conv1dFrameClassifier(settings, 2 * radius + 1)
+            return HistGbFrameClassifier(settings)
+
         return held_out_scores(subset, make_model, cfg.classifier)
 
     def pass_counts(scores: list) -> list[ContactCounts]:
@@ -950,7 +974,9 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
     if cfg.classifier.diagnostics:
         print("== diagnostics, not stored and not part of the pass rule")
     for diagnostic in cfg.classifier.diagnostics:
-        counts = pass_counts(run_pass(diagnostic.feature_groups, diagnostic.fold_by))
+        counts = pass_counts(
+            run_pass(diagnostic.feature_groups, diagnostic.fold_by, diagnostic.model)
+        )
         name = (
             f"{diagnostic.name} ({'+'.join(diagnostic.feature_groups)}, "
             f"held out by {diagnostic.fold_by})"

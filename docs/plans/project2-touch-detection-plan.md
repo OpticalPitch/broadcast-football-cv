@@ -1266,6 +1266,59 @@ Per action, found / player right / side right / side right on any frame:
 
 Verdict: the application is built and measured, and on this cohort it is not usable for "who wins it" on either ball. Where and with what Pitch Control hold only for the first contacts that are found with the right player, 15 and 9 of 27. The limit is the touch side (the pick of the second touch and the attribution in the duel), not the homography. No change was made after the run; any rule for picking the first contact differently would now be chosen on these numbers and needs its own decision.
 
+### Pass reception: definitions and premise
+
+Decided 2026-10-09, before any application code:
+
+- **Pass:** two consecutive touches of a clip by two players of the same team; the second touch is the reception. The set piece counts (kick to a team-mate). A next touch by an opponent is a turnover and only counted; the same player again is no pair.
+- **Team of a touch:** the team of the player's ground-truth box on the touch frame. A touch without a player id or without such a box breaks the chain: its pairs are `unknown`, neither pass nor turnover.
+- No bound on the frames between the two touches; the gap is reported.
+- **Where:** the bottom centre of the receiver's box on the reception frame, on the pitch.
+- **Pitch Control:** the passing team's control at that spot, once with the players of the pass frame and once with those of the reception frame. Model and settings as for the first contact.
+- **Reference:** the same rule on the hand labels with the label homographies.
+- **Judged by a pass rule,** bounds proposed after the premise numbers below and fixed by the user before the first run.
+- Ground-truth player boxes and teams in both variants. Pressure at receipt and the demo stay open.
+
+Premise check, 2026-10-09 (scratchpad script, aggregates only, no package code).
+
+Label pairs (391 labels, 358 consecutive pairs):
+
+| | Pairs | Pass | Turnover | Same player | Unknown |
+|---|---|---|---|---|---|
+| Corner | 216 | 56 | 57 | 92 | 11 |
+| Direct free-kick | 142 | 38 | 36 | 55 | 13 |
+| All | 358 | 94 | 93 | 147 | 24 |
+
+- 94 labelled passes, 9 of them from the kick. Per clip 0 to 7, median 3; three free-kick clips have none.
+- Frames between pass and reception: median 42, p90 90, largest 167. Reception by foot 76, head 11, other 7.
+- As many pairs change the team as stay in it (93 against 94): after a set piece the ball is contested.
+
+Carried homography over the whole window (TVCalib of frame 31 carried by the camera motion; all labelled players on the pass and reception frames, against the label homography of the frame, by frames carried):
+
+| Frames carried | Player boxes | Median error | p90 | Over 2 m | Over 5 m | Receptions | Receiver alone, median |
+|---|---|---|---|---|---|---|---|
+| Up to 200 | 477 | 1.14 m | 2.36 m | 12.8% | 1.9% | 9 | 1.21 m |
+| 200 to 300 | 456 | 2.09 m | 5.17 m | 52.2% | 10.7% | 13 | 2.97 m |
+| 300 to 450 | 676 | 8.12 m | 20.93 m | 89.9% | 73.7% | 27 | 8.44 m |
+| Over 450 | 871 | 8.52 m | 23.36 m | 96.8% | 74.7% | 39 | 9.32 m |
+
+- **The carried homography does not hold past about 200 frames.** Up to there it is as in the first contact check (1.1 m). Between 200 and 300 frames the error doubles, beyond 300 the median is 8 m and three quarters of the boxes are over 5 m. Free kicks beyond 450 frames: median 11.65 m.
+- 66 of the 88 receptions scored lie more than 300 frames after the seed, 9 within 200. The carry never breaks, it drifts: every frame pair has a motion, and the error of each adds up.
+- Pitch Control at the reception spot moves less than the positions (median difference 0.01 to 0.09 in every bucket), since a drift shifts all players together. The tail is not small: 6 of 26 values over 0.2 on the pass frame at 300 to 450 frames, p90 0.44.
+- The reference is the label homography of the frame (it reproduces the raw label points with a median residual of 0.000 m), not `bbox_pitch_raw` read directly. Ten frames have no label homography and are left out.
+
+What the stored touches can give at most, of the 94 labelled passes at 5 frames:
+
+| | Both touches found | Both players right | Right, and no detection between the two |
+|---|---|---|---|
+| Ground-truth ball (`b5_attr_gt`), corner / free kick | 44 / 33 | 38 / 30 | 32 / 25 |
+| Ground-truth ball, all | 77 | 68 | 57 |
+| Pipeline ball (`b5_attr_track`), corner / free kick | 35 / 22 | 26 / 13 | 22 / 10 |
+| Pipeline ball, all | 57 | 39 | 32 |
+
+- The ceiling for passes found with both players right is 68 of 94 on the ground-truth ball and 39 of 94 on the pipeline ball. A pass needs two touches found and two players right, so the losses of B5 multiply.
+- The last column is close to what the pair rule itself will find (57 and 32 of 94, 61% and 34%). It was added to the check against the plan, so that the bounds are reachable; the recall of the run is therefore nearly known before the bounds are fixed. What is not known is how many of the passes the rule lists are real.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

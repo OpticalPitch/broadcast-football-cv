@@ -205,6 +205,38 @@ def carry(
     return out
 
 
+def carry_homography(
+    H_px_to_pitch: NDArray[np.float64], frame: int, to_frame: int, motion: FrameMotion
+) -> NDArray[np.float64] | None:
+    """The image-to-pitch homography of a later frame, from the one of ``frame``.
+
+    The camera motion maps the pixels of ``frame`` to those of ``to_frame``; its inverse
+    followed by the homography of ``frame`` maps the pixels of ``to_frame`` to the pitch.
+
+    Args:
+        H_px_to_pitch: (3, 3) homography of ``frame``, image pixels to pitch metres.
+        frame: a frame of ``motion``.
+        to_frame: a frame of ``motion``, not before ``frame``.
+        motion: camera motion of the clip.
+
+    Returns:
+        (3, 3) image pixels of ``to_frame`` to pitch metres, or None if a frame is not
+        in ``motion``, ``to_frame`` is earlier, or a frame pair between them has no
+        valid motion.
+    """
+    row_of = {int(f): i for i, f in enumerate(motion.frame_idx)}
+    first, last = row_of.get(int(frame)), row_of.get(int(to_frame))
+    if first is None or last is None or last < first:
+        return None
+    if not motion.valid[first + 1 : last + 1].all():
+        return None
+    moved = np.eye(3)
+    for row in range(first + 1, last + 1):
+        moved = motion.H[row] @ moved
+    H = H_px_to_pitch @ np.linalg.inv(moved)
+    return H if np.isfinite(H).all() else None
+
+
 def join_motion(lead: FrameMotion, window: FrameMotion) -> FrameMotion:
     """One motion over the frames of ``lead`` followed by the later frames of ``window``.
 

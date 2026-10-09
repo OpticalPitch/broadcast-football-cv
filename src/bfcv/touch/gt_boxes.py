@@ -26,6 +26,7 @@ class GtBox:
         track_id: GSR track id, constant for a player over the clip.
         role: ``player`` or ``goalkeeper``.
         x1_px, y1_px, x2_px, y2_px: top-left and bottom-right corner, image pixels.
+        team: ``left`` or ``right``, the side the label gives the player; None without one.
     """
 
     track_id: int
@@ -34,6 +35,7 @@ class GtBox:
     y1_px: float
     x2_px: float
     y2_px: float
+    team: str | None = None
 
     @property
     def area_px2(self) -> float:
@@ -62,9 +64,18 @@ def gt_boxes_by_frame(labels: Mapping[str, Any]) -> dict[int, list[GtBox]]:
         if frame is None:
             continue
         x, y = float(box["x"]), float(box["y"])
-        role = str((a.get("attributes") or {}).get("role"))
+        attributes = a.get("attributes") or {}
+        team = attributes.get("team")
         boxes.setdefault(frame, []).append(
-            GtBox(int(track_id), role, x, y, x + float(box["w"]), y + float(box["h"]))
+            GtBox(
+                int(track_id),
+                str(attributes.get("role")),
+                x,
+                y,
+                x + float(box["w"]),
+                y + float(box["h"]),
+                None if team is None else str(team),
+            )
         )
     return dict(sorted(boxes.items()))
 

@@ -1212,6 +1212,11 @@ Peak suppression on the stored scores, 2026-10-09 (second scratchpad script, dec
 - Per action the picture is the same; free kicks on the track gain most (precision 51.6% to 59.0% at radius 5, 69.1% at radius 10).
 - These rows are a diagnostic on the cohort: the thresholds were picked with radius 2, and a radius read off this table would be tuned on the labels. A radius has to be argued from outside the table and then run through `bfcv run`, where the threshold is picked with it.
 
+Decided by the user 2026-10-09 after the sweep:
+
+- **Peak radius 5 for the trees, as a disclosed round** (configs `b5_touch_gt_nms5`, `b5_touch_track_nms5`, the radius-2 configs with `nms_radius` 5 and their own outputs; no code change). The argument from outside the table: 5 frames is the eval radius, two detections within it are one event at the eval's resolution. The choice was made with the sweep on the table, so the run is not a blind result. Bounds written into the configs before the run (Claude's wording), at 5 frames against the stored radius-2 run: F1 and precision not lower, recall at most 2 points lower.
+- **The temporal model is built after it** and judged against this run, with the same peak radius: at 5 frames, matches held out, on both balls F1 at least 3 points above the trees of the radius-5 run and precision not below theirs. The numbers are entered once the radius-5 run exists and before the temporal model's first run. Expectation written down now: with the double counts gone, what is left on the ground-truth ball is mostly the 40 false touches without a named cause, so the gain may be small.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

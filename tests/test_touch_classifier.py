@@ -475,3 +475,17 @@ def test_run_holds_out_whole_matches_when_the_config_says_so(
     assert main(["run", "by_match"]) == 1
     assert "no game_id in the labels of SNGS-4" in capsys.readouterr().err
     assert replace(ClassifierRunConfig.from_dict("x", config), name="y").name == "y"
+
+
+@pytest.mark.parametrize("ball", ["gt", "track"])
+def test_the_peak_radius_configs_differ_in_the_radius_outputs_and_pass_rule_only(ball: str) -> None:
+    base, wide = _config(ball), _config(f"{ball}_nms5")
+    assert wide["classifier"].pop("nms_radius") == 5 and base["classifier"].pop("nms_radius") == 2
+    assert wide.pop("outputs") == {
+        "touches": f"outputs/b5_touch_{ball}_nms5/touches.parquet",
+        "frame_scores": f"outputs/b5_touch_{ball}_nms5/frame_scores.parquet",
+    }
+    base.pop("outputs")
+    assert wide["score"].pop("pass_rule") != base["score"].pop("pass_rule")
+    assert wide == base
+    ClassifierRunConfig.from_dict(f"b5_touch_{ball}_nms5", _config(f"{ball}_nms5"))

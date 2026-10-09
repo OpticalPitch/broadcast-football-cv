@@ -112,3 +112,18 @@ def test_a_convolutional_model_needs_a_window() -> None:
     raw["model"]["kind"] = "gru"
     with pytest.raises(ValueError, match="kind must be one of"):
         ClassifierConfig.from_dict(raw)
+
+
+@pytest.mark.parametrize("ball", ["gt", "track"])
+def test_the_stacked_tree_configs_are_the_control_of_the_temporal_run(ball: str) -> None:
+    stacked = ClassifierRunConfig.from_dict("s", _classifier(f"b5_touch_{ball}_stacked"))
+    temporal = ClassifierRunConfig.from_dict("t", _classifier(f"b5_touch_{ball}_temporal"))
+    (control,) = temporal.classifier.diagnostics
+    assert stacked.classifier.model == control.model
+    assert stacked.classifier.window_radius == temporal.classifier.window_radius == 7
+    assert stacked.classifier.nms_radius == temporal.classifier.nms_radius == 5
+    assert stacked.classifier.fold_by == control.fold_by
+    assert stacked.classifier.feature_groups == control.feature_groups
+    assert stacked.classifier.diagnostics == () and stacked.pass_rule is None
+    assert stacked.features == temporal.features and stacked.contact == temporal.contact
+    assert stacked.output == Path(f"outputs/b5_touch_{ball}_stacked/touches.parquet")

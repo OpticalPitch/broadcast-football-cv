@@ -1274,6 +1274,8 @@ Result of the temporal model, 2026-10-09 (`bfcv run` and `bfcv eval` of `b5_touc
 - The thresholds picked for it spread more than for the trees (0.55 to 0.85 on the track), a sign that its scores are less stable between folds.
 - Run time as estimated: about 20 minutes per ball.
 
+Decided by the user 2026-10-09 after these numbers: the trees on 15-frame rows become the touch detector (configs `b5_touch_gt_stacked`, `b5_touch_track_stacked`: the `_nms5` configs with `window_radius` 7, no code). The run stores what the control printed, so it has no pass rule of its own and is marked as chosen after its result: expected 387 detections at 86.6% / 85.7% / F1 86.1 on the ground-truth ball and 389 at 74.8% / 74.4% / F1 74.6 on the track. Running the kick from the rest, the attribution and the applications on these touches is a separate decision.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

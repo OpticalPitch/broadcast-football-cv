@@ -1319,6 +1319,12 @@ What the stored touches can give at most, of the 94 labelled passes at 5 frames:
 - The ceiling for passes found with both players right is 68 of 94 on the ground-truth ball and 39 of 94 on the pipeline ball. A pass needs two touches found and two players right, so the losses of B5 multiply.
 - The last column is close to what the pair rule itself will find (57 and 32 of 94, 61% and 34%). It was added to the check against the plan, so that the bounds are reachable; the recall of the run is therefore nearly known before the bounds are fixed. What is not known is how many of the passes the rule lists are real.
 
+Decided by the user 2026-10-09 after these numbers, before any run of the rule:
+
+- **Homography:** the label homography in both variants. The carried homography is not used: most receptions lie where it has drifted by metres. The variants differ in the ball and the touches only, so spot and Pitch Control say nothing about the pipeline's calibration. A pipeline homography inside the windows needs a calibration run over them, which is its own task and not part of this application.
+- **Pass rule,** over all clips, at 5 frames, a found pass counting as right when both its frames are within 5 frames of a labelled pass and both players are the labelled ones: ground-truth ball precision >= 70% and recall >= 55%; pipeline ball precision >= 50% and recall >= 30%. Both hold or the rule is not met; the bounds do not move.
+- The recall bounds sit just under what the premise already shows (about 61% and 34%), so they are not a test. The test is the precision, which no number above tells.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

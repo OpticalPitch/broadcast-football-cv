@@ -1193,6 +1193,25 @@ What this says for the next step:
 - The cause a temporal model can address is the double count: a model that sees 15 frames can learn that one event gives one peak. The same cause may fall to a plain change of the peak rule (suppression over more frames) with no new model. Any gain of a temporal model has to be shown against that, or it is credited with what a wider suppression gives.
 - On the track a temporal model on the same features has less to work with: the ball positions bound it as in B3 and B5.
 
+Peak suppression on the stored scores, 2026-10-09 (second scratchpad script, decided by the user before any model: the baseline a temporal model has to beat). Same scores and the stored thresholds per held-out match; only the radius of the peak rule changes (a touch is a score peak with no larger value within that many frames). Radius 2 reproduces the stored runs. Within 5 frames, all clips:
+
+| Peak radius | GT ball: detections | Precision | Recall | F1 | Track: detections | Precision | Recall | F1 | Labels at most that many frames after the previous one |
+|---|---|---|---|---|---|---|---|---|---|
+| 2 (stored) | 440 | 75.7% | 85.2% | 80.1 | 479 | 57.0% | 69.8% | 62.8 | 4 |
+| 3 | 416 | 79.8% | 84.9% | 82.3 | 447 | 60.9% | 69.6% | 64.9 | 6 |
+| 4 | 407 | 81.1% | 84.4% | 82.7 | 432 | 63.0% | 69.6% | 66.1 | 7 |
+| 5 | 396 | 82.8% | 83.9% | 83.4 | 422 | 64.2% | 69.3% | 66.7 | 8 |
+| 6 | 390 | 83.6% | 83.4% | 83.5 | 405 | 66.4% | 68.8% | 67.6 | 10 |
+| 8 | 378 | 85.2% | 82.4% | 83.7 | 376 | 70.2% | 67.5% | 68.8 | 15 |
+| 10 | 372 | 86.0% | 81.8% | 83.9 | 360 | 72.5% | 66.8% | 69.5 | 19 |
+| 12 | 358 | 86.6% | 79.3% | 82.8 | 349 | 73.4% | 65.5% | 69.2 | 28 |
+
+- **A wider peak rule alone gives most of what the double counts cost.** At radius 5 precision rises by 7.1 points on the ground-truth ball and 7.2 on the track for 1.3 and 0.5 points of recall; at radius 10 by 10.3 and 15.5 points for 3.4 and 3.0. F1 goes from 80.1 to 83.4 to 83.9 and from 62.8 to 66.7 to 69.5. No model is trained for this.
+- The cost is as counted from the labels: 8 of 391 labels follow the previous label within 5 frames (1 by the same player), 19 within 10 (9 by the same player). The gap between consecutive labels has a median of 35 frames, a tenth are within 14.
+- Within 2 frames the gain is smaller (F1 75.3 to 77.3 to 77.6 on the ground-truth ball, 56.8 to 59.0 to 61.5 on the track): the wider rule keeps one of two peaks, not always the one nearer the label.
+- Per action the picture is the same; free kicks on the track gain most (precision 51.6% to 59.0% at radius 5, 69.1% at radius 10).
+- These rows are a diagnostic on the cohort: the thresholds were picked with radius 2, and a radius read off this table would be tuned on the labels. A radius has to be argued from outside the table and then run through `bfcv run`, where the threshold is picked with it.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

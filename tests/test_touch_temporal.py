@@ -125,5 +125,6 @@ def test_the_stacked_tree_configs_are_the_control_of_the_temporal_run(ball: str)
     assert stacked.classifier.fold_by == control.fold_by
     assert stacked.classifier.feature_groups == control.feature_groups
     assert stacked.classifier.diagnostics == () and stacked.pass_rule is None
-    assert stacked.features == temporal.features and stacked.contact == temporal.contact
+    assert stacked.features == temporal.features
+    assert stacked.ball == temporal.ball and stacked.pose == temporal.pose
     assert stacked.output == Path(f"outputs/b5_touch_{ball}_stacked/touches.parquet")

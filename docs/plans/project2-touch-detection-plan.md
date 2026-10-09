@@ -1217,6 +1217,30 @@ Decided by the user 2026-10-09 after the sweep:
 - **Peak radius 5 for the trees, as a disclosed round** (configs `b5_touch_gt_nms5`, `b5_touch_track_nms5`, the radius-2 configs with `nms_radius` 5 and their own outputs; no code change). The argument from outside the table: 5 frames is the eval radius, two detections within it are one event at the eval's resolution. The choice was made with the sweep on the table, so the run is not a blind result. Bounds written into the configs before the run (Claude's wording), at 5 frames against the stored radius-2 run: F1 and precision not lower, recall at most 2 points lower.
 - **The temporal model is built after it** and judged against this run, with the same peak radius: at 5 frames, matches held out, on both balls F1 at least 3 points above the trees of the radius-5 run and precision not below theirs. The numbers are entered once the radius-5 run exists and before the temporal model's first run. Expectation written down now: with the double counts gone, what is left on the ground-truth ball is mostly the 40 false touches without a named cause, so the gain may be small.
 
+Result of the peak radius 5 round, 2026-10-09 (`bfcv run` and `bfcv eval` of `b5_touch_gt_nms5` and `b5_touch_track_nms5`, commit b9ddbcf, matches held out, self-check perfect in both runs; nothing was changed after the run). All clips:
+
+| Ball | Run | Detections | Precision ±2 | Recall ±2 | F1 ±2 | Precision ±5 | Recall ±5 | F1 ±5 | Attribution ±5 |
+|---|---|---|---|---|---|---|---|---|---|
+| Ground truth | Radius 2 (stored) | 440 | 71.1% | 80.1% | 75.3 | 75.7% | 85.2% | 80.1 | 86.7% |
+| Ground truth | Radius 5 | 424 | 74.5% | 80.8% | 77.5 | 80.4% | 87.2% | 83.7 | 87.7% |
+| Track | Radius 2 (stored) | 479 | 51.6% | 63.2% | 56.8 | 57.0% | 69.8% | 62.8 | 83.1% |
+| Track | Radius 5 | 495 | 51.1% | 64.7% | 57.1 | 58.8% | 74.4% | 65.7 | 81.7% |
+
+| Bounds, ±5 | F1 | Precision | Recall | |
+|---|---|---|---|---|
+| Ground truth | 83.7% (>= 80.1%), yes | 80.4% (>= 75.7%), yes | 87.2% (>= 83.2%), yes | met |
+| Track | 65.7% (>= 62.8%), yes | 58.8% (>= 57.0%), yes | 74.4% (>= 67.8%), yes | met |
+
+- **The bounds are met on both balls; F1 rises by 3.6 and 2.9 points.**
+- **The run is not the sweep.** The sweep kept the thresholds picked with radius 2 and gave 82.8% / 83.9% and 64.2% / 69.3%. In the run the threshold is picked with radius 5 for the best F1, and it comes out lower (0.65 to 0.85 against 0.75 to 0.85 on the ground-truth ball, 0.60 to 0.80 against 0.75 to 0.80 on the track): with the double counts suppressed, a lower threshold costs fewer false touches, and the choice takes the room as recall. On the ground-truth ball both rise (precision +4.7, recall +2.0). On the track nearly all of it goes to recall (+4.6) and precision gains 1.8 points, with more detections than before (495 against 479).
+- For the pass list the precision is what counts, so on the track this round does little for it. The threshold rule optimises F1; a rule that asks for precision would be its own decision.
+- Within 2 frames the track does not gain (F1 56.8 to 57.1).
+- By event type at 5 frames: first contact recall 96.8% on the ground-truth ball (30 of 31) and 80.6% on the track; kick on the track 57.6% (this config has no kick from the rest). Attribution is the nearest box, as in the radius-2 run.
+- Diagnostics of the same runs: trajectory group alone F1 69.9 and 56.5; one clip held out 81.5 and 66.4.
+- Weak clips are the known ones: SNGS-071 39 detections for 8 labels, 066 34 for 12 on the track; SNGS-100 and 050 at 60% recall on the ground-truth ball.
+
+Pass rule of the temporal model with these numbers, as fixed before (F1 at least 3 points above, precision not below; at 5 frames, all clips, matches held out): ground-truth ball F1 >= 86.7% and precision >= 80.4%; track F1 >= 68.7% and precision >= 58.8%. No bound on recall.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

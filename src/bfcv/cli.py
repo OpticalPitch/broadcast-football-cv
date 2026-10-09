@@ -32,6 +32,7 @@ from bfcv.io import (
 )
 from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
 from bfcv.pitch_control import PitchGrid
+from bfcv.touch import pass_reception
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.attribution import (
     ATTRIBUTION_FEATURE_GROUPS,
@@ -74,6 +75,7 @@ from bfcv.touch.config import (
     ContactRunConfig,
     DepthRunConfig,
     FirstContactRunConfig,
+    PassReceptionRunConfig,
     PoseRunConfig,
     RestKickRunConfig,
     load_ball_track_run_config,
@@ -193,6 +195,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "pass_reception" in raw:
+        return _run_pass_reception(PassReceptionRunConfig.from_dict(path.stem, raw))
     if "first_contact" in raw:
         return _run_first_contact(FirstContactRunConfig.from_dict(path.stem, raw))
     if "depth" in raw:
@@ -544,7 +548,8 @@ def _contact_clips(
     | RestKickRunConfig
     | AttributionRunConfig
     | DepthRunConfig
-    | FirstContactRunConfig,
+    | FirstContactRunConfig
+    | PassReceptionRunConfig,
     command: str,
 ) -> list[ClipInfo] | None:
     """The labelled clips of a touch config, None (after a message) if there is none."""
@@ -1446,12 +1451,129 @@ def _eval_first_contact(cfg: FirstContactRunConfig) -> int:
     return 0 if perfect else 1
 
 
+def _clip_passes(
+    cfg: PassReceptionRunConfig,
+    clip: ClipInfo,
+    touches: list[tuple[int, int | None]],
+    grid: PitchGrid,
+) -> tuple[list[pass_reception.TouchPair], list[dict[str, object]]]:
+    """The touch pairs of one clip and the rows of its passes, on the label homography."""
+    labels = load_labels(clip.clip_path)
+    boxes = gt_boxes_by_frame(labels)
+    pairs = pass_reception.touch_pairs(touches, boxes)
+    rows = pass_reception.pass_rows(
+        clip, pairs, boxes, label_homography(labels), grid, cfg.pitch_control
+    )
+    return pairs, rows
+
+
+def _run_pass_reception(cfg: PassReceptionRunConfig) -> int:
+    """Application: the passes of every clip, from a touch table."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "run")
+    if clips is None:
+        return 1
+    if not (REPO_ROOT / cfg.input_touches).is_file():
+        print(f"bfcv run: no input touch table: {cfg.input_touches}", file=sys.stderr)
+        return 1
+    touches = pd.read_parquet(REPO_ROOT / cfg.input_touches)
+    grid = PitchGrid.build(cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny)
+    print(f"config {cfg.name}  clips {len(clips)}  homography labels", flush=True)
+    rows: list[dict[str, object]] = []
+    kinds: dict[str, dict[str, int]] = {}
+    for i, clip in enumerate(clips):
+        own = touches[touches["clip_id"] == clip.clip_id]
+        pairs, clip_rows = _clip_passes(
+            cfg,
+            clip,
+            [
+                (int(f), None if pd.isna(t) else int(t))
+                for f, t in zip(own["frame_idx"], own["track_id"], strict=True)
+            ],
+            grid,
+        )
+        rows += clip_rows
+        counted = {k: sum(p.kind == k for p in pairs) for k in pass_reception.KINDS}
+        for scope in (clip.action_class, "All"):
+            total = kinds.setdefault(scope, dict.fromkeys(pass_reception.KINDS, 0))
+            for k, n in counted.items():
+                total[k] += n
+        listed = ", ".join(f"{k} {n}" for k, n in counted.items())
+        print(f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(own)} touches, {listed}", flush=True)
+    table = pass_reception.pass_table(rows)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    for scope in [*sorted({c.action_class for c in clips}), "All"]:
+        listed = ", ".join(f"{k} {n}" for k, n in kinds[scope].items())
+        without = int((table.loc[_in_scope(table, scope), "status"] != pass_reception.OK).sum())
+        print(f"{scope}: pairs {listed}; passes without a homography {without}")
+    return 0
+
+
+def _in_scope(table: pd.DataFrame, scope: str) -> pd.Series:
+    """Rows of an action class, every row for ``All``."""
+    return table["action_class"].eq(scope) | (scope == "All")
+
+
+def _eval_pass_reception(cfg: PassReceptionRunConfig) -> int:
+    """Application: score the stored passes against those of the hand labels."""
+    if not (REPO_ROOT / cfg.output).is_file():
+        print(f"bfcv eval: missing input: {cfg.output}", file=sys.stderr)
+        return 1
+    clips = _contact_clips(cfg, "eval")
+    if clips is None:
+        return 1
+    found = pd.read_parquet(REPO_ROOT / cfg.output)
+    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    grid = PitchGrid.build(cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny)
+    rows: list[dict[str, object]] = []
+    for clip in clips:
+        labelled = [(t.frame_idx, t.track_id) for t in touch_labels.get(clip.clip_id, [])]
+        rows += _clip_passes(cfg, clip, labelled, grid)[1]
+    reference = pass_reception.pass_table(rows)
+    compared = pass_reception.compare(found, reference, clips, cfg.radius, cfg.far_m)
+    check = pass_reception.compare(reference, reference, clips, cfg.radius, cfg.far_m)["All"]
+    perfect = (
+        check["n_right"] == check["n_reference"] == check["n_found"]
+        and not check["spot_error_median_m"] > 0
+        and not check["pc_reception_abs_diff_median"] > 0
+    )
+    revision = git_revision(REPO_ROOT)
+    described = pass_reception.describe(found, clips)
+    df = results_table(pass_reception.result_rows(described, compared), cfg.name, revision)
+    out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(
+        f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  "
+        f"pass reception against the hand labels"
+    )
+    print("== what the tables say")
+    for line in pass_reception.describe_lines("labels", pass_reception.describe(reference, clips)):
+        print(line)
+    for line in pass_reception.describe_lines("found", described):
+        print(line)
+    print("== found against the labels")
+    for line in pass_reception.compare_lines(compared, cfg.radius, cfg.far_m):
+        print(line)
+    if cfg.pass_rule is not None:
+        print(pass_reception.pass_rule_line(compared["All"], cfg.pass_rule, cfg.radius)[0])
+    print(f"self-check, labels scored against themselves: {'ok' if perfect else 'FAILED'}")
+    print(f"results: {out}")
+    return 0 if perfect else 1
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "pass_reception" in raw:
+        return _eval_pass_reception(PassReceptionRunConfig.from_dict(path.stem, raw))
     if "first_contact" in raw:
         return _eval_first_contact(FirstContactRunConfig.from_dict(path.stem, raw))
     if "attribution" in raw:

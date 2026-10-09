@@ -1325,6 +1325,19 @@ Decided by the user 2026-10-09 after these numbers, before any run of the rule:
 - **Pass rule,** over all clips, at 5 frames, a found pass counting as right when both its frames are within 5 frames of a labelled pass and both players are the labelled ones: ground-truth ball precision >= 70% and recall >= 55%; pipeline ball precision >= 50% and recall >= 30%. Both hold or the rule is not met; the bounds do not move.
 - The recall bounds sit just under what the premise already shows (about 61% and 34%), so they are not a test. The test is the precision, which no number above tells.
 
+Build (`bfcv.touch.pass_reception`, configs `app_pass_reception_gt` and `app_pass_reception_track`), written down before the first run:
+
+- `bfcv run <config>` reads a touch table (`b5_attr_gt` or `b5_attr_track`) and writes `outputs/<config>/passes.parquet`, one row per pass: `pass_frame`, `reception_frame`, `passer_id`, `receiver_id`, `team`, `x_m`, `y_m`, `pc_pass`, `pc_reception`, and a `status` (`ok`, or `no homography` where the reception frame has no label homography). It prints the pairs of every clip by kind.
+- `bfcv eval <config>` builds the passes of the hand labels with the same code and matches the found passes to them one to one inside a clip: two passes can pair if both their frames are within 5 frames, nearest first. A matched pass is right if passer and receiver are the labelled ones. Precision is right over found, recall right over labelled; spot error and Pitch Control difference are taken on the right ones. Per action and over all clips, the pass rule over all clips. The labels scored against themselves must be perfect.
+- Against the approved plan: no `homography` column and no carried variant in the code (label homography only, as decided), and the homography setup of the first contact run was left where it is.
+
+Known limits, written down before the run:
+
+- A false touch between the two touches of a pass splits it into two pairs, and a missed touch joins two pairs into one; either loses the pass and can add a false one.
+- With the label homography in both variants and a reception found within 5 frames, the spot error of a right pass is only the receiver's movement over those frames. It does not measure calibration.
+- A turnover is a pair of two teams, whatever happened in between: a tackle, a deflection, a clearance to an opponent.
+- Teams and player boxes are ground truth. 94 labelled passes from 33 clips of 9 matches.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

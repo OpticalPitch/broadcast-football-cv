@@ -88,6 +88,11 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
 ]
+# The Streamlit demo (bfcv.demo.app). Its own group, so the pinned pipeline environment
+# and CI stay as they are: `uv run --group demo streamlit run src/bfcv/demo/app.py`.
+demo = [
+    "streamlit>=1.50",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1302,6 +1302,13 @@ The stored detector reproduces the control: 387 detections at 86.6% / 85.7% / F1
 - **First contact:** not better. The side is right in 23 of 27 clips on the ground-truth ball (19 for "always defending") and in 15 on the track. The detector finds the second label of a clip less often than before, on the track 18 of 31 against 24; the touch right after the kick is where the 15-frame rows and the wider peak radius cost recall. Not looked at per clip.
 - **Pressure:** unchanged in kind: right wherever the pass is right.
 
+Follow-up diagnosis 2026-10-10 on the first contact of the pipeline ball, from the stored scores, no model run:
+
+- The 13 missed first contacts are not eaten by the peak radius (no other detection within 10 frames in 11 of them). The 15-frame trees score them lower than the trees on one frame did: highest score within 5 frames below the fold threshold in all 13 (a median 0.48 against 0.82 before), with the ball observed.
+- Averaging the two models' scores or taking their maximum gives no better trade than the 15-frame trees alone (best F1 at 5 frames, one global threshold: 73.2 and 71.5 against 74.8); first contact recall only rises as precision falls.
+- Taking the first score peak after the kick at a lower threshold as the first contact does not help either: kick and contact both within 5 frames in 11 to 13 clips at thresholds 0.3 to 0.7, against 13 for the stored touches. Lower peaks before the real contact are taken first.
+- Left as it is: the first contact on the pipeline ball is limited by what the scores see of a ball in flight, not by a rule on top of them.
+
 Verdict: the stacked trees stay the detector. The applications are limited by the pair rule (passes) and by the touch after the kick on the pipeline ball (first contact), no longer by false touches in general. The round on the pair rule and a calibration run over the windows stay parked; next is the demo.
 
 ## B6: Body part

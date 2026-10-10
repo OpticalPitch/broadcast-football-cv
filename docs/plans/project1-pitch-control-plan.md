@@ -149,12 +149,60 @@ The GT reference (thesis `scripts/run_pc_gt_full.py`) is the same zero-velocity 
 
 Goal: run on any football video, not only SoccerNet clips. Most of the pipeline already qualifies (detection, tracking, TVCalib, team assignment, the Shaw model are all generic); what is actually SoccerNet-bound is training data, validation, and a few hardcoded assumptions.
 
-- [ ] Replace the fixed 250-frame window and frame-1 ball-priority assumption with config values, so the pipeline runs on open play and on clips of arbitrary length, not only on 31-frame set pieces
-- [ ] Confirm no other stage silently assumes SoccerNet's coordinate convention, resolution, or frame rate; parameterise what is found
+- [x] Replace the fixed 250-frame window and frame-1 ball-priority assumption with config values, so the pipeline runs on open play and on clips of arbitrary length, not only on 31-frame set pieces (the values were config values since A2: `windows.fitting_window`, `windows.frame_window`, `ball_detector.max_frame`, `ball.rest_frame`; 2026-10-10 a clip no longer needs a label file or an action class, see "Part 1" below. Open play runs as players, teams and positions; pitch control still needs a resting ball)
+- [x] Confirm no other stage silently assumes SoccerNet's coordinate convention, resolution, or frame rate; parameterise what is found (2026-10-10, list under "Part 1" below)
 - [ ] Reuse the clip annotator from Project 2 (B1) to hand-label a small ground-truth set on non-SoccerNet footage; without GSR labels this is the only way to validate
 - [ ] Domain-shift test: record one or two matches on different footage (own amateur or academy recording with permission, or wide-angle tactical footage), run the unchanged pipeline, compare detection recall, calibration success rate, and Pitch Control error against the SoccerNet-validated numbers
 - [ ] Document what breaks (likely candidates: detection recall on unfamiliar camera angles, calibration failure on non-standard pitch markings); decide whether Soccana needs fine-tuning on the new domain or whether errors are acceptable
 - [ ] Done when the pipeline runs end to end on at least one non-SoccerNet source with a documented, measured error profile
+
+### Part 1: a plain video file in, and the round trip (2026-10-10)
+
+Built without foreign footage; there is none yet. It will be clips or whole matches from clubs or from the web. No downloader is built: the input is a local file under `VIDEO_LOCAL_DIR`. Footage from a club with written permission is the clean source; footage taken from video platforms is for private research only and goes into no screenshot, repo or training set of a product (see L1).
+
+What kept a video out, and what changed:
+
+- A clip was a GSR directory with a label file. `bfcv.video` cuts a video into the same frame layout (`probe`, `extract_frames`), and `run_clip` takes the frame list from the JPEGs when there is no label file. A labelled clip runs as before: the regression tests against the goldens pass, and a synthetic clip gives the same tables with and without its label file.
+- There was no live calibration, only the cache. `bfcv.calibration.calibrate` calls an external TVCalib checkout (`TVCALIB_DIR`) as the thesis batch script did, with the frame size of the video, and writes rows in the cache's format, so `TVCalibCache` serves them. The cohort and `data/golden/` are never recalibrated; a video config may not write under `data/`.
+- The ball stage was picked by the label's action class. A video entry names it (`Corner`, `Direct free-kick`) or `none`: then no ball stage runs and there is no pitch control, only players, teams and positions.
+- One config entry is one continuous camera shot that starts on the dead ball. Cuts, replays and camera changes are not detected; whole matches need that first.
+- Not built, against the plan of this part: calibrating every k-th frame and carrying the homography in between. TVCalib takes 91 s for 31 frames on CPU, so every frame of the window is calibrated, as in the thesis.
+
+What assumes SoccerNet, and its state:
+
+| Assumption | State |
+|---|---|
+| Label file per clip (frame count, image ids, action class) | optional now; frames and config |
+| 1920 by 1080 | TVCalib call takes the size of the video; tiles and detector work from the image; the click window's blank placeholder frame is still 1080p (shown only when a frame is missing) |
+| 25 fps | a config value where seconds matter (`ball_track.fps`, velocity, pressure); `bfcv run` prints a note when a video differs. The touch configs of Project 2 count in frames (peak radius 5, rows of 15 frames) and so assume 25 fps |
+| Frames 1-based in `img1/` | kept as the internal layout; video frames are written into it |
+| Pitch control window on frames 1 to 31, 250 tracked frames, ball searched on frames 1 to 31 | config values, set for a set piece that starts on the dead ball |
+| Pitch 105 by 68 m | fixed (`PITCH_LENGTH_M`, `PITCH_WIDTH_M`); other pitches are measured wrong by their difference |
+| Pitch origin in the centre (TVCalib) moved to a corner | TVCalib's convention, not SoccerNet's; stays |
+| `split` column | `video` for a video clip |
+| Eval | needs ground truth, so only labelled clips; foreign footage needs hand labels first (next A5 item) |
+| Project 2 (touches, applications, demo) | read the GSR player boxes and teams; not video-ready, outside this part |
+
+Round trip, config `a5_roundtrip`: the first four corners and the first four free kicks of the cohort in clip order (fixed before the run), each re-encoded as MP4 (first 250 frames, H.264, CRF 23, 134 MB of JPEGs to about 11 MB) and run as plain video with live TVCalib; everything else is `a2_ball_fallback`, value for value. Reference: the stored `a2_ball_fallback` run cut to the same 8 clips. Counts and medians, no pass rule. Run time 21.6 minutes for the 8 clips, of which about 12 are calibration.
+
+| 8 clips | `a2_ball_fallback` (JPEG, cached TVCalib) | `a5_roundtrip` (MP4, live TVCalib) |
+|---|---|---|
+| Clips run, with a ball | 8, 8 | 8, 8 |
+| Calibrated frames, valid | 248 of 248 | 248 of 248 |
+| Detection rows | 5538 | 5494 |
+| GT players matched | 97.8% | 97.9% |
+| Pipeline players matched | 87.6% | 88.3% |
+| Position error, matched players, median | 0.88 m | 0.90 m |
+| Resting ball against GT, median | 1.05 m | 0.94 m |
+| Clip MAE `pc_mean` | 0.124 | 0.202 |
+| Clip MAE `pc_in_box` | 0.142 | 0.216 |
+| Clips with `pc_mean` off by more than 0.3 | 1 | 2 |
+
+- **Detection, positions, calibration and ball survive the round trip.** Player feet move by a median 0.21 m between the live and the cached homography (p90 0.71 m, 1.8% over 2 m); the same players get the same team in at least 92% of the pairs in every clip, up to the cluster names; the resting ball moves by a median 0.49 m.
+- **Live TVCalib does not reproduce the cache bit for bit** even on the original JPEGs (SNGS-066, frames 1 to 31: positions differ by a median 0.16 m). The thesis calibrated all 1023 frames in one call; a call per clip batches them differently. Not followed further.
+- **Pitch control is the fragile part.** In 5 clips `pc_mean` moves by at most 0.004. In SNGS-103 the attacking side flips to the wrong one (error against GT 0.07 to 0.68), which alone carries the worse clip MAE; SNGS-071 gets better in the box (0.33 to 0.03) and SNGS-109 worse (0.08 to 0.42). The attacking-side vote and the team split near the ball react to changes of a few decimetres. This is the open half of A1 and A2, not something the video path adds, and foreign footage will hit it harder.
+- 8 clips, the cohort A1 and A2 were tuned on, and a mild shift (same camera, same pitch, only compression): this says the video path works, not how the pipeline does on other footage.
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

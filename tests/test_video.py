@@ -1,0 +1,321 @@
+"""A5: plain video files as pipeline input, the live TVCalib run, the video run command."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+from test_pipeline import _make_clip, _stages
+
+from bfcv import cli
+from bfcv.calibration import (
+    CACHE_COLUMNS,
+    TVCalibCache,
+    TVCalibRunConfig,
+    add_to_cache,
+    cached_clip_ids,
+    calibrate,
+    parse_tvcalib,
+    tvcalib_command,
+    tvcalib_root,
+)
+from bfcv.io import ClipInfo, frame_path
+from bfcv.pipeline import PipelineConfig, load_config, run_clip
+from bfcv.video import (
+    NO_ACTION,
+    VIDEO_SPLIT,
+    VideoClip,
+    VideoRunConfig,
+    clip_info,
+    extract_frames,
+    frame_range,
+    probe,
+    video_root,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIG = REPO_ROOT / "configs" / "thesis_baseline.yaml"
+RUN = TVCalibRunConfig(
+    max_frame=3, optim_steps=10, batch_size_seg=2, batch_size_calib=4, device="cpu"
+)
+WIDTH, HEIGHT, FPS = 64, 48, 25.0
+
+
+def _write_video(path: Path, n_frames: int) -> None:
+    """Frame i is a flat image of brightness 10 * (i + 1); lossless enough to tell apart."""
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), FPS, (WIDTH, HEIGHT))
+    assert writer.isOpened()
+    for i in range(n_frames):
+        writer.write(np.full((HEIGHT, WIDTH, 3), 10 * (i + 1), dtype=np.uint8))
+    writer.release()
+
+
+def test_probe_reads_size_rate_and_length(tmp_path: Path) -> None:
+    video = tmp_path / "a.avi"
+    _write_video(video, 12)
+    info = probe(video)
+    assert (info.width_px, info.height_px, info.n_frames) == (WIDTH, HEIGHT, 12)
+    assert info.fps == pytest.approx(FPS)
+    assert frame_range(info, 0.2, None) == (5, 12)
+    assert frame_range(info, 0.0, 0.2) == (0, 5)
+    assert frame_range(info, 0.0, 99.0) == (0, 12)
+    with pytest.raises(ValueError, match="cannot open video"):
+        probe(tmp_path / "missing.avi")
+
+
+def test_extract_frames_writes_the_range_one_based(tmp_path: Path) -> None:
+    video = tmp_path / "a.avi"
+    _write_video(video, 12)
+    clip_dir = tmp_path / "frames" / "clip"
+    assert extract_frames(video, clip_dir, 0.2, 0.4, 95) == 5
+    assert sorted(p.name for p in (clip_dir / "img1").glob("*.jpg")) == [
+        f"{i:06d}.jpg" for i in range(1, 6)
+    ]
+    # Frame 1 of the clip is frame 5 (0-based) of the file: brightness 60.
+    first = cv2.imread(str(frame_path(clip_dir, 1)))
+    assert first.shape == (HEIGHT, WIDTH, 3) and abs(int(first.mean()) - 60) <= 2
+    last = cv2.imread(str(frame_path(clip_dir, 5)))
+    assert abs(int(last.mean()) - 100) <= 2
+
+
+def test_extract_frames_is_idempotent_and_follows_the_range(tmp_path: Path) -> None:
+    video = tmp_path / "a.avi"
+    _write_video(video, 12)
+    clip_dir = tmp_path / "clip"
+    extract_frames(video, clip_dir, 0.0, None, 95)
+    stamp = frame_path(clip_dir, 1).stat().st_mtime_ns
+    frame_path(clip_dir, 12).unlink()  # a second call with the same source touches nothing
+    assert extract_frames(video, clip_dir, 0.0, None, 95) == 12
+    assert frame_path(clip_dir, 1).stat().st_mtime_ns == stamp
+    assert not frame_path(clip_dir, 12).is_file()
+    # Another range rewrites the directory and leaves no frame of the old one behind.
+    assert extract_frames(video, clip_dir, 0.0, 0.12, 95) == 3
+    assert len(list((clip_dir / "img1").glob("*.jpg"))) == 3
+    with pytest.raises(ValueError, match="no frame between"):
+        extract_frames(video, tmp_path / "empty", 5.0, None, 95)
+
+
+def test_video_root_needs_the_variable_and_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = tmp_path / ".env"
+    env.write_text("")
+    monkeypatch.delenv("VIDEO_LOCAL_DIR", raising=False)
+    with pytest.raises(RuntimeError, match="VIDEO_LOCAL_DIR is not set"):
+        video_root(env)
+    monkeypatch.setenv("VIDEO_LOCAL_DIR", str(tmp_path / "nowhere"))
+    with pytest.raises(RuntimeError, match="not found"):
+        video_root(env)
+    monkeypatch.setenv("VIDEO_LOCAL_DIR", str(tmp_path))
+    assert video_root(env) == tmp_path
+
+
+def _video_sections(clips: list[dict]) -> dict:
+    return {
+        "videos": {
+            "frames_dir": "out/frames",
+            "work_dir": "out/tv",
+            "jpeg_quality": 95,
+            "clips": clips,
+        },
+        "calibration": {
+            "max_frame": 3,
+            "optim_steps": 10,
+            "batch_size_seg": 2,
+            "batch_size_calib": 4,
+            "device": "cpu",
+        },
+    }
+
+
+def test_video_run_config_checks_its_clips() -> None:
+    actions = ["Corner"]
+    ok = VideoRunConfig.from_dict(_video_sections([{"clip_id": "a", "file": "a.mp4"}]), actions)
+    assert ok.clips[0] == VideoClip("a", Path("a.mp4"), 0.0, None, NO_ACTION, VIDEO_SPLIT)
+    assert clip_info(ok.clips[0], Path("/f/a")) == ClipInfo(
+        VIDEO_SPLIT, "a", Path("/f/a"), NO_ACTION, 1
+    )
+    bad = [
+        ([], "at least one clip"),
+        ([{"clip_id": "a", "file": "a.mp4"}, {"clip_id": "a", "file": "b.mp4"}], "unique"),
+        ([{"clip_id": "a__b", "file": "a.mp4"}], "must not contain"),
+        ([{"clip_id": "a", "file": "a.mp4", "action_class": "Throw-in"}], "action_class"),
+        ([{"clip_id": "a", "file": "a.mp4", "start_s": 2, "end_s": 1}], "end_s after"),
+    ]
+    for clips, message in bad:
+        with pytest.raises(ValueError, match=message):
+            VideoRunConfig.from_dict(_video_sections(clips), actions)
+
+
+def test_the_round_trip_config_is_a2_ball_fallback_on_video() -> None:
+    def raw(name: str) -> dict:
+        return yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
+
+    base, trip = raw("a2_ball_fallback"), raw("a5_roundtrip")
+    changed = {k for k in base.keys() | trip.keys() if base.get(k) != trip.get(k)}
+    assert changed == {"paths", "outputs", "eval", "videos", "calibration"}
+    assert {k for k in base["eval"] if base["eval"][k] != trip["eval"][k]} == {"cohort"}
+    cfg = PipelineConfig.from_dict("a5_roundtrip", trip)
+    video = VideoRunConfig.from_dict(trip, cfg.actions)
+    assert len(video.clips) == 8
+    assert sorted(c.action_class for c in video.clips) == ["Corner"] * 4 + ["Direct free-kick"] * 4
+    assert video.calibration.max_frame == 2 * cfg.frame_window + 1
+
+
+def _calib_json(clip: ClipInfo, frames: list[int]) -> dict:
+    return {
+        f"{clip.split}__{clip.clip_id}__{f:06d}.jpg": {
+            "H_world_to_image": (np.eye(3) * f).tolist(),
+            "loss_ndc_total": 0.01 * f,
+        }
+        for f in frames
+    }
+
+
+def test_parse_tvcalib_gives_cache_rows() -> None:
+    clip = ClipInfo("video", "a", Path("/x"), NO_ACTION, 1)
+    results = _calib_json(clip, [2, 1]) | {
+        "stray.jpg": {"H_world_to_image": np.eye(3).tolist()},
+        "video__a__000003.jpg": {"H_world_to_image": [[1.0, 2.0]]},
+    }
+    table = parse_tvcalib(results)
+    assert list(table.columns) == CACHE_COLUMNS
+    assert list(table["frame_idx"]) == [1, 2]
+    assert table["h00"].tolist() == [1.0, 2.0] and table["h01"].tolist() == [0.0, 0.0]
+    assert table["loss_ndc_total"].tolist() == pytest.approx([0.01, 0.02])
+    assert parse_tvcalib({}).empty
+
+
+def test_tvcalib_command_carries_the_frame_size() -> None:
+    cmd = tvcalib_command(Path("/tv"), Path("/in"), Path("/out"), (1280, 720), RUN)
+    assert cmd[:2] == ["/tv/.venv/bin/python", "/tv/run_inference.py"]
+    assert cmd[cmd.index("--image_width") + 1] == "1280"
+    assert cmd[cmd.index("--image_height") + 1] == "720"
+    assert cmd[cmd.index("--optim_steps") + 1] == "10"
+    assert cmd[cmd.index("--device") + 1] == "cpu"
+
+
+def test_tvcalib_root_needs_a_runnable_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = tmp_path / ".env"
+    env.write_text("")
+    monkeypatch.delenv("TVCALIB_DIR", raising=False)
+    with pytest.raises(RuntimeError, match="TVCALIB_DIR is not set"):
+        tvcalib_root(env)
+    monkeypatch.setenv("TVCALIB_DIR", str(tmp_path))
+    with pytest.raises(RuntimeError, match="has no"):
+        tvcalib_root(env)
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").write_text("")
+    (tmp_path / "run_inference.py").write_text("")
+    assert tvcalib_root(env) == tmp_path
+
+
+def _frames(clip_dir: Path, n: int) -> None:
+    (clip_dir / "img1").mkdir(parents=True)
+    for f in range(1, n + 1):
+        cv2.imwrite(str(frame_path(clip_dir, f)), np.zeros((HEIGHT, WIDTH, 3), dtype=np.uint8))
+
+
+def test_calibrate_stages_the_first_frames_and_reads_the_result(tmp_path: Path) -> None:
+    clip = ClipInfo("video", "a", tmp_path / "a", NO_ACTION, 1)
+    _frames(clip.clip_path, 5)
+    calls = []
+
+    def fake_run(cmd: list[str], cwd: Path, check: bool) -> None:
+        images = Path(cmd[cmd.index("--images_path") + 1])
+        out = Path(cmd[cmd.index("--output_dir") + 1])
+        calls.append((sorted(p.name for p in images.iterdir()), cwd, check))
+        (out / "calib.json").write_text(json.dumps(_calib_json(clip, [1, 2, 3])))
+
+    work = tmp_path / "work"
+    (work / "out").mkdir(parents=True)
+    (work / "out" / "calib.json").write_text("stale")
+    table = calibrate(clip, (WIDTH, HEIGHT), tmp_path / "tv", work, RUN, run=fake_run)
+    staged = [f"video__a__{f:06d}.jpg" for f in (1, 2, 3)]  # max_frame 3 of 5 frames
+    assert calls == [(staged, tmp_path / "tv", True)]
+    assert list(table["frame_idx"]) == [1, 2, 3] and set(table["clip_id"]) == {"a"}
+
+
+def test_calibrate_fails_loudly(tmp_path: Path) -> None:
+    empty = ClipInfo("video", "a", tmp_path / "a", NO_ACTION, 1)
+    with pytest.raises(RuntimeError, match="no frame to calibrate"):
+        calibrate(empty, (WIDTH, HEIGHT), tmp_path, tmp_path / "w", RUN, run=lambda *a, **k: None)
+    _frames(empty.clip_path, 2)
+    with pytest.raises(RuntimeError, match="wrote no calib.json"):
+        calibrate(empty, (WIDTH, HEIGHT), tmp_path, tmp_path / "w", RUN, run=lambda *a, **k: None)
+
+
+def test_add_to_cache_replaces_only_the_named_clips(tmp_path: Path) -> None:
+    cache = tmp_path / "out" / "h.parquet"
+    assert cached_clip_ids(cache) == set()
+    a = parse_tvcalib(_calib_json(ClipInfo("video", "a", Path("/x"), NO_ACTION, 1), [1, 2]))
+    b = parse_tvcalib(_calib_json(ClipInfo("video", "b", Path("/x"), NO_ACTION, 1), [1]))
+    add_to_cache(cache, a, ["a"])
+    add_to_cache(cache, b, ["b"])
+    assert cached_clip_ids(cache) == {"a", "b"}
+    add_to_cache(cache, a.iloc[:1], ["a"])
+    table = pd.read_parquet(cache)
+    assert sorted(zip(table["clip_id"], table["frame_idx"], strict=True)) == [("a", 1), ("b", 1)]
+    served = TVCalibCache(cache).homographies("a")
+    assert list(served.frame_idx) == [1] and served.valid.all()
+
+
+def _labelled_and_bare(tmp_path: Path) -> tuple[ClipInfo, ClipInfo, Path]:
+    """A synthetic clip whose label file and JPEGs name the same frames, and its twin
+    without the label file."""
+    clip, cache_dir = _make_clip(tmp_path, 45, 1)
+    # The label file has no entry for frame 5 and counts 44 images: drop both JPEGs.
+    for frame in (5, 45):
+        frame_path(clip.clip_path, frame).unlink()
+    bare_path = tmp_path / "bare" / clip.clip_id
+    bare_path.mkdir(parents=True)
+    (clip.clip_path / "img1").rename(bare_path / "img1")
+    (clip.clip_path / "img1").symlink_to(bare_path / "img1")
+    return clip, replace(clip, clip_path=bare_path), cache_dir
+
+
+def test_a_clip_without_a_label_file_runs_from_its_frames(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG)
+    clip, bare, cache_dir = _labelled_and_bare(tmp_path)
+    with_labels = run_clip(clip, _stages(cfg, cache_dir, 1)[0], cfg)
+    without = run_clip(bare, _stages(cfg, cache_dir, 1)[0], cfg)
+    assert with_labels.skip_reason is None and without.skip_reason is None
+    assert not with_labels.detections.empty
+    pd.testing.assert_frame_equal(with_labels.detections, without.detections)
+    pd.testing.assert_frame_equal(with_labels.ball, without.ball)
+    pd.testing.assert_frame_equal(with_labels.pitch_control, without.pitch_control)
+
+
+def test_a_clip_without_labels_and_frames_is_skipped(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG)
+    _, _, cache_dir = _labelled_and_bare(tmp_path)
+    nothing = ClipInfo("valid", "SNGS-001", tmp_path / "nothing", "Corner", 1)
+    run = run_clip(nothing, _stages(cfg, cache_dir, 1)[0], cfg)
+    assert run.skip_reason is not None and run.skip_reason.startswith("labels:")
+
+
+def test_a_clip_without_an_action_has_players_and_no_ball(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG)
+    clip, bare, cache_dir = _labelled_and_bare(tmp_path)
+    reference = run_clip(clip, _stages(cfg, cache_dir, 1)[0], cfg)
+    run = run_clip(replace(bare, action_class=NO_ACTION), _stages(cfg, cache_dir, 1)[0], cfg)
+    assert run.skip_reason is None
+    assert run.ball.empty and run.pitch_control.empty and run.ball_track.empty
+    expected = reference.detections.assign(action_class=NO_ACTION)
+    pd.testing.assert_frame_equal(run.detections, expected)
+
+
+def test_run_video_refuses_to_write_under_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "a5_roundtrip.yaml").read_text())
+    raw["paths"]["homographies"] = "data/golden/homographies_tvcalib.parquet"
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    assert cli._run_video("x", raw) == 1
+    assert "writes nothing under data/" in capsys.readouterr().err

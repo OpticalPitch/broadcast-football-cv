@@ -4,15 +4,24 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv.calibration import TVCalibCache
+from bfcv.calibration import (
+    TVCalibCache,
+    add_to_cache,
+    cached_clip_ids,
+    calibrate,
+    tvcalib_root,
+)
 from bfcv.click import ClickSession, run_click_window
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
@@ -147,6 +156,8 @@ from bfcv.touch.rest_kick import (
 )
 from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
 from bfcv.touch.temporal import Conv1dFrameClassifier
+from bfcv.video import VideoRunConfig, extract_frames, probe, video_root
+from bfcv.video import clip_info as video_clip_info
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Thesis reference outputs: `run` never writes here.
@@ -227,6 +238,8 @@ def _run(config: str) -> int:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
+    if "videos" in raw:
+        return _run_video(path.stem, raw)
     cfg = PipelineConfig.from_dict(path.stem, raw)
     outputs = OutputPaths.from_dict(raw["outputs"])
     golden = (REPO_ROOT / GOLDEN_DIR).resolve()
@@ -251,6 +264,81 @@ def _run(config: str) -> int:
     if cfg.ball_fallback is not None:
         n_clicks = len(load_ball_clicks(REPO_ROOT / cfg.ball_fallback.clicks))
         print(f"ball clicks: {n_clicks} clips ({cfg.ball_fallback.clicks})", flush=True)
+    run = run_pipeline(clips, stages, cfg, on_clip=_print_clip)
+    for out in write_run(run, outputs, REPO_ROOT):
+        print(f"wrote: {out}")
+    track = "" if outputs.ball_track is None else f"ball track {len(run.ball_track)} rows, "
+    print(
+        f"detections {len(run.detections)} rows, ball {len(run.ball)} clips, "
+        f"pitch control {len(run.pitch_control)} rows, {track}skipped {len(run.skipped)} clips"
+    )
+    return 0
+
+
+def _run_video(name: str, raw: Mapping[str, Any]) -> int:
+    """A5: the pipeline on clips cut from plain video files, calibrated live."""
+    cfg = PipelineConfig.from_dict(name, raw)
+    video = VideoRunConfig.from_dict(raw, cfg.actions)
+    outputs = OutputPaths.from_dict(raw["outputs"])
+    data = (REPO_ROOT / "data").resolve()
+    written = [*outputs.all(), cfg.homographies, video.frames_dir, video.work_dir]
+    protected = [p for p in written if (REPO_ROOT / p).resolve().is_relative_to(data)]
+    if protected:
+        print(
+            f"bfcv run: a video run writes nothing under data/: {', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        root = video_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+
+    cache = REPO_ROOT / cfg.homographies
+    calibrated = cached_clip_ids(cache)
+    clips: list[ClipInfo] = []
+    print(f"config {cfg.name}  videos {len(video.clips)}", flush=True)
+    for v in video.clips:
+        clip_dir = REPO_ROOT / video.frames_dir / v.clip_id
+        try:
+            info = probe(root / v.file)
+            n_frames = extract_frames(
+                root / v.file, clip_dir, v.start_s, v.end_s, video.jpeg_quality
+            )
+        except (OSError, ValueError) as e:
+            print(f"bfcv run: {v.clip_id}: {e}", file=sys.stderr)
+            return 1
+        clip = video_clip_info(v, clip_dir)
+        clips.append(clip)
+        print(
+            f"  {v.clip_id}: {n_frames} frames, {info.width_px}x{info.height_px}, "
+            f"{info.fps:.2f} fps, action {v.action_class}",
+            flush=True,
+        )
+        if cfg.ball_track is not None and abs(info.fps - cfg.ball_track.fps) > 0.01:
+            print(
+                f"  {v.clip_id}: note, the ball track is set for {cfg.ball_track.fps} fps",
+                flush=True,
+            )
+        if v.clip_id in calibrated:
+            continue
+        try:
+            rows = calibrate(
+                clip,
+                (info.width_px, info.height_px),
+                tvcalib_root(REPO_ROOT / ".env"),
+                REPO_ROOT / video.work_dir / v.clip_id,
+                video.calibration,
+            )
+        except (RuntimeError, subprocess.CalledProcessError) as e:
+            print(f"bfcv run: {v.clip_id}: calibration failed: {e}", file=sys.stderr)
+            return 1
+        add_to_cache(cache, rows, [v.clip_id])
+        print(f"  {v.clip_id}: calibrated {len(rows)} frames -> {cfg.homographies}", flush=True)
+
+    set_deterministic(cfg.seed)
+    stages = build_stages(cfg, REPO_ROOT)
     run = run_pipeline(clips, stages, cfg, on_clip=_print_clip)
     for out in write_run(run, outputs, REPO_ROOT):
         print(f"wrote: {out}")

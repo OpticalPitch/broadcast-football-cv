@@ -1,19 +1,32 @@
 """TVCalib wrapper with cached homographies, behind `bfcv.interfaces.Calibrator`.
 
 Ported in Step 0, cut point 1, from the thesis ``load_tvcalib_lookup``
-(``scripts/_pipeline_core.py`` @ ``v1.0-thesis``). TVCalib itself is never rerun
-here; homographies come from the cached ``homographies_tvcalib.parquet``.
+(``scripts/_pipeline_core.py`` @ ``v1.0-thesis``). For the SoccerNet cohort TVCalib is
+never rerun; homographies come from the cached ``homographies_tvcalib.parquet``.
+
+A5 adds the live run for clips that have no cache (plain video files): ``calibrate``
+calls an external TVCalib checkout as the thesis ``run_tvcalib_batch.py`` did and
+returns rows in the cache's format, so ``TVCalibCache`` serves both.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
+from dotenv import load_dotenv
 from numpy.typing import NDArray
 
 from bfcv.interfaces import Homographies
+from bfcv.io import ClipInfo, frame_path
 
 PITCH_LENGTH_M = 105.0
 PITCH_WIDTH_M = 68.0
@@ -29,6 +42,12 @@ T_CENTRED_TO_TOPLEFT = np.array(
 )
 
 _H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
+# Columns of a homography cache, the thesis ``homographies_tvcalib.parquet``.
+CACHE_COLUMNS = ["split", "clip_id", "frame_idx", *_H_COLUMNS, "loss_ndc_total"]
+TVCALIB_ENV = "TVCALIB_DIR"
+_TVCALIB_PYTHON = Path(".venv/bin/python")
+_TVCALIB_SCRIPT = "run_inference.py"
+_TVCALIB_RESULTS = "calib.json"
 
 
 def on_pitch(x_m: float, y_m: float, margin_m: float = 0.0) -> bool:
@@ -153,3 +172,182 @@ class TVCalibCache:
             return self._clips[clip_id]
         except KeyError:
             raise KeyError(f"no cached homographies for clip {clip_id!r}") from None
+
+
+@dataclass(frozen=True)
+class TVCalibRunConfig:
+    """Settings of a live TVCalib run; the values of the thesis batch run by default.
+
+    Attributes:
+        max_frame: frames ``1..max_frame`` of a clip are calibrated.
+        optim_steps: optimiser steps per batch.
+        batch_size_seg, batch_size_calib: batch sizes of the line segmentation and of
+            the camera optimisation.
+        device: ``cpu`` is the only bit-reproducible one.
+    """
+
+    max_frame: int
+    optim_steps: int
+    batch_size_seg: int
+    batch_size_calib: int
+    device: str
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> TVCalibRunConfig:
+        cfg = cls(
+            max_frame=int(d["max_frame"]),
+            optim_steps=int(d["optim_steps"]),
+            batch_size_seg=int(d["batch_size_seg"]),
+            batch_size_calib=int(d["batch_size_calib"]),
+            device=str(d["device"]),
+        )
+        if min(cfg.max_frame, cfg.optim_steps, cfg.batch_size_seg, cfg.batch_size_calib) < 1:
+            raise ValueError("calibration: max_frame, optim_steps and batch sizes must be >= 1")
+        return cfg
+
+
+def tvcalib_root(env_file: Path | None = None) -> Path:
+    """Return the TVCalib checkout under ``TVCALIB_DIR``, with its own environment.
+
+    Raises:
+        RuntimeError: if the variable is unset or the checkout is not runnable.
+    """
+    load_dotenv(env_file)
+    base = os.environ.get(TVCALIB_ENV)
+    if not base:
+        raise RuntimeError(f"{TVCALIB_ENV} is not set; add it to .env")
+    root = Path(base)
+    for needed in (_TVCALIB_PYTHON, Path(_TVCALIB_SCRIPT)):
+        if not (root / needed).is_file():
+            raise RuntimeError(f"TVCalib checkout at {root} has no {needed}")
+    return root
+
+
+def tvcalib_command(
+    root: Path,
+    images_dir: Path,
+    out_dir: Path,
+    size_px: tuple[int, int],
+    cfg: TVCalibRunConfig,
+) -> list[str]:
+    """The inference call of the thesis batch run, with the image size of the clip.
+
+    Args:
+        root: the TVCalib checkout.
+        images_dir: directory of the staged frames.
+        out_dir: where TVCalib writes ``calib.json``.
+        size_px: (width, height) of the frames.
+        cfg: run settings.
+    """
+    return [
+        str(root / _TVCALIB_PYTHON),
+        str(root / _TVCALIB_SCRIPT),
+        "--images_path",
+        str(images_dir),
+        "--output_dir",
+        str(out_dir),
+        "--image_width",
+        str(size_px[0]),
+        "--image_height",
+        str(size_px[1]),
+        "--batch_size_seg",
+        str(cfg.batch_size_seg),
+        "--batch_size_calib",
+        str(cfg.batch_size_calib),
+        "--optim_steps",
+        str(cfg.optim_steps),
+        "--device",
+        cfg.device,
+    ]
+
+
+def _staged_name(clip: ClipInfo, frame_idx: int) -> str:
+    return f"{clip.split}__{clip.clip_id}__{frame_idx:06d}.jpg"
+
+
+def parse_tvcalib(results: Mapping[str, Mapping[str, Any]]) -> pd.DataFrame:
+    """Turn TVCalib's ``calib.json`` into cache rows (``CACHE_COLUMNS``).
+
+    Keys are the staged file names, ``<split>__<clip_id>__<frame>.jpg``. Entries with
+    another name or without a 3 by 3 matrix are left out, as in the thesis.
+    """
+    rows = []
+    for image_id, payload in results.items():
+        parts = image_id.removesuffix(".jpg").split("__")
+        if len(parts) != 3 or not parts[2].isdigit():
+            continue
+        H = np.array(payload.get("H_world_to_image"), dtype=np.float64)
+        if H.shape != (3, 3):
+            continue
+        rows.append(
+            {
+                "split": parts[0],
+                "clip_id": parts[1],
+                "frame_idx": int(parts[2]),
+                **dict(zip(_H_COLUMNS, H.ravel().tolist(), strict=True)),
+                "loss_ndc_total": float(payload.get("loss_ndc_total", float("nan"))),
+            }
+        )
+    table = pd.DataFrame(rows, columns=CACHE_COLUMNS)
+    return table.sort_values(["clip_id", "frame_idx"]).reset_index(drop=True)
+
+
+def calibrate(
+    clip: ClipInfo,
+    size_px: tuple[int, int],
+    root: Path,
+    work_dir: Path,
+    cfg: TVCalibRunConfig,
+    run: Callable[..., Any] = subprocess.run,
+) -> pd.DataFrame:
+    """Run TVCalib on the first frames of one clip.
+
+    Args:
+        clip: the clip; frames ``1..cfg.max_frame`` that exist on disk are calibrated.
+        size_px: (width, height) of its frames.
+        root: the TVCalib checkout (``tvcalib_root``).
+        work_dir: scratch directory of this clip; emptied first.
+        cfg: run settings.
+        run: ``subprocess.run``; replaced in tests.
+
+    Returns:
+        Cache rows (``CACHE_COLUMNS``), one per frame TVCalib returned a matrix for.
+
+    Raises:
+        RuntimeError: if the clip has no frame or TVCalib wrote no result.
+    """
+    images_dir, out_dir = work_dir / "in", work_dir / "out"
+    shutil.rmtree(work_dir, ignore_errors=True)
+    images_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True)
+    n_staged = 0
+    for frame_idx in range(1, cfg.max_frame + 1):
+        source = frame_path(clip.clip_path, frame_idx)
+        if source.is_file():
+            shutil.copy(source, images_dir / _staged_name(clip, frame_idx))
+            n_staged += 1
+    if n_staged == 0:
+        raise RuntimeError(f"{clip.clip_id}: no frame to calibrate in {clip.clip_path}")
+    run(tvcalib_command(root, images_dir, out_dir, size_px, cfg), cwd=root, check=True)
+    results = out_dir / _TVCALIB_RESULTS
+    if not results.is_file():
+        raise RuntimeError(f"{clip.clip_id}: TVCalib wrote no {_TVCALIB_RESULTS}")
+    return parse_tvcalib(json.loads(results.read_text()))
+
+
+def cached_clip_ids(cache_path: Path) -> set[str]:
+    """Clip ids a homography cache already holds; empty if the file does not exist."""
+    if not cache_path.is_file():
+        return set()
+    return set(pd.read_parquet(cache_path, columns=["clip_id"])["clip_id"].astype(str))
+
+
+def add_to_cache(cache_path: Path, rows: pd.DataFrame, clip_ids: Sequence[str]) -> None:
+    """Write ``rows`` into a homography cache, replacing the rows of ``clip_ids``."""
+    parts = [rows[CACHE_COLUMNS]]
+    if cache_path.is_file():
+        old = pd.read_parquet(cache_path)
+        parts.insert(0, old[~old["clip_id"].astype(str).isin(set(clip_ids))])
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    parts = [p for p in parts if not p.empty] or [rows[CACHE_COLUMNS]]
+    pd.concat(parts, ignore_index=True).to_parquet(cache_path, index=False)

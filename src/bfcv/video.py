@@ -1,0 +1,253 @@
+"""Plain video files as pipeline input (A5).
+
+A video is cut into the frame layout the stages already read: ``<clip dir>/img1/000001.jpg``
+and onwards, 1-based. Nothing downstream knows whether a clip came from SoccerNet GSR or
+from a file. One config entry is one continuous camera shot; cuts, replays and camera
+changes are not detected.
+
+Video files stay outside the repo; their directory comes from ``VIDEO_LOCAL_DIR`` in
+``.env``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import cv2
+from dotenv import load_dotenv
+
+from bfcv.calibration import TVCalibRunConfig
+from bfcv.io import FRAMES_DIR, ClipInfo, frame_path
+
+ENV_VAR = "VIDEO_LOCAL_DIR"
+SOURCE_FILE = "source.json"
+# The split column of every table; a video belongs to no SoccerNet split.
+VIDEO_SPLIT = "video"
+NO_ACTION = "none"
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    """What the container says about a video.
+
+    Attributes:
+        width_px, height_px: frame size.
+        fps: frames per second.
+        n_frames: frame count; containers may be off by a few frames.
+    """
+
+    width_px: int
+    height_px: int
+    fps: float
+    n_frames: int
+
+
+@dataclass(frozen=True)
+class VideoClip:
+    """One continuous camera shot of a video file.
+
+    Attributes:
+        clip_id: name of the clip in every table, unique in the config.
+        split: the split column of every table; ``video`` unless the clip is a re-encoded
+            SoccerNet clip that keeps its split so the eval finds its ground truth.
+        file: video file, relative to ``VIDEO_LOCAL_DIR``.
+        start_s: where the clip starts, seconds from the start of the file. For a set
+            piece this is the dead ball before the kick, as in the SoccerNet clips.
+        end_s: where it ends; None for the end of the file.
+        action_class: ``Corner``, ``Direct free-kick`` or ``none``. It picks the ball
+            stage; ``none`` runs no ball stage, and so no pitch control.
+    """
+
+    clip_id: str
+    file: Path
+    start_s: float
+    end_s: float | None
+    action_class: str
+    split: str = VIDEO_SPLIT
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> VideoClip:
+        end = d.get("end_s")
+        clip = cls(
+            clip_id=str(d["clip_id"]),
+            file=Path(d["file"]),
+            start_s=float(d.get("start_s", 0.0)),
+            end_s=None if end is None else float(end),
+            action_class=str(d.get("action_class", NO_ACTION)),
+            split=str(d.get("split", VIDEO_SPLIT)),
+        )
+        if clip.start_s < 0 or (clip.end_s is not None and clip.end_s <= clip.start_s):
+            raise ValueError(f"{clip.clip_id}: start_s must be >= 0 and end_s after it")
+        return clip
+
+
+@dataclass(frozen=True)
+class VideoRunConfig:
+    """The video part of a pipeline config (``videos`` and ``calibration`` sections).
+
+    Attributes:
+        clips: the clips, in run order.
+        frames_dir: where the frames of each clip are written, ``<frames_dir>/<clip_id>``,
+            relative to the repo root.
+        work_dir: scratch directory of the TVCalib runs, relative to the repo root.
+        jpeg_quality: quality of the written frames, 1 to 100.
+        calibration: settings of the live TVCalib run.
+    """
+
+    clips: tuple[VideoClip, ...]
+    frames_dir: Path
+    work_dir: Path
+    jpeg_quality: int
+    calibration: TVCalibRunConfig
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any], actions: Sequence[str]) -> VideoRunConfig:
+        """Read the sections; ``actions`` are the action classes that have a ball stage."""
+        v = d["videos"]
+        cfg = cls(
+            clips=tuple(VideoClip.from_dict(c) for c in v["clips"]),
+            frames_dir=Path(v["frames_dir"]),
+            work_dir=Path(v["work_dir"]),
+            jpeg_quality=int(v["jpeg_quality"]),
+            calibration=TVCalibRunConfig.from_dict(d["calibration"]),
+        )
+        if not cfg.clips:
+            raise ValueError("videos.clips must name at least one clip")
+        ids = [c.clip_id for c in cfg.clips]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"videos.clips: clip_id must be unique: {ids}")
+        for c in cfg.clips:
+            if any(bad in name for name in (c.clip_id, c.split) for bad in ("__", "/")):
+                raise ValueError(f"clip_id and split must not contain '__' or '/': {c.clip_id!r}")
+            if c.action_class not in (*actions, NO_ACTION):
+                raise ValueError(
+                    f"{c.clip_id}: action_class must be one of {[*actions, NO_ACTION]}"
+                )
+        if not 1 <= cfg.jpeg_quality <= 100:
+            raise ValueError("videos.jpeg_quality must be between 1 and 100")
+        return cfg
+
+
+def video_root(env_file: Path | None = None) -> Path:
+    """Return the directory under ``VIDEO_LOCAL_DIR``.
+
+    Raises:
+        RuntimeError: if the variable is unset or the directory does not exist.
+    """
+    load_dotenv(env_file)
+    base = os.environ.get(ENV_VAR)
+    if not base:
+        raise RuntimeError(f"{ENV_VAR} is not set; add it to .env")
+    root = Path(base)
+    if not root.is_dir():
+        raise RuntimeError(f"video directory not found at {root}")
+    return root
+
+
+def probe(path: Path) -> VideoInfo:
+    """Read size, frame rate and frame count of a video file.
+
+    Raises:
+        ValueError: if the file cannot be opened as a video.
+    """
+    capture = cv2.VideoCapture(str(path))
+    try:
+        if not capture.isOpened():
+            raise ValueError(f"cannot open video: {path}")
+        info = VideoInfo(
+            width_px=int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
+            height_px=int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+            fps=float(capture.get(cv2.CAP_PROP_FPS)),
+            n_frames=int(capture.get(cv2.CAP_PROP_FRAME_COUNT)),
+        )
+    finally:
+        capture.release()
+    if info.width_px <= 0 or info.height_px <= 0 or info.fps <= 0:
+        raise ValueError(f"no video stream in {path}")
+    return info
+
+
+def frame_range(info: VideoInfo, start_s: float, end_s: float | None) -> tuple[int, int]:
+    """0-based first frame and one past the last frame of ``[start_s, end_s)``."""
+    first = round(start_s * info.fps)
+    last = info.n_frames if end_s is None else min(info.n_frames, round(end_s * info.fps))
+    return first, last
+
+
+def extract_frames(
+    path: Path, clip_dir: Path, start_s: float, end_s: float | None, jpeg_quality: int
+) -> int:
+    """Write the frames of ``[start_s, end_s)`` as ``img1/000001.jpg`` and onwards.
+
+    Frames are decoded in order from the start of the file, not by seeking, so the same
+    file always gives the same frames. A clip directory written from the same file,
+    range and quality is left as it is.
+
+    Args:
+        path: video file.
+        clip_dir: directory of the clip; gets ``img1/`` and ``source.json``.
+        start_s, end_s: the range in seconds; ``end_s`` None for the end of the file.
+        jpeg_quality: 1 to 100.
+
+    Returns:
+        Number of frames in the clip directory.
+
+    Raises:
+        ValueError: if the file cannot be opened or the range holds no frame.
+    """
+    info = probe(path)
+    first, last = frame_range(info, start_s, end_s)
+    source = {
+        "file": str(path),
+        "bytes": path.stat().st_size,
+        "start_s": start_s,
+        "end_s": end_s,
+        "jpeg_quality": jpeg_quality,
+        **asdict(info),
+    }
+    marker = clip_dir / SOURCE_FILE
+    if marker.is_file():
+        done = json.loads(marker.read_text())
+        if {k: done.get(k) for k in source} == source:
+            return int(done["n_written"])
+
+    frames_dir = clip_dir / FRAMES_DIR
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    for old in frames_dir.glob("*.jpg"):
+        old.unlink()
+    marker.unlink(missing_ok=True)
+    capture = cv2.VideoCapture(str(path))
+    n_written = 0
+    try:
+        for index in range(last):
+            ok, image = capture.read()
+            if not ok:
+                break
+            if index < first:
+                continue
+            n_written += 1
+            target = frame_path(clip_dir, n_written)
+            if not cv2.imwrite(str(target), image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality]):
+                raise ValueError(f"cannot write {target}")
+    finally:
+        capture.release()
+    if n_written == 0:
+        raise ValueError(f"no frame between {start_s} s and {end_s} s in {path}")
+    marker.write_text(json.dumps({**source, "n_written": n_written}, indent=2))
+    return n_written
+
+
+def clip_info(clip: VideoClip, clip_dir: Path) -> ClipInfo:
+    """The clip as the pipeline takes it: frame 1 is the first frame of the range."""
+    return ClipInfo(
+        split=clip.split,
+        clip_id=clip.clip_id,
+        clip_path=clip_dir,
+        action_class=clip.action_class,
+        action_position=1,
+    )

@@ -12,7 +12,7 @@ import pandas as pd
 
 from bfcv.calibration import project_points
 from bfcv.eval.gt_homography import GT_H_COLUMNS
-from bfcv.pitch_control import PitchControlConfig, clip_attacking_team, pitch_control_rows
+from bfcv.pitch_control import PitchControlConfig, attacking_team_of_clip, pitch_control_rows
 
 CLIP_KEYS = ["split", "clip_id"]
 FRAME_KEYS = ["split", "clip_id", "frame_idx"]
@@ -43,10 +43,7 @@ def with_gt_ball(
     parts = []
     for key, clip in detections.groupby(CLIP_KEYS):
         clip_balls = balls_by_clip.get(key, {})
-        att_team = None
-        if cfg.attack_team == "clip":
-            assert cfg.attack_gate_m is not None
-            att_team = clip_attacking_team(clip, clip_balls, cfg.attack_gate_m)
+        att_team = attacking_team_of_clip(clip, clip_balls, cfg)
         for frame_idx, frame in clip.groupby("frame_idx"):
             ball = clip_balls.get(int(frame_idx))
             if ball is None:

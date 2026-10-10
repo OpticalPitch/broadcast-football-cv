@@ -13,7 +13,9 @@ from bfcv.pipeline import load_config
 from bfcv.pitch_control import (
     PitchControlConfig,
     PitchGrid,
+    attacking_team_of_clip,
     clip_attacking_team,
+    clip_attacking_team_by_depth,
     control_surface,
     pitch_control_rows,
     split_attack_defend,
@@ -283,3 +285,60 @@ def test_caller_attacking_team_overrides_the_mode() -> None:
     det = _frames([[TAKER, FAR_DEF, FAR_ATT]] * 2)
     rows = pitch_control_rows(det, BALL, PC_CONFIG, att_team=0)
     assert list(rows["n_attackers"]) == [1, 1] and list(rows["n_defenders"]) == [2, 2]
+
+
+def _two_teams(frame: int, far_team: int) -> list[dict]:
+    """Team ``far_team`` stands 40 m from the right goal, the other one 10 m."""
+    near_team = 1 - far_team
+    rows = [
+        {"frame_idx": frame, "x_m": 65.0, "y_m": 30.0 + i, "team_kmeans": far_team}
+        for i in range(3)
+    ]
+    rows += [
+        {"frame_idx": frame, "x_m": 95.0, "y_m": 30.0 + i, "team_kmeans": near_team}
+        for i in range(3)
+    ]
+    return rows + [{"frame_idx": frame, "x_m": 0.0, "y_m": 0.0, "team_kmeans": -1}]
+
+
+def test_depth_vote_takes_the_team_farther_from_the_goal_on_the_ball_side() -> None:
+    det = pd.DataFrame(_two_teams(1, 0) + _two_teams(2, 0) + _two_teams(3, 1))
+    right, left = (100.0, 2.0), (5.0, 2.0)
+    assert clip_attacking_team_by_depth(det, dict.fromkeys((1, 2, 3), right)) == 0
+    # From the left goal the same players are the other way round.
+    assert clip_attacking_team_by_depth(det, dict.fromkeys((1, 2, 3), left)) == 1
+    assert clip_attacking_team_by_depth(det, {3: right}) == 1  # only frames with a ball vote
+    assert clip_attacking_team_by_depth(det, {}) is None
+    tie = pd.DataFrame(_two_teams(1, 0) + _two_teams(2, 1))
+    assert clip_attacking_team_by_depth(tie, dict.fromkeys((1, 2), right)) is None
+    one_team = det[det["team_kmeans"] != 1]
+    assert clip_attacking_team_by_depth(one_team, dict.fromkeys((1, 2, 3), right)) is None
+
+
+def test_the_depth_fallback_only_decides_without_a_vote() -> None:
+    base = {"track": "x", "grid_nx": 6, "grid_ny": 4, "max_speed": 7.0, "reaction_time": 0.5}
+    clip = PitchControlConfig(**base, sigma=1.0, attack_team="clip", attack_gate_m=5.0)
+    depth = dataclasses.replace(clip, attack_fallback="farther_from_goal")
+    frame = PitchControlConfig(**base, sigma=1.0)
+    det = pd.DataFrame(_two_teams(1, 0) + _two_teams(2, 0))
+    far_ball = dict.fromkeys((1, 2), (104.0, 1.0))  # nobody within 5 m: no vote
+    assert attacking_team_of_clip(det, far_ball, frame) is None
+    assert attacking_team_of_clip(det, far_ball, clip) is None
+    assert attacking_team_of_clip(det, far_ball, depth) == 0
+    at_ball = dict.fromkeys((1, 2), (95.0, 30.0))  # a player of team 1 stands on it
+    assert attacking_team_of_clip(det, at_ball, clip) == 1
+    assert attacking_team_of_clip(det, at_ball, depth) == 1
+
+
+def test_attack_fallback_needs_the_clip_vote() -> None:
+    base = {"track": "x", "grid_nx": 6, "grid_ny": 4, "max_speed": 7.0, "reaction_time": 0.5}
+    with pytest.raises(ValueError, match="attack_fallback needs attack_team"):
+        PitchControlConfig(**base, sigma=1.0, attack_fallback="farther_from_goal")
+    with pytest.raises(ValueError, match="attack_fallback must be one of"):
+        PitchControlConfig(
+            **base, sigma=1.0, attack_team="clip", attack_gate_m=5.0, attack_fallback="x"
+        )
+    d = base | {"sigma": 1, "attack_team": "clip", "attack_gate_m": 5}
+    assert PitchControlConfig.from_dict(d).attack_fallback == "frame"
+    with_fallback = PitchControlConfig.from_dict(d | {"attack_fallback": "farther_from_goal"})
+    assert with_fallback.attack_fallback == "farther_from_goal"

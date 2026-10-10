@@ -32,6 +32,7 @@ BOX_Y_HI_M = 54.16
 
 # How the attacking team is chosen: per frame (thesis) or once per clip by vote.
 ATTACK_TEAM_MODES = ("frame", "clip")
+ATTACK_FALLBACKS = ("frame", "farther_from_goal")
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,9 @@ class PitchControlConfig:
             vote (``clip_attacking_team``), the per-frame rule only as fallback.
         attack_gate_m: metres, a frame votes only if its nearest player is at most
             this far from the ball. Set exactly when ``attack_team`` is ``"clip"``.
+        attack_fallback: what decides when the clip's vote has no winner: ``"frame"``,
+            the per-frame rule; or ``"farther_from_goal"``, one team per clip by
+            ``clip_attacking_team_by_depth``. Only with ``attack_team: clip``.
     """
 
     track: str
@@ -61,6 +65,7 @@ class PitchControlConfig:
     sigma: float
     attack_team: str = "frame"
     attack_gate_m: float | None = None
+    attack_fallback: str = "frame"
 
     def __post_init__(self) -> None:
         if self.attack_team not in ATTACK_TEAM_MODES:
@@ -69,6 +74,12 @@ class PitchControlConfig:
             )
         if (self.attack_team == "clip") != (self.attack_gate_m is not None):
             raise ValueError("attack_gate_m is set exactly when attack_team is 'clip'")
+        if self.attack_fallback not in ATTACK_FALLBACKS:
+            raise ValueError(
+                f"attack_fallback must be one of {ATTACK_FALLBACKS}: {self.attack_fallback!r}"
+            )
+        if self.attack_fallback != "frame" and self.attack_team != "clip":
+            raise ValueError("attack_fallback needs attack_team 'clip'")
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> PitchControlConfig:
@@ -82,6 +93,7 @@ class PitchControlConfig:
             sigma=float(d["sigma"]),
             attack_team=str(d["attack_team"]),
             attack_gate_m=None if gate is None else float(gate),
+            attack_fallback=str(d.get("attack_fallback", "frame")),
         )
 
 
@@ -242,6 +254,65 @@ def clip_attacking_team(
     return ranked[0][0]
 
 
+def clip_attacking_team_by_depth(
+    detections: pd.DataFrame, ball_by_frame: Mapping[int, tuple[float, float]]
+) -> int | None:
+    """The clip's attacking team from where the teams stand, without the taker.
+
+    At a set piece the defending side packs the space in front of its goal while the
+    attacking side keeps players back. In each frame with exactly two teams, the team
+    whose players are on average farther from the centre of the goal on the ball's
+    side votes as attacking. Used when no player is seen at the ball
+    (``clip_attacking_team`` has no winner).
+
+    Args:
+        detections: one clip's rows with ``frame_idx, x_m, y_m, team_kmeans``.
+        ball_by_frame: ball position in pitch metres per ``frame_idx``; frames
+            without one do not vote.
+
+    Returns:
+        The team with the most votes, or None on a tie or without votes.
+    """
+    votes: Counter[int] = Counter()
+    for frame_idx, g in detections.groupby("frame_idx"):
+        ball = ball_by_frame.get(int(frame_idx))
+        team = g["team_kmeans"].to_numpy()
+        teams = [int(t) for t in np.unique(team) if t != -1]
+        if ball is None or len(teams) != 2:
+            continue
+        goal = np.array(
+            [0.0 if ball[0] < PITCH_LENGTH_M / 2 else PITCH_LENGTH_M, PITCH_WIDTH_M / 2]
+        )
+        dist = np.linalg.norm(g[["x_m", "y_m"]].to_numpy() - goal, axis=1)
+        mean = {t: float(dist[team == t].mean()) for t in teams}
+        if mean[teams[0]] != mean[teams[1]]:
+            votes[max(mean, key=mean.__getitem__)] += 1
+    ranked = votes.most_common(2)
+    if not ranked or (len(ranked) == 2 and ranked[0][1] == ranked[1][1]):
+        return None
+    return ranked[0][0]
+
+
+def attacking_team_of_clip(
+    detections: pd.DataFrame,
+    ball_by_frame: Mapping[int, tuple[float, float]],
+    cfg: PitchControlConfig,
+) -> int | None:
+    """One attacking team for the clip as ``cfg`` asks, None for the per-frame rule.
+
+    ``attack_team: frame`` gives None. ``attack_team: clip`` gives the vote of the
+    frames with a player at the ball, and without a winner what ``attack_fallback``
+    names: None (``frame``) or the vote by depth (``farther_from_goal``).
+    """
+    if cfg.attack_team != "clip":
+        return None
+    assert cfg.attack_gate_m is not None
+    att_team = clip_attacking_team(detections, ball_by_frame, cfg.attack_gate_m)
+    if att_team is None and cfg.attack_fallback == "farther_from_goal":
+        att_team = clip_attacking_team_by_depth(detections, ball_by_frame)
+    return att_team
+
+
 def summarise_surface(
     pc: NDArray[np.float64], ball_xy: tuple[float, float], grid: PitchGrid
 ) -> dict[str, float]:
@@ -301,12 +372,9 @@ def pitch_control_rows(
         return pd.DataFrame()
     grid = PitchGrid.build(cfg.grid_nx, cfg.grid_ny)
     bx, by = float(ball_xy[0]), float(ball_xy[1])
-    if att_team is None and cfg.attack_team == "clip":
-        assert cfg.attack_gate_m is not None
+    if att_team is None:
         frames = detections["frame_idx"].unique()
-        att_team = clip_attacking_team(
-            detections, {int(f): (bx, by) for f in frames}, cfg.attack_gate_m
-        )
+        att_team = attacking_team_of_clip(detections, {int(f): (bx, by) for f in frames}, cfg)
 
     out: list[dict[str, Any]] = []
     for (split, clip_id, frame_idx), g in detections.groupby(["split", "clip_id", "frame_idx"]):

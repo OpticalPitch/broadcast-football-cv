@@ -1276,6 +1276,34 @@ Result of the temporal model, 2026-10-09 (`bfcv run` and `bfcv eval` of `b5_touc
 
 Decided by the user 2026-10-09 after these numbers: the trees on 15-frame rows become the touch detector (configs `b5_touch_gt_stacked`, `b5_touch_track_stacked`: the `_nms5` configs with `window_radius` 7, no code). The run stores what the control printed, so it has no pass rule of its own and is marked as chosen after its result: expected 387 detections at 86.6% / 85.7% / F1 86.1 on the ground-truth ball and 389 at 74.8% / 74.4% / F1 74.6 on the track. Running the kick from the rest, the attribution and the applications on these touches is a separate decision.
 
+### The chain on the stacked-tree touches
+
+Run 2026-10-09 at commit `ecb3b36`: the stored run of the chosen detector, then the kick from the rest, the attribution and the three applications on its touches. The configs are the originals with only the input and output paths moved (`*_stacked`, checked by `tests/test_stacked_chain_configs.py`); no rule, bound or threshold changed. Before is the chain as measured earlier, on the trees on one frame with peak radius 2.
+
+The stored detector reproduces the control: 387 detections at 86.6% / 85.7% / F1 86.1 on the ground-truth ball, 389 at 74.8% / 74.4% / F1 74.6 on the track (±5).
+
+| ±5, all clips | Ground truth, before | after | Track, before | after |
+|---|---|---|---|---|
+| Touches after the chain: detections | 440 | 387 | 489 | 395 |
+| Precision | 75.7% | 86.6% | 57.9% | 74.7% |
+| Recall | 85.2% | 85.7% | 72.4% | 75.4% |
+| Right player (learned attribution) | 91.5% | 93.4% | 87.0% | 88.9% |
+| Kick recall | 90.9% | 90.9% | 84.8% | 84.8% |
+| First contact recall (second label) | 87.1% | 83.9% | 77.4% | 58.1% |
+| First contact: both frames found, of 27 | 19 | 19 | 13 | 13 |
+| First contact: side right, any frame | 20 | 23 | 16 | 15 |
+| Passes found (94 labelled) | 127 | 115 | 132 | 114 |
+| Pass precision | 47.2% | 52.2% | 24.2% | 32.5% |
+| Pass recall | 63.8% | 63.8% | 34.0% | 39.4% |
+| Pressure: same nearest opponent | 54 of 55 | 51 of 54 | 27 of 27 | 31 of 31 |
+
+- **Touches:** 11 and 17 points of precision at the same or better recall, and the right player more often. The pass rules of the kick from the rest and of the attribution are met on these touches too.
+- **Passes:** better on both balls and still far from the bounds fixed before the first run (70% and 50% precision): not met. A pass needs two right touches and two right players, and the pair rule itself counts turnovers and dribbles that the labels do not; the detector was half of the gap, the rest is the rule.
+- **First contact:** not better. The side is right in 23 of 27 clips on the ground-truth ball (19 for "always defending") and in 15 on the track. The detector finds the second label of a clip less often than before, on the track 18 of 31 against 24; the touch right after the kick is where the 15-frame rows and the wider peak radius cost recall. Not looked at per clip.
+- **Pressure:** unchanged in kind: right wherever the pass is right.
+
+Verdict: the stacked trees stay the detector. The applications are limited by the pair rule (passes) and by the touch after the kick on the pipeline ball (first contact), no longer by false touches in general. The round on the pair rule and a calibration run over the windows stay parked; next is the demo.
+
 ## B6: Body part
 
 - [ ] Foot / head / other from keypoint proximity

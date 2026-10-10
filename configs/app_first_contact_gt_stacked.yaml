@@ -1,0 +1,46 @@
+# Chain rerun of 2026-10-09 on the touches of the stacked-tree detector
+# (`b5_touch_gt_stacked`, `b5_touch_track_stacked`): `app_first_contact_gt` with its input and output
+# paths moved to the new tables. Nothing else differs; the text below is that config's.
+#
+# Application (Project 2, P2-M3), first contact at corners and free kicks on the ground-truth ball:
+# who wins it, where, and with what Pitch Control. The first touch of a clip is the kick,
+# the second the first contact. `bfcv run app_first_contact_gt` writes one row per clip,
+# `bfcv eval app_first_contact_gt` scores it against the same table built from the hand labels and the
+# label homographies. Ground-truth player boxes and teams, as everywhere in Project 2.
+# Not a pipeline config; no detector runs.
+#
+# Every value below was fixed on 2026-10-09, before the first run on the cohort.
+
+paths:
+  # Written by `bfcv run b5_attr_gt`: the touches with the learned player.
+  input_touches: outputs/b5_attr_gt_stacked/touches.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+first_contact:
+  # Fitted per frame from the label boxes and their pitch positions (`bbox_pitch_raw`).
+  homography: labels
+
+pitch_control:  # the model of a2_ball_fallback, players at rest; attacking = the taker's team
+  grid_nx: 60
+  grid_ny: 40
+  max_speed: 5.0  # m/s
+  reaction_time: 0.7  # s
+  sigma: 0.45  # s
+
+score:  # counts, no pass rule: 28 first contacts carry a player id
+  radius: 5  # frames, the wider radius of the touch eval
+  far_m: 5.0  # spot errors above this are counted
+  results_dir: outputs/eval
+
+outputs:
+  # One row per clip: split, clip_id, action_class, status, homography, kick_frame,
+  # contact_frame, track_id, side (attacking or defending), x_m, y_m (bottom centre of the
+  # player's box on the pitch), pc_kick, pc_contact (attacking control at that spot).
+  first_contacts: outputs/app_first_contact_gt_stacked/first_contacts.parquet

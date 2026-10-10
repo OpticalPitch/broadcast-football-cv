@@ -284,3 +284,25 @@ def frame_targets(
     if len(labels) == 0:
         return np.zeros(len(frame_idx), dtype=bool)
     return (np.abs(frame_idx[:, None] - labels[None, :]) <= radius).any(axis=1)
+
+
+def stack_window(x: NDArray[np.float64], radius: int) -> NDArray[np.float64]:
+    """The feature rows of a clip with those of the frames around each row beside them.
+
+    Args:
+        x: (T, F) feature rows of consecutive frames.
+        radius: frames taken before and after each row.
+
+    Returns:
+        (T, (2 * radius + 1) * F): for row t the rows t - radius to t + radius in that
+        order, F columns each; NaN where the window leaves the clip.
+    """
+    if radius < 0:
+        raise ValueError("radius must not be negative")
+    n, f = x.shape
+    out = np.full((n, 2 * radius + 1, f), np.nan)
+    for k in range(-radius, radius + 1):
+        lo, hi = max(0, -k), min(n, n - k)
+        if lo < hi:
+            out[lo:hi, k + radius] = x[lo + k : hi + k]
+    return out.reshape(n, -1)

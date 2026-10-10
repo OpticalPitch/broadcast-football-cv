@@ -715,7 +715,7 @@ Outcome for the comparison this section asks for, on the matched touches at ±5 
 ## B5: Learned classifier (only if rules plateau)
 
 - [x] Gradient-boosted trees (scikit-learn) on windowed rule features
-- [ ] Small temporal model (1D CNN or GRU) if the trees plateau
+- [x] Small temporal model (1D CNN or GRU) if the trees plateau (built and measured 2026-10-09 without a shown plateau, by the user's order of work; pass rule not met, not adopted; the trees on 15-frame rows did better, see "Touch precision")
 
 The condition is met: B3 closed with the trajectory change at its plateau (61% of the touches on a perfect ball) and the proximity test costing a quarter of the true touches as a gate.
 
@@ -1240,6 +1240,41 @@ Result of the peak radius 5 round, 2026-10-09 (`bfcv run` and `bfcv eval` of `b5
 - Weak clips are the known ones: SNGS-071 39 detections for 8 labels, 066 34 for 12 on the track; SNGS-100 and 050 at 60% recall on the ground-truth ball.
 
 Pass rule of the temporal model with these numbers, as fixed before (F1 at least 3 points above, precision not below; at 5 frames, all clips, matches held out): ground-truth ball F1 >= 86.7% and precision >= 80.4%; track F1 >= 68.7% and precision >= 58.8%. No bound on recall.
+
+Temporal model, built 2026-10-09 and fixed before any run on the cohort (`bfcv.touch.temporal`, configs `b5_touch_gt_temporal` and `b5_touch_track_temporal`):
+
+- **Input:** the 39 frame features as they are, each frame's row carrying the rows of the 7 frames before and after it (`stack_window`, 15 frames, 0.6 s; empty where the window leaves the clip). The model stays behind `FrameClassifier`, so folds, threshold choice and peak rule are those of the trees (`held_out_scores` unchanged), with the peak radius 5 of the new tree run.
+- **Model:** two 1D convolutions over the 15 frames (kernel 3, 32 channels) and a linear layer over all 15 positions, dropout 0.2. A missing feature enters as 0 after standardising, with a second set of channels that marks it; mean and spread come from the training rows of each fit. 30 epochs of Adam (learning rate 0.001, weight decay 0.0001, batches of 256), positives weighted as the trees' balanced weights, seed 0, CPU. No early stopping, no search over these values.
+- **Control,** printed and not stored: the trees with their settings on the same 15-frame rows. It separates what the frames around a frame add from what the kind of model adds.
+- One change against the approved plan, made before any run: the plan named global max pooling after the convolutions. That discards where in the window a pattern sits, so a touch 7 frames away would score like one on the frame and the score could not peak. The linear layer over all positions keeps the place.
+- The two diagnostics of the tree configs (trajectory only, clip held out) are not repeated here.
+- Cost: 45 fits per config at about 24 s each on the CPU, about 20 minutes, plus the control.
+- Tests are synthetic: the model learns a rule that depends on the value two frames earlier, which the trees on single frames cannot; two fits give the same scores.
+
+Result of the temporal model, 2026-10-09 (`bfcv run` and `bfcv eval` of `b5_touch_gt_temporal` and `b5_touch_track_temporal`, commit 557335f, the same tree as 79fd91c after the rebase; matches held out, self-check perfect in both runs; first run of each config, nothing changed before or after it). All clips:
+
+| Ball | Model | Detections | Precision ±2 | Recall ±2 | F1 ±2 | Precision ±5 | Recall ±5 | F1 ±5 |
+|---|---|---|---|---|---|---|---|---|
+| Ground truth | Trees, one frame (`b5_touch_gt_nms5`) | 424 | 74.5% | 80.8% | 77.5 | 80.4% | 87.2% | 83.7 |
+| Ground truth | 1D convolution, 15 frames (stored run) | 370 | 78.6% | 74.4% | 76.5 | 85.1% | 80.6% | 82.8 |
+| Ground truth | Trees, 15 frames (control, printed only) | 387 | 82.7% | 81.8% | 82.3 | 86.6% | 85.7% | 86.1 |
+| Track | Trees, one frame (`b5_touch_track_nms5`) | 495 | 51.1% | 64.7% | 57.1 | 58.8% | 74.4% | 65.7 |
+| Track | 1D convolution, 15 frames (stored run) | 436 | 56.9% | 63.4% | 60.0 | 64.2% | 71.6% | 67.7 |
+| Track | Trees, 15 frames (control, printed only) | 389 | 67.4% | 67.0% | 67.2 | 74.8% | 74.4% | 74.6 |
+
+| Pass rule, ±5 | F1 | Precision | |
+|---|---|---|---|
+| Ground truth | 82.8% (>= 86.7%), no | 85.1% (>= 80.4%), yes | not met |
+| Track | 67.7% (>= 68.7%), no | 64.2% (>= 58.8%), yes | not met |
+
+- **The pass rule is not met on either ball.** The convolutional model is more precise than the trees on one frame (plus 4.7 and 5.4 points) and finds fewer touches (recall minus 6.6 and 2.8), so F1 is 0.9 points lower on the ground-truth ball and 2.0 higher on the track, where 3 were asked. The bounds stay; the model is not adopted.
+- **The frames around a frame help, the kind of model does not.** The control, the same trees on the same 15-frame rows, is the best of the three on both balls: F1 86.1 and 74.6 at 5 frames, against 83.7 and 65.7 for the trees on one frame. On the track that is 16 points of precision at the same recall (74.8% against 58.8%, 74.4% both), with 389 detections instead of 495. Within 2 frames the gain is 4.8 and 10.1 points of F1.
+- The control is a printed diagnostic: it stored no touches, it is not what the pass rule was written for, and it would have met that rule on the track (74.6 against 68.7) and missed it by 0.6 on the ground-truth ball (86.1 against 86.7). Taking it as the detector is a choice made after seeing its numbers and has to be marked as such.
+- Where the convolutional model loses: recall of foot touches 80.6% against 87.9% on the ground-truth ball, first contact recall 80.6% against 96.8% (25 against 30 of 31) and 54.8% against 80.6% on the track. Single clips collapse: SNGS-100 6 of 15 labels, SNGS-109 12 of 23. Not looked at per touch. Its settings were fixed in advance and not searched, so this is not the best such a model can do; 1,933 positive frames from 9 matches are also little for it.
+- The thresholds picked for it spread more than for the trees (0.55 to 0.85 on the track), a sign that its scores are less stable between folds.
+- Run time as estimated: about 20 minutes per ball.
+
+Decided by the user 2026-10-09 after these numbers: the trees on 15-frame rows become the touch detector (configs `b5_touch_gt_stacked`, `b5_touch_track_stacked`: the `_nms5` configs with `window_radius` 7, no code). The run stores what the control printed, so it has no pass rule of its own and is marked as chosen after its result: expected 387 detections at 86.6% / 85.7% / F1 86.1 on the ground-truth ball and 389 at 74.8% / 74.4% / F1 74.6 on the track. Running the kick from the rest, the attribution and the applications on these touches is a separate decision.
 
 ## B6: Body part
 

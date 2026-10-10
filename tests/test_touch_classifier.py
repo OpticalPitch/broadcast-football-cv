@@ -489,3 +489,44 @@ def test_the_peak_radius_configs_differ_in_the_radius_outputs_and_pass_rule_only
     assert wide["score"].pop("pass_rule") != base["score"].pop("pass_rule")
     assert wide == base
     ClassifierRunConfig.from_dict(f"b5_touch_{ball}_nms5", _config(f"{ball}_nms5"))
+
+
+def test_run_a_temporal_config_with_the_trees_as_a_control(
+    classifier_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open(classifier_repo / "configs" / "b5.yaml") as f:
+        config = yaml.safe_load(f)
+    trees = config["classifier"]["model"]
+    config["classifier"]["window_radius"] = 3
+    config["classifier"]["model"] = {
+        "kind": "conv1d",
+        "channels": 8,
+        "kernel": 3,
+        "dropout": 0.0,
+        "epochs": 20,
+        "learning_rate": 0.01,
+        "weight_decay": 0.0,
+        "batch_size": 32,
+        "seed": 0,
+    }
+    config["classifier"]["diagnostics"] = [
+        {
+            "name": "trees on the stacked features",
+            "feature_groups": ["trajectory", "proximity"],
+            "fold_by": "clip",
+            "model": {"kind": "hist_gb", **trees},
+        }
+    ]
+    (classifier_repo / "configs" / "temporal.yaml").write_text(yaml.safe_dump(config))
+    (classifier_repo / "out").mkdir()
+    pd.DataFrame(columns=POSE_COLUMNS).to_parquet(classifier_repo / "out" / "pose.parquet")
+    assert main(["run", "temporal"]) == 0
+    out = capsys.readouterr().out
+    assert "held out by clip  model conv1d over 7 frames" in out
+    assert "trees on the stacked features (trajectory+proximity, held out by clip): +-2:" in out
+    scores = pd.read_parquet(classifier_repo / "out" / "b5" / "frame_scores.parquet")
+    assert len(scores) == 192 and scores["score"].between(0, 1).all()
+    first = scores["score"].to_numpy()
+    assert main(["run", "temporal"]) == 0
+    again = pd.read_parquet(classifier_repo / "out" / "b5" / "frame_scores.parquet")
+    assert np.array_equal(first, again["score"].to_numpy())

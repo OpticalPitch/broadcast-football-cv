@@ -581,6 +581,60 @@ class HistGbConfig:
         )
 
 
+@dataclass(frozen=True)
+class Conv1dConfig:
+    """Settings of the small 1D convolutional touch model, all passed explicitly.
+
+    Every fit runs ``epochs`` passes over the training rows; there is no early stopping
+    and no validation split.
+
+    Attributes:
+        channels: channels of both convolution layers.
+        kernel: frames a convolution spans, odd.
+        dropout: share of the units dropped before the output layer while training.
+        epochs: passes over the training rows.
+        learning_rate, weight_decay: of the Adam optimiser.
+        batch_size: rows per step.
+        seed: seed of the weights and of the row order.
+    """
+
+    channels: int
+    kernel: int
+    dropout: float
+    epochs: int
+    learning_rate: float
+    weight_decay: float
+    batch_size: int
+    seed: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> Conv1dConfig:
+        if int(d["kernel"]) % 2 != 1:
+            raise ValueError("classifier.model.kernel must be odd")
+        return cls(
+            channels=int(d["channels"]),
+            kernel=int(d["kernel"]),
+            dropout=float(d["dropout"]),
+            epochs=int(d["epochs"]),
+            learning_rate=float(d["learning_rate"]),
+            weight_decay=float(d["weight_decay"]),
+            batch_size=int(d["batch_size"]),
+            seed=int(d["seed"]),
+        )
+
+
+MODEL_KINDS = ("hist_gb", "conv1d")
+ModelConfig = HistGbConfig | Conv1dConfig
+
+
+def _model(d: Mapping[str, Any]) -> ModelConfig:
+    """Model settings by their ``kind``; without one the gradient-boosted trees."""
+    kind = d.get("kind", "hist_gb")
+    if kind not in MODEL_KINDS:
+        raise ValueError(f"classifier model kind must be one of {MODEL_KINDS}, not {kind!r}")
+    return Conv1dConfig.from_dict(d) if kind == "conv1d" else HistGbConfig.from_dict(d)
+
+
 FOLD_UNITS = ("clip", "match")
 FEATURE_GROUP_NAMES = ("trajectory", "proximity")
 
@@ -606,11 +660,13 @@ class ClassifierDiagnostic:
         name: label of the printed line.
         feature_groups: feature groups the model sees (``bfcv.touch.features``).
         fold_by: unit that is held out, as ``ClassifierConfig.fold_by``.
+        model: model of this pass; None takes the one of the stored run.
     """
 
     name: str
     feature_groups: tuple[str, ...]
     fold_by: str
+    model: ModelConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -630,6 +686,9 @@ class ClassifierConfig:
             taken; of equal ones the lowest.
         model: model settings.
         diagnostics: further passes printed by ``bfcv run``.
+        window_radius: every frame's feature row carries the rows of this many frames
+            before and after it (``bfcv.touch.features.stack_window``); 0 for the frame
+            alone.
     """
 
     label_radius: int
@@ -639,8 +698,9 @@ class ClassifierConfig:
     inner_folds: int
     threshold_grid: tuple[float, ...]
     threshold_radius: int
-    model: HistGbConfig
+    model: ModelConfig
     diagnostics: tuple[ClassifierDiagnostic, ...]
+    window_radius: int = 0
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> ClassifierConfig:
@@ -649,6 +709,12 @@ class ClassifierConfig:
             raise ValueError("classifier.threshold_grid must name at least one threshold")
         if int(d["inner_folds"]) < 2:
             raise ValueError("classifier.inner_folds must be at least 2")
+        window_radius = int(d.get("window_radius", 0))
+        if window_radius < 0:
+            raise ValueError("classifier.window_radius must not be negative")
+        model = _model(d["model"])
+        if isinstance(model, Conv1dConfig) and window_radius == 0:
+            raise ValueError("a conv1d model needs classifier.window_radius of at least 1")
         return cls(
             label_radius=int(d["label_radius"]),
             nms_radius=int(d["nms_radius"]),
@@ -657,15 +723,17 @@ class ClassifierConfig:
             inner_folds=int(d["inner_folds"]),
             threshold_grid=grid,
             threshold_radius=int(d["threshold_radius"]),
-            model=HistGbConfig.from_dict(d["model"]),
+            model=model,
             diagnostics=tuple(
                 ClassifierDiagnostic(
                     name=str(g["name"]),
                     feature_groups=_feature_groups(g["feature_groups"]),
                     fold_by=_fold_by(g["fold_by"]),
+                    model=None if g.get("model") is None else _model(g["model"]),
                 )
                 for g in d.get("diagnostics", ())
             ),
+            window_radius=window_radius,
         )
 
 

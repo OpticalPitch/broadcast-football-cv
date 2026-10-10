@@ -1,0 +1,104 @@
+# B5 (Project 2), small temporal touch model on the ground-truth ball: the protocol, features,
+# labels and peak radius of `b5_touch_gt_nms5`, with a 1D convolutional model over the
+# feature rows of 15 frames in place of the trees over one. `bfcv run b5_touch_gt_temporal`
+# trains and scores out of fold (45 fits, about 20 minutes on the CPU),
+# `bfcv eval b5_touch_gt_temporal` scores the touches against the hand labels.
+#
+# The plan tied this model to a plateau of the trees, which is not shown; the user moved
+# it forward on 2026-10-09. Every value below was fixed then, before the first run.
+
+paths:
+  # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.
+  camera_motion: outputs/b3_camera_motion/camera_motion.parquet
+  # Written by `bfcv run b2_pose_gt`: the 2 players nearest the ground-truth ball.
+  pose: outputs/b2_pose_gt/pose.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball:  # as the contact block of b3_contact_gt
+  source: gt  # ball boxes of the GSR labels
+  pad_frames: 5
+  min_samples: 3
+  max_bridge: 10
+
+proximity:  # as b3_contact_gt; the distance is a feature here, there is no max_dist
+  min_keypoint_score: 0.3
+  height_ratio: [0.6, 1.6]
+
+features:  # all values in frames
+  # Trajectory change with 0.2 s and 0.12 s on each side at 25 fps. The first is the B3
+  # setting; speeds, turn angle and observed counts are taken with it.
+  half_windows: [5, 3]
+  offsets: [1, 2, 3]  # the trajectory change is also given 1 to 3 frames before and after
+  peak_radius: 2  # change minus its largest value within 2 frames, as the B3 peak rule
+  proximity_radii: [1, 2]  # smallest body distance over +-1 (the B3 rule) and +-2 frames
+  trend_offset: 3  # foot distance 3 frames before and after, against the frame itself
+
+classifier:
+  label_radius: 2  # a frame is a positive within 2 frames of a label, the tighter eval radius
+  nms_radius: 5  # the eval radius; 2 in b5_touch_gt
+  # The 33 clips come from 9 matches (3 or 4 each). All clips of a match are held out
+  # together, so a clip is scored by a model trained on the other 8 matches.
+  fold_by: match
+  feature_groups: [trajectory, proximity]
+  # The score threshold used on a held-out match is the grid value with the best F1 at
+  # +-5 on out-of-fold scores of the clips of its 8 training matches (4 folds by match).
+  inner_folds: 4
+  threshold_radius: 5
+  threshold_grid: [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50,
+                   0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
+  # Every frame's row carries the feature rows of the 7 frames before and after it
+  # (0.6 s at 25 fps, the frame itself in the middle).
+  window_radius: 7
+  # Two 1D convolutions over the 15 frames and a linear layer over all of them, torch on
+  # the CPU. Small for about 2,000 positive frames; a fixed number of epochs, no early
+  # stopping (there is no validation data outside the folds). No search over these values.
+  model:
+    kind: conv1d
+    channels: 32
+    kernel: 3
+    dropout: 0.2
+    epochs: 30
+    learning_rate: 0.001
+    weight_decay: 0.0001
+    batch_size: 256
+    seed: 0
+  # Printed by `bfcv run`, not stored and not part of the pass rule.
+  diagnostics:
+    # The trees of b5_touch_gt_nms5 on the same 15-frame rows: what the frames around
+    # a frame add, apart from the kind of model.
+    - name: trees on the stacked features
+      feature_groups: [trajectory, proximity]
+      fold_by: match
+      model:
+        kind: hist_gb
+        max_iter: 200
+        learning_rate: 0.05
+        max_leaf_nodes: 8
+        min_samples_leaf: 20
+        l2_regularization: 1.0
+        class_weight: balanced
+        random_state: 0
+
+score:
+  touch_radii: [2, 5]  # precision and recall at +-2 and +-5 frames
+  results_dir: outputs/eval
+  # Fixed by the user on 2026-10-09 before the first run, over all clips at +-5, against
+  # the trees of b5_touch_gt_nms5: F1 at least 3 points above, precision not below. No
+  # bound on recall.
+  pass_rule: {radius: 5, min_f1: 0.867, min_precision: 0.804, min_recall: 0.0}
+
+outputs:
+  # One row per detected touch, each from a model that was not trained on its match: split,
+  # clip_id, action_class, frame_idx, track_id (nearest box), body_point and dist_norm
+  # (empty), change_diam_per_frame.
+  touches: outputs/b5_touch_gt_temporal/touches.parquet
+  # One row per window frame: split, clip_id, action_class, frame_idx, fold, threshold,
+  # score, target.
+  frame_scores: outputs/b5_touch_gt_temporal/frame_scores.parquet

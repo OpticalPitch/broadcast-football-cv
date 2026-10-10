@@ -1,19 +1,99 @@
 # broadcast-football-cv
-Broadcast football CV: pitch control and ball-touch detection
 
-## Demo
+Pitch control and ball-touch detection from a single broadcast camera, measured on set pieces of the SoccerNet Game State Reconstruction dataset (https://github.com/SoccerNet/sn-gamestate).
 
-One set piece per page: the video frame next to the pitch view, with the detected touches, the first contact, the passes and the pressure at receipt against the hand labels.
+The package `bfcv` continues the MSc thesis repo `soccernet-setpiece-vision` (frozen at `v1.0-thesis`). It ports the thesis pipeline bit for bit, then improves it one measured step at a time, and adds a second project on top: who touches the ball, when, and what follows from it.
+
+Every number below comes from a config in `configs/` and is written up, with its definition and its limits, in the two plan documents:
+
+- [docs/plans/project1-pitch-control-plan.md](docs/plans/project1-pitch-control-plan.md)
+- [docs/plans/project2-touch-detection-plan.md](docs/plans/project2-touch-detection-plan.md)
+
+## What it does
+
+**Project 1, pitch control.** From the first 31 frames of a corner or direct free kick: detect and track players, split them into two teams without supervision, calibrate the camera (TVCalib, https://github.com/MM4SPA/tvcalib), locate the resting ball, and compute who controls which part of the pitch (zero-velocity Shaw / Spearman model).
+
+**Project 2, ball touches.** Over hand-labelled windows of the same clips (391 touches in 33 clips): track the ball frame by frame, detect touches with a classifier on trajectory, proximity and pose features, name the touching player, and derive three applications: the first contact after the kick, pitch control at pass reception, and pressure on the receiver.
+
+**Demo.** A Streamlit page that shows one set piece: video frame, pitch view with the control surface, the touch timeline and the applications, each next to the hand labels.
+
+## Results
+
+Cohort: 33 set-piece clips from 9 matches (17 corners, 16 direct free kicks). All of it was used to develop on; there is no held-out set for Project 1, and Project 2 holds out whole matches (9 folds). Read the numbers as what the method does on this cohort.
+
+### Pitch control against ground-truth positions
+
+| | Thesis baseline | Now (`a2_attack_fallback`) |
+|---|---|---|
+| Clips with a resting ball found by the pipeline | 21 of 33, 5 of them more than 5 m off | 28 of 33, none off; the other 5 take one analyst click |
+| Clips scored | 21 | 31 |
+| Clip MAE, mean control | 0.197 | 0.105 |
+| Clip MAE, control in the box | 0.250 | 0.162 |
+| Bias, control in the box | +0.204 | +0.137 |
+| Spearman of the clip ranking, mean control | 0.22 | 0.67 |
+
+What moved it: team assignment by image embeddings (DINOv2) in place of colour clustering, a tiled ball detector for corners, one attacking side per clip in place of a per-frame guess. What still limits it: the unsupervised team split. With ground-truth teams the box bias drops to +0.012.
+
+### Touch detection, within 5 frames of the hand label, matches held out
+
+| | Ground-truth ball | Pipeline ball |
+|---|---|---|
+| Precision | 86.6% | 74.7% |
+| Recall | 85.7% | 75.4% |
+| Right player, of the touches found | 93.4% | 88.9% |
+
+Player boxes and teams are the dataset's labels in both columns; only the ball differs.
+
+### Applications
+
+| | Ground-truth ball | Pipeline ball |
+|---|---|---|
+| First contact: winning side right (27 clips; "always the defending side" gets 19) | 23 | 15 |
+| Passes: precision / recall (94 labelled) | 52% / 64% | 33% / 39% |
+| Pressure at receipt, where the pass is right: same nearest opponent | 51 of 54 | 31 of 31 |
+
+The applications are sound where their input is: pitch control and pressure values agree with the labels wherever the touches are right. Passes miss the bounds set for them before the run (70% and 50% precision), and the first contact on the pipeline ball does not beat the trivial baseline. Both are reported as such.
+
+### Other video
+
+`bfcv run` takes plain video files. Checked by a round trip, 8 cohort clips re-encoded as MP4 and calibrated live: detection, positions, calibration and ball hold (97.9% of ground-truth players found, median position error 0.90 m against 0.88 m), pitch control is as fragile as its attacking side. Not yet run on footage from another source.
+
+## Setup
+
+```
+uv sync
+```
+
+Python 3.11 or later. The core dependencies are pinned: the thesis outputs are reproduced bit for bit on CPU, and other builds of NumPy, PyTorch or OpenCV change the last bits.
+
+Nothing runs without data that is not in this repo:
+
+- SoccerNet GSR (`SOCCERNET_LOCAL_DIR` in `.env`), under its own licence and NDA.
+- `data/` (gitignored): the thesis goldens, the ground-truth reference tables, the hand labels.
+- Detector weights from the Hugging Face cache (Soccana, https://huggingface.co/Adit-jain/soccana).
+
+## Use
+
+```
+uv run bfcv run <config>      # writes tables under outputs/<config>/
+uv run bfcv eval <config>     # scores them, writes outputs/eval/<config>__<commit>.parquet
+uv run pytest -q -m "not slow"
+uv run ruff check . --fix && uv run ruff format .
+```
+
+`<config>` is a file stem in `configs/`. One YAML is one experiment; there are no thresholds in code. Project 1 configs run the whole pipeline. Project 2 is a chain: each config reads the tables the one before it wrote (ball track, pose, features, classifier, kick, attribution, applications).
+
+### Demo
 
 ```
 uv run --group demo streamlit run src/bfcv/demo/app.py
 ```
 
-It reads the tables named in `configs/demo.yaml` (written by `bfcv run` for the touch detector and the applications) and the SoccerNet GSR frames under `SOCCERNET_LOCAL_DIR`. It is served to this machine only (`.streamlit/config.toml`). The video frames are SoccerNet data: screenshots that show them are for research use, not for public or commercial material; the pitch view alone carries no such limit.
+It reads the tables named in `configs/demo.yaml` and the SoccerNet frames under `SOCCERNET_LOCAL_DIR`, and is served to this machine only (`.streamlit/config.toml`). The video frames are SoccerNet data: screenshots that show them are for research use, not for public or commercial material; the pitch view alone carries no such limit.
 
-## Other video
+### Other video
 
-`bfcv run` takes plain video files through a config with a `videos:` section; `configs/a5_roundtrip.yaml` is the worked example. Each entry is one continuous camera shot that starts on the dead ball of a set piece (`action_class: Corner` or `Direct free-kick`), or any shot with `action_class: none` for players, teams and positions without pitch control.
+A config with a `videos:` section runs video files; `configs/a5_roundtrip.yaml` is the worked example. Each entry is one continuous camera shot that starts on the dead ball of a set piece (`action_class: Corner` or `Direct free-kick`), or any shot with `action_class: none` for players, teams and positions without pitch control.
 
 `.env` needs two more lines:
 
@@ -22,4 +102,26 @@ VIDEO_LOCAL_DIR=/path/to/videos
 TVCALIB_DIR=/path/to/tvcalib
 ```
 
-`TVCALIB_DIR` is a checkout of TVCalib (https://github.com/MM4SPA/tvcalib) with its own `.venv` and segmentation checkpoint, set up as for the thesis. Frames are cut to `outputs/<config>/frames/`, calibrated once per clip (about 3 s per frame on CPU) and then run like a SoccerNet clip. Only use footage you have the right to use; nothing is downloaded.
+`TVCALIB_DIR` is a checkout of TVCalib with its own `.venv` and segmentation checkpoint, set up as for the thesis. Frames are cut to `outputs/<config>/frames/`, calibrated once per clip (about 3 s per frame on CPU) and then run like a SoccerNet clip. Only use footage you have the right to use; nothing is downloaded.
+
+## Layout
+
+```
+src/bfcv/          pipeline stages behind protocols (interfaces.py), pitch control, eval
+src/bfcv/touch/    ball track, pose, features, classifier, attribution, applications
+src/bfcv/demo/     Streamlit demo: scene (data), draw (images), app (widgets)
+configs/           one YAML per experiment
+docs/plans/        scope, decisions and every measured number
+tests/             synthetic clips and fake detectors; golden tests against the thesis outputs
+```
+
+## Limits
+
+- One cohort of 33 clips, set pieces only, one broadcast style. No result here says how the pipeline does on other footage.
+- Project 2 uses the dataset's player boxes and teams. Touches from the pipeline's own detections are not measured.
+- The pitch is taken as 105 by 68 m, and frame-based settings assume 25 fps.
+- Whole matches need cut detection first; a video entry is one continuous shot.
+
+## Licensing
+
+Research use only as it stands. SoccerNet data and anything trained on it are non-commercial; the Soccana detector weights declare no licence; Ultralytics is AGPL-3.0 and is kept behind the `Detector` interface so it can be replaced; the TVCalib code is MIT, its line segmenter is trained on SoccerNet. The open questions are listed under L1 in the Project 1 plan.

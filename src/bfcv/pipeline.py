@@ -467,6 +467,22 @@ _NO_DETECTIONS = Detections(
 )
 
 
+def _clip_frames(clip: ClipInfo) -> tuple[int, dict[int, Any]]:
+    """Frame count of a clip and ``frame_idx -> image id`` (None: no such image).
+
+    A SoccerNet clip takes both from its label file, as the thesis did. A clip without
+    a label file (A5, cut from a video) takes them from its JPEGs.
+    """
+    try:
+        labels = load_labels(clip.clip_path)
+    except FileNotFoundError:
+        frames = list(ClipFrames(clip.clip_path))
+        if not frames:
+            raise
+        return max(frames), {f: f for f in frames}
+    return len(labels["images"]), frame_image_ids(labels)
+
+
 def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     """Detect, track, team-assign and project one clip, then ball and pitch control.
 
@@ -482,21 +498,21 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     ran on, valid homography or not.
     """
     try:
-        labels = load_labels(clip.clip_path)
+        n_frames, image_ids = _clip_frames(clip)
     except Exception as e:
         return ClipRun(pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), f"labels: {e}")
 
-    n_frames = len(labels["images"])
     pc_centre = min(cfg.frame_window + 1, n_frames)
     pc_lo = max(1, pc_centre - cfg.frame_window)
     pc_hi = min(n_frames, pc_centre + cfg.frame_window)
     fit_hi = min(n_frames, cfg.fitting_window)
 
-    ball_stage = stages.ball[clip.action_class]
+    # A video clip may name no action (A5): then there is no ball stage.
+    ball_stage = stages.ball.get(clip.action_class)
     stages.player.reset()
-    ball_stage.detector.reset()
+    if ball_stage is not None:
+        ball_stage.detector.reset()
 
-    image_ids = frame_image_ids(labels)
     homographies: Homographies | None
     try:
         homographies = stages.calibrator.homographies(clip.clip_id)
@@ -518,7 +534,7 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
         tracks = stages.player.update(image, frame_idx)
         ball = (
             ball_stage.detector.update(image, frame_idx)
-            if frame_idx <= ball_stage.max_frame
+            if ball_stage is not None and frame_idx <= ball_stage.max_frame
             else None
         )
         if ball is not None:
@@ -613,11 +629,15 @@ def run_clip(clip: ClipInfo, stages: Stages, cfg: PipelineConfig) -> ClipRun:
     detections = pd.DataFrame(rows)
     # Also without any ball boxes, so a fallback can still place the ball.
     ball_detections = _concat(balls).detections if balls else _NO_DETECTIONS
-    ball = ball_stage.locator.locate(clip.clip_id, ball_detections, homographies)
+    ball = (
+        None
+        if ball_stage is None
+        else ball_stage.locator.locate(clip.clip_id, ball_detections, homographies)
+    )
     ball_xy = None if ball is None else (ball.x_m, ball.y_m)
     pitch_control = pitch_control_rows(detections, ball_xy, cfg.pitch_control)
     ball_track = pd.DataFrame()
-    if ball_stage.track is not None:
+    if ball_stage is not None and ball_stage.track is not None:
         frames = np.array(ball_frames, dtype=np.int64)
         track = ball_stage.track.track(clip.clip_id, ball_detections, homographies, frames)
         ball_track = _ball_track_rows(clip, track)

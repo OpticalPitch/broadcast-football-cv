@@ -1313,7 +1313,7 @@ Verdict: the stacked trees stay the detector. The applications are limited by th
 - [x] First contact at corners and free kicks: who wins it, where, with what Pitch Control (built and measured 2026-10-09; side right in 20 and 16 of 27 clips against 19 for "always defending", see below)
 - [x] Pitch Control at pass reception (built and measured 2026-10-09; pass rule not met on precision, 47.2% on the ground-truth ball and 24.2% on the pipeline ball, see below)
 - [x] Pressure at receipt: nearest opponent distance and closing speed (built and measured 2026-10-09; right where the pass is right, limited by the pass list, see below)
-- [ ] Streamlit demo with pitch-view output
+- [x] Streamlit demo with pitch-view output (built 2026-10-09, see "Demo" below)
 
 ### First contact: definitions and the homography inside the windows
 
@@ -1575,6 +1575,18 @@ The passes found with both players right against the labels:
 - Six labelled passes have no nearest opponent on the reception frame (88 of 94); the reason per pass (no label homography, no opponent box) was not listed. Five and five of the right passes are not compared for the same reason on either side.
 
 Verdict: built and measured. The pressure values are sound wherever the pass is, and they inherit the pass list: 60 and 32 of 94 passes, in lists where more than half of the entries are not passes. The limit is the touch detector's precision, the next step in the order above.
+
+### Demo
+
+Built 2026-10-09, `bfcv.demo` and `configs/demo.yaml`; start with `uv run --group demo streamlit run src/bfcv/demo/app.py`.
+
+- One clip per page, ground-truth ball or pipeline ball: the video frame with the label boxes, the ball and the touching player; the pitch view with the players, the attacking side's Pitch Control for that frame, the first contact and the passes under way; the classifier score over the label window with the touches found and labelled; cards for the first contact, the passes with the pressure at receipt, and the touch counts.
+- It reads the tables of the chain on the stacked-tree touches and the labels. The only thing computed live is the Pitch Control surface of the frame on screen, with the package function and the settings of the applications. No new number, no new rule.
+- Label homographies in both variants for the players on the pitch. The first contact spot of the pipeline ball comes from its table and so from the carried homography.
+- Not shown: the ball on the pitch (a ball in the air lands in the wrong place through a ground homography), playback, export, other footage (A5).
+- The clip list comes from the first contact table; walking the dataset for it took 70 s from the external disk.
+- Checked on the cohort: all 33 clips load on both balls without an error (Streamlit's `AppTest`), the cards of two clips match the stored rows.
+- Streamlit (Apache 2.0, https://github.com/streamlit/streamlit) is its own dependency group; the pinned packages of the pipeline did not move in the lock file. The server is bound to localhost, since the page shows SoccerNet frames.
 
 ## Milestones
 

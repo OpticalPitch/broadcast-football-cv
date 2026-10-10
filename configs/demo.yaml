@@ -1,0 +1,36 @@
+# Streamlit demo (Project 2, P2-M3): one clip, video frame next to the pitch view, with the
+# detected touches and the three applications against the hand labels. Start it with
+# `uv run --group demo streamlit run src/bfcv/demo/app.py`. Reads stored tables only; the
+# one thing computed live is the Pitch Control surface of the frame on screen.
+# Ground-truth player boxes, teams and label homographies in both variants.
+# The clips are those of the first contact table. Not a pipeline config; no stage runs.
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+# The chain of 2026-10-09 on the touches of the stacked-tree detector.
+balls:
+  gt:
+    label: Ground-truth ball
+    touches: outputs/b5_attr_gt_stacked/touches.parquet
+    frame_scores: outputs/b5_touch_gt_stacked/frame_scores.parquet
+    first_contacts: outputs/app_first_contact_gt_stacked/first_contacts.parquet
+    passes: outputs/app_pass_reception_gt_stacked/passes.parquet
+    pressure: outputs/app_pressure_gt_stacked/pressure.parquet
+  track:
+    label: Pipeline ball
+    touches: outputs/b5_attr_track_stacked/touches.parquet
+    frame_scores: outputs/b5_touch_track_stacked/frame_scores.parquet
+    first_contacts: outputs/app_first_contact_track_stacked/first_contacts.parquet
+    passes: outputs/app_pass_reception_track_stacked/passes.parquet
+    pressure: outputs/app_pressure_track_stacked/pressure.parquet
+    # Written by `bfcv run b3_ball_track_stab` (round 3 of the ball track).
+    ball_track: outputs/b3_ball_track_stab/ball_track.parquet
+
+pitch_control:  # the model of a2_ball_fallback, players at rest; attacking = the taker's team
+  grid_nx: 60
+  grid_ny: 40
+  max_speed: 5.0  # m/s
+  reaction_time: 0.7  # s
+  sigma: 0.45  # s

@@ -1,0 +1,6 @@
+# The demo shows SoccerNet frames: serve it to this machine only.
+[server]
+address = "localhost"
+
+[browser]
+gatherUsageStats = false

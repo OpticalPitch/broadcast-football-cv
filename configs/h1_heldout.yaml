@@ -1,0 +1,185 @@
+# H1, the held-out test: every labelled GSR clip through the unchanged pipeline. The 33
+# set-piece clips of A1 to A5 (`cohort.actions`, the standard group) and the 131 other
+# labelled clips (`heldout.actions`), which were never run, looked at or tuned on.
+# Everything is a2_attack_fallback, value for value; the changes are the `heldout`
+# section and the homographies, which come from this config's own live TVCalib run for
+# all 164 clips, so both groups are on the same calibration path. The held-out classes
+# have no ball stage: players, teams and positions, no resting ball, no pitch control.
+#
+# Definitions, expectation and limits: docs/plans/project1-pitch-control-plan.md, H1.
+# They were fixed on 2026-10-12, before the first run on the held-out clips.
+#
+# `bfcv run h1_heldout` calibrates one clip at a time (a clip in the homography table is
+# not calibrated again) and then runs one clip at a time into `heldout.parts_dir` (a
+# finished clip is not run again). Delete both to start over.
+seed: 10  # random, numpy, torch; same as the TVCalib seed
+device: cpu  # mps/cuda float reductions are not bit-deterministic
+
+paths:
+  # Written by this config's own TVCalib run, one clip at a time.
+  homographies: outputs/h1_heldout/homographies.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+windows:
+  frame_window: 15  # pitch control window: frames 1..31 (centre 16, +-15)
+  fitting_window: 250  # frames tracked and used to fit team clusters
+
+weights:
+  repo_id: Adit-jain/soccana
+  filename: Model/weights/best.pt
+  revision: 305936007fe7d19ea528d73d08ccd7e70d088adf  # main @ 2025-08-30
+
+player_class: 0
+referee_class: 2
+player_pitch_margin_m: 3.0  # raw GT labels put the taker up to 2.9 m out; thesis 0.0
+
+player_tracker:
+  classes: [0, 2]
+  conf: 0.25
+  imgsz: 1280  # Soccana training resolution
+  augment: true  # TTA: player recall 0.94 vs 0.90 without
+  agnostic_nms: true  # merge overlapping player/referee boxes
+  tracker: bytetrack.yaml  # ultralytics 8.3.107 package defaults
+
+ball_detector:  # A2: raw predict, no ByteTrack (replaces ball_tracker)
+  classes: [1]
+  conf: 0.25  # thesis 0.15; wrong picks on boots and players scored 0.18 to 0.24
+  imgsz: 1280
+  augment: false
+  agnostic_nms: false
+  max_frame: 31  # detect on frames 1..31 only, the rest frame priority window
+  pitch_margin_m: 2.0  # a corner ball on the line plus calibration error lands just outside
+  by_action:
+    Corner:
+      tiles:  # 8 tiles at 1920x1080, 2x upscale at imgsz 1280
+        tile_px: 640
+        overlap: 0.2
+        nms_iou: 0.5
+      corner_radius_m: 3.0  # only candidates this close to a pitch corner
+    Direct free-kick:
+      tiles: null  # full frame; the free-kick ball is 11 to 30 px wide
+      corner_radius_m: null
+
+team:
+  method: embedding_kmeans
+  model:  # Apache 2.0
+    repo_id: facebook/dinov2-small
+    revision: ed25f3a31f01632728cabb09d1542f84ab7b0056  # main @ 2023-09-06
+  crop:  # torso band, as the thesis HSV crop: fractions of box width (x) and height (y)
+    x_lo: 0.25
+    x_hi: 0.75
+    y_lo: 0.15
+    y_hi: 0.45
+  crops_per_track: 8  # evenly spaced over the track's rows
+  batch_size: 32
+  umap:  # per clip, on the per-track mean embeddings
+    n_components: 3
+    n_neighbors: 15  # capped at the clip's track count minus one
+    random_state: 42
+    min_tracks: 6  # smaller clips go to KMeans directly
+  kmeans:
+    n_clusters: 2  # two teams; referees are a separate detector class
+    n_init: 10
+    random_state: 42
+    init: k-means++
+    max_iter: 300
+    tol: 1.0e-4
+    algorithm: lloyd
+
+ball:  # resting ball position, all in frames
+  max_interp_gap: 5  # fill gaps of up to 5 missing frames linearly
+  rest_frame: 1  # take this frame's detection as is when there is one
+  rest_window_end: 5  # else median of frames rest_frame..5, else median of all
+
+ball_track:  # A2 Kalman track (Singer model) plus RTS smoother, per frame
+  fps: 25  # SoccerNet GSR: 30 s clips of 750 frames
+  meas_std_m: 1.0  # per axis; the resting ball is a median 0.94 m from the GT ball
+  # Process noise and acceleration decay, chosen on a synthetic rest-then-kick (15 to
+  # 35 m/s, measurement noise 0.3 to 1 m): every post-kick box stays in the gate, the
+  # acceleration peaks at the kick frame. Not tuned on the cohort GT.
+  jerk_std_mps3: 1600.0
+  acc_tau_s: 0.1  # a kick's acceleration is gone after a few frames
+  init_vel_std_mps: 10.0  # a track starts at rest, with this uncertainty
+  init_acc_std_mps2: 10.0
+  gate_chi2: 9.21  # 2 dof, p = 0.99
+  max_gap: 5  # as ball.max_interp_gap: longer gaps end the segment (ball_lost)
+
+ball_fallback:  # A2: analyst clicks the resting ball once where no ball is found
+  clicks: data/clicks/ball_clicks.csv  # written by `bfcv click`; SoccerNet-derived, gitignored
+
+pitch_control:  # Shaw / Spearman time-to-intercept model, players at rest
+  track: soccana_tvcalib  # output `track` column: detector + calibration source
+  grid_nx: 60  # grid points along the pitch length
+  grid_ny: 40  # grid points along the pitch width
+  max_speed: 5.0  # m/s
+  reaction_time: 0.7  # s
+  sigma: 0.45  # s, logistic spread over the time-to-intercept difference
+  attack_team: clip  # one attacking team per clip, by vote over the frames
+  attack_gate_m: 5.0  # a frame votes if its nearest player is this close to the ball
+  # Without a vote (no player ever seen at the ball): the side whose players stand on
+  # average farther from the goal on the ball's side attacks. Every earlier config
+  # falls back to the per-frame rule.
+  attack_fallback: farther_from_goal
+
+outputs:  # written by `bfcv run h1_heldout`, read by `bfcv eval h1_heldout`
+  detections: outputs/h1_heldout/detections.parquet
+  ball_positions: outputs/h1_heldout/ball_positions.parquet
+  pitch_control: outputs/h1_heldout/pitch_control.parquet
+  ball_track: outputs/h1_heldout/ball_track.parquet
+
+heldout:
+  # The ten action classes of the labelled clips outside the cohort. `cohort.actions`
+  # is the standard group and the only one with a ball stage.
+  actions:
+    - Clearance
+    - Foul
+    - Goal
+    - Kick-off
+    - Offside
+    - Penalty
+    - Shots off target
+    - Shots on target
+    - Substitution
+    - Yellow card
+  parts_dir: outputs/h1_heldout/parts  # <clip_id>/ per finished clip
+  work_dir: outputs/h1_heldout/tvcalib  # staged frames and TVCalib's own output
+  cohort: outputs/h1_heldout/cohort.parquet  # the clips of the run, written by `run`
+  # GT players of frames 1..31, built from the label files on the first eval run
+  # (needs SOCCERNET_LOCAL_DIR once): players and goalkeepers, `bbox_pitch` bottom
+  # middle at the corner origin, on the pitch only.
+  gt_detections: outputs/h1_heldout/gt_detections.parquet
+  clips: outputs/h1_heldout/clips.parquet  # per-clip numbers, written by `eval`
+  # The thesis GT table of 32 cohort clips. The built table has to reproduce it
+  # exactly on the clips both have, or eval stops.
+  reference_gt: data/reference/detections_gt_full.parquet
+  reference_run:  # the standard clips on the cached homographies, scored the same way
+    detections: outputs/a2_attack_fallback/detections.parquet
+    homographies: data/golden/homographies_tvcalib.parquet
+  match_gate_m: 5.0  # as eval.match_gate_m of every pipeline config
+  # A clip's team purity counts only with at least this many matched player rows that
+  # have a GT side; a full clip has 400 to 600 (31 frames, 13 to 20 players). Clips
+  # below it are counted as excluded.
+  purity_min_matched: 100
+  purity_low: 0.7  # clips with a purity below this are counted
+  results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run
+  # What "holds" means for the held-out group, fixed on 2026-10-12 before the run.
+  # An expectation, not a pass rule: no decision hangs on it.
+  expect:
+    gt_matched_min: 0.95  # GT players matched, pooled
+    pos_err_median_max_m: 1.0  # matched pairs
+    valid_rate_min: 0.95  # frames with a usable homography
+    calib_err_median_max_m: 1.0  # GT box bottoms through the pipeline homography
+    purity_median_min: 0.80  # median over clips
+    # Against the standard group of this run, so on the same calibration path:
+    gt_matched_max_gap: 0.03  # at most 3 points behind
+    pos_err_median_max_gap_m: 0.2  # at most 0.2 m behind
+
+calibration:  # live TVCalib (checkout under TVCALIB_DIR), the settings of the thesis batch run
+  max_frame: 31  # frames 1..31, the pitch control window, as the cached cohort
+  optim_steps: 2000
+  batch_size_seg: 8
+  batch_size_calib: 256
+  device: cpu  # the only bit-reproducible one

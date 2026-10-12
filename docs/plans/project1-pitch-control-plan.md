@@ -224,9 +224,10 @@ Clips, counted on the SSD on 2026-10-12 (200 GSR clips, 164 with labels: train 5
 
 Run, config `h1_heldout`:
 
-- `a2_attack_fallback`, value for value, with two changes: `cohort.actions` lists all twelve classes, and the homographies come from the config's own live TVCalib run (`outputs/h1_heldout/homographies.parquet`, settings of `a5_roundtrip`: frames 1 to 31, 2000 steps, CPU). Nothing is written under `data/`.
+- `a2_attack_fallback`, value for value, with two changes: a `heldout` section names the ten other action classes next to `cohort.actions` (the standard group), and the homographies come from the config's own live TVCalib run (`outputs/h1_heldout/homographies.parquet`, settings of `a5_roundtrip`: frames 1 to 31, 2000 steps, CPU). Nothing is written under `data/`.
 - All 164 clips are calibrated live, the 33 too, so both groups are on the same calibration path (live TVCalib is not bit-identical to the cache, see A5 part 1). The stored `a2_attack_fallback` run on the cache stands next to it as the reference for the 33.
-- Window: frames 1 to 31 for the kept rows, 250 frames for tracking and the team clusters, as the cohort. For the held-out clips these are simply the first frames of the clip, open play or a stoppage, not a dead ball.
+- Window: frames 1 to 31, as the cohort. The tracker runs over 250 frames (`windows.fitting_window`), but `run_clip` keeps a frame for the rows and for the team clusters only if it has a valid homography, and calibration covers frames 1 to 31. So the team clusters are fitted on at most 31 frames, not 250; that is also what the cohort got, since the cache holds frames 1 to 31 only (the config comment "frames tracked and used to fit team clusters" names the upper bound). For the held-out clips these are simply the first frames of the clip, open play or a stoppage, not a dead ball.
+- One clip at a time, calibration then pipeline: `bfcv run h1_heldout` calls `run_clip` per clip and writes the clip's tables to `outputs/h1_heldout/parts/<clip_id>/`; a finished clip is not run again, and the cohort tables are put together at the end as `run_pipeline` builds them (`run_pipeline` itself is untouched). The seeds are set before every clip, not once per run, so a resumed run gives what an unbroken one gives. A clip that fails is reported and retried on the next start; tables are written only when every clip is through.
 - A ball stage exists only for Corner and Direct free-kick. The 131 run without one: players, teams and positions, no resting ball, no pitch control. Pitch control error is not part of this round.
 
 Ground truth: built from the label files into `outputs/h1_heldout/gt_detections.parquet`, players and goalkeepers, position `bbox_pitch` bottom middle moved to the corner origin, rows on the pitch only, team `left` or `right`. Checked on 2026-10-12 against `data/reference/detections_gt_full.parquet`: the same rule gives its 18539 rows on the 32 clips with exactly the same positions and sides (the 136 label rows it lacks are off the pitch). The build repeats this check with exact equality before anything is scored.
@@ -239,12 +240,14 @@ Metrics, each for standard and held-out, pooled over the rows of the group and a
 | Is what it finds real? | Pipeline players matched: matched pipeline player rows over all of them (referees left out). Unmatched rows are false detections, players the labels lack, or players projected more than 5 m off |
 | Where does it put them? | Position error: distance of the matched pairs in metres, median and p90 |
 | Does calibration work? | Valid rate: frames with a usable homography over 31 per clip, all 164 clips; clips with no valid frame are listed. Calibration error: the bottom middle of every GT box projected through the pipeline homography against its GT pitch position, median and p90 in metres. This leaves the detector out |
-| Are the teams split right? | Team purity per clip: over matched players with a GT side, each pipeline cluster counts for its majority side; correct rows over all rows. 0.5 is chance. Median over clips and the number of clips under 0.7 |
+| Are the teams split right? | Team purity per clip: over matched players with a GT side, each pipeline cluster counts for its majority side; correct rows over all rows. 0.5 is chance. A clip counts only with at least 100 matched player rows that have a GT side (`heldout.purity_min_matched`; a full clip has 400 to 600); clips below it are reported as excluded. Median over clips and the number of clips under 0.7 |
 
 Expectation, written before the run. Not a pass rule, no decision hangs on it; the numbers are reported whatever they are:
 
 - Standard on live TVCalib lands where the cache has it: GT players matched 97.5%, pipeline players matched 85.5%, position error median 0.77 m (`a2_attack_fallback`), team purity median 0.86 (31 clips), all frames valid.
-- Held-out is expected a little worse. It counts as "holds" with GT players matched at 95% or more, position error median at 1.0 m or less, valid frames at 95% or more, calibration error median at 1.0 m or less and team purity median at 0.80 or more.
+- Held-out is expected a little worse. It counts as "holds" with GT players matched at 95% or more, position error median at 1.0 m or less, valid frames at 95% or more, calibration error median at 1.0 m or less and team purity median at 0.80 or more. All pooled over the group except purity; "GT players matched" is the first of the two rates, over frames that have pipeline players, the one the 97.5% is.
+- And relative to the 33 on the same calibration path (the standard group of this run, not the cached reference): GT players matched at most 3 points lower, position error median at most 0.2 m higher.
+- The seven lines are in `configs/h1_heldout.yaml` (`heldout.expect`) and `bfcv eval h1_heldout` prints each as met or not met.
 - Calibration is the stage expected to give first: set pieces show the penalty area with many lines, open play in midfield shows few. Kick-off (15 clips, centre circle and halfway line only) is the border case and is looked at on its own.
 
 Limits, known before the run:
@@ -252,11 +255,11 @@ Limits, known before the run:
 - Same broadcasts, same cameras, same pitches as the 33. This is a test of "not tuned on these clips", not of other footage; the domain-shift test of A5 stays open.
 - Held-out for this pipeline's choices (A1 to A5), not for the weights: Soccana and the TVCalib line segmenter were trained on SoccerNet data that may contain these clips. The table by split is the only handle on that.
 - Unmatched pipeline players mix false detections with players the labels do not have, so "pipeline players matched" is a lower bound on precision.
-- The run writes its tables at the end; only the calibration is resumable per clip. Expected run time about 8 hours on CPU (calibration 164 times 91 s, pipeline 164 times about 1.3 min).
+- Expected run time about 8 hours on CPU (calibration 164 times 91 s, pipeline 164 times about 1.3 min), started with `caffeinate -i`.
 
-- [ ] Definition and expectation in this doc and in `configs/h1_heldout.yaml` before the run
-- [ ] `bfcv run h1_heldout`: all labelled clips, live calibration per clip, unchanged pipeline
-- [ ] `bfcv eval h1_heldout`: ground truth from the labels, the five metrics, per group, class and split
+- [x] Definition and expectation in this doc and in `configs/h1_heldout.yaml` before the run (2026-10-12)
+- [x] `bfcv run h1_heldout`: all labelled clips, live calibration per clip, unchanged pipeline, per-clip parts (`bfcv.heldout`, `cli._run_heldout`)
+- [x] `bfcv eval h1_heldout`: ground truth from the labels, the five metrics, per group, class and split (`bfcv.eval.heldout`, `cli._eval_heldout`); results in `outputs/eval/`, per-clip numbers in `outputs/h1_heldout/clips.parquet`
 - [ ] Night run, numbers and what they mean written back here, "not met" included
 
 

@@ -212,6 +212,54 @@ Round trip, config `a5_roundtrip`: the first four corners and the first four fre
 - 8 clips, the cohort A1 and A2 were tuned on, and a mild shift (same camera, same pitch, only compression): this says the video path works, not how the pipeline does on other footage.
 
 
+## H1: Held-out test on the labelled GSR clips (2026-10-12)
+
+Goal: every number so far comes from the 33 set-piece clips the pipeline was developed on. The dataset has 164 labelled clips. Measure detection, position error, calibration and team assignment on all 164 and report the 33 and the other 131 apart. Definitions, expectation and limits below were written before any run on the 131.
+
+Clips, counted on the SSD on 2026-10-12 (200 GSR clips, 164 with labels: train 57, valid 58, test 49; challenge 36 without):
+
+- **Standard, 33:** Corner 17, Direct free-kick 16. The cohort of A1 to A5.
+- **Held-out, 131:** Clearance 18, Shots off target 17, Foul 16, Kick-off 15, Shots on target 15, Goal 15, Yellow card 14, Offside 12, Substitution 8, Penalty 1. Never run, looked at or tuned on.
+- Four clips have no ground-truth player in frames 1 to 31: SNGS-125 (Corner), SNGS-077 (Foul), SNGS-190 (Shots off target), SNGS-194 (Clearance). They are run and count in the calibration valid rate only. 17 more clips have ground truth in 12 to 30 of the 31 frames; they count with the frames they have.
+
+Run, config `h1_heldout`:
+
+- `a2_attack_fallback`, value for value, with two changes: `cohort.actions` lists all twelve classes, and the homographies come from the config's own live TVCalib run (`outputs/h1_heldout/homographies.parquet`, settings of `a5_roundtrip`: frames 1 to 31, 2000 steps, CPU). Nothing is written under `data/`.
+- All 164 clips are calibrated live, the 33 too, so both groups are on the same calibration path (live TVCalib is not bit-identical to the cache, see A5 part 1). The stored `a2_attack_fallback` run on the cache stands next to it as the reference for the 33.
+- Window: frames 1 to 31 for the kept rows, 250 frames for tracking and the team clusters, as the cohort. For the held-out clips these are simply the first frames of the clip, open play or a stoppage, not a dead ball.
+- A ball stage exists only for Corner and Direct free-kick. The 131 run without one: players, teams and positions, no resting ball, no pitch control. Pitch control error is not part of this round.
+
+Ground truth: built from the label files into `outputs/h1_heldout/gt_detections.parquet`, players and goalkeepers, position `bbox_pitch` bottom middle moved to the corner origin, rows on the pitch only, team `left` or `right`. Checked on 2026-10-12 against `data/reference/detections_gt_full.parquet`: the same rule gives its 18539 rows on the 32 clips with exactly the same positions and sides (the 136 label rows it lacks are off the pitch). The build repeats this check with exact equality before anything is scored.
+
+Metrics, each for standard and held-out, pooled over the rows of the group and as the median and the worst tenth (p10 or p90) over clips; by action class and by split as a second table:
+
+| Question | Metric |
+|---|---|
+| Are the players found? | GT players matched: GT rows with a pipeline player within `match_gate_m` (5 m, Hungarian per frame, `match_players`) over GT rows in frames that have pipeline players. The same over all GT rows of frames 1 to 31, so a frame lost to calibration counts as missed |
+| Is what it finds real? | Pipeline players matched: matched pipeline player rows over all of them (referees left out). Unmatched rows are false detections, players the labels lack, or players projected more than 5 m off |
+| Where does it put them? | Position error: distance of the matched pairs in metres, median and p90 |
+| Does calibration work? | Valid rate: frames with a usable homography over 31 per clip, all 164 clips; clips with no valid frame are listed. Calibration error: the bottom middle of every GT box projected through the pipeline homography against its GT pitch position, median and p90 in metres. This leaves the detector out |
+| Are the teams split right? | Team purity per clip: over matched players with a GT side, each pipeline cluster counts for its majority side; correct rows over all rows. 0.5 is chance. Median over clips and the number of clips under 0.7 |
+
+Expectation, written before the run. Not a pass rule, no decision hangs on it; the numbers are reported whatever they are:
+
+- Standard on live TVCalib lands where the cache has it: GT players matched 97.5%, pipeline players matched 85.5%, position error median 0.77 m (`a2_attack_fallback`), team purity median 0.86 (31 clips), all frames valid.
+- Held-out is expected a little worse. It counts as "holds" with GT players matched at 95% or more, position error median at 1.0 m or less, valid frames at 95% or more, calibration error median at 1.0 m or less and team purity median at 0.80 or more.
+- Calibration is the stage expected to give first: set pieces show the penalty area with many lines, open play in midfield shows few. Kick-off (15 clips, centre circle and halfway line only) is the border case and is looked at on its own.
+
+Limits, known before the run:
+
+- Same broadcasts, same cameras, same pitches as the 33. This is a test of "not tuned on these clips", not of other footage; the domain-shift test of A5 stays open.
+- Held-out for this pipeline's choices (A1 to A5), not for the weights: Soccana and the TVCalib line segmenter were trained on SoccerNet data that may contain these clips. The table by split is the only handle on that.
+- Unmatched pipeline players mix false detections with players the labels do not have, so "pipeline players matched" is a lower bound on precision.
+- The run writes its tables at the end; only the calibration is resumable per clip. Expected run time about 8 hours on CPU (calibration 164 times 91 s, pipeline 164 times about 1.3 min).
+
+- [ ] Definition and expectation in this doc and in `configs/h1_heldout.yaml` before the run
+- [ ] `bfcv run h1_heldout`: all labelled clips, live calibration per clip, unchanged pipeline
+- [ ] `bfcv eval h1_heldout`: ground truth from the labels, the five metrics, per group, class and split
+- [ ] Night run, numbers and what they mean written back here, "not met" included
+
+
 ## L1: Commercial licensing (gate before any customer work)
 
 Licensing homework only, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts.

@@ -428,6 +428,28 @@ Frames dropped, as counted before the run: 209 (77 failed, 6 wrong, 46 not wrong
 
 What follows, by the rule fixed before the run: the guard is not made the setting for live TVCalib configs. `h1c_loss_guard` stays as a measured variant and `calibration_guard.max_loss_ndc` stays in the code, off by default. Not decided and not tried here: why SNGS-074 has a high loss on a correct fit (not looked at), and the second signal from the scene named in H1b, which SNGS-089 needs in any case.
 
+### H1d: can a signal from the scene flag a wrong homography? (2026-10-13)
+
+H1c closed with two things the loss cannot do: it drops SNGS-074, a correct clip, and it does not see SNGS-089, a fit that converged to the wrong place. H1b named signals that look at the scene instead of the fit. This is the diagnosis of those, on the tables of the H1 run: no new run, no pipeline change, no code in the package. Written before any of the signals was computed.
+
+Frames, error and kinds as in H1b and H1c (`outputs/h1c_loss_guard/guard_frames.parquet`): 4887 judged frames, 293 wrong (over 2 m), 96 of them failed (over 5 m). Signals, one value per frame, all without ground truth, each oriented so that higher is more suspicious:
+
+- **Jump.** Nine image points (a 3 by 3 grid at 25%, 50% and 75% of the width and 60%, 75% and 90% of the height, the part of a broadcast frame that shows grass) are projected to the pitch through the homography of the frame and of its neighbour. The jump to a neighbour is the median distance over the nine points in metres; the frame's value is the larger of its jumps to the previous and the next frame. A camera moves little in 1/25 s.
+- **Scale.** The distance in metres between the projections of the two image points at 25% and 75% of the width, 60% of the height: how much pitch half the frame width shows. The signal is the absolute log ratio to the median of that distance over all 5084 frames. A fit in the wrong place often has the wrong zoom.
+- **Rows.** The pipeline player rows of the frame over the largest such count of any frame of the clip, as one minus that share. A bad fit throws players off the pitch (H1c).
+- The loss (`loss_ndc_total`) stands next to them as the reference.
+
+Score per signal, as H1b: ROC AUC for wrong and for failed frames, and what is caught at the threshold that drops 1% of the frames that are not wrong. All clips, no split rule (H1b); the threshold is picked on the frames it is judged on. Reported with it: how many of the 19 failed frames the loss misses are caught (17 are SNGS-089), how many of the 197 frames between 2 and 5 m, and the clips whose judged frames are all not wrong that lose more than half of them (what SNGS-074 is for the loss).
+
+Read as **adds to the loss** if a signal catches at least 10 of the 19 failed frames the loss misses at its 1% threshold. Otherwise it does not. Nothing is built either way; a guard from a signal that adds would be its own step with its own rule.
+
+Expected, before looking: the jump finds what the loss finds, single frames and parts of clips that broke, and is blind to a clip that is wrong on every frame in the same way (SNGS-089, the 2 to 4 m clips). Rows should find the collapsed fits and not SNGS-089, which keeps its players. Scale is the only one of the three with a chance on SNGS-089; close-up clips (Yellow card, Substitution) may cost it good frames.
+
+Second question, description only, no rule: why SNGS-074 has a high loss on a correct fit. Looked at: its loss per frame against its error, the six frames that stay against the 25 that go, and the frames themselves.
+
+- [x] Definition in this doc before any signal is computed (2026-10-13)
+- [ ] Diagnosis and result written back here
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

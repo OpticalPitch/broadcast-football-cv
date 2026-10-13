@@ -469,6 +469,32 @@ SNGS-074, description. The loss is 0.011 to 0.018 on frames 1 to 3 and 9 to 11 a
 
 What follows, not decided: a wrong fit of the SNGS-089 kind is not found from the homographies of its own clip. What is left is a reference outside the clip (a second calibration method, or the analyst's look at a rendered overlay), which is a different kind of step. For the collapsed fits the jump is the better candidate than the loss; whether that is worth a round is open, given that it would remove the same 80% of failed frames and SNGS-089 would stay.
 
+### H1e: what goes wrong in the clips with a low team purity? (2026-10-13)
+
+H1 left this open: 19 of the 157 clips with a purity have one under 0.7 (16 of 125 held-out, 3 of 32 standard, down to 0.54), and nothing is known about why. A diagnosis on the tables of the H1 run (`h1_heldout`, unguarded): no new run, no pipeline change, no package code. Written before anything but the per-clip purity was looked at.
+
+Unit as in the purity of H1: a pipeline player row matched to a GT player that has a side. Per clip:
+
+- **Track ceiling.** Teams are assigned per track. Each pipeline track counts for the GT side most of its rows are matched to; the ceiling is the rows on their track's majority side over all rows. No assignment of whole tracks can score higher. A low ceiling means the tracker joins players of both sides in one track, or the matching does.
+- **Cluster sizes.** The share of the rows in the smaller of the two clusters, and whether both clusters have the same majority side.
+- **Goalkeepers.** The share of the smaller cluster's rows that are matched to a GT goalkeeper (`role`). Goalkeepers wear a third and fourth kit and belong to a side in the labels.
+- **Lift.** Purity minus the share of the larger GT side: what the clusters add over putting every player in one team. Reported for all 157 clips, since a clip that shows mostly one team has a high purity whatever the clusters do.
+- Context per clip: tracks, rows, action class.
+
+Each of the 19 clips gets one class, the first that applies:
+
+1. **Tracks:** track ceiling under 0.85.
+2. **Goalkeeper cluster:** at least half of the smaller cluster's rows are goalkeepers.
+3. **One cluster:** the smaller cluster has under 15% of the rows, or both clusters have the same majority side.
+4. **Mixed:** the rest. Two clusters of real size with different majorities, both impure: the embedding separates the players by something other than the team.
+
+Read as: a class is **the main cause** if it holds at least 10 of the 19 clips. Otherwise there is no single cause. The same four numbers are given for the 138 other clips, so a class that is as common among the good clips is seen as such. Nothing is built; a fix would be its own step.
+
+Expected, before looking: mostly mixed, a few goalkeeper clusters, tracks rare (ByteTrack on 31 frames has little time to swap ids). A guess, there is no earlier number behind it.
+
+- [x] Definition in this doc before looking (2026-10-13)
+- [ ] Diagnosis and result written back here
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

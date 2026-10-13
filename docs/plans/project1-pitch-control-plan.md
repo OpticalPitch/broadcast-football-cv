@@ -627,7 +627,29 @@ What follows: `team.colour` is the team setting for new configs. What it does to
 
 Pitch control check, defined before its run (2026-10-13): config `a2_team_colour`, which is `a2_fit31` (equal to `a2_attack_fallback`, H1f) plus `team.colour`, on the 33 cohort clips and the golden cache, scored with `bfcv eval` like every pipeline config. Reported next to `a2_attack_fallback`: team purity against GT sides, `pc_in_box` bias and the clip MAE and Spearman of the pitch control metrics, and the A4 ranking test. No pass rule: the team setting was decided above on the team numbers; this says what the change is worth downstream, whichever way it comes out.
 
-- [ ] `configs/a2_team_colour.yaml`, run, eval, numbers written back here
+- [x] `configs/a2_team_colour.yaml`, run, eval, numbers written back here (2026-10-13)
+
+Pitch control result, 31 clips with GT, both evals on commit `0d14b96` (`outputs/eval/a2_attack_fallback__0d14b96f6dc6.parquet`, `outputs/eval/a2_team_colour__0d14b96f6dc6.parquet`). Detections, ball positions and the ball track are the same tables; only the teams differ.
+
+| | `a2_attack_fallback` | `a2_team_colour` |
+|---|---|---|
+| `pc_in_box` bias | +0.137 | +0.091 |
+| Clip MAE `pc_mean` | 0.105 | 0.086 |
+| Clip MAE `pc_in_box` | 0.162 | 0.156 |
+| Clip MAE `pc_in_third` | 0.117 | 0.085 |
+| Clip MAE `pc_area_gt_0p5` | 0.113 | 0.091 |
+| Clip MAE `pc_at_ball` | 0.104 | 0.117 |
+| Spearman `pc_mean` | 0.67 | 0.54 |
+| Spearman `pc_in_box` | 0.31 | 0.30 |
+| Spearman `pc_in_third` | 0.37 | 0.48 |
+| Spearman `pc_area_gt_0p5` | 0.70 | 0.65 |
+| Spearman `pc_at_ball` | 0.05 | -0.04 |
+| A4 ranking, `pc_in_box`: median rho, top-3 overlap, passed | 0.29, 1.25, no | 0.29, 1.19, no |
+
+- **The errors get smaller, the ranking does not get better.** The `pc_in_box` bias falls by a third and four of the five clip MAEs fall (`pc_mean` and `pc_in_third` by a fifth to a quarter); `pc_at_ball` gets a little worse. The rank correlations move both ways: `pc_in_third` up, `pc_mean` and `pc_area_gt_0p5` down, `pc_in_box` unchanged.
+- The A4 ranking test is where it was, not passed, median rho 0.29. Better teams do not move it, which fits A1: with GT teams the bias is near zero (+0.012 and -0.014 in the two runs), yet the ranking of `pc_in_box` hangs on more than the teams.
+- 31 clips: a Spearman of 0.67 against 0.54 is within what 31 points give by chance, so the falls are not a finding either. The MAE and bias moves are in one direction on four metrics, which is the firmer part.
+- So downstream the change is a modest gain in level and neutral in ranking. It does not change the decision above, and it does not make the team stage the lever for A4.
 
 
 ## L1: Commercial licensing (gate before any customer work)

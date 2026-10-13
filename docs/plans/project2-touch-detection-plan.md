@@ -1672,6 +1672,108 @@ Result (runs 2026-10-13, 51 minutes for the seven configs; all eight evals, the 
 
 What follows, not decided: the touch detector can run on the pipeline's own boxes as it is. For the player, the lever is the box, not the ranker: players the detector misses at the edge of the frame (the taker) and players merged into one box in a crowd. Candidates, each its own round: a lower detector confidence or tiles around the ball for the boxes near it, and a pairing bound under IoU 0.5 (step A: 92.8% covered at 0.3), which would show how much is a loose box and how much a missing one. The applications without ground truth stay a separate plan; step A adds to it that a player's identity does not hold over a window.
 
+### Step C: a looser label bridge (2026-10-13)
+
+Step B counts a labelled player as having no pipeline box unless one overlaps its ground-truth box with an IoU of 0.5. Question: how much of the lost "right player" is a box that is there but loose, and how much a box that is missing? An evaluation, no new box run and no change to the detector: the two attribution configs again with `pipeline_boxes.label_min_iou: 0.3` (`nb_attr_gt_iou03`, `nb_attr_track_iou03`; inputs, settings and touches are those of `nb_attr_*`). The attribution is run again and not only re-scored, since the bridge also gives the ranker its training target. Written before the runs.
+
+Already known from step A, so not a result of this step: at IoU 0.3 the toucher is covered in 92.8% of the 373 touches instead of 89.3%. Of the 40 uncovered at 0.5, 14 have a box between 0.3 and 0.5, 3 between 0.1 and 0.3, 15 none over 0.1, and for 8 the box went to another ground-truth player. So the looser bridge can give back about 3.5 points and no more. The rule of step B needs 5.1 on the pipeline ball (83.9% against 78.8%): it is not expected to be reached, and step B's verdict stands whatever comes out; it was fixed with the bridge at 0.5.
+
+What the step adds: the share of right players with the bridge at 0.3, and whether the 14 loose boxes are attributed right once they count. Check on the bridge itself: a box that overlaps a ground-truth box by a third may be the neighbour's. For the labelled players paired only at the looser bound, the analyst's click on the player (stored with each label) is tested against the paired pipeline box; reported as clicks inside the box.
+
+Read: if the share of right players rises by 2.5 points or more on both balls, loose boxes are a real part of the gap and a tighter box is worth a round; under that, the gap is missing boxes and merged players, and the lever is the detector near the ball.
+
+- [x] Definition in this doc before the runs (2026-10-13)
+- [x] Two configs, runs, numbers written back here (2026-10-13)
+
+Result (runs and evals on commit `33cbe7b`, `outputs/eval/nb_attr_*_iou03__33cbe7b4ca7a.parquet`). Detections, precision, recall and F1 are those of step B, as they have to be; only the player changes.
+
+| Right player, ±5 | Bridge at IoU 0.5 | Bridge at IoU 0.3 | Change |
+|---|---|---|---|
+| Ground-truth ball | 80.6% (261 of 324) | 83.0% (269 of 324) | +2.4 |
+| Pipeline ball | 78.8% (223 of 283) | 81.6% (231 of 283) | +2.8 |
+| Found touches of a player without a box, ground-truth ball | 32 | 20 | |
+| Found touches of a player without a box, pipeline ball | 25 | 14 | |
+
+- **By the line as written: not reached.** 2.5 points on both balls were asked for; it is 2.8 on one and 2.4 on the other. A borderline case, and read as one: loose boxes are a part of the gap, about a quarter of it, not the main part.
+- **The loose boxes are mostly the right player's box.** 13 labelled players are paired at 0.3 and not at 0.5 (346 against 333 of 373; one fewer than the 14 with a best IoU in that range, since the pairing is one to one). The analyst's click lies inside the paired box for 11 of the 13. No label changes its pair between the two bounds.
+- **Once they count, the chain names them right in about two of three:** 8 of the 12 found on the ground-truth ball, 7 of the 11 on the pipeline ball, against 89% and 86% for a player with a box at 0.5. A loose box is a worse candidate than a tight one.
+- **What is left is missing and merged boxes:** 20 and 14 found touches of a player with no box at either bound. Step B's verdict stands: 81.6% on the pipeline ball against the 83.9% the rule needs.
+- The bound stays at 0.5 in the `nb_*` configs. 0.3 is recorded as a reading, not adopted.
+
+What follows: the lever is the detector near the ball, as read beforehand. Next is a diagnosis of what the raw detector sees of the touching player on the labelled touch frames, before anything is built.
+
+### Step D1: what the raw detector sees of the touching player (2026-10-13)
+
+Steps A to C: the touching player has no pipeline box in 40 of 373 labelled touches (IoU 0.5), and that is most of the lost "right player". Before anything is built: is the player missing from the detector, or lost after it? A diagnosis on the 373 labelled touch frames, one image each, no tracker and no chain. Written before the run.
+
+The pipeline box is what ByteTrack returns of the detector's boxes at confidence 0.25, player class only. Four readings of the raw detector (`UltralyticsDetector`, the weights and the settings of `nb_player_boxes`: classes player and referee, image size 1280, test-time augmentation, class-agnostic NMS), each scored as step A: one-to-one pairs with the ground-truth boxes of the frame, the touching player covered with a pair at IoU 0.5.
+
+| Reading | Frame | Confidence from |
+|---|---|---|
+| Full, 0.25 | whole frame | 0.25, as the pipeline |
+| Full, 0.05 | whole frame | 0.05 |
+| Tile, 0.25 | a 640 by 640 tile around the ball, at image size 1280 (twice the scale) | 0.25 |
+| Tile, 0.05 | the same tile | 0.05 |
+
+The tile is centred on the ground-truth ball of the frame (on the analyst's click where the frame has no ball box) and moved inside the frame. That is the best case for a tile; a tile around the pipeline ball can only be worse. Touches whose player's box does not lie fully inside the tile are counted and reported apart.
+
+Reported per reading: touching players covered of 373; of the 40 the pipeline lacks, how many are covered; the class of the covering box (player or referee) and its confidence. And the other way: touches the pipeline covers that a reading does not.
+
+What each outcome would mean, fixed beforehand:
+
+- Full, 0.25 covers clearly more than the pipeline's 333: the tracker drops boxes the detector has. Fix in the tracker output (keep unconfirmed boxes).
+- The covering boxes are of the referee class: the player class filter drops them. Fix: both classes as touch candidates.
+- Full, 0.05 covers clearly more than Full, 0.25: a lower confidence bound.
+- Only the tile covers them: tiles around the ball.
+- None does: the detector does not see these players, and the gap stays without other weights.
+
+"Clearly more" is 10 or more of the 40. Several can hold at once; the build is planned from the table, with its own rule.
+
+- [x] Definition in this doc before the run (2026-10-13)
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. Per touch frame: `outputs/nb_chain/d1_touch_frames.parquet`. All 373 touching players have a ground-truth box and all lie fully inside the tile. The pipeline covers 333 and lacks 40.
+
+| Reading | Covered of 373 | Of the 40 the pipeline lacks | Class of those boxes | Their confidence, median | Pipeline has it, reading does not |
+|---|---|---|---|---|---|
+| Full, 0.25 | 340 | 15 | 9 player, 6 referee | 0.53 | 8 |
+| Full, 0.05 | 351 | 23 | 16 player, 7 referee | 0.27 | 5 |
+| Tile, 0.25 | 352 | 26 | 26 player | 0.64 | 7 |
+| Tile, 0.05 | 357 | 30 | 30 player | 0.56 | 6 |
+
+Pipeline together with a reading: 348 with Full 0.25, 356 with Full 0.05, 359 with Tile 0.25 (96.2%), 363 with Tile 0.05 (97.3%). 9 of the 40 are covered by no reading; 8 of those have a box with an IoU of 0.25 to 0.49, the loose boxes of step C.
+
+By the outcomes fixed beforehand ("clearly more" is 10 or more of the 40):
+
+- **The tracker and the class filter drop boxes the detector has: holds.** At the pipeline's own confidence the detector covers 15 of the 40. 9 are player boxes that ByteTrack did not return (a track that is not confirmed yet, or a box it did not associate), 6 are boxes of the referee class on a player.
+- **The referee class alone: does not hold as its own cause** (6 or 7 boxes, under 10), but it is a third of what the full frame gives back. On the tile no covering box is of the referee class: at twice the scale the detector does not take these players for referees.
+- **A lower confidence on the full frame: does not hold** (8 more than at 0.25, under 10). The boxes it adds have a median confidence of 0.27 and come with every other box under 0.25 of the frame.
+- **The tile: holds, and it is the strongest reading.** 26 of the 40 at confidence 0.25, 11 more than the full frame at the same bound, all of the player class and with a higher confidence than the full-frame boxes (0.64 against 0.53). At 0.05 four more.
+- **Not seen at all: 9, of which 1 has no box anywhere near.** The detector is not blind to these players; it boxes them loosely.
+- By touch: of the 9 takers without a box the tile covers 6, of the 8 second touches 6 or 7, of the 23 later touches 14 to 17.
+- The other way round, each reading lacks 5 to 8 touching players the pipeline has: the tracker carries a box through frames where the detector gives none. So a reading does not replace the tracker; it has to be added to it.
+
+What follows: boxes from a tile around the ball, added to the tracker's boxes, would lift the coverage from 89.3% to at most 96.2% at the pipeline's confidence. "At most" twice over: the tile here sits on the ground-truth ball, and the count is of single frames, where a chain needs the added boxes to carry an id. The build is its own step with its own rule.
+
+### Step D2: boxes from a tile around the ball, added to the tracker's (approved 2026-10-13, not started)
+
+D1: a tile around the ball finds 26 of the 40 touching players the pipeline has no box for, and each reading lacks a few the tracker has. So the tile's boxes are added to the tracker's. Plan, confidence and pass rule approved by the analyst on 2026-10-13, written before anything was built or run.
+
+- Per frame of the padded label windows, one 640 by 640 tile centred on the ball of the variant (the ground-truth ball, or the pipeline ball track of `b3_ball_track_stab` with its bridged frames; a frame without a ball position gets no tile), moved inside the frame, detected at image size 1280 with the settings of `nb_player_boxes`. Confidence 0.25, as the pipeline; 0.05 was the alternative and is not used.
+- Both detector classes count as a player on the tile (D1: 6 of the 15 full-frame boxes on a touching player were of the referee class; on the tile none).
+- A tile box is added to a frame if it overlaps no box of `nb_player_boxes` on that frame with an IoU of 0.5 or more.
+- Added boxes need an id that holds over neighbouring frames, since the attribution reads the same player up to 3 frames before and after a touch: an added box takes the id of the added box of the previous frame it overlaps most (IoU bound in the config), else a new id from a range the tracker does not use.
+- Two box tables, one per ball, since the tile follows the ball. The chain configs are the `nb_*` ones with the box table and the paths moved; nothing else changes.
+- Scored as step A (boxes found, toucher covered, identity) and as step B (the chain on both balls).
+
+Pass rule, read on the pipeline ball, ±5: the share of right players is at least 83.9% (the rule of step B: at most 5 points under the chain on ground-truth boxes, 88.9%), and the touch F1 is at most 1 point under the `nb` chain (73.3), so that more boxes do not buy more false touches. The ground-truth ball is reported next to it.
+
+Expected, before building: a clear gain on the ground-truth ball, where the tile sits as in D1 (ceiling 96.2% covered). Less on the pipeline ball, where the tile follows a ball that is not there on every frame and not always right. Whether 83.9% is reached is open. Compute by estimate: an hour of tile detection per ball, 50 minutes for the chain.
+
+- [x] Definition and pass rule in this doc before anything is built (2026-10-13)
+- [ ] Tile boxes, merge and ids; two box tables; step A numbers
+- [ ] Chain on both balls, numbers written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

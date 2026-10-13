@@ -34,3 +34,14 @@ def test_the_chain_reads_only_its_own_tables_and_the_shared_ball_inputs() -> Non
         body = "\n".join(line.split("#")[0] for line in text.splitlines())
         for original in originals:
             assert f"outputs/{original}/" not in body, (rerun, original)
+
+
+@pytest.mark.parametrize("ball", ["gt", "track"])
+def test_the_looser_bridge_changes_the_iou_and_the_outputs_only(ball: str) -> None:
+    text = (REPO_ROOT / "configs" / f"nb_attr_{ball}.yaml").read_text()
+    expected = yaml.safe_load(
+        text.replace(f"outputs/nb_attr_{ball}/", f"outputs/nb_attr_{ball}_iou03/")
+    )
+    expected["pipeline_boxes"]["label_min_iou"] = 0.3
+    loose = yaml.safe_load((REPO_ROOT / "configs" / f"nb_attr_{ball}_iou03.yaml").read_text())
+    assert loose == expected

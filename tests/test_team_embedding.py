@@ -7,6 +7,8 @@ import pytest
 
 from bfcv.interfaces import Detections, Image, TeamAssigner, Tracks
 from bfcv.team_embedding import (
+    ColourHistConfig,
+    ColourHistEmbedder,
     CropBand,
     EmbeddingKMeansTeamAssigner,
     EmbeddingTeamConfig,
@@ -208,3 +210,78 @@ def test_hf_embedder_on_cached_model(repo_id: str, revision: str, dim: int) -> N
     assert out.shape == (3, dim) and out.dtype == np.float64
     np.testing.assert_allclose(np.linalg.norm(out, axis=1), 1.0, rtol=1e-6)
     np.testing.assert_array_equal(embedder.embed(crops), out)
+
+
+COLOUR = ColourHistConfig(
+    bins=8, grass_hue_lo=35, grass_hue_hi=85, grass_min_sat=40, grass_min_val=40
+)
+GRASS = (40, 160, 40)  # BGR
+
+
+def _patch(colour: tuple[int, int, int], height: int = 10, width: int = 6) -> Image:
+    return np.full((height, width, 3), colour, dtype=np.uint8)
+
+
+def test_colour_histogram_is_unit_length_and_tells_the_kits_apart() -> None:
+    red, blue = ColourHistEmbedder(COLOUR).embed([_patch(RED), _patch(BLUE)])
+    assert red.shape == (64,)
+    assert np.linalg.norm(red) == pytest.approx(1.0) and np.linalg.norm(blue) == pytest.approx(1.0)
+    assert red @ blue == pytest.approx(0.0)
+
+
+def test_colour_histogram_does_not_depend_on_the_crop_size() -> None:
+    small, large = ColourHistEmbedder(COLOUR).embed([_patch(RED, 3, 2), _patch(RED, 90, 40)])
+    np.testing.assert_array_equal(small, large)
+
+
+def test_colour_histogram_leaves_grass_out() -> None:
+    mixed = _patch(RED)
+    mixed[:, 3:] = GRASS
+    embedder = ColourHistEmbedder(COLOUR)
+    shirt, with_grass, only_grass = embedder.embed([_patch(RED), mixed, _patch(GRASS)])
+    np.testing.assert_array_equal(shirt, with_grass)
+    # A crop that is all grass keeps its pixels instead of giving an empty histogram.
+    assert np.linalg.norm(only_grass) == pytest.approx(1.0) and shirt @ only_grass < 1.0
+
+
+class BlindEmbedder:
+    """An encoder that says the same about every crop."""
+
+    def embed(self, crops: list[Image]) -> np.ndarray:
+        return np.tile(np.array([0.6, 0.8]), (len(crops), 1))
+
+
+def test_a_second_embedder_stands_next_to_the_first() -> None:
+    tracks, frames = _scene()
+    colour = ColourHistEmbedder(COLOUR)
+    labels = EmbeddingKMeansTeamAssigner(CONFIG, BlindEmbedder(), [colour]).assign(tracks, frames)
+    by_track = {int(t): set(labels.team[tracks.track_id == t]) for t in (1, 2, 3, 4)}
+    assert all(len(v) == 1 for v in by_track.values())
+    assert by_track[1] == by_track[2] != by_track[3] == by_track[4]
+
+
+def test_config_reads_the_colour_section() -> None:
+    assert CONFIG.colour is None
+    raw = {
+        "method": "embedding_kmeans",
+        "model": {"repo_id": "x", "revision": "y"},
+        "crops_per_track": 3,
+        "batch_size": 4,
+        "kmeans": {
+            "n_clusters": 2,
+            "n_init": 10,
+            "random_state": 42,
+            "init": "k-means++",
+            "max_iter": 300,
+            "tol": 1.0e-4,
+            "algorithm": "lloyd",
+        },
+        "colour": {
+            "bins": 8,
+            "grass_hue_lo": 35,
+            "grass_hue_hi": 85,
+            "grass_min_sat": 40,
+            "grass_min_val": 40,
+        },
+    }
+    assert EmbeddingTeamConfig.from_dict(raw).colour == COLOUR

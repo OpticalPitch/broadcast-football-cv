@@ -28,6 +28,7 @@ from bfcv.eval.heldout import (
     score,
     summarise,
     team_purity,
+    team_rows,
 )
 from bfcv.eval.matching import match_players, match_stats
 from bfcv.eval.results import Revision
@@ -77,6 +78,47 @@ def test_the_guard_config_is_h1_heldout_plus_the_loss_guard() -> None:
     assert HeldoutConfig.from_dict(base, cfg.actions).guard is None
     for path in held.written():
         assert path.parts[:2] == ("outputs", "h1c_loss_guard")
+
+
+def test_the_team_config_is_h1_heldout_plus_the_colour_feature() -> None:
+    base, team_raw = _raw("h1_heldout"), _raw("h1g_team_colour")
+    changed = {k for k in base.keys() | team_raw.keys() if base.get(k) != team_raw.get(k)}
+    assert changed == {"windows", "team", "outputs", "heldout"}
+    assert team_raw["windows"] == {**base["windows"], "fitting_window": 31}
+    assert {k: v for k, v in team_raw["team"].items() if k != "colour"} == base["team"]
+    cfg = PipelineConfig.from_dict("h1g_team_colour", team_raw)
+    held = HeldoutConfig.from_dict(team_raw, cfg.actions)
+    assert cfg.team.colour is not None and cfg.team.colour.bins == 8
+    assert PipelineConfig.from_dict("h1_heldout", base).team.colour is None
+    assert cfg.homographies == Path("outputs/h1_heldout/homographies.parquet")
+    assert held.team is not None and held.guard is None
+    assert (held.team.lift_low, held.team.lift_low_max_clips) == (0.1, 12)
+    assert HeldoutConfig.from_dict(base, cfg.actions).team is None
+    for path in held.written():
+        assert path.parts[:2] == ("outputs", "h1g_team_colour")
+
+
+def test_team_rows_count_the_clips_with_a_low_lift(tmp_path: Path) -> None:
+    scores, _, _ = _scored(tmp_path)
+    clips = pd.concat([scores.clips.iloc[[0]]] * 4, ignore_index=True)
+    clips["clip_id"] = ["a", "b", "c", "d"]
+    clips["action_class"] = ["Corner", "Corner", "Foul", "Foul"]
+    clips["purity"] = [0.9, 0.6, 0.8, np.nan]
+    clips["lift"] = [0.4, 0.05, 0.2, np.nan]
+    team = HeldoutConfig.from_dict(_raw("h1g_team_colour"), ["Corner"]).team
+    assert team is not None
+    rows = pd.DataFrame(team_rows(replace(scores, clips=clips), ["Corner"], team))
+    value = rows[rows["check"] == "team"].set_index(["variant", "metric"])["value"]
+    assert (value["all", "n_clips"], value["all", "lift_n_low"]) == (3, 1)  # no purity, no lift
+    assert value[STANDARD, "lift_n_low"] == 1 and value[HELDOUT, "lift_n_low"] == 0
+    assert value[STANDARD, "purity_median"] == pytest.approx(0.75)
+    assert value["all", "lift_median"] == pytest.approx(0.2)
+    met = rows[rows["check"] == "team_pass"].set_index("metric")["value"].to_dict()
+    assert met == {
+        "lift_low_max_clips": 1.0,
+        "purity_median_min_heldout": 0.0,
+        "purity_median_min_standard": 0.0,
+    }
 
 
 def test_heldout_actions_must_not_repeat_the_cohort() -> None:
@@ -220,6 +262,8 @@ def test_team_purity_counts_each_cluster_for_its_majority_side() -> None:
     purity = team_purity(det, match_players(det, gt, 5.0))
     assert purity[["clip_id", "n_purity"]].values.tolist() == [["SNGS-001", 6]]
     assert purity["purity"].iloc[0] == pytest.approx(5 / 6)
+    # Three of the six are left, three right: one team for all would score 3 of 6.
+    assert purity["lift"].iloc[0] == pytest.approx(5 / 6 - 3 / 6)
     assert team_purity(det, match_players(det, gt.iloc[:0], 5.0)).empty
 
 

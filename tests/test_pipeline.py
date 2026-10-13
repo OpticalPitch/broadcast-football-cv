@@ -355,14 +355,14 @@ def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) 
 def _pipeline_config_paths() -> list[Path]:
     """Every experiment config; ``b1_*`` to ``b5_*``, ``app_*`` and ``demo`` are touch
     configs without a pipeline, ``a5_*`` run on video files (``test_video.py``), and
-    ``h1_*`` and ``h1c_*`` are ``a2_attack_fallback`` on every labelled clip
+    ``h1_*``, ``h1c_*`` and ``h1g_*`` are ``a2_attack_fallback`` on every labelled clip
     (``test_heldout.py``)."""
     paths = sorted((REPO_ROOT / "configs").glob("*.yaml"))
     return [
         p
         for p in paths
         if not p.stem.startswith(
-            ("b1_", "b2_", "b3_", "b4_", "b5_", "app_", "demo", "a5_", "h1_", "h1c_")
+            ("b1_", "b2_", "b3_", "b4_", "b5_", "app_", "demo", "a5_", "h1_", "h1c_", "h1g_")
         )
     ]
 
@@ -380,6 +380,7 @@ def test_every_config_sets_the_player_margin() -> None:
             "a2_ball_fallback": 3.0,
             "a2_attack_fallback": 3.0,
             "a2_fit31": 3.0,
+            "a2_team_colour": 3.0,
         }.get(path.stem, 0.0)
         assert margin == expected, path.stem
 
@@ -393,6 +394,7 @@ def test_only_the_latest_a2_configs_vote_the_attacking_team() -> None:
             "a2_ball_fallback",
             "a2_attack_fallback",
             "a2_fit31",
+            "a2_team_colour",
         ):
             assert (pc.attack_team, pc.attack_gate_m) == ("clip", 5.0)
         else:
@@ -430,7 +432,14 @@ def test_only_a2_ball_track_and_fallback_have_a_ball_track() -> None:
     for path in _pipeline_config_paths():
         has_track = load_config(path).ball_track is not None
         assert has_track == (
-            path.stem in ("a2_ball_track", "a2_ball_fallback", "a2_attack_fallback", "a2_fit31")
+            path.stem
+            in (
+                "a2_ball_track",
+                "a2_ball_fallback",
+                "a2_attack_fallback",
+                "a2_fit31",
+                "a2_team_colour",
+            )
         ), path.stem
 
 
@@ -450,7 +459,7 @@ def test_a2_attack_fallback_differs_from_ball_fallback_only_in_the_attack_fallba
     pc = dict(depth["pitch_control"])
     assert pc.pop("attack_fallback") == "farther_from_goal" and pc == base["pitch_control"]
     for path in _pipeline_config_paths():
-        latest = path.stem in ("a2_attack_fallback", "a2_fit31")
+        latest = path.stem in ("a2_attack_fallback", "a2_fit31", "a2_team_colour")
         expected = "farther_from_goal" if latest else "frame"
         assert load_config(path).pitch_control.attack_fallback == expected, path.stem
 
@@ -459,7 +468,7 @@ def test_only_a2_ball_fallback_has_a_fallback() -> None:
     for path in _pipeline_config_paths():
         has_fallback = load_config(path).ball_fallback is not None
         assert has_fallback == (
-            path.stem in ("a2_ball_fallback", "a2_attack_fallback", "a2_fit31")
+            path.stem in ("a2_ball_fallback", "a2_attack_fallback", "a2_fit31", "a2_team_colour")
         ), path.stem
 
 
@@ -473,8 +482,20 @@ def test_a2_fit31_differs_from_attack_fallback_only_in_the_fitting_window() -> N
     assert cfg.fitting_window == 2 * cfg.frame_window + 1
     assert cfg.ball_detector is not None and cfg.ball_detector.max_frame == cfg.fitting_window
     for path in _pipeline_config_paths():
-        if path.stem != "a2_fit31":
+        if path.stem not in ("a2_fit31", "a2_team_colour"):
             assert load_config(path).fitting_window == 250, path.stem
+
+
+def test_a2_team_colour_differs_from_fit31_only_in_the_colour_feature() -> None:
+    base, colour = _raw_config("a2_fit31"), _raw_config("a2_team_colour")
+    changed = {k for k in base.keys() | colour.keys() if base.get(k) != colour.get(k)}
+    assert changed == {"team", "outputs"}
+    team = dict(colour["team"])
+    assert team.pop("colour") == _raw_config("h1g_team_colour")["team"]["colour"]
+    assert team == base["team"]
+    for path in _pipeline_config_paths():
+        has_colour = getattr(load_config(path).team, "colour", None) is not None
+        assert has_colour == (path.stem == "a2_team_colour"), path.stem
 
 
 def test_ball_fallback_without_ball_detector_raises() -> None:

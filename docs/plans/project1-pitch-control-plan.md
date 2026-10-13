@@ -553,6 +553,104 @@ Result: **adopted.** All four tables of `a2_fit31` equal the stored `a2_attack_f
 - Held-out clips (no ball stage) took a median 52 s at 250 frames in the H1c run; at 31 they were not timed.
 - From here on new configs use `fitting_window: 31`. Existing configs and `thesis_baseline` stay at 250.
 
+### H1g: a team split that does not follow player size (2026-10-13)
+
+H1e: in 24 of 157 clips the two team clusters carry no team information (lift under 0.1), and in the low clips they follow box height and detector confidence instead, a lead found after the fact. The team stage embeds the torso band of 8 crops per track, evenly spaced over the track, with DINOv2; for a far player that band is a few pixels wide and is scaled up to the encoder's input. This round tries four changes aimed at that and runs the best one through the pipeline. Variants, selection and pass rule approved by the analyst and written before anything was computed.
+
+Variants, each a single change to the team stage of `h1_heldout`; everything after the track feature (per-clip UMAP to 3-d from 6 tracks on, KMeans k=2, same seeds) stays as it is:
+
+1. **Largest crops.** Per track the 8 rows with the tallest boxes instead of 8 evenly spaced ones.
+2. **Colour.** In place of the embedding, a colour histogram of the same torso band: Lab `a` and `b` in 8 by 8 bins, pixels that are grass left out (OpenCV HSV hue 35 to 85 with saturation and value over 40; if nothing is left, all pixels), L1-normalised, square root taken, so unit length. Does not depend on the crop size by construction.
+3. **Embedding and colour.** Both unit-length features of a track side by side, divided by the square root of 2.
+4. **Size removed.** Per clip, each embedding dimension is regressed on the log of the track's mean box height (over its sampled crops) and the residual is kept, then normalised again. Takes out what the embedding says about size. Risk named beforehand: where the teams stand at different depths, size is team information and goes with it.
+
+Screening, outside the pipeline: on the stored tables of the H1 run (boxes, tracks and frames of `outputs/h1_heldout/detections.parquet`, frames from the SSD), the team stage alone is recomputed per variant and scored with the purity and lift of H1e. An approximation: the table holds only the rows that passed the pitch filter, the pipeline clusters every tracked player. So the baseline is recomputed the same way and stands next to the pipeline's own numbers; a variant is compared to that baseline, not to H1.
+
+Selection: on the clips of train and valid (115 of the 164), the variant with the fewest clips with a lift under 0.1; a tie goes to the higher median lift. It is selected only if it has fewer such clips than the screening baseline. The numbers on test (49) and on all clips are reported next to it, since the best of four on the clips it was picked on is flattered. If no variant beats the baseline the round ends here.
+
+Pipeline run of the selected variant: a new config, `h1_heldout` with the variant and `windows.fitting_window: 31` (H1f), on the H1 homographies, all 164 clips. `bfcv eval` reports the lift next to the purity (new: lift median, clips with a lift under 0.1).
+
+Pass rule, on the pipeline run, all 157 clips with a purity:
+
+1. Clips with a lift under 0.1: at most 12 (24 in H1).
+2. Purity median at most 0.01 below H1 in each group (0.93 held-out, 0.88 standard).
+
+If both hold the variant becomes the team setting for new configs. If not, the config stays as a measured variant.
+
+- [x] Definition in this doc before anything is computed (2026-10-13, approved by the analyst)
+- [x] Screening of the four variants, selection (2026-10-13, below)
+
+Screening result, written before the pipeline run. Features of all 79513 player rows: `outputs/h1g_screen/`. The screening baseline gives the pipeline's purity exactly on 114 of the 157 clips (the others differ through the rows the table lacks, by up to 0.33 on a clip); it has 22 clips with a lift under 0.1 where the pipeline has 24.
+
+| Clips with a lift under 0.1; lift median; purity median; clips under 0.7 | Train and valid (114) | Test (43) | All (157) |
+|---|---|---|---|
+| Baseline | 18; 0.32; 0.90; 14 | 4; 0.33; 0.92; 3 | 22; 0.32; 0.91; 17 |
+| 1 Largest crops | 22; 0.28; 0.88; 17 | 7; 0.32; 0.90; 7 | 29; 0.29; 0.88; 24 |
+| 2 Colour | 7; 0.36; 0.93; 1 | 3; 0.37; 0.94; 1 | 10; 0.36; 0.94; 2 |
+| 3 Embedding and colour | 7; 0.38; 0.95; 2 | 3; 0.38; 0.95; 2 | 10; 0.38; 0.95; 4 |
+| 4 Size removed | 11; 0.36; 0.93; 5 | 3; 0.34; 0.92; 2 | 14; 0.36; 0.93; 7 |
+
+- **Selected: 3, embedding and colour.** On train and valid it ties with colour alone at 7 clips and has the higher median lift (0.38 against 0.36), which is the tie rule. On test the two are level as well (3 clips each).
+- Colour alone is as good on the count and better on the clips under 0.7 (2 against 4 on all clips). The rule picks 3; colour alone is the closest alternative and was not run through the pipeline.
+- Largest crops is worse than the baseline on every number. Taking the tallest boxes of a track does not help; the cause is not that single crops are small but that some players are small throughout.
+- Size removed helps (18 to 11) but less than colour, so the size direction is part of what goes wrong and not all of it.
+- Both groups move the same way: on the standard clips 3 to 1 clips with a low lift, on the held-out ones 19 to 9.
+- [x] Selected variant in the package and as a config, lift in `bfcv eval` (`ColourHistEmbedder`, `team.colour`, `configs/h1g_team_colour.yaml`, `eval.heldout.team_rows`)
+- [x] Pipeline run, eval, result written back here (2026-10-13, below)
+
+Result of the pipeline run (164 clips, 44 minutes, 16 s per clip; eval on commit `fb28cd3`). `outputs/eval/h1g_team_colour__fb28cd3332fb.parquet`, per clip `outputs/h1g_team_colour/clips.parquet`. Every column of the detections table but the team label equals the H1 table, so the run differs from H1 in the teams only (and confirms H1f on all 164 clips).
+
+**By the rule: passed, all three lines.**
+
+| Pass rule line | Rule | Measured | |
+|---|---|---|---|
+| Clips with a lift under 0.1, all 157 | at most 12 | 11 (24 in H1) | met |
+| Purity median, held-out | at least 0.919 | 0.972 (0.929 in H1) | met |
+| Purity median, standard | at least 0.866 | 0.889 (0.876 in H1) | met |
+
+| | Held-out, H1 | Held-out, colour | Standard, H1 | Standard, colour |
+|---|---|---|---|---|
+| Purity, median over clips | 0.93 | 0.97 | 0.88 | 0.89 |
+| Purity, worst tenth of clips | 0.67 | 0.84 | 0.72 | 0.83 |
+| Clips under a purity of 0.7 | 16 of 125 | 4 of 125 | 3 of 32 | 0 of 32 |
+| Lift, median | 0.35 | 0.39 | 0.30 | 0.31 |
+| Clips with a lift under 0.1 | 21 | 10 | 3 | 1 |
+
+- **The bad clips are mostly repaired, the good ones mostly untouched.** Of the 24 clips with a low lift 16 are fixed and 8 stay; 78 of the 157 clips change their lift by 0.02 or less. The clips under a purity of 0.7 fall from 19 to 4.
+- **It is not free.** 3 clips are new under a lift of 0.1 (SNGS-170 0.12 to 0.00, SNGS-192 0.13 to 0.00, SNGS-122 0.18 to 0.09), and 5 clips lose more than 0.1 of lift, among them three that were near perfect (SNGS-059 purity 0.99 to 0.77, SNGS-132 1.00 to 0.85, SNGS-196 1.00 to 0.89). 31 clips gain more than 0.1. Why the five get worse was not looked at; kits of a similar colour are the obvious candidate.
+- **What stays:** five of the eleven have a lift of 0.00 before and after with a high purity (SNGS-033, 099, 153, 051 at 0.80 to 0.95; SNGS-024 at 0.60). Their frames show mostly one team, so the clusters have little to find and the purity says little; SNGS-024 is the goalkeeper clip of H1e.
+- **The screening held.** It gave 10 clips with a low lift for this variant, the pipeline gives 11; the purity is the same on 135 of 157 clips.
+- **The limit named before the run applies:** the variant was the best of four on train and valid, and the pass rule is scored on all clips, which include those. On test alone the screening had 4 clips with a low lift for the baseline and 3 for the variant, too few to say anything by themselves.
+- Detection, position and calibration numbers are those of H1, as they have to be.
+
+What follows: `team.colour` is the team setting for new configs. What it does to pitch control is not known from this run (no ground truth for it on the 131, and the 33 here run on live TVCalib): on the 33 standard clips `pc_in_box` changes in 27 and by more than 0.1 on some frame in 20. Measured next, as its own config on the golden cache with the six checks (below).
+
+Pitch control check, defined before its run (2026-10-13): config `a2_team_colour`, which is `a2_fit31` (equal to `a2_attack_fallback`, H1f) plus `team.colour`, on the 33 cohort clips and the golden cache, scored with `bfcv eval` like every pipeline config. Reported next to `a2_attack_fallback`: team purity against GT sides, `pc_in_box` bias and the clip MAE and Spearman of the pitch control metrics, and the A4 ranking test. No pass rule: the team setting was decided above on the team numbers; this says what the change is worth downstream, whichever way it comes out.
+
+- [x] `configs/a2_team_colour.yaml`, run, eval, numbers written back here (2026-10-13)
+
+Pitch control result, 31 clips with GT, both evals on commit `0d14b96` (`outputs/eval/a2_attack_fallback__0d14b96f6dc6.parquet`, `outputs/eval/a2_team_colour__0d14b96f6dc6.parquet`). Detections, ball positions and the ball track are the same tables; only the teams differ.
+
+| | `a2_attack_fallback` | `a2_team_colour` |
+|---|---|---|
+| `pc_in_box` bias | +0.137 | +0.091 |
+| Clip MAE `pc_mean` | 0.105 | 0.086 |
+| Clip MAE `pc_in_box` | 0.162 | 0.156 |
+| Clip MAE `pc_in_third` | 0.117 | 0.085 |
+| Clip MAE `pc_area_gt_0p5` | 0.113 | 0.091 |
+| Clip MAE `pc_at_ball` | 0.104 | 0.117 |
+| Spearman `pc_mean` | 0.67 | 0.54 |
+| Spearman `pc_in_box` | 0.31 | 0.30 |
+| Spearman `pc_in_third` | 0.37 | 0.48 |
+| Spearman `pc_area_gt_0p5` | 0.70 | 0.65 |
+| Spearman `pc_at_ball` | 0.05 | -0.04 |
+| A4 ranking, `pc_in_box`: median rho, top-3 overlap, passed | 0.29, 1.25, no | 0.29, 1.19, no |
+
+- **The errors get smaller, the ranking does not get better.** The `pc_in_box` bias falls by a third and four of the five clip MAEs fall (`pc_mean` and `pc_in_third` by a fifth to a quarter); `pc_at_ball` gets a little worse. The rank correlations move both ways: `pc_in_third` up, `pc_mean` and `pc_area_gt_0p5` down, `pc_in_box` unchanged.
+- The A4 ranking test is where it was, not passed, median rho 0.29. Better teams do not move it, which fits A1: with GT teams the bias is near zero (+0.012 and -0.014 in the two runs), yet the ranking of `pc_in_box` hangs on more than the teams.
+- 31 clips: a Spearman of 0.67 against 0.54 is within what 31 points give by chance, so the falls are not a finding either. The MAE and bias moves are in one direction on four metrics, which is the firmer part.
+- So downstream the change is a modest gain in level and neutral in ranking. It does not change the decision above, and it does not make the team stage the lever for A4.
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

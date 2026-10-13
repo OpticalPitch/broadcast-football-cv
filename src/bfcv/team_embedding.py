@@ -9,12 +9,14 @@ https://github.com/roboflow/sports); no code is taken from it.
 
 The encoder is an adapter behind ``CropEmbedder``. ``HfImageEmbedder`` runs a
 Hugging Face vision encoder (SigLIP or DINOv2, both Apache 2.0) through
-``transformers``, which is imported only there.
+``transformers``, which is imported only there. ``ColourHistEmbedder`` (H1g) is a
+second feature of the same crops that does not depend on their size; with it a
+track's feature is the two side by side.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -68,6 +70,28 @@ class UmapParams:
 
 
 @dataclass(frozen=True)
+class ColourHistConfig:
+    """Settings of ``ColourHistEmbedder`` (``team.colour``).
+
+    Attributes:
+        bins: bins per axis of the Lab ``a`` by ``b`` histogram.
+        grass_hue_lo, grass_hue_hi: OpenCV HSV hue range (0 to 179) of grass.
+        grass_min_sat, grass_min_val: a pixel in the hue range is grass only with a
+            saturation and a value over these (0 to 255).
+    """
+
+    bins: int
+    grass_hue_lo: int
+    grass_hue_hi: int
+    grass_min_sat: int
+    grass_min_val: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ColourHistConfig:
+        return cls(**{k: int(v) for k, v in d.items()})
+
+
+@dataclass(frozen=True)
 class EmbeddingTeamConfig:
     """Settings of ``EmbeddingKMeansTeamAssigner`` (``team`` section, ``method: embedding_kmeans``).
 
@@ -78,6 +102,8 @@ class EmbeddingTeamConfig:
         batch_size: crops per encoder forward pass.
         umap: reduction before KMeans, or None for KMeans on the embeddings.
         kmeans: clustering of the track embeddings; ``n_clusters`` is 2 for two teams.
+        colour: H1g, a colour histogram of the same crops next to the embedding, or
+            None for the embedding alone.
     """
 
     model: HfModel
@@ -86,6 +112,7 @@ class EmbeddingTeamConfig:
     batch_size: int
     umap: UmapParams | None
     kmeans: KMeansParams
+    colour: ColourHistConfig | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> EmbeddingTeamConfig:
@@ -106,6 +133,7 @@ class EmbeddingTeamConfig:
                 tol=float(km["tol"]),
                 algorithm=str(km["algorithm"]),
             ),
+            colour=ColourHistConfig.from_dict(d["colour"]) if d.get("colour") else None,
         )
 
 
@@ -151,11 +179,19 @@ class EmbeddingKMeansTeamAssigner:
 
     Rows with ``track_id < 0`` get -1. ``features`` is (N, 0): embeddings are not
     stored with the detections.
+
+    With ``extra`` embedders a track has one unit-length mean per embedder; its
+    feature is these side by side, divided by the square root of their number.
     """
 
-    def __init__(self, config: EmbeddingTeamConfig, embedder: CropEmbedder) -> None:
+    def __init__(
+        self,
+        config: EmbeddingTeamConfig,
+        embedder: CropEmbedder,
+        extra: Sequence[CropEmbedder] = (),
+    ) -> None:
         self._config = config
-        self._embedder = embedder
+        self._embedders = (embedder, *extra)
 
     def assign(self, tracks: Tracks, images: Mapping[int, Image]) -> TeamLabels:
         track_id = tracks.track_id
@@ -184,16 +220,22 @@ class EmbeddingKMeansTeamAssigner:
         embed_rows = [k for k in all_rows.tolist() if k in crops]
         if not embed_rows:
             return TeamLabels(team=team, features=features)
-        emb = self._embed([crops[k] for k in embed_rows])
-        row_emb = dict(zip(embed_rows, emb, strict=True))
+        embedded = [crops[k] for k in embed_rows]
+        row_pos = {k: i for i, k in enumerate(embed_rows)}
+        embeddings = [self._embed(embedder, embedded) for embedder in self._embedders]
 
         tids, means = [], []
         for tid, rows in picked.items():
-            vecs = [row_emb[k] for k in rows.tolist() if k in row_emb]
-            if vecs:
-                mean = np.mean(vecs, axis=0)
+            at = [row_pos[k] for k in rows.tolist() if k in row_pos]
+            if at:
+                parts = []
+                for emb in embeddings:
+                    mean = np.mean(emb[at], axis=0)
+                    parts.append(mean / np.linalg.norm(mean))
                 tids.append(tid)
-                means.append(mean / np.linalg.norm(mean))
+                means.append(
+                    parts[0] if len(parts) == 1 else np.concatenate(parts) / np.sqrt(len(parts))
+                )
         k = min(len(means), self._config.kmeans.n_clusters)
         points = reduce_dims(np.array(means), self._config.umap)
         labels = self._config.kmeans.build(k).fit_predict(points)
@@ -201,10 +243,43 @@ class EmbeddingKMeansTeamAssigner:
             team[track_id == tid] = int(label)
         return TeamLabels(team=team, features=features)
 
-    def _embed(self, crops: list[Image]) -> NDArray[np.float64]:
+    def _embed(self, embedder: CropEmbedder, crops: list[Image]) -> NDArray[np.float64]:
         size = self._config.batch_size
-        parts = [self._embedder.embed(crops[i : i + size]) for i in range(0, len(crops), size)]
+        parts = [embedder.embed(crops[i : i + size]) for i in range(0, len(crops), size)]
         return np.concatenate(parts)
+
+
+class ColourHistEmbedder:
+    """``CropEmbedder`` of the crop's colours: a Lab ``a`` by ``b`` histogram.
+
+    Pixels that are grass (HSV hue in the grass range, saturated and bright enough)
+    are left out; a crop that is all grass keeps every pixel. The histogram is
+    L1-normalised and its square root taken, which makes it unit length. Unlike an
+    image encoder it does not depend on how large the crop is.
+    """
+
+    def __init__(self, config: ColourHistConfig) -> None:
+        self._config = config
+
+    def embed(self, crops: list[Image]) -> NDArray[np.float64]:
+        c = self._config
+        out = np.empty((len(crops), c.bins * c.bins))
+        for i, crop in enumerate(crops):
+            hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+            lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).reshape(-1, 3)
+            grass = (
+                (hsv[:, 0] >= c.grass_hue_lo)
+                & (hsv[:, 0] <= c.grass_hue_hi)
+                & (hsv[:, 1] > c.grass_min_sat)
+                & (hsv[:, 2] > c.grass_min_val)
+            )
+            kept = lab[~grass] if not grass.all() else lab
+            hist, _, _ = np.histogram2d(
+                kept[:, 1], kept[:, 2], bins=c.bins, range=[[0, 256], [0, 256]]
+            )
+            root = np.sqrt(hist.ravel() / hist.sum())
+            out[i] = root / np.linalg.norm(root)
+        return out
 
 
 class HfImageEmbedder:

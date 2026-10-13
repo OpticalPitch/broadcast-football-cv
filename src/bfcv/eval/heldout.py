@@ -24,7 +24,7 @@ from bfcv.calibration import (
     valid_by_frame,
 )
 from bfcv.eval.matching import FRAME_KEYS, match_players
-from bfcv.heldout import HELDOUT, STANDARD, Expectation, GuardConfig
+from bfcv.heldout import HELDOUT, STANDARD, Expectation, GuardConfig, TeamCheckConfig
 from bfcv.io import ClipInfo, frame_image_ids
 from bfcv.touch.gt_boxes import PLAYER_CATEGORIES
 
@@ -159,16 +159,21 @@ def team_purity(detections: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFrame
         matches: ``match_players`` output.
 
     Returns:
-        ``split, clip_id, purity, n_purity`` (rows counted), one row per clip with
-        such a row.
+        ``split, clip_id, purity, n_purity`` (rows counted) and ``lift`` (purity
+        minus the share of the larger GT side: what the clusters add over one team
+        for all), one row per clip with such a row.
     """
     m = matches[matches["gt_side"] >= 0]
     cluster = detections.reset_index(drop=True).loc[m["det_row"], "team_kmeans"].to_numpy()
     counts = m.assign(cluster=cluster).groupby([*CLIP_KEYS, "cluster", "gt_side"]).size()
     majority = counts.groupby(level=[0, 1, 2]).max().groupby(level=[0, 1]).sum()
     total = counts.groupby(level=[0, 1]).sum()
-    out = pd.DataFrame({"purity": majority / total, "n_purity": total}).reset_index()
-    return out.astype({"purity": "float64", "n_purity": "int64"})
+    larger_side = counts.groupby(level=[0, 1, 3]).sum().groupby(level=[0, 1]).max()
+    purity = majority / total
+    out = pd.DataFrame(
+        {"purity": purity, "n_purity": total, "lift": purity - larger_side / total}
+    ).reset_index()
+    return out.astype({"purity": "float64", "n_purity": "int64", "lift": "float64"})
 
 
 def calibration_frames(clip_ids: Iterable[str], calibrator: TVCalibCache, n_frames: int) -> dict:
@@ -212,7 +217,7 @@ class Scores:
             ``n_gt`` (GT rows), ``n_gt_seen`` (GT rows in frames that have pipeline
             players), ``n_pipe`` (pipeline player rows), ``n_matched``,
             ``valid_frames`` of ``n_frames``, ``n_purity``, and the per-clip numbers
-            of ``CLIP_STATS`` (NaN where a clip has none).
+            of ``CLIP_STATS`` and ``lift`` (NaN where a clip has none).
         pair_m: ``split, clip_id, dist_m`` of every matched pair.
         calib_m: ``split, clip_id, err_m`` of every GT box under a homography.
     """
@@ -273,7 +278,8 @@ def score(
     clips["pos_err_median_m"] = matches.groupby(CLIP_KEYS)["dist_m"].median().reindex(clips.index)
     clips["calib_err_median_m"] = calib.groupby(CLIP_KEYS)["err_m"].median().reindex(clips.index)
     clips["purity"] = purity["purity"].where(clips["n_purity"] >= purity_min_matched)
-    numeric = ["pos_err_median_m", "calib_err_median_m", "purity"]
+    clips["lift"] = purity["lift"].where(clips["n_purity"] >= purity_min_matched)
+    numeric = ["pos_err_median_m", "calib_err_median_m", "purity", "lift"]
     clips[numeric] = clips[numeric].astype("float64")
     return Scores(clips.reset_index(), matches[[*CLIP_KEYS, "dist_m"]], calib)
 
@@ -499,6 +505,40 @@ def guard_rows(
     ]
     rows += [
         {"check": "guard_pass", "variant": "all", "metric": m, "value": float(ok)}
+        for m, ok in met.items()
+    ]
+    return rows
+
+
+def team_rows(scores: Scores, standard_actions: Iterable[str], team: TeamCheckConfig) -> list[Row]:
+    """H1g results rows: the lift of the clips with a purity, for all clips and per
+    group (check ``team``), then the pass rule as 1 (met) or 0 (check ``team_pass``)."""
+    clips = scores.clips[scores.clips["purity"].notna()]
+    group = clips["action_class"].map(lambda a: group_of(a, standard_actions))
+    numbers: dict[str, dict[str, float]] = {}
+    for variant, c in [("all", clips), *((g, clips[group == g]) for g in (STANDARD, HELDOUT))]:
+        numbers[variant] = {
+            "n_clips": float(len(c)),
+            "lift_median": _quantile(c["lift"], 0.5),
+            "lift_n_low": float((c["lift"] < team.lift_low).sum()),
+            "purity_median": _quantile(c["purity"], 0.5),
+        }
+    met = {
+        "lift_low_max_clips": numbers["all"]["lift_n_low"] <= team.lift_low_max_clips,
+        "purity_median_min_heldout": (
+            numbers[HELDOUT]["purity_median"] >= team.purity_median_min_heldout
+        ),
+        "purity_median_min_standard": (
+            numbers[STANDARD]["purity_median"] >= team.purity_median_min_standard
+        ),
+    }
+    rows: list[Row] = [
+        {"check": "team", "variant": v, "metric": m, "value": value}
+        for v, values in numbers.items()
+        for m, value in values.items()
+    ]
+    rows += [
+        {"check": "team_pass", "variant": "all", "metric": m, "value": float(ok)}
         for m, ok in met.items()
     ]
     return rows

@@ -103,6 +103,36 @@ class GuardConfig:
 
 
 @dataclass(frozen=True)
+class TeamCheckConfig:
+    """H1g: the lift next to the purity, and the pass rule of a team variant.
+
+    A clip's lift is its purity minus the share of its larger GT side: what the
+    clusters add over putting every player in one team.
+
+    Attributes:
+        lift_low: clips with a lift below this are counted.
+        lift_low_max_clips: pass rule, most such clips over all clips with a purity.
+        purity_median_min_heldout: pass rule, lowest purity median of the held-out group.
+        purity_median_min_standard: the same for the standard group.
+    """
+
+    lift_low: float
+    lift_low_max_clips: int
+    purity_median_min_heldout: float
+    purity_median_min_standard: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> TeamCheckConfig:
+        rule = d["pass"]
+        return cls(
+            lift_low=float(d["lift_low"]),
+            lift_low_max_clips=int(rule["lift_low_max_clips"]),
+            purity_median_min_heldout=float(rule["purity_median_min_heldout"]),
+            purity_median_min_standard=float(rule["purity_median_min_standard"]),
+        )
+
+
+@dataclass(frozen=True)
 class ReferenceRun:
     """An earlier run on the standard clips, scored next to this one.
 
@@ -140,6 +170,7 @@ class HeldoutConfig:
         expect: what "holds" means for the held-out group.
         calibration: live TVCalib settings.
         guard: H1c scoring of the loss guard, None for a run without one.
+        team: H1g lift numbers and pass rule of a team variant, None for none.
     """
 
     actions: tuple[str, ...]
@@ -158,6 +189,7 @@ class HeldoutConfig:
     expect: Expectation
     calibration: TVCalibRunConfig
     guard: GuardConfig | None
+    team: TeamCheckConfig | None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any], standard_actions: Sequence[str]) -> HeldoutConfig:
@@ -184,6 +216,7 @@ class HeldoutConfig:
             expect=Expectation.from_dict(h["expect"]),
             calibration=TVCalibRunConfig.from_dict(d["calibration"]),
             guard=GuardConfig.from_dict(h["guard"]) if h.get("guard") else None,
+            team=TeamCheckConfig.from_dict(h["team"]) if h.get("team") else None,
         )
         both = sorted(set(cfg.actions) & set(standard_actions))
         if both:

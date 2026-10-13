@@ -1672,6 +1672,19 @@ Result (runs 2026-10-13, 51 minutes for the seven configs; all eight evals, the 
 
 What follows, not decided: the touch detector can run on the pipeline's own boxes as it is. For the player, the lever is the box, not the ranker: players the detector misses at the edge of the frame (the taker) and players merged into one box in a crowd. Candidates, each its own round: a lower detector confidence or tiles around the ball for the boxes near it, and a pairing bound under IoU 0.5 (step A: 92.8% covered at 0.3), which would show how much is a loose box and how much a missing one. The applications without ground truth stay a separate plan; step A adds to it that a player's identity does not hold over a window.
 
+### Step C: a looser label bridge (2026-10-13)
+
+Step B counts a labelled player as having no pipeline box unless one overlaps its ground-truth box with an IoU of 0.5. Question: how much of the lost "right player" is a box that is there but loose, and how much a box that is missing? An evaluation, no new box run and no change to the detector: the two attribution configs again with `pipeline_boxes.label_min_iou: 0.3` (`nb_attr_gt_iou03`, `nb_attr_track_iou03`; inputs, settings and touches are those of `nb_attr_*`). The attribution is run again and not only re-scored, since the bridge also gives the ranker its training target. Written before the runs.
+
+Already known from step A, so not a result of this step: at IoU 0.3 the toucher is covered in 92.8% of the 373 touches instead of 89.3%. Of the 40 uncovered at 0.5, 14 have a box between 0.3 and 0.5, 3 between 0.1 and 0.3, 15 none over 0.1, and for 8 the box went to another ground-truth player. So the looser bridge can give back about 3.5 points and no more. The rule of step B needs 5.1 on the pipeline ball (83.9% against 78.8%): it is not expected to be reached, and step B's verdict stands whatever comes out; it was fixed with the bridge at 0.5.
+
+What the step adds: the share of right players with the bridge at 0.3, and whether the 14 loose boxes are attributed right once they count. Check on the bridge itself: a box that overlaps a ground-truth box by a third may be the neighbour's. For the labelled players paired only at the looser bound, the analyst's click on the player (stored with each label) is tested against the paired pipeline box; reported as clicks inside the box.
+
+Read: if the share of right players rises by 2.5 points or more on both balls, loose boxes are a real part of the gap and a tighter box is worth a round; under that, the gap is missing boxes and merged players, and the lever is the detector near the ball.
+
+- [x] Definition in this doc before the runs (2026-10-13)
+- [ ] Two configs, runs, numbers written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

@@ -1755,6 +1755,25 @@ By the outcomes fixed beforehand ("clearly more" is 10 or more of the 40):
 
 What follows: boxes from a tile around the ball, added to the tracker's boxes, would lift the coverage from 89.3% to at most 96.2% at the pipeline's confidence. "At most" twice over: the tile here sits on the ground-truth ball, and the count is of single frames, where a chain needs the added boxes to carry an id. The build is its own step with its own rule.
 
+### Step D2: boxes from a tile around the ball, added to the tracker's (approved 2026-10-13, not started)
+
+D1: a tile around the ball finds 26 of the 40 touching players the pipeline has no box for, and each reading lacks a few the tracker has. So the tile's boxes are added to the tracker's. Plan, confidence and pass rule approved by the analyst on 2026-10-13, written before anything was built or run.
+
+- Per frame of the padded label windows, one 640 by 640 tile centred on the ball of the variant (the ground-truth ball, or the pipeline ball track of `b3_ball_track_stab` with its bridged frames; a frame without a ball position gets no tile), moved inside the frame, detected at image size 1280 with the settings of `nb_player_boxes`. Confidence 0.25, as the pipeline; 0.05 was the alternative and is not used.
+- Both detector classes count as a player on the tile (D1: 6 of the 15 full-frame boxes on a touching player were of the referee class; on the tile none).
+- A tile box is added to a frame if it overlaps no box of `nb_player_boxes` on that frame with an IoU of 0.5 or more.
+- Added boxes need an id that holds over neighbouring frames, since the attribution reads the same player up to 3 frames before and after a touch: an added box takes the id of the added box of the previous frame it overlaps most (IoU bound in the config), else a new id from a range the tracker does not use.
+- Two box tables, one per ball, since the tile follows the ball. The chain configs are the `nb_*` ones with the box table and the paths moved; nothing else changes.
+- Scored as step A (boxes found, toucher covered, identity) and as step B (the chain on both balls).
+
+Pass rule, read on the pipeline ball, ±5: the share of right players is at least 83.9% (the rule of step B: at most 5 points under the chain on ground-truth boxes, 88.9%), and the touch F1 is at most 1 point under the `nb` chain (73.3), so that more boxes do not buy more false touches. The ground-truth ball is reported next to it.
+
+Expected, before building: a clear gain on the ground-truth ball, where the tile sits as in D1 (ceiling 96.2% covered). Less on the pipeline ball, where the tile follows a ball that is not there on every frame and not always right. Whether 83.9% is reached is open. Compute by estimate: an hour of tile detection per ball, 50 minutes for the chain.
+
+- [x] Definition and pass rule in this doc before anything is built (2026-10-13)
+- [ ] Tile boxes, merge and ids; two box tables; step A numbers
+- [ ] Chain on both balls, numbers written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

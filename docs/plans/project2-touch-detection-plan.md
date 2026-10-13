@@ -1702,6 +1702,59 @@ Result (runs and evals on commit `33cbe7b`, `outputs/eval/nb_attr_*_iou03__33cbe
 
 What follows: the lever is the detector near the ball, as read beforehand. Next is a diagnosis of what the raw detector sees of the touching player on the labelled touch frames, before anything is built.
 
+### Step D1: what the raw detector sees of the touching player (2026-10-13)
+
+Steps A to C: the touching player has no pipeline box in 40 of 373 labelled touches (IoU 0.5), and that is most of the lost "right player". Before anything is built: is the player missing from the detector, or lost after it? A diagnosis on the 373 labelled touch frames, one image each, no tracker and no chain. Written before the run.
+
+The pipeline box is what ByteTrack returns of the detector's boxes at confidence 0.25, player class only. Four readings of the raw detector (`UltralyticsDetector`, the weights and the settings of `nb_player_boxes`: classes player and referee, image size 1280, test-time augmentation, class-agnostic NMS), each scored as step A: one-to-one pairs with the ground-truth boxes of the frame, the touching player covered with a pair at IoU 0.5.
+
+| Reading | Frame | Confidence from |
+|---|---|---|
+| Full, 0.25 | whole frame | 0.25, as the pipeline |
+| Full, 0.05 | whole frame | 0.05 |
+| Tile, 0.25 | a 640 by 640 tile around the ball, at image size 1280 (twice the scale) | 0.25 |
+| Tile, 0.05 | the same tile | 0.05 |
+
+The tile is centred on the ground-truth ball of the frame (on the analyst's click where the frame has no ball box) and moved inside the frame. That is the best case for a tile; a tile around the pipeline ball can only be worse. Touches whose player's box does not lie fully inside the tile are counted and reported apart.
+
+Reported per reading: touching players covered of 373; of the 40 the pipeline lacks, how many are covered; the class of the covering box (player or referee) and its confidence. And the other way: touches the pipeline covers that a reading does not.
+
+What each outcome would mean, fixed beforehand:
+
+- Full, 0.25 covers clearly more than the pipeline's 333: the tracker drops boxes the detector has. Fix in the tracker output (keep unconfirmed boxes).
+- The covering boxes are of the referee class: the player class filter drops them. Fix: both classes as touch candidates.
+- Full, 0.05 covers clearly more than Full, 0.25: a lower confidence bound.
+- Only the tile covers them: tiles around the ball.
+- None does: the detector does not see these players, and the gap stays without other weights.
+
+"Clearly more" is 10 or more of the 40. Several can hold at once; the build is planned from the table, with its own rule.
+
+- [x] Definition in this doc before the run (2026-10-13)
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. Per touch frame: `outputs/nb_chain/d1_touch_frames.parquet`. All 373 touching players have a ground-truth box and all lie fully inside the tile. The pipeline covers 333 and lacks 40.
+
+| Reading | Covered of 373 | Of the 40 the pipeline lacks | Class of those boxes | Their confidence, median | Pipeline has it, reading does not |
+|---|---|---|---|---|---|
+| Full, 0.25 | 340 | 15 | 9 player, 6 referee | 0.53 | 8 |
+| Full, 0.05 | 351 | 23 | 16 player, 7 referee | 0.27 | 5 |
+| Tile, 0.25 | 352 | 26 | 26 player | 0.64 | 7 |
+| Tile, 0.05 | 357 | 30 | 30 player | 0.56 | 6 |
+
+Pipeline together with a reading: 348 with Full 0.25, 356 with Full 0.05, 359 with Tile 0.25 (96.2%), 363 with Tile 0.05 (97.3%). 9 of the 40 are covered by no reading; 8 of those have a box with an IoU of 0.25 to 0.49, the loose boxes of step C.
+
+By the outcomes fixed beforehand ("clearly more" is 10 or more of the 40):
+
+- **The tracker and the class filter drop boxes the detector has: holds.** At the pipeline's own confidence the detector covers 15 of the 40. 9 are player boxes that ByteTrack did not return (a track that is not confirmed yet, or a box it did not associate), 6 are boxes of the referee class on a player.
+- **The referee class alone: does not hold as its own cause** (6 or 7 boxes, under 10), but it is a third of what the full frame gives back. On the tile no covering box is of the referee class: at twice the scale the detector does not take these players for referees.
+- **A lower confidence on the full frame: does not hold** (8 more than at 0.25, under 10). The boxes it adds have a median confidence of 0.27 and come with every other box under 0.25 of the frame.
+- **The tile: holds, and it is the strongest reading.** 26 of the 40 at confidence 0.25, 11 more than the full frame at the same bound, all of the player class and with a higher confidence than the full-frame boxes (0.64 against 0.53). At 0.05 four more.
+- **Not seen at all: 9, of which 1 has no box anywhere near.** The detector is not blind to these players; it boxes them loosely.
+- By touch: of the 9 takers without a box the tile covers 6, of the 8 second touches 6 or 7, of the 23 later touches 14 to 17.
+- The other way round, each reading lacks 5 to 8 touching players the pipeline has: the tracker carries a box through frames where the detector gives none. So a reading does not replace the tracker; it has to be added to it.
+
+What follows: boxes from a tile around the ball, added to the tracker's boxes, would lift the coverage from 89.3% to at most 96.2% at the pipeline's confidence. "At most" twice over: the tile here sits on the ground-truth ball, and the count is of single frames, where a chain needs the added boxes to carry an id. The build is its own step with its own rule.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

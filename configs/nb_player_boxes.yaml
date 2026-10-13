@@ -1,0 +1,51 @@
+# NB (Project 2), step A: the pipeline's own player boxes over the touch label windows,
+# to stand in for the GSR ground-truth boxes the touch chain has used so far. The tracker
+# is the player tracker of a2_attack_fallback, value for value; no teams, no homography.
+# `bfcv run nb_player_boxes` tracks one clip at a time (a finished clip is not run again),
+# `bfcv eval nb_player_boxes` scores the boxes against the ground-truth boxes.
+#
+# Definitions and expectation: docs/plans/project2-touch-detection-plan.md, NB. Fixed on
+# 2026-10-13 before the run.
+seed: 10  # random, numpy, torch; set before every clip
+device: cpu  # mps/cuda float reductions are not bit-deterministic
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+player_boxes:
+  pad_frames: 5  # frames tracked before and after each window, as the contact runs pad
+
+weights:
+  repo_id: Adit-jain/soccana
+  filename: Model/weights/best.pt
+  revision: 305936007fe7d19ea528d73d08ccd7e70d088adf  # main @ 2025-08-30
+
+player_class: 0
+referee_class: 2
+
+player_tracker:
+  classes: [0, 2]
+  conf: 0.25
+  imgsz: 1280  # Soccana training resolution
+  augment: true  # TTA: player recall 0.94 vs 0.90 without
+  agnostic_nms: true  # merge overlapping player/referee boxes
+  tracker: bytetrack.yaml  # ultralytics 8.3.107 package defaults
+
+score:
+  # A pipeline box and a ground-truth box of a frame are a pair from this IoU
+  # (Hungarian per frame on the IoU).
+  min_iou: 0.5
+  loose_iou: 0.3  # the touch coverage is also given at this bound
+  results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run
+
+outputs:
+  parts_dir: outputs/nb_player_boxes/parts  # <clip_id>.parquet per finished clip
+  # One row per player box and frame: split, clip_id, action_class, frame_idx, track_id
+  # (the pipeline's, -1 without one), x1_px, y1_px, x2_px, y2_px, conf.
+  player_boxes: outputs/nb_player_boxes/player_boxes.parquet
+  pairs: outputs/nb_player_boxes/pairs.parquet  # written by `eval`

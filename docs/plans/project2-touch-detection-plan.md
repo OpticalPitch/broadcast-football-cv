@@ -1730,7 +1730,30 @@ What each outcome would mean, fixed beforehand:
 "Clearly more" is 10 or more of the 40. Several can hold at once; the build is planned from the table, with its own rule.
 
 - [x] Definition in this doc before the run (2026-10-13)
-- [ ] Diagnosis and result written back here
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. Per touch frame: `outputs/nb_chain/d1_touch_frames.parquet`. All 373 touching players have a ground-truth box and all lie fully inside the tile. The pipeline covers 333 and lacks 40.
+
+| Reading | Covered of 373 | Of the 40 the pipeline lacks | Class of those boxes | Their confidence, median | Pipeline has it, reading does not |
+|---|---|---|---|---|---|
+| Full, 0.25 | 340 | 15 | 9 player, 6 referee | 0.53 | 8 |
+| Full, 0.05 | 351 | 23 | 16 player, 7 referee | 0.27 | 5 |
+| Tile, 0.25 | 352 | 26 | 26 player | 0.64 | 7 |
+| Tile, 0.05 | 357 | 30 | 30 player | 0.56 | 6 |
+
+Pipeline together with a reading: 348 with Full 0.25, 356 with Full 0.05, 359 with Tile 0.25 (96.2%), 363 with Tile 0.05 (97.3%). 9 of the 40 are covered by no reading; 8 of those have a box with an IoU of 0.25 to 0.49, the loose boxes of step C.
+
+By the outcomes fixed beforehand ("clearly more" is 10 or more of the 40):
+
+- **The tracker and the class filter drop boxes the detector has: holds.** At the pipeline's own confidence the detector covers 15 of the 40. 9 are player boxes that ByteTrack did not return (a track that is not confirmed yet, or a box it did not associate), 6 are boxes of the referee class on a player.
+- **The referee class alone: does not hold as its own cause** (6 or 7 boxes, under 10), but it is a third of what the full frame gives back. On the tile no covering box is of the referee class: at twice the scale the detector does not take these players for referees.
+- **A lower confidence on the full frame: does not hold** (8 more than at 0.25, under 10). The boxes it adds have a median confidence of 0.27 and come with every other box under 0.25 of the frame.
+- **The tile: holds, and it is the strongest reading.** 26 of the 40 at confidence 0.25, 11 more than the full frame at the same bound, all of the player class and with a higher confidence than the full-frame boxes (0.64 against 0.53). At 0.05 four more.
+- **Not seen at all: 9, of which 1 has no box anywhere near.** The detector is not blind to these players; it boxes them loosely.
+- By touch: of the 9 takers without a box the tile covers 6, of the 8 second touches 6 or 7, of the 23 later touches 14 to 17.
+- The other way round, each reading lacks 5 to 8 touching players the pipeline has: the tracker carries a box through frames where the detector gives none. So a reading does not replace the tracker; it has to be added to it.
+
+What follows: boxes from a tile around the ball, added to the tracker's boxes, would lift the coverage from 89.3% to at most 96.2% at the pipeline's confidence. "At most" twice over: the tile here sits on the ground-truth ball, and the count is of single frames, where a chain needs the added boxes to carry an id. The build is its own step with its own rule.
 
 ## Milestones
 

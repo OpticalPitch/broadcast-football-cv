@@ -1913,7 +1913,37 @@ What each outcome would mean, fixed beforehand:
 - The ground-truth ball is the control: the same readings, where no gain was measured.
 
 - [x] Definition in this doc before the numbers are read (2026-10-13)
-- [ ] Diagnosis and result written back here
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result (tables of the runs on commits `3d5f588` and `ef259f1`; the sweep is in `outputs/nb_tile_chain/d4_threshold_sweep.parquet`). The detections recomputed from the stored scores at the folds' own thresholds are those of the evals (410, 380, 382 on the pipeline ball; 404, 396, 414 on the ground-truth ball).
+
+| Pipeline ball, detector alone, ±5 | `nb` | D2 | D3 |
+|---|---|---|---|
+| Threshold of the nine folds, mean (each 0.70 or 0.75) | 0.717 | 0.739 | 0.744 |
+| At the folds' thresholds: detections, precision, recall, F1 | 410, 71.0%, 74.4%, 72.7 | 380, 76.8%, 74.7%, 75.7 | 382, 76.7%, 74.9%, 75.8 |
+| One threshold 0.70: detections, precision, recall, F1 | 420, 70.2%, 75.4%, 72.7 | 431, 71.2%, 78.5%, 74.7 | 433, 70.7%, 78.3%, 74.3 |
+| One threshold 0.75 (the best of the grid for all three) | 364, 76.1%, 70.8%, 73.4 | 368, 78.3%, 73.7%, 75.9 | 366, 78.7%, 73.7%, 76.1 |
+| One threshold 0.80 | 311, 82.0%, 65.2%, 72.6 | 313, 83.1%, 66.5%, 73.9 | 310, 83.2%, 66.0%, 73.6 |
+| Frame-level average precision of the scores | 0.666 | 0.672 | 0.670 |
+
+| Ground-truth ball, the control | `nb` | D2 | D3 |
+|---|---|---|---|
+| Threshold of the nine folds, mean (0.65 to 0.85) | 0.756 | 0.778 | 0.744 |
+| At the folds' thresholds: detections, F1 | 404, 85.5 | 396, 85.1 | 414, 85.2 |
+| Best F1 over the grid (0.80 for all three) | 86.1 | 86.2 | 85.9 |
+
+By the outcomes fixed beforehand: **between the two, so no claim by the rule, and nearer to "better scores" than to "operating point".**
+
+- **Not the operating point alone.** The best F1 over the grid is 2.5 points higher with the tile boxes (75.9 against 73.4; 2 were asked for), and D2 is above `nb` at every grid value up to 0.80. At one threshold for all clips the tile runs do not have fewer detections than `nb`, they have more right ones: at 0.70, 338 right of 431 against 295 of 420. The folds then pick 0.75 more often (6 and 7 of 9 folds against 3), which turns the better scores into the precision that was measured.
+- **The second line is not met:** at the grid value with the recall nearest to that of `nb` at its best, the precision is 2.2 points higher (78.3% against 76.1%; 3 were asked for), though at a recall 2.9 points higher. The grid is too coarse to read a precision at an equal recall.
+- **The ground-truth ball shows nothing**, as measured before: best F1 86.1, 86.2, 85.9. What there is on both balls is a gain of about 2 points of F1 at the low thresholds (0.05 to 0.50), where no run operates.
+- **The false detections that go are not where the tile put a box.** Of the 35 false detections only `nb` has, 2 (5.7%) have an added box among the 2 players nearest the ball in D2; over all frames with a pose it is 16.6%, on the labelled touch frames 13.8%. The supporting reading was to be twice the share; it is a third of it. So the detector does not drop a false touch because the tile shows a player at the ball there. The frames of these detections look the same to it in both runs; what differs is the model, trained on the other matches with the added boxes in a sixth of their frames.
+- **Which detections go** (own thresholds, pipeline ball): 276 right and 81 false in both, 3 false in `nb` that are right in D2; only in `nb` 35 false and 15 right; only in D2 7 false and 13 right. The false detections fall in 15 clips, stay in 14 and rise in 4. On the ground-truth ball: only in `nb` 14 false and 15 right, only in D2 13 false and 8 right; fall in 11 clips, rise in 9.
+- **What the ids change, and what that says about the noise.** The pose stage reads the id in one place: `nearest_players` orders the boxes by their distance to the ball and, at equal distances (the ball inside several boxes, distance 0), by the track id. The pose tables of D2 and D3 are the same apart from the ids in 33,015 of 33,078 rows on the pipeline ball (32,607 of 32,646 on the ground-truth ball); the 63 other rows, on 35 frames, are another box of the tied ones. That is enough to change the score of every one of the 17,234 frames (by up to 0.18 and 0.26), the thresholds of several folds and 18 detections on the ground-truth ball (396 against 414). The F1 moves by 0.1 to 0.3 with it. So a difference of that size between two runs of this detector means nothing, and counts of detections at the folds' thresholds are a loose reading. The 2.5 points on the pipeline ball are in both tile runs and about ten times that.
+
+Read together: the gain on the pipeline ball is more than the threshold and more than the noise between two near-identical runs, it is not there on the ground-truth ball, and it does not come from an added box at the ball on the frames where a false touch goes. What in the added boxes helps the model on the pipeline ball is not shown; the diagnosis rules out the two simple answers. Nothing is adopted.
+
+Two things the round leaves, neither decided: the tie-break by track id in `nearest_players` makes the pose, and with it every score, depend on the numbering of the tracks, which a tie-break on the box (its size or its position) would end; and a round that wants to use the gain would have to be its own disclosed step, with the tile boxes for the detector only and the tracker's boxes for the player.
 
 ## Milestones
 

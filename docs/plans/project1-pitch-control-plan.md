@@ -262,7 +262,59 @@ Limits, known before the run:
 - [x] Definition and expectation in this doc and in `configs/h1_heldout.yaml` before the run (2026-10-12)
 - [x] `bfcv run h1_heldout`: all labelled clips, live calibration per clip, unchanged pipeline, per-clip parts (`bfcv.heldout`, `cli._run_heldout`)
 - [x] `bfcv eval h1_heldout`: ground truth from the labels, the five metrics, per group, class and split (`bfcv.eval.heldout`, `cli._eval_heldout`); results in `outputs/eval/`, per-clip numbers in `outputs/h1_heldout/clips.parquet`
-- [ ] Night run, numbers and what they mean written back here, "not met" included
+- [x] Night run, numbers and what they mean written back here, "not met" included (2026-10-13, below)
+
+### Result (run 2026-10-12 19:43 to 2026-10-13 02:20, eval on commit `5124f75`)
+
+All 164 clips ran, none failed, none skipped; 6 h 37 min on CPU, 2.4 minutes per clip. `outputs/eval/h1_heldout__5124f7508eaa.parquet`, per clip `outputs/h1_heldout/clips.parquet`.
+
+| | Standard, cached (`a2_attack_fallback`) | Standard, live | Held-out, live |
+|---|---|---|---|
+| Clips, with GT in frames 1 to 31 | 33, 32 | 33, 32 | 131, 128 |
+| GT players matched | 97.5% | 97.6% | 95.7% |
+| GT players matched, over all GT rows | 97.5% | 97.6% | 95.6% |
+| Pipeline players matched | 85.5% | 85.5% | 90.5% |
+| Position error, median, p90 | 0.77 m, 1.72 m | 0.78 m, 1.72 m | 0.83 m, 2.07 m |
+| Frames with a usable homography | 100% | 100% | 100% |
+| Calibration error, median, p90 | 0.56 m, 1.21 m | 0.58 m, 1.22 m | 0.68 m, 1.93 m |
+| Team purity, median over clips | 0.87 | 0.88 | 0.93 |
+| Clips in purity, excluded, under 0.7 | 32, 0, 3 | 32, 0, 3 | 125, 3, 16 |
+| Per clip, median and worst tenth: GT matched | 99.1%, 92.8% | 99.1%, 92.8% | 98.4%, 92.3% |
+| Per clip: position error median | 0.76 m, 1.18 m | 0.77 m, 1.21 m | 0.81 m, 1.66 m |
+| Per clip: calibration error median | 0.55 m, 0.95 m | 0.57 m, 0.97 m | 0.66 m, 1.67 m |
+| Per clip: purity | 0.87, 0.72 | 0.88, 0.72 | 0.93, 0.67 |
+
+Expectation, all seven lines met: GT players matched 95.7% (95% or more), position error median 0.83 m (1.0 m or less), valid frames 100% (95% or more), calibration error median 0.68 m (1.0 m or less), purity median 0.93 (0.80 or more); against the 33 on the same path 1.9 points behind (3 allowed) and 0.04 m behind (0.2 m allowed).
+
+By action class (held-out classes and the two standard ones) and by split:
+
+| | Clips | GT matched | Pipeline matched | Position error median | Calibration error median, p90 | Purity median | Purity under 0.7 |
+|---|---|---|---|---|---|---|---|
+| Corner | 17 | 96.5% | 84.4% | 0.86 m | 0.60 m, 1.26 m | 0.87 | 3 |
+| Direct free-kick | 16 | 98.7% | 86.6% | 0.71 m | 0.57 m, 1.18 m | 0.89 | 0 |
+| Clearance | 18 | 96.7% | 83.6% | 0.83 m | 0.69 m, 2.97 m | 0.88 | 3 |
+| Shots off target | 17 | 95.8% | 88.3% | 0.97 m | 0.81 m, 2.81 m | 0.95 | 0 |
+| Foul | 16 | 94.0% | 84.7% | 0.80 m | 0.67 m, 2.06 m | 0.95 | 1 |
+| Kick-off | 15 | 96.6% | 94.9% | 0.91 m | 0.70 m, 1.89 m | 0.95 | 1 |
+| Shots on target | 15 | 96.9% | 93.8% | 0.69 m | 0.58 m, 1.20 m | 0.92 | 4 |
+| Goal | 15 | 96.5% | 95.2% | 0.95 m | 0.74 m, 1.94 m | 0.92 | 2 |
+| Yellow card | 14 | 93.1% | 91.0% | 0.74 m | 0.58 m, 2.05 m | 0.90 | 2 |
+| Offside | 12 | 92.9% | 92.0% | 0.89 m | 0.77 m, 2.04 m | 0.90 | 2 |
+| Substitution | 8 | 99.0% | 90.4% | 0.60 m | 0.57 m, 1.32 m | 0.97 | 1 |
+| Penalty | 1 | 97.3% | 96.2% | 1.27 m | 0.93 m, 1.41 m | 0.80 | 0 |
+| train | 57 | 97.8% | 89.5% | 0.90 m | 0.71 m, 1.72 m | 0.90 | 7 |
+| valid | 58 | 95.6% | 91.9% | 0.78 m | 0.64 m, 1.89 m | 0.89 | 7 |
+| test | 49 | 94.6% | 85.2% | 0.76 m | 0.60 m, 1.47 m | 0.93 | 5 |
+
+- **The pipeline holds on clips it was not tuned on.** Detection, positions and teams of the 131 are within a few points and centimetres of the 33; the typical clip is the same. The numbers of A1 to A5 are not an artefact of tuning on 33 clips.
+- **Live TVCalib equals the cache on the 33** for these metrics (97.6% against 97.5%, 0.78 m against 0.77 m, purity 0.88 against 0.87), so the comparison of the two groups does not hang on the calibration path.
+- **The valid rate measured nothing.** TVCalib returns a finite matrix for every one of the 5084 frames, also when it is wrong, so "valid" is 100% in both groups and the 95% line was met without saying anything. The calibration error is the measure that works, and it shows the difference: the median is close (0.68 m against 0.58 m), the tail is not (p90 1.93 m against 1.22 m; worst tenth of clips 1.67 m against 0.97 m). 8 of the 131 held-out clips have a calibration error median over 2 m, none of the 33. Three are plain failures: SNGS-143 (Offside, 74 m, 3% of GT players matched), SNGS-138 (Foul, 14.9 m, 46%), SNGS-089 (Yellow card, 8.7 m, 51%). The others are Clearance (051, 147, 098, 024) and one Shots off target (028), 2 to 4 m off. The pipeline has no way to notice any of them; `loss_ndc_total` is the candidate signal and was not looked at here.
+- **Calibration gives first, as expected, but not where expected.** Kick-off, the named border case, is ordinary (calibration error 0.70 m, GT matched 96.6%, purity 0.95; three of its clips are at 1.7 m). The weak classes are Clearance and Shots off target in the tail (p90 2.97 m and 2.81 m) and Foul, Yellow card and Offside in detection (93 to 94% matched), the latter driven by the three failed clips.
+- **Team assignment is not worse on the held-out clips,** it is better in the median (0.93 against 0.88; set pieces crowd the box). The share of clips it gets wrong is about the same: 16 of 125 under 0.7 (13%) against 3 of 32 (9%), down to 0.54. Three clips are excluded for fewer than 100 matched rows: SNGS-137 (31 rows, one labelled player), SNGS-143 (11, the failed calibration), SNGS-147 (62).
+- **Pipeline players matched is higher on the held-out clips** (90.5% against 85.5%). Not followed up; unmatched rows mix false detections with people the labels lack, and set pieces may simply have more of both.
+- **By split nothing stands out.** Test has the lowest match rate (94.6%) and holds two of the three failed clips; train, which the weights are most likely to have seen, is not ahead on position or purity. The table cannot settle what the weights saw.
+- Limits as stated before the run: same broadcasts, no pitch control on the 131, and 4 clips without GT in the window. One correction to the GT rule was needed before scoring (above, "Correction").
+- Open, not started: a check that flags a wrong homography (the three failures are found by GT only), and the team diagnosis on the 19 clips under 0.7 across both groups.
 
 
 ## L1: Commercial licensing (gate before any customer work)

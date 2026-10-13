@@ -71,3 +71,43 @@ def test_a_tile_config_is_its_nb_config_on_the_tile_box_table(
     assert "outputs/nb_player_boxes/" not in body
     for other in (s for stages in TILE_CHAIN.values() for s in stages):
         assert f"outputs/nb_{other}/" not in body, other
+
+
+MIX = {
+    "nb_mix_touch_track_kick": (
+        "nb_touch_track_kick",
+        [
+            (
+                "outputs/nb_touch_track/touches.parquet",
+                "outputs/nb_tile_touch_track/touches.parquet",
+            ),
+            ("outputs/nb_touch_track_kick/", "outputs/nb_mix_touch_track_kick/"),
+        ],
+    ),
+    "nb_mix_attr_track": (
+        "nb_attr_track",
+        [
+            ("outputs/nb_touch_track_kick/", "outputs/nb_mix_touch_track_kick/"),
+            ("outputs/nb_attr_track/", "outputs/nb_mix_attr_track/"),
+        ],
+    ),
+    "nb_mix_attr_gt": (
+        "nb_attr_gt",
+        [
+            ("outputs/nb_touch_gt/touches.parquet", "outputs/nb_tile_touch_gt/touches.parquet"),
+            ("outputs/nb_attr_gt/", "outputs/nb_mix_attr_gt/"),
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("mix", sorted(MIX))
+def test_a_mix_config_takes_the_tile_touches_and_keeps_the_tracker_boxes(mix: str) -> None:
+    original, moved = MIX[mix]
+    text = (REPO_ROOT / "configs" / f"{original}.yaml").read_text()
+    for old, new in moved:
+        assert old in text
+        text = text.replace(old, new)
+    config = yaml.safe_load((REPO_ROOT / "configs" / f"{mix}.yaml").read_text())
+    assert config == yaml.safe_load(text)
+    assert config["pipeline_boxes"] == BOXES

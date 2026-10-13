@@ -534,6 +534,19 @@ In the low clips the clusters follow how large and how well detected a player is
 
 What follows, not decided: the tracker and the goalkeepers are ruled out, so a fix belongs in the embedding or the crop (crop size normalisation, crops taken only from frames where the box is large enough, or a colour feature next to the embedding). Each would be a new config with its own round, and the lift should be reported next to the purity from here on.
 
+### H1f: track only the frames that are used (2026-10-13)
+
+A side finding of H1: `windows.fitting_window` is 250, so the tracker runs over 250 frames per clip, but `run_clip` keeps a frame only if it has a homography, and homographies exist for frames 1 to 31. The other 219 frames are detected, tracked and thrown away. ByteTrack is online: what it gives on frames 1 to 31 does not depend on later frames. So `fitting_window: 31` should give the same tables in a fraction of the time. Written before the run.
+
+- Config `a2_fit31`: `a2_attack_fallback`, value for value, with `windows.fitting_window: 31` and its own output paths. Nothing else changes; no code change.
+- Run on the 33 cohort clips on the cached homographies and compare the four tables (detections, ball positions, pitch control, ball track) to the stored `outputs/a2_attack_fallback/` tables with exact equality, every column. If they differ, `a2_attack_fallback` is rerun first to tell a change of the window from a run that no longer reproduces.
+- **Adopted** if all four tables are equal: configs from here on (the 164-clip runs first) use 31. Any differing cell: the diff is reported and 250 stays.
+- Reported: run time of both, from the same machine.
+- Not touched: `thesis_baseline` and every existing config keep 250; the goldens are not rerun on 31. The thesis ball stage (`ball_tracker`) reads `fitting_window` as its own `max_frame`, so this holds only for configs on `ball_detector` (A2), which has its own `max_frame`.
+
+- [x] Definition in this doc before the run (2026-10-13)
+- [ ] `configs/a2_fit31.yaml`, run, exact comparison, result written back here
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

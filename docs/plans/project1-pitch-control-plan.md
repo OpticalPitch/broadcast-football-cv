@@ -317,6 +317,21 @@ By action class (held-out classes and the two standard ones) and by split:
 - Open, not started: a check that flags a wrong homography (the three failures are found by GT only), and the team diagnosis on the 19 clips under 0.7 across both groups.
 
 
+### H1b: can the TVCalib loss flag a wrong homography? (2026-10-13)
+
+H1 found that TVCalib returns a matrix for every frame and that a few are far off, which only ground truth shows. TVCalib also returns its own fit loss per frame (`loss_ndc_total`, in the homography table, unused by the pipeline so far). Question: does that loss tell the wrong homographies from the right ones, so the pipeline could drop them without ground truth? A diagnosis on the tables of the H1 run, no new run, no pipeline change. Written before the loss was set against the error; only its overall spread is known (median 0.0115, maximum 0.75 over the 5084 frames).
+
+- Unit: a frame of the H1 run with at least 4 GT boxes (the minimum a homography fit needs). Its calibration error is the median over its GT boxes of the H1 calibration error.
+- A frame is **wrong** with a calibration error over 2 m (the line used in the H1 result) and **failed** over 5 m (the match gate: beyond it no player is matched).
+- Score: the loss as a detector of wrong frames. ROC AUC, and the share of wrong and of failed frames caught at the loss threshold that drops 1% of the frames that are not wrong.
+- The threshold is chosen on the clips of train and valid and scored on the clips of test, so it is not picked on the frames it is judged on. The same numbers on all 164 clips are reported next to it. Test holds 3 of the 8 clips H1 named, valid 4, train 1: few clips, so per-clip counts are given too (a clip counts as caught when at least half of its wrong frames are).
+- Read as **separates** if, on test with the threshold from train and valid, at least 80% of the wrong frames and every failed frame are caught while at most 1% of the other frames are dropped. Otherwise **does not separate**, and the loss is not built into the pipeline.
+- Whatever the result: a threshold in the pipeline is a new config and its own plan step, not part of this diagnosis. Other signals (a homography that jumps between neighbouring frames, players projected outside the pitch) are not looked at here.
+
+- [ ] Definition in this doc before the loss is set against the error
+- [ ] Diagnosis and result written back here
+
+
 ## L1: Commercial licensing (gate before any customer work)
 
 Licensing homework only, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts.

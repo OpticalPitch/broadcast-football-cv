@@ -54,6 +54,15 @@ CLIP_STATS = {
     "purity": 0.1,
 }
 
+_GT_DTYPES = {
+    "frame_idx": "int64",
+    "x_m": "float64",
+    "y_m": "float64",
+    "track_id": "int64",
+    "foot_x_px": "float64",
+    "foot_y_px": "float64",
+}
+
 Row = dict[str, object]
 
 
@@ -105,7 +114,8 @@ def gt_players(
                 "foot_y_px": float(box["y"] + box["h"]) if box else float("nan"),
             }
         )
-    return pd.DataFrame(rows, columns=GT_COLUMNS)
+    # Typed also when the clip has no row, so stacked clips keep their dtypes.
+    return pd.DataFrame(rows, columns=GT_COLUMNS).astype(_GT_DTYPES)
 
 
 def check_reference(gt: pd.DataFrame, reference: pd.DataFrame) -> int:

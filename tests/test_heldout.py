@@ -146,6 +146,9 @@ def test_gt_players_keeps_players_on_the_pitch_in_the_window() -> None:
     ]
     assert gt[["foot_x_px", "foot_y_px"]].values.tolist() == [[115.0, 280.0]] * 3
     assert len(gt_players(labels, CLIP, max_frame=2, margin_m=0.0)) == 2
+    # A clip without GT in the window stacks without changing the dtypes.
+    none = gt_players(labels, CLIP, max_frame=0, margin_m=1.0)
+    assert none.empty and pd.concat([none, gt]).dtypes.equals(gt.dtypes)
     assert set(gt["action_class"]) == {"Foul"} and set(gt["clip_id"]) == {"SNGS-001"}
 
 

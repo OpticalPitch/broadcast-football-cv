@@ -1770,6 +1770,14 @@ Pass rule, read on the pipeline ball, ±5: the share of right players is at leas
 
 Expected, before building: a clear gain on the ground-truth ball, where the tile sits as in D1 (ceiling 96.2% covered). Less on the pipeline ball, where the tile follows a ball that is not there on every frame and not always right. Whether 83.9% is reached is open. Compute by estimate: an hour of tile detection per ball, 50 minutes for the chain.
 
+Fixed at the build, before the first run (2026-10-13); the values the definition left to the config:
+
+- Run kind `tile_boxes`, configs `nb_tile_boxes_gt` and `nb_tile_boxes_track` (`bfcv.touch.tile_boxes`). Each reads the table of `nb_player_boxes`, keeps its rows as they are and writes them with the added boxes to `outputs/<config>/player_boxes.parquet`. `bfcv eval` on them is the eval of step A, unchanged.
+- The ball. Ground-truth ball: the labelled ball box of the frame, no interpolation, as `nb_pose_gt` takes it. Pipeline ball: the track with its own bridged frames, and lost runs of up to 10 frames interpolated (`ball_max_bridge: 10`), as `nb_pose_track` takes it, so that a tile exists wherever the pose is read.
+- Ids. IoU bound of the link: 0.3 (`link_min_iou`). Pairs with the previous frame's added boxes are one to one, largest IoU first, so two boxes never share an id on a frame. Only the frame directly before counts: after a frame without an added box of that player (no tile, or the tracker had the player there) the id is new. Added ids start at 100000 per clip (`first_id`; the tracker's end at 1345).
+- A tile box is compared with every tracker box of the frame (`overlap_iou: 0.5`). Boxes cut by the tile edge are not treated apart; the definition has no rule for them.
+- Chain configs `nb_tile_*` (`nb_tile_pose_gt`, `nb_tile_touch_gt`, `nb_tile_attr_gt`, `nb_tile_pose_track`, `nb_tile_touch_track`, `nb_tile_touch_track_kick`, `nb_tile_attr_track`): the `nb_*` ones with the box table and the output paths moved, checked by `tests/test_nb_chain_configs.py`.
+
 - [x] Definition and pass rule in this doc before anything is built (2026-10-13)
 - [ ] Tile boxes, merge and ids; two box tables; step A numbers
 - [ ] Chain on both balls, numbers written back here

@@ -379,6 +379,7 @@ def test_every_config_sets_the_player_margin() -> None:
             "a2_ball_track": 3.0,
             "a2_ball_fallback": 3.0,
             "a2_attack_fallback": 3.0,
+            "a2_fit31": 3.0,
         }.get(path.stem, 0.0)
         assert margin == expected, path.stem
 
@@ -391,6 +392,7 @@ def test_only_the_latest_a2_configs_vote_the_attacking_team() -> None:
             "a2_ball_track",
             "a2_ball_fallback",
             "a2_attack_fallback",
+            "a2_fit31",
         ):
             assert (pc.attack_team, pc.attack_gate_m) == ("clip", 5.0)
         else:
@@ -428,7 +430,7 @@ def test_only_a2_ball_track_and_fallback_have_a_ball_track() -> None:
     for path in _pipeline_config_paths():
         has_track = load_config(path).ball_track is not None
         assert has_track == (
-            path.stem in ("a2_ball_track", "a2_ball_fallback", "a2_attack_fallback")
+            path.stem in ("a2_ball_track", "a2_ball_fallback", "a2_attack_fallback", "a2_fit31")
         ), path.stem
 
 
@@ -448,14 +450,31 @@ def test_a2_attack_fallback_differs_from_ball_fallback_only_in_the_attack_fallba
     pc = dict(depth["pitch_control"])
     assert pc.pop("attack_fallback") == "farther_from_goal" and pc == base["pitch_control"]
     for path in _pipeline_config_paths():
-        expected = "farther_from_goal" if path.stem == "a2_attack_fallback" else "frame"
+        latest = path.stem in ("a2_attack_fallback", "a2_fit31")
+        expected = "farther_from_goal" if latest else "frame"
         assert load_config(path).pitch_control.attack_fallback == expected, path.stem
 
 
 def test_only_a2_ball_fallback_has_a_fallback() -> None:
     for path in _pipeline_config_paths():
         has_fallback = load_config(path).ball_fallback is not None
-        assert has_fallback == (path.stem in ("a2_ball_fallback", "a2_attack_fallback")), path.stem
+        assert has_fallback == (
+            path.stem in ("a2_ball_fallback", "a2_attack_fallback", "a2_fit31")
+        ), path.stem
+
+
+def test_a2_fit31_differs_from_attack_fallback_only_in_the_fitting_window() -> None:
+    base, fit = _raw_config("a2_attack_fallback"), _raw_config("a2_fit31")
+    changed = {k for k in base.keys() | fit.keys() if base.get(k) != fit.get(k)}
+    assert changed == {"windows", "outputs"}
+    assert fit["windows"] == {**base["windows"], "fitting_window": 31}
+    cfg = load_config(REPO_ROOT / "configs" / "a2_fit31.yaml")
+    # The tracked frames are the pitch control window, the frames with a homography.
+    assert cfg.fitting_window == 2 * cfg.frame_window + 1
+    assert cfg.ball_detector is not None and cfg.ball_detector.max_frame == cfg.fitting_window
+    for path in _pipeline_config_paths():
+        if path.stem != "a2_fit31":
+            assert load_config(path).fitting_window == 250, path.stem
 
 
 def test_ball_fallback_without_ball_detector_raises() -> None:

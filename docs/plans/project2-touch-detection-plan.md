@@ -1613,7 +1613,28 @@ Scope: touch detection and attribution (pose, features, stacked-tree detector, k
 - Run time by estimate: about 17,000 frames at about 0.4 s, two hours.
 
 - [x] Definition in this doc before the run (2026-10-13)
-- [ ] `nb_player_boxes`: run kind, config, eval; run and numbers written back here
+- [x] `nb_player_boxes`: run kind, config, eval (`bfcv.touch.player_boxes`); run and numbers written back here (2026-10-13)
+
+Result (run 2026-10-13, 60 minutes for 33 clips, 0.2 s per frame; eval on commit `0634259`). `outputs/eval/nb_player_boxes__06342591a0b1.parquet`, pairs in `outputs/nb_player_boxes/pairs.parquet`.
+
+| | All | Corner | Direct free-kick |
+|---|---|---|---|
+| Window frames with ground-truth boxes | 17,234 | 10,053 | 7,181 |
+| Ground-truth boxes, pipeline boxes | 263,642, 266,044 | 152,639, 153,360 | 111,003, 112,684 |
+| Ground-truth boxes found (IoU 0.5) | 91.0% | 90.4% | 91.8% |
+| Pipeline boxes right | 90.2% | 90.0% | 90.4% |
+| Toucher covered, of 373 | 89.3% | 87.7% | 91.8% |
+| Toucher covered at IoU 0.3 | 92.8% | 92.5% | 93.2% |
+| Per ground-truth player: share of its frames on its main track, median and worst tenth | 0.56, 0.33 | 0.55, 0.33 | 0.58, 0.33 |
+| Per ground-truth player: pipeline tracks, median and 90th percentile | 7, 17 | 7, 17 | 6, 16 |
+| Per pipeline track: share on its main player, median and worst tenth | 1.00, 0.60 | 1.00, 0.64 | 1.00, 0.58 |
+
+- **Expectation narrowly not met: 89.3% of the touching players have a box, 90% was the line.** 40 of the 373 labelled touches cannot be given to the right player whatever the chain does, so the ceiling of "right player" is 89.3%, at the level the chain reaches on ground-truth boxes with the pipeline ball (88.9%) and under what it reaches with the ground-truth ball (93.4%). Step B is run as planned; the pass rule on the right player (at most 5 points lower) is within reach only if nearly every covered touch is attributed right.
+- **Where the 40 are:** 15 have no pipeline box near the player at all (best IoU under 0.1), 17 have one that overlaps too little (3 between 0.1 and 0.3, 14 between 0.3 and 0.5), and for 8 the overlapping box was paired with another ground-truth player, which is two players in one box.
+- **The kick and the first contact are hit hardest.** The taker has no box at 9 of 31 kicks (29%) and the player of the second touch at 8 of 28 (29%), against 23 of 314 for all later touches (7%). The taker stands at the edge of the frame or the pitch, the first contact is in the crowd. These are the two touches the applications are built on.
+- **Boxes are found about as often as they are right** (91.0% and 90.2%), and the pipeline has about as many boxes as the labels. No box is without a track id.
+- **Identity does not hold over a window.** A track is clean while it lasts (a median track is on one player for all of its frames; the worst tenth 60%), but a ground-truth player is spread over a median 7 tracks, with only 56% of its frames on the longest. Over 31 frames this did not show (H1e). The touch chain reads ids frame by frame and is not hurt by this; anything that follows a player through a window (passes between the same two players, a player's team from his track) will be.
+- Run time half the estimate: no test-time cost beyond the tracker itself, 0.2 s per frame.
 
 ### Step B: the chain on the pipeline boxes
 

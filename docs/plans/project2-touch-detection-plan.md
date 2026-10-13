@@ -1595,6 +1595,37 @@ Built 2026-10-09, `bfcv.demo` and `configs/demo.yaml`; start with `uv run --grou
 - Checked on the cohort: all 33 clips load on both balls without an error (Streamlit's `AppTest`), the cards of two clips match the stored rows.
 - Streamlit (Apache 2.0, https://github.com/streamlit/streamlit) is its own dependency group; the pinned packages of the pipeline did not move in the lock file. The server is bound to localhost, since the page shows SoccerNet frames.
 
+## NB: the chain without ground-truth boxes (2026-10-13)
+
+Every touch number so far uses the GSR ground-truth player boxes, also in the "pipeline ball" variant: the pose is taken on them, the distances to the ball are measured to them, and the touching player is one of them. On other footage there are none. This step replaces them with the pipeline's own tracked player boxes and measures what the chain loses. Scope, order and pass rule approved by the analyst and written before any run.
+
+Scope: touch detection and attribution (pose, features, stacked-tree detector, kick from the rest, learned attribution). These need boxes only, no teams and no homography inside the windows. The applications (first contact, pass reception, pressure) also need teams and positions, which today come from the label teams and the label homographies; they are not part of this step and get their own plan.
+
+### Step A: pipeline player boxes over the label windows
+
+- Config `nb_player_boxes`: the player tracker of `a2_attack_fallback` (Soccana, ByteTrack, same settings) on the frames of each label window, padded by `pad_frames` on both sides as the other window runs are. One table, `outputs/nb_player_boxes/player_boxes.parquet`: clip, frame, pipeline track id, box, confidence. Player class only; referees are dropped, as the ground-truth boxes hold players and goalkeepers only. One clip at a time into parts, resumable.
+- Scored against the ground-truth boxes on the window frames (unpadded) that have at least one, `bfcv eval nb_player_boxes`:
+  - Pairs: per frame, Hungarian on IoU, a pair counts from IoU 0.5.
+  - **Ground-truth boxes found:** paired ground-truth boxes over all of them. **Pipeline boxes right:** paired pipeline boxes over all of them (a lower bound: the labels may lack people).
+  - **Toucher covered:** of the 373 labelled touches with a player id, those whose player has a paired pipeline box on the touch frame. This is the ceiling of "right player" for everything after. Also given at IoU 0.3.
+  - **Identity:** per ground-truth player, the share of its paired frames that are on its most frequent pipeline track, and the number of pipeline tracks it has; per pipeline track, the share of its paired frames on its most frequent ground-truth player. Medians, and the worst tenth.
+- Expectation, no rule: toucher covered at 90% or more. The attribution on ground-truth boxes is right in 88.9% (pipeline ball) and 93.4% (ground-truth ball) of the touches, so a coverage under 90% would decide step B before it runs. The touches happen where players stand close together, so the coverage is expected below the overall share of boxes found.
+- Run time by estimate: about 17,000 frames at about 0.4 s, two hours.
+
+- [x] Definition in this doc before the run (2026-10-13)
+- [ ] `nb_player_boxes`: run kind, config, eval; run and numbers written back here
+
+### Step B: the chain on the pipeline boxes
+
+- A touch config reads its player boxes from `paths.player_boxes` when the key is set and from the labels when it is not. Nothing else changes in any stage; every existing config gives what it gave.
+- Configs `*_nb`, the chain on the stacked-tree touches with the boxes swapped, on both balls: pose for the 5 nearest players, detector, kick from the rest, learned attribution. The ground-truth ball with pipeline boxes separates what the boxes cost from what the ball costs; the pipeline ball with pipeline boxes is the chain without any ground truth in its input.
+- Touches are scored as before, against `data/labels/touches.csv` at ±2 and ±5 frames.
+- **Right player** needs a bridge, since the labels name ground-truth track ids and the chain now names pipeline track ids: the labelled player's ground-truth box on the frame is paired with a pipeline box as in step A (IoU 0.5), and the attributed box is right if it is that one. A labelled player without a paired pipeline box counts as wrong and is counted separately. The same bridge gives the attribution model its training target.
+- Pass rule, per ball, against the chain on ground-truth boxes on the same ball (the stacked chain: pipeline ball precision 74.7%, recall 75.4%, right player 88.9%; ground-truth ball 86.6%, 85.7%, 93.4%): **holds without ground-truth boxes** if the touch F1 at ±5 is at most 5 points lower and the share of right players is at most 5 points lower. Read on the pipeline ball; the ground-truth ball is reported next to it.
+
+- [ ] Box source switch, `*_nb` configs
+- [ ] Runs on both balls, numbers written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

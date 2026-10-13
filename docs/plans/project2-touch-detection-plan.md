@@ -1755,7 +1755,7 @@ By the outcomes fixed beforehand ("clearly more" is 10 or more of the 40):
 
 What follows: boxes from a tile around the ball, added to the tracker's boxes, would lift the coverage from 89.3% to at most 96.2% at the pipeline's confidence. "At most" twice over: the tile here sits on the ground-truth ball, and the count is of single frames, where a chain needs the added boxes to carry an id. The build is its own step with its own rule.
 
-### Step D2: boxes from a tile around the ball, added to the tracker's (approved 2026-10-13, not started)
+### Step D2: boxes from a tile around the ball, added to the tracker's (2026-10-13)
 
 D1: a tile around the ball finds 26 of the 40 touching players the pipeline has no box for, and each reading lacks a few the tracker has. So the tile's boxes are added to the tracker's. Plan, confidence and pass rule approved by the analyst on 2026-10-13, written before anything was built or run.
 
@@ -1779,8 +1779,58 @@ Fixed at the build, before the first run (2026-10-13); the values the definition
 - Chain configs `nb_tile_*` (`nb_tile_pose_gt`, `nb_tile_touch_gt`, `nb_tile_attr_gt`, `nb_tile_pose_track`, `nb_tile_touch_track`, `nb_tile_touch_track_kick`, `nb_tile_attr_track`): the `nb_*` ones with the box table and the output paths moved, checked by `tests/test_nb_chain_configs.py`.
 
 - [x] Definition and pass rule in this doc before anything is built (2026-10-13)
-- [ ] Tile boxes, merge and ids; two box tables; step A numbers
-- [ ] Chain on both balls, numbers written back here
+- [x] Tile boxes, merge and ids; two box tables; step A numbers (2026-10-13)
+- [x] Chain on both balls, numbers written back here (2026-10-13)
+
+Result (box runs, chain and all six evals on commit `3d5f588`, 2026-10-13; `outputs/eval/nb_tile_*__3d5f588bae32.parquet`, logs in `outputs/nb_tile_chain/`). Run time: 3 hours for the two box runs side by side, against the hour per ball of the estimate (a 640 px tile at image size 1280 is 1280 by 1280, 1.8 times the pixels of the full frame, and two runs shared the CPU); 49 minutes for the chain, 9 for the evals.
+
+The boxes, scored as step A:
+
+| | Tracker only (step A) | Tile on the ground-truth ball | Tile on the pipeline ball |
+|---|---|---|---|
+| Added boxes over the padded windows | | 22,941 on 11,126 of 17,465 frames | 22,550 on 11,108 frames |
+| Ground-truth boxes found (IoU 0.5) | 91.0% | 91.8% | 91.8% |
+| Pipeline boxes right | 90.2% | 83.8% | 83.9% |
+| Toucher covered, of 373 | 89.3% (333) | 94.4% (352) | 94.1% (351) |
+| Toucher covered at IoU 0.3 | 92.8% | 98.4% | 97.6% |
+| Per ground-truth player: pipeline tracks, median and 90th percentile | 7, 17 | 8, 20 | 8, 21 |
+| Per pipeline track: share on its main player, median and worst tenth | 1.00, 0.60 | 1.00, 0.67 | 1.00, 0.67 |
+| Added ids; frames per id, median, mean, 90th percentile | | 7,694; 1, 3.0, 5 | 8,518; 1, 2.7, 4 |
+
+The chain, ±5 frames, all 33 clips, after the attribution:
+
+| | Ground-truth ball, tracker boxes (`nb`) | Ground-truth ball, with tile boxes | Pipeline ball, tracker boxes (`nb`) | Pipeline ball, with tile boxes |
+|---|---|---|---|---|
+| Detections | 404 | 396 | 417 | 387 |
+| Precision | 84.2% | 84.6% | 71.0% | 76.7% |
+| Recall | 87.0% | 85.7% | 75.7% | 76.0% |
+| F1 | 85.5 | 85.1 | 73.3 | 76.3 |
+| Right player | 80.6% (261 of 324) | 80.9% (258 of 319) | 78.8% (223 of 283) | 78.7% (222 of 282) |
+| Right player: kick | 70.0% (21 of 30) | 82.1% (23 of 28) | 65.4% (17 of 26) | 73.1% (19 of 26) |
+| Right player: first contact | 48.0% (12 of 25) | 41.7% (10 of 24) | 62.5% (10 of 16) | 58.8% (10 of 17) |
+| Right player: later touches | 84.8% | 84.3% | 81.3% | 80.8% |
+| Kick recall | 97.0% | 90.9% | 84.8% | 84.8% |
+| First contact recall | 90.3% | 87.1% | 58.1% | 61.3% |
+
+**By the rule, read on the pipeline ball: not met.** The share of right players is 78.7%, 83.9% was asked for; it does not move (78.8% before). The second half holds: the touch F1 is 76.3, 3.0 points over the `nb` chain where 1 point under was allowed. On the ground-truth ball the same: right player 80.9% against 80.6%, F1 85.1 against 85.5.
+
+- **The tile does what D1 said for the boxes.** The touching player has a box in 94.4% and 94.1% of the 373 touches instead of 89.3%, 19 and 18 players more; D1 gave 26 as the most on single frames. The tile on the pipeline ball is as good as the one on the ground-truth ball here, against the expectation.
+- **The gain does not reach the right player.** Of the found touches with a labelled player (a reading next to the eval, same matching, the totals are the eval's):
+
+| Labelled player on the touch frame | Ground-truth ball, `nb` | with tile | Pipeline ball, `nb` | with tile |
+|---|---|---|---|---|
+| has no box (wrong by definition) | 32 | 17 | 25 | 15 |
+| has an added box: right of found | | 10 of 17 | | 9 of 14 |
+| has a tracker box: right of found | 261 of 292 (89.4%) | 248 of 285 (87.0%) | 223 of 258 (86.4%) | 213 of 253 (84.2%) |
+
+  The players the tile gives a box are named right in about two of three (10 of 17, 9 of 14), which is 10 and 9 touches won. The players the tracker already had are named right 13 and 10 times less. The two cancel.
+- **An added box is a weak candidate, as the loose box of step C was.** Its id does not hold: more than half of the added ids last one frame (59% and 63%), the mean is 3 frames, and the attribution reads a player over 3 frames before and after the touch. The link only looks at the added boxes of the frame before, so a player who is in the tracker on one frame and in the tile on the next changes id each time.
+- **Why the players with a tracker box lose is not shown by this round.** Few touches go to an added box at all (18 on the ground-truth ball, 10 right; 11 on the pipeline ball, 9 right), so the added boxes do not take the touches away directly. What changes is upstream: with 8.5% more boxes the pose is taken on other players, and the detector gives another set of touches (387 against 417 on the pipeline ball). Counted by the box instead of the id (the attributed box on the touch's own frame against the labelled player's ground-truth box there, IoU 0.5) the tile does not gain either: 274 of 319 against 278 of 324, and 226 of 282 against 229 of 283.
+- **The kick gains, the first contact does not.** The taker is named right in 23 of 28 and 19 of 26 found kicks, against 21 of 30 and 17 of 26. The first contact stays at 10 right on both balls.
+- **Precision on the pipeline ball rises by 5.7 points** with the same number of right touches (297 against 296) and 30 detections fewer. Not what the step was built for, and not explained here; the detector alone moves from F1 72.7 to 75.7 on the pipeline ball and from 85.5 to 85.1 on the ground-truth ball.
+- "Pipeline boxes right" falls from 90.2% to 83.8%, as it has to: two of three added boxes pair with no ground-truth box at IoU 0.5 (a second box on a player the tracker has loosely, a box cut by the tile edge, a person the labels lack).
+
+Not adopted: the `nb_*` configs stay on the tracker's boxes for the right player. What follows, not decided, each its own round with its own rule: (1) ids for the added boxes that hold, by linking a tile box to the tracker's track of the frames around it and not only to the added box of the frame before; (2) the tile boxes only where they are needed, at the kick, where they gain on both balls; (3) why precision rises on the pipeline ball, since that part of the result is a gain the rule did not ask for.
 
 ## Milestones
 

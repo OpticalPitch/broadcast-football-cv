@@ -1958,7 +1958,31 @@ Rule, read on the pipeline ball, ±5: **adopted as the chain without ground-trut
 Expected: F1 near 76, right player near 79%. On the ground-truth ball no gain (D4).
 
 - [x] Definition and rule in this doc before the runs (2026-10-13)
-- [ ] Three configs, runs, numbers written back here
+- [x] Three configs, runs, numbers written back here (2026-10-13)
+
+Result (runs and evals on commit `3603b27`, 9 minutes; `outputs/eval/nb_mix_attr_*__3603b27d2110.parquet`, log in `outputs/nb_mix_chain/run.log`). ±5 frames, all 33 clips.
+
+| | Pipeline ball: `nb` | D2 | D3 | D5 | Ground-truth ball: `nb` | D5 |
+|---|---|---|---|---|---|---|
+| Detections | 417 | 387 | 389 | 387 | 404 | 396 |
+| F1 | 73.3 | 76.3 | 76.4 | 76.3 | 85.5 | 85.1 |
+| Right player | 78.8% (223 of 283) | 78.7% (222 of 282) | 79.5% (225 of 283) | 76.2% (215 of 282) | 80.6% (261 of 324) | 79.3% (253 of 319) |
+| Right player: kick | 17 of 26 | 19 of 26 | 20 of 26 | 17 of 26 | 21 of 30 | 20 of 28 |
+| Right player: first contact | 10 of 16 | 10 of 17 | 6 of 15 | 11 of 17 | 12 of 25 | 11 of 24 |
+| Right player: later touches | 81.3% | 80.8% | 82.2% | 78.2% | 84.8% | 83.1% |
+
+**By the rule: not adopted.** The touch F1 is 3.0 points over the `nb` chain (2 asked for), and the share of right players is 2.6 points under it (1 allowed): 76.2% against 78.8%. The expectation of 79% was wrong.
+
+- The touches are those of D2, as they have to be, and their player is named worse on the tracker's boxes than on the boxes the detector saw (76.2% against 78.7%). The detector on the tile boxes finds touches of players the tracker has no box for; on the tracker's boxes these cannot be named right. Splitting the stages does not keep both gains, it keeps the detector's and gives up the 10 players the tile had won.
+- The kick falls back to the 17 of 26 of step B, where the tile had 19 and 20: the taker without a tracker box is the case the tile was good for.
+
+**NB closed (2026-10-13).** What the steps A to D5 say together, on the pipeline ball at ±5:
+
+- **Finding the touches does not need ground-truth boxes.** F1 73.3 on the tracker's boxes and 76.3 to 76.4 with the tile boxes, against 75.1 for the chain on ground-truth boxes.
+- **Naming the player loses about 10 points and no step gets them back.** 88.9% on ground-truth boxes; 78.8% on the tracker's boxes, 78.7% and 79.5% with the tile boxes, 76.2% with the stages split. The rule of step B (83.9%) is met by none. A box for the touching player is there in 94% with the tile; a box that is there is not yet a player named right.
+- Nothing is adopted by a rule, so the `nb_*` configs stay the chain without ground-truth boxes. D3 (`nb_tilelink_*`) has the best numbers on both counts; its lead on the right player (0.7 points, 2 touches) is within the noise D4 found.
+- Left open and not planned: the tie-break by track id in `nearest_players`, the tile only at the kick, a bound on which tile boxes are added.
+- Next, as its own plan: the applications without ground truth (first contact, pass reception, pressure), which need teams over the windows, homographies without labels and an identity that holds over a window (step A: a median of 7 tracks per player).
 
 ## Milestones
 

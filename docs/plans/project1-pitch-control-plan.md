@@ -328,8 +328,27 @@ H1 found that TVCalib returns a matrix for every frame and that a few are far of
 - Read as **separates** if, on test with the threshold from train and valid, at least 80% of the wrong frames and every failed frame are caught while at most 1% of the other frames are dropped. Otherwise **does not separate**, and the loss is not built into the pipeline.
 - Whatever the result: a threshold in the pipeline is a new config and its own plan step, not part of this diagnosis. Other signals (a homography that jumps between neighbouring frames, players projected outside the pitch) are not looked at here.
 
-- [ ] Definition in this doc before the loss is set against the error
-- [ ] Diagnosis and result written back here
+- [x] Definition in this doc before the loss is set against the error (2026-10-13, commit `fa9edc3`)
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. 4887 frames of 158 clips have at least 4 GT boxes; 293 are wrong (over 2 m, in 28 clips), 96 of them failed (over 5 m, in 9 clips). Frame table: `outputs/h1_heldout/h1b_frames.parquet`.
+
+| Threshold from, scored on | Threshold | Frames, wrong, failed | AUC wrong, failed | Other frames dropped | Wrong caught | Failed caught | Clips with wrong frames, caught |
+|---|---|---|---|---|---|---|---|
+| train and valid, test | 0.0246 | 1364, 76, 71 | 0.99, 1.00 | 0.8% | 94.7% | 100% | 7, 5 |
+| train and valid, train and valid | 0.0246 | 3523, 217, 25 | 0.56, 0.84 | 1.0% | 5.1% | 24.0% | 21, 4 |
+| all, all | 0.0236 | 4887, 293, 96 | 0.67, 0.96 | 1.0% | 28.3% | 80.2% | 28, 9 |
+
+- **By the rule as written: separates.** On test, with the threshold from train and valid, 94.7% of the wrong frames and every failed frame are caught and 0.8% of the other frames dropped.
+- **The rule was badly chosen, and the other two rows say what is true.** Almost all wrong frames of test are gross failures (71 of 76 over 5 m), and those the loss finds. On train and valid most wrong frames are 2 to 4 m off, and there the loss is blind: 5% caught, AUC 0.56. Over all clips the loss catches 28% of the wrong frames and 80% of the failed ones. The split decided the verdict, not the signal.
+- **What the loss does: it finds a fit that did not converge.** Failed frames have a median loss of 0.25 against 0.011 for the rest; SNGS-143, 138, 146, 191, 133 and 115 are caught on every failed frame.
+- **What it does not: a fit that converged to the wrong place.** SNGS-089 is 15 m off on 18 frames with a loss of 0.014, an ordinary value; 17 of the 19 failed frames the threshold misses are this clip. Not a mirrored pitch: no flip along the length, the width or both brings any of the 96 failed frames under 2 m.
+- **Nor a moderately wrong one.** The 197 frames between 2 and 5 m off have a median loss of 0.0115, the same as correct frames; 6 are caught. These are the Clearance and Shots off target clips of the H1 tail (098, 024, 051, 028, 155, 091) and they are whole clips, 12 to 31 frames each, not single frames.
+- On the 33 standard clips the threshold drops 2 of 992 frames, so it would not move the cohort numbers.
+- Correlation of loss and error over all frames: Spearman 0.12. The loss is not a measure of calibration quality; it is an alarm for one kind of failure.
+- H1 named 8 clips by their median error. Per frame there are more: 28 clips have at least one frame over 2 m, 9 at least one over 5 m (SNGS-146, 191, 133 and 115 fail on some frames only).
+
+What follows from it, not decided: a loss threshold near 0.024 would be a cheap guard that takes out the collapsed fits (77 of 96 failed frames, at 1% of good frames lost) and leaves the two other kinds, SNGS-089 and the 2 to 4 m clips, untouched. Those need a signal that looks at the scene instead of the fit, as listed above. Building the guard is a new config and its own step.
 
 
 ## L1: Commercial licensing (gate before any customer work)

@@ -212,6 +212,145 @@ Round trip, config `a5_roundtrip`: the first four corners and the first four fre
 - 8 clips, the cohort A1 and A2 were tuned on, and a mild shift (same camera, same pitch, only compression): this says the video path works, not how the pipeline does on other footage.
 
 
+## H1: Held-out test on the labelled GSR clips (2026-10-12)
+
+Goal: every number so far comes from the 33 set-piece clips the pipeline was developed on. The dataset has 164 labelled clips. Measure detection, position error, calibration and team assignment on all 164 and report the 33 and the other 131 apart. Definitions, expectation and limits below were written before any run on the 131.
+
+Clips, counted on the SSD on 2026-10-12 (200 GSR clips, 164 with labels: train 57, valid 58, test 49; challenge 36 without):
+
+- **Standard, 33:** Corner 17, Direct free-kick 16. The cohort of A1 to A5.
+- **Held-out, 131:** Clearance 18, Shots off target 17, Foul 16, Kick-off 15, Shots on target 15, Goal 15, Yellow card 14, Offside 12, Substitution 8, Penalty 1. Never run, looked at or tuned on.
+- Four clips have no ground-truth player in frames 1 to 31: SNGS-125 (Corner), SNGS-077 (Foul), SNGS-190 (Shots off target), SNGS-194 (Clearance). They are run and count in the calibration valid rate only. 17 more clips have ground truth in 12 to 30 of the 31 frames; they count with the frames they have.
+
+Run, config `h1_heldout`:
+
+- `a2_attack_fallback`, value for value, with two changes: a `heldout` section names the ten other action classes next to `cohort.actions` (the standard group), and the homographies come from the config's own live TVCalib run (`outputs/h1_heldout/homographies.parquet`, settings of `a5_roundtrip`: frames 1 to 31, 2000 steps, CPU). Nothing is written under `data/`.
+- All 164 clips are calibrated live, the 33 too, so both groups are on the same calibration path (live TVCalib is not bit-identical to the cache, see A5 part 1). The stored `a2_attack_fallback` run on the cache stands next to it as the reference for the 33.
+- Window: frames 1 to 31, as the cohort. The tracker runs over 250 frames (`windows.fitting_window`), but `run_clip` keeps a frame for the rows and for the team clusters only if it has a valid homography, and calibration covers frames 1 to 31. So the team clusters are fitted on at most 31 frames, not 250; that is also what the cohort got, since the cache holds frames 1 to 31 only (the config comment "frames tracked and used to fit team clusters" names the upper bound). For the held-out clips these are simply the first frames of the clip, open play or a stoppage, not a dead ball.
+- One clip at a time, calibration then pipeline: `bfcv run h1_heldout` calls `run_clip` per clip and writes the clip's tables to `outputs/h1_heldout/parts/<clip_id>/`; a finished clip is not run again, and the cohort tables are put together at the end as `run_pipeline` builds them (`run_pipeline` itself is untouched). The seeds are set before every clip, not once per run, so a resumed run gives what an unbroken one gives. A clip that fails is reported and retried on the next start; tables are written only when every clip is through.
+- A ball stage exists only for Corner and Direct free-kick. The 131 run without one: players, teams and positions, no resting ball, no pitch control. Pitch control error is not part of this round.
+
+Ground truth: built from the label files into `outputs/h1_heldout/gt_detections.parquet`, players and goalkeepers, position `bbox_pitch` bottom middle moved to the corner origin, rows on the pitch only, team `left` or `right`. Checked on 2026-10-12 against `data/reference/detections_gt_full.parquet`: the same rule gives its 18539 rows on the 32 clips with exactly the same positions and sides (the 136 label rows it lacks are off the pitch). The build repeats this check with exact equality before anything is scored.
+
+Correction, 2026-10-13, after the run and before any score was computed: the build's check stopped the first eval. "On the pitch only" gave 18112 rows on the 32 clips, 427 fewer than the reference. The check of 2026-10-12 had compared positions and sides without applying the pitch filter and read the 136 missing rows as "off the pitch". The thesis table keeps players up to 2 m outside the lines (the 427 rows; the 136 are further out). The rule is now `heldout.gt_margin_m: 2.0`, with which the built table equals the reference row for row, and the GT table is written only once it does. No metric, threshold or pipeline output changed.
+
+Metrics, each for standard and held-out, pooled over the rows of the group and as the median and the worst tenth (p10 or p90) over clips; by action class and by split as a second table:
+
+| Question | Metric |
+|---|---|
+| Are the players found? | GT players matched: GT rows with a pipeline player within `match_gate_m` (5 m, Hungarian per frame, `match_players`) over GT rows in frames that have pipeline players. The same over all GT rows of frames 1 to 31, so a frame lost to calibration counts as missed |
+| Is what it finds real? | Pipeline players matched: matched pipeline player rows over all of them (referees left out). Unmatched rows are false detections, players the labels lack, or players projected more than 5 m off |
+| Where does it put them? | Position error: distance of the matched pairs in metres, median and p90 |
+| Does calibration work? | Valid rate: frames with a usable homography over 31 per clip, all 164 clips; clips with no valid frame are listed. Calibration error: the bottom middle of every GT box projected through the pipeline homography against its GT pitch position, median and p90 in metres. This leaves the detector out |
+| Are the teams split right? | Team purity per clip: over matched players with a GT side, each pipeline cluster counts for its majority side; correct rows over all rows. 0.5 is chance. A clip counts only with at least 100 matched player rows that have a GT side (`heldout.purity_min_matched`; a full clip has 400 to 600); clips below it are reported as excluded. Median over clips and the number of clips under 0.7 |
+
+Expectation, written before the run. Not a pass rule, no decision hangs on it; the numbers are reported whatever they are:
+
+- Standard on live TVCalib lands where the cache has it: GT players matched 97.5%, pipeline players matched 85.5%, position error median 0.77 m (`a2_attack_fallback`), team purity median 0.86 (31 clips), all frames valid.
+- Held-out is expected a little worse. It counts as "holds" with GT players matched at 95% or more, position error median at 1.0 m or less, valid frames at 95% or more, calibration error median at 1.0 m or less and team purity median at 0.80 or more. All pooled over the group except purity; "GT players matched" is the first of the two rates, over frames that have pipeline players, the one the 97.5% is.
+- And relative to the 33 on the same calibration path (the standard group of this run, not the cached reference): GT players matched at most 3 points lower, position error median at most 0.2 m higher.
+- The seven lines are in `configs/h1_heldout.yaml` (`heldout.expect`) and `bfcv eval h1_heldout` prints each as met or not met.
+- Calibration is the stage expected to give first: set pieces show the penalty area with many lines, open play in midfield shows few. Kick-off (15 clips, centre circle and halfway line only) is the border case and is looked at on its own.
+
+Limits, known before the run:
+
+- Same broadcasts, same cameras, same pitches as the 33. This is a test of "not tuned on these clips", not of other footage; the domain-shift test of A5 stays open.
+- Held-out for this pipeline's choices (A1 to A5), not for the weights: Soccana and the TVCalib line segmenter were trained on SoccerNet data that may contain these clips. The table by split is the only handle on that.
+- Unmatched pipeline players mix false detections with players the labels do not have, so "pipeline players matched" is a lower bound on precision.
+- Expected run time about 8 hours on CPU (calibration 164 times 91 s, pipeline 164 times about 1.3 min), started with `caffeinate -i`.
+
+- [x] Definition and expectation in this doc and in `configs/h1_heldout.yaml` before the run (2026-10-12)
+- [x] `bfcv run h1_heldout`: all labelled clips, live calibration per clip, unchanged pipeline, per-clip parts (`bfcv.heldout`, `cli._run_heldout`)
+- [x] `bfcv eval h1_heldout`: ground truth from the labels, the five metrics, per group, class and split (`bfcv.eval.heldout`, `cli._eval_heldout`); results in `outputs/eval/`, per-clip numbers in `outputs/h1_heldout/clips.parquet`
+- [x] Night run, numbers and what they mean written back here, "not met" included (2026-10-13, below)
+
+### Result (run 2026-10-12 19:43 to 2026-10-13 02:20, eval on commit `5124f75`)
+
+All 164 clips ran, none failed, none skipped; 6 h 37 min on CPU, 2.4 minutes per clip. `outputs/eval/h1_heldout__5124f7508eaa.parquet`, per clip `outputs/h1_heldout/clips.parquet`.
+
+| | Standard, cached (`a2_attack_fallback`) | Standard, live | Held-out, live |
+|---|---|---|---|
+| Clips, with GT in frames 1 to 31 | 33, 32 | 33, 32 | 131, 128 |
+| GT players matched | 97.5% | 97.6% | 95.7% |
+| GT players matched, over all GT rows | 97.5% | 97.6% | 95.6% |
+| Pipeline players matched | 85.5% | 85.5% | 90.5% |
+| Position error, median, p90 | 0.77 m, 1.72 m | 0.78 m, 1.72 m | 0.83 m, 2.07 m |
+| Frames with a usable homography | 100% | 100% | 100% |
+| Calibration error, median, p90 | 0.56 m, 1.21 m | 0.58 m, 1.22 m | 0.68 m, 1.93 m |
+| Team purity, median over clips | 0.87 | 0.88 | 0.93 |
+| Clips in purity, excluded, under 0.7 | 32, 0, 3 | 32, 0, 3 | 125, 3, 16 |
+| Per clip, median and worst tenth: GT matched | 99.1%, 92.8% | 99.1%, 92.8% | 98.4%, 92.3% |
+| Per clip: position error median | 0.76 m, 1.18 m | 0.77 m, 1.21 m | 0.81 m, 1.66 m |
+| Per clip: calibration error median | 0.55 m, 0.95 m | 0.57 m, 0.97 m | 0.66 m, 1.67 m |
+| Per clip: purity | 0.87, 0.72 | 0.88, 0.72 | 0.93, 0.67 |
+
+Expectation, all seven lines met: GT players matched 95.7% (95% or more), position error median 0.83 m (1.0 m or less), valid frames 100% (95% or more), calibration error median 0.68 m (1.0 m or less), purity median 0.93 (0.80 or more); against the 33 on the same path 1.9 points behind (3 allowed) and 0.04 m behind (0.2 m allowed).
+
+By action class (held-out classes and the two standard ones) and by split:
+
+| | Clips | GT matched | Pipeline matched | Position error median | Calibration error median, p90 | Purity median | Purity under 0.7 |
+|---|---|---|---|---|---|---|---|
+| Corner | 17 | 96.5% | 84.4% | 0.86 m | 0.60 m, 1.26 m | 0.87 | 3 |
+| Direct free-kick | 16 | 98.7% | 86.6% | 0.71 m | 0.57 m, 1.18 m | 0.89 | 0 |
+| Clearance | 18 | 96.7% | 83.6% | 0.83 m | 0.69 m, 2.97 m | 0.88 | 3 |
+| Shots off target | 17 | 95.8% | 88.3% | 0.97 m | 0.81 m, 2.81 m | 0.95 | 0 |
+| Foul | 16 | 94.0% | 84.7% | 0.80 m | 0.67 m, 2.06 m | 0.95 | 1 |
+| Kick-off | 15 | 96.6% | 94.9% | 0.91 m | 0.70 m, 1.89 m | 0.95 | 1 |
+| Shots on target | 15 | 96.9% | 93.8% | 0.69 m | 0.58 m, 1.20 m | 0.92 | 4 |
+| Goal | 15 | 96.5% | 95.2% | 0.95 m | 0.74 m, 1.94 m | 0.92 | 2 |
+| Yellow card | 14 | 93.1% | 91.0% | 0.74 m | 0.58 m, 2.05 m | 0.90 | 2 |
+| Offside | 12 | 92.9% | 92.0% | 0.89 m | 0.77 m, 2.04 m | 0.90 | 2 |
+| Substitution | 8 | 99.0% | 90.4% | 0.60 m | 0.57 m, 1.32 m | 0.97 | 1 |
+| Penalty | 1 | 97.3% | 96.2% | 1.27 m | 0.93 m, 1.41 m | 0.80 | 0 |
+| train | 57 | 97.8% | 89.5% | 0.90 m | 0.71 m, 1.72 m | 0.90 | 7 |
+| valid | 58 | 95.6% | 91.9% | 0.78 m | 0.64 m, 1.89 m | 0.89 | 7 |
+| test | 49 | 94.6% | 85.2% | 0.76 m | 0.60 m, 1.47 m | 0.93 | 5 |
+
+- **The pipeline holds on clips it was not tuned on.** Detection, positions and teams of the 131 are within a few points and centimetres of the 33; the typical clip is the same. The numbers of A1 to A5 are not an artefact of tuning on 33 clips.
+- **Live TVCalib equals the cache on the 33** for these metrics (97.6% against 97.5%, 0.78 m against 0.77 m, purity 0.88 against 0.87), so the comparison of the two groups does not hang on the calibration path.
+- **The valid rate measured nothing.** TVCalib returns a finite matrix for every one of the 5084 frames, also when it is wrong, so "valid" is 100% in both groups and the 95% line was met without saying anything. The calibration error is the measure that works, and it shows the difference: the median is close (0.68 m against 0.58 m), the tail is not (p90 1.93 m against 1.22 m; worst tenth of clips 1.67 m against 0.97 m). 8 of the 131 held-out clips have a calibration error median over 2 m, none of the 33. Three are plain failures: SNGS-143 (Offside, 74 m, 3% of GT players matched), SNGS-138 (Foul, 14.9 m, 46%), SNGS-089 (Yellow card, 8.7 m, 51%). The others are Clearance (051, 147, 098, 024) and one Shots off target (028), 2 to 4 m off. The pipeline has no way to notice any of them; `loss_ndc_total` is the candidate signal and was not looked at here.
+- **Calibration gives first, as expected, but not where expected.** Kick-off, the named border case, is ordinary (calibration error 0.70 m, GT matched 96.6%, purity 0.95; three of its clips are at 1.7 m). The weak classes are Clearance and Shots off target in the tail (p90 2.97 m and 2.81 m) and Foul, Yellow card and Offside in detection (93 to 94% matched), the latter driven by the three failed clips.
+- **Team assignment is not worse on the held-out clips,** it is better in the median (0.93 against 0.88; set pieces crowd the box). The share of clips it gets wrong is about the same: 16 of 125 under 0.7 (13%) against 3 of 32 (9%), down to 0.54. Three clips are excluded for fewer than 100 matched rows: SNGS-137 (31 rows, one labelled player), SNGS-143 (11, the failed calibration), SNGS-147 (62).
+- **Pipeline players matched is higher on the held-out clips** (90.5% against 85.5%). Not followed up; unmatched rows mix false detections with people the labels lack, and set pieces may simply have more of both.
+- **By split nothing stands out.** Test has the lowest match rate (94.6%) and holds two of the three failed clips; train, which the weights are most likely to have seen, is not ahead on position or purity. The table cannot settle what the weights saw.
+- Limits as stated before the run: same broadcasts, no pitch control on the 131, and 4 clips without GT in the window. One correction to the GT rule was needed before scoring (above, "Correction").
+- Open, not started: a check that flags a wrong homography (the three failures are found by GT only), and the team diagnosis on the 19 clips under 0.7 across both groups.
+
+
+### H1b: can the TVCalib loss flag a wrong homography? (2026-10-13)
+
+H1 found that TVCalib returns a matrix for every frame and that a few are far off, which only ground truth shows. TVCalib also returns its own fit loss per frame (`loss_ndc_total`, in the homography table, unused by the pipeline so far). Question: does that loss tell the wrong homographies from the right ones, so the pipeline could drop them without ground truth? A diagnosis on the tables of the H1 run, no new run, no pipeline change. Written before the loss was set against the error; only its overall spread is known (median 0.0115, maximum 0.75 over the 5084 frames).
+
+- Unit: a frame of the H1 run with at least 4 GT boxes (the minimum a homography fit needs). Its calibration error is the median over its GT boxes of the H1 calibration error.
+- A frame is **wrong** with a calibration error over 2 m (the line used in the H1 result) and **failed** over 5 m (the match gate: beyond it no player is matched).
+- Score: the loss as a detector of wrong frames. ROC AUC, and the share of wrong and of failed frames caught at the loss threshold that drops 1% of the frames that are not wrong.
+- The threshold is chosen on the clips of train and valid and scored on the clips of test, so it is not picked on the frames it is judged on. The same numbers on all 164 clips are reported next to it. Test holds 3 of the 8 clips H1 named, valid 4, train 1: few clips, so per-clip counts are given too (a clip counts as caught when at least half of its wrong frames are).
+- Read as **separates** if, on test with the threshold from train and valid, at least 80% of the wrong frames and every failed frame are caught while at most 1% of the other frames are dropped. Otherwise **does not separate**, and the loss is not built into the pipeline.
+- Whatever the result: a threshold in the pipeline is a new config and its own plan step, not part of this diagnosis. Other signals (a homography that jumps between neighbouring frames, players projected outside the pitch) are not looked at here.
+
+- [x] Definition in this doc before the loss is set against the error (2026-10-13, commit `fa9edc3`)
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. 4887 frames of 158 clips have at least 4 GT boxes; 293 are wrong (over 2 m, in 28 clips), 96 of them failed (over 5 m, in 9 clips). Frame table: `outputs/h1_heldout/h1b_frames.parquet`.
+
+| Threshold from, scored on | Threshold | Frames, wrong, failed | AUC wrong, failed | Other frames dropped | Wrong caught | Failed caught | Clips with wrong frames, caught |
+|---|---|---|---|---|---|---|---|
+| train and valid, test | 0.0246 | 1364, 76, 71 | 0.99, 1.00 | 0.8% | 94.7% | 100% | 7, 5 |
+| train and valid, train and valid | 0.0246 | 3523, 217, 25 | 0.56, 0.84 | 1.0% | 5.1% | 24.0% | 21, 4 |
+| all, all | 0.0236 | 4887, 293, 96 | 0.67, 0.96 | 1.0% | 28.3% | 80.2% | 28, 9 |
+
+- **By the rule as written: separates.** On test, with the threshold from train and valid, 94.7% of the wrong frames and every failed frame are caught and 0.8% of the other frames dropped.
+- **The rule was badly chosen, and the other two rows say what is true.** Almost all wrong frames of test are gross failures (71 of 76 over 5 m), and those the loss finds. On train and valid most wrong frames are 2 to 4 m off, and there the loss is blind: 5% caught, AUC 0.56. Over all clips the loss catches 28% of the wrong frames and 80% of the failed ones. The split decided the verdict, not the signal.
+- **What the loss does: it finds a fit that did not converge.** Failed frames have a median loss of 0.25 against 0.011 for the rest; SNGS-143, 138, 146, 191, 133 and 115 are caught on every failed frame.
+- **What it does not: a fit that converged to the wrong place.** SNGS-089 is 15 m off on 18 frames with a loss of 0.014, an ordinary value; 17 of the 19 failed frames the threshold misses are this clip. Not a mirrored pitch: no flip along the length, the width or both brings any of the 96 failed frames under 2 m.
+- **Nor a moderately wrong one.** The 197 frames between 2 and 5 m off have a median loss of 0.0115, the same as correct frames; 6 are caught. These are the Clearance and Shots off target clips of the H1 tail (098, 024, 051, 028, 155, 091) and they are whole clips, 12 to 31 frames each, not single frames.
+- On the 33 standard clips the threshold drops 2 of 992 frames, so it would not move the cohort numbers.
+- Correlation of loss and error over all frames: Spearman 0.12. The loss is not a measure of calibration quality; it is an alarm for one kind of failure.
+- H1 named 8 clips by their median error. Per frame there are more: 28 clips have at least one frame over 2 m, 9 at least one over 5 m (SNGS-146, 191, 133 and 115 fail on some frames only).
+
+What follows from it, not decided: a loss threshold near 0.024 would be a cheap guard that takes out the collapsed fits (77 of 96 failed frames, at 1% of good frames lost) and leaves the two other kinds, SNGS-089 and the 2 to 4 m clips, untouched. Those need a signal that looks at the scene instead of the fit, as listed above. Building the guard is a new config and its own step.
+
+
 ## L1: Commercial licensing (gate before any customer work)
 
 Licensing homework only, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts.

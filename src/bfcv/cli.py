@@ -26,7 +26,10 @@ from bfcv.click import ClickSession, run_click_window
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
+from bfcv.eval.heldout import GT_COLUMNS, check_reference, gt_players, score
+from bfcv.eval.heldout import result_rows as heldout_result_rows
 from bfcv.eval.results import git_revision, results_table, write_results
+from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
 from bfcv.interfaces import FrameClassifier, FrameMotion
 from bfcv.io import (
     ClipInfo,
@@ -39,7 +42,15 @@ from bfcv.io import (
     load_labels,
     save_ball_click,
 )
-from bfcv.pipeline import ClipRun, PipelineConfig, build_stages, run_pipeline, write_run
+from bfcv.pipeline import (
+    ClipRun,
+    PipelineConfig,
+    Stages,
+    build_stages,
+    run_clip,
+    run_pipeline,
+    write_run,
+)
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
@@ -240,6 +251,8 @@ def _run(config: str) -> int:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
     if "videos" in raw:
         return _run_video(path.stem, raw)
+    if "heldout" in raw:
+        return _run_heldout(path.stem, raw)
     cfg = PipelineConfig.from_dict(path.stem, raw)
     outputs = OutputPaths.from_dict(raw["outputs"])
     golden = (REPO_ROOT / GOLDEN_DIR).resolve()
@@ -347,6 +360,208 @@ def _run_video(name: str, raw: Mapping[str, Any]) -> int:
         f"detections {len(run.detections)} rows, ball {len(run.ball)} clips, "
         f"pitch control {len(run.pitch_control)} rows, {track}skipped {len(run.skipped)} clips"
     )
+    return 0
+
+
+def _heldout_configs(
+    name: str, raw: Mapping[str, Any]
+) -> tuple[PipelineConfig, HeldoutConfig, OutputPaths] | None:
+    """The configs of a held-out run, or None (with a message) if it would write under
+    ``data/``."""
+    cfg = PipelineConfig.from_dict(name, raw)
+    held = HeldoutConfig.from_dict(raw, cfg.actions)
+    outputs = OutputPaths.from_dict(raw["outputs"])
+    data = (REPO_ROOT / "data").resolve()
+    written = [*outputs.all(), cfg.homographies, *held.written(), held.results_dir]
+    protected = [p for p in written if (REPO_ROOT / p).resolve().is_relative_to(data)]
+    if protected:
+        print(
+            f"bfcv: a held-out run writes nothing under data/: {', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+        return None
+    return cfg, held, outputs
+
+
+def _run_heldout(name: str, raw: Mapping[str, Any]) -> int:
+    """H1: every labelled clip, calibrated live, one clip at a time and resumable."""
+    configs = _heldout_configs(name, raw)
+    if configs is None:
+        return 1
+    cfg, held, outputs = configs
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+        tvcalib = tvcalib_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+
+    clips = discover_setpiece_clips(root, cfg.splits, (*cfg.actions, *held.actions))
+    n_standard = sum(c.action_class in cfg.actions for c in clips)
+    print(
+        f"config {cfg.name}  clips {len(clips)} "
+        f"({STANDARD} {n_standard}, {HELDOUT} {len(clips) - n_standard})",
+        flush=True,
+    )
+    cohort = pd.DataFrame(
+        [(c.split, c.clip_id, c.action_class) for c in clips],
+        columns=["split", "clip_id", "action_class"],
+    )
+    (REPO_ROOT / held.cohort).parent.mkdir(parents=True, exist_ok=True)
+    cohort.to_parquet(REPO_ROOT / held.cohort, index=False)
+
+    # One clip at a time, calibration then pipeline, so a run that stops has whole
+    # clips and one that goes wrong shows it on the first clip.
+    cache = REPO_ROOT / cfg.homographies
+    calibrated = cached_clip_ids(cache)
+    stages: Stages | None = None
+    runs: list[tuple[str, ClipRun]] = []
+    failed: list[str] = []
+    for i, clip in enumerate(clips):
+        part_dir = REPO_ROOT / held.parts_dir / clip.clip_id
+        run = read_part(part_dir)
+        if run is None:
+            if clip.clip_id not in calibrated:
+                image = load_frame(clip.clip_path, 1)
+                try:
+                    if image is None:
+                        raise RuntimeError("frame 1 is missing")
+                    rows = calibrate(
+                        clip,
+                        (image.shape[1], image.shape[0]),
+                        tvcalib,
+                        REPO_ROOT / held.work_dir / clip.clip_id,
+                        held.calibration,
+                    )
+                    add_to_cache(cache, rows, [clip.clip_id])
+                    calibrated.add(clip.clip_id)
+                except (RuntimeError, subprocess.CalledProcessError) as e:
+                    # The clip stays without homographies and the pipeline skips it.
+                    print(f"  [{i + 1}] {clip.clip_id}: calibration failed: {e}", file=sys.stderr)
+            if not cache.is_file():
+                failed.append(clip.clip_id)
+                continue
+            try:
+                if stages is None:
+                    stages = build_stages(cfg, REPO_ROOT)
+                stages = replace(stages, calibrator=TVCalibCache(cache))
+                # Seeded per clip, so a resumed run gives what an unbroken one gives.
+                set_deterministic(cfg.seed)
+                run = run_clip(clip, stages, cfg)
+            except Exception as e:  # one clip must not end a run of hours
+                print(f"  [{i + 1}] {clip.clip_id}: failed: {e!r}", file=sys.stderr)
+                failed.append(clip.clip_id)
+                continue
+            write_part(part_dir, run)
+        runs.append((clip.clip_id, run))
+        _print_clip(i, clip, run)
+    if failed:
+        print(
+            f"bfcv run: {len(failed)} clips failed, no tables written; run again to retry: "
+            f"{', '.join(failed)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    combined = combine(runs)
+    for out in write_run(combined, outputs, REPO_ROOT):
+        print(f"wrote: {out}")
+    print(
+        f"detections {len(combined.detections)} rows, ball {len(combined.ball)} clips, "
+        f"pitch control {len(combined.pitch_control)} rows, "
+        f"skipped {len(combined.skipped)} clips"
+    )
+    for clip_id, reason in combined.skipped:
+        print(f"  skipped {clip_id}: {reason}")
+    return 0
+
+
+def _heldout_gt(held: HeldoutConfig, cohort: pd.DataFrame, max_frame: int) -> pd.DataFrame:
+    """The GT players of the cohort, built from the labels on the first call. The table
+    is written only once it reproduces the reference."""
+    path = REPO_ROOT / held.gt_detections
+    if path.is_file():
+        return pd.read_parquet(path)
+    reference = pd.read_parquet(REPO_ROOT / held.reference_gt)
+    root = gsr_root(REPO_ROOT / ".env")
+    parts = [
+        gt_players(
+            load_labels(root / split / clip_id),
+            ClipInfo(split, clip_id, root / split / clip_id, action, 0),
+            max_frame,
+            held.gt_margin_m,
+        )
+        for split, clip_id, action in cohort.itertuples(index=False, name=None)
+    ]
+    gt = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=GT_COLUMNS)
+    check_reference(gt, reference)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    gt.to_parquet(path, index=False)
+    return gt
+
+
+def _eval_heldout(name: str, raw: Mapping[str, Any]) -> int:
+    """H1: detection, position error, calibration and team purity per clip group."""
+    configs = _heldout_configs(name, raw)
+    if configs is None:
+        return 1
+    cfg, held, outputs = configs
+    n_frames = 2 * cfg.frame_window + 1
+    try:
+        cohort = pd.read_parquet(REPO_ROOT / held.cohort)
+        detections = pd.read_parquet(REPO_ROOT / outputs.detections)
+        reference_gt = pd.read_parquet(REPO_ROOT / held.reference_gt)
+        gt = _heldout_gt(held, cohort, n_frames)
+        n_checked = check_reference(gt, reference_gt)
+    except FileNotFoundError as e:
+        print(f"bfcv eval: missing input: {e.filename or e}", file=sys.stderr)
+        return 1
+    except (RuntimeError, ValueError) as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    print(f"GT from the labels equals {held.reference_gt} on {n_checked} clips")
+
+    def scored(dets: pd.DataFrame, homographies: Path, clips: pd.DataFrame) -> list:
+        scores = score(
+            clips,
+            dets,
+            gt,
+            TVCalibCache(REPO_ROOT / homographies),
+            n_frames,
+            held.match_gate_m,
+            held.purity_min_matched,
+        )
+        return [scores, heldout_result_rows(scores, cfg.actions, held.purity_low, held.expect)]
+
+    scores, rows = scored(detections, cfg.homographies, cohort)
+    if held.reference_run is not None:
+        ref = held.reference_run
+        standard = cohort[cohort["action_class"].isin(cfg.actions)]
+        _, ref_rows = scored(
+            pd.read_parquet(REPO_ROOT / ref.detections), ref.homographies, standard
+        )
+        rows += [
+            {**r, "variant": f"{STANDARD}_cached"}
+            for r in ref_rows
+            if r["check"] == "heldout" and r["variant"] == STANDARD
+        ]
+
+    (REPO_ROOT / held.clips).parent.mkdir(parents=True, exist_ok=True)
+    scores.clips.to_parquet(REPO_ROOT / held.clips, index=False)
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    out = write_results(df, REPO_ROOT / held.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    groups = df[df["variant"].isin([STANDARD, f"{STANDARD}_cached", HELDOUT])]
+    wide = groups[groups["check"] == "heldout"].pivot(
+        index="metric", columns="variant", values="value"
+    )
+    print(wide.loc[[m for m in dict.fromkeys(groups["metric"]) if m in wide.index]].to_string())
+    for r in df[df["check"] == "heldout_expectation"].itertuples():
+        print(f"expectation {r.metric}: {'met' if r.value else 'not met'}")
+    print(f"per clip: {held.clips}")
+    print(f"results: {out}")
     return 0
 
 
@@ -1808,6 +2023,8 @@ def _eval(config: str) -> int:
         return _eval_classifier(ClassifierRunConfig.from_dict(path.stem, raw))
     if "contact" in raw:
         return _eval_contact(ContactRunConfig.from_dict(path.stem, raw))
+    if "heldout" in raw:
+        return _eval_heldout(path.stem, raw)
     cfg = load_eval_config(path)
     try:
         rows = run_eval(cfg, REPO_ROOT)

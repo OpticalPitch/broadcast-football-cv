@@ -11,6 +11,7 @@ from typing import Any
 
 import yaml
 
+from bfcv.detection import SoccanaWeights, YoloTrackConfig
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.touch.ball_track import ChainBallConfig
 from bfcv.touch.camera_motion import LkMotionConfig
@@ -1539,4 +1540,66 @@ class PressureRunConfig:
             far_m=float(score["far_m"]),
             results_dir=Path(score["results_dir"]),
             output=Path(d["outputs"]["pressure"]),
+        )
+
+
+@dataclass(frozen=True)
+class PlayerBoxesRunConfig:
+    """NB: the pipeline's player tracker over the padded touch label windows.
+
+    Attributes:
+        name: config name.
+        seed: seed set before every clip.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows: window file, relative to the repo root; only labelled clips run.
+        touches: touch label file, for the labelled players the eval looks for.
+        pad_frames: frames tracked before and after each window.
+        weights: detector weights.
+        player_class: detector class id of players; other classes are dropped.
+        tracker: tracker arguments, as ``player_tracker`` of the pipeline configs.
+        parts_dir: ``<parts_dir>/<clip_id>.parquet`` per finished clip.
+        output: box table (``bfcv.touch.player_boxes.PLAYER_BOX_COLUMNS``).
+        pairs: pairs with the ground-truth boxes, written by ``eval``.
+        min_iou: a pipeline box and a ground-truth box are a pair from this IoU.
+        loose_iou: second, looser bound the touch coverage is also given at.
+        results_dir: directory of the per-run results tables.
+    """
+
+    name: str
+    seed: int
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    pad_frames: int
+    weights: SoccanaWeights
+    player_class: int
+    tracker: YoloTrackConfig
+    parts_dir: Path
+    output: Path
+    pairs: Path
+    min_iou: float
+    loose_iou: float
+    results_dir: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> PlayerBoxesRunConfig:
+        boxes, score = d["player_boxes"], d["score"]
+        return cls(
+            name=name,
+            seed=int(d["seed"]),
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            pad_frames=int(boxes["pad_frames"]),
+            weights=SoccanaWeights(**d["weights"]),
+            player_class=int(d["player_class"]),
+            tracker=YoloTrackConfig.from_dict(d["player_tracker"], str(d["device"])),
+            parts_dir=Path(d["outputs"]["parts_dir"]),
+            output=Path(d["outputs"]["player_boxes"]),
+            pairs=Path(d["outputs"]["pairs"]),
+            min_iou=float(score["min_iou"]),
+            loose_iou=float(score["loose_iou"]),
+            results_dir=Path(score["results_dir"]),
         )

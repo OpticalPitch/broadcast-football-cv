@@ -23,6 +23,7 @@ from bfcv.calibration import (
     tvcalib_root,
 )
 from bfcv.click import ClickSession, run_click_window
+from bfcv.detection import UltralyticsTracker, resolve_weights
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
@@ -107,6 +108,7 @@ from bfcv.touch.config import (
     FirstContactRunConfig,
     ModelConfig,
     PassReceptionRunConfig,
+    PlayerBoxesRunConfig,
     PoseRunConfig,
     PressureRunConfig,
     RestKickRunConfig,
@@ -164,6 +166,13 @@ from bfcv.touch.first_contact import (
 from bfcv.touch.first_contact import result_rows as first_contact_result_rows
 from bfcv.touch.gt_boxes import GtBall, GtBox, gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
+from bfcv.touch.player_boxes import (
+    boxes_by_frame,
+    identity,
+    pair_clip,
+    touches_covered,
+    track_clip,
+)
 from bfcv.touch.pose import RtmlibPoseEstimator
 from bfcv.touch.rest_kick import (
     kick_from_rest,
@@ -236,6 +245,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "player_boxes" in raw:
+        return _run_player_boxes(PlayerBoxesRunConfig.from_dict(path.stem, raw))
     if "pressure" in raw:
         return _run_pressure(PressureRunConfig.from_dict(path.stem, raw))
     if "pass_reception" in raw:
@@ -760,6 +771,164 @@ def _run_depth(cfg: DepthRunConfig) -> int:
     print(f"wrote: {cfg.output}")
     for line in depth_summary_lines(runs):
         print(line)
+    return 0
+
+
+def _player_box_clips(cfg: PlayerBoxesRunConfig) -> tuple[list[ClipInfo], dict] | None:
+    """The labelled clips of the cohort and their windows, or None (with a message)."""
+    data = (REPO_ROOT / "data").resolve()
+    written = [cfg.parts_dir, cfg.output, cfg.pairs, cfg.results_dir]
+    protected = [p for p in written if (REPO_ROOT / p).resolve().is_relative_to(data)]
+    if protected:
+        print(
+            f"bfcv: player boxes write nothing under data/: {', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv: {e}", file=sys.stderr)
+        return None
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    clips = [
+        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
+    ]
+    if not clips:
+        print(f"bfcv: no labelled clip in {cfg.windows}", file=sys.stderr)
+        return None
+    return clips, windows
+
+
+def _run_player_boxes(cfg: PlayerBoxesRunConfig) -> int:
+    """NB: track the players over the padded label windows, one clip at a time."""
+    found = _player_box_clips(cfg)
+    if found is None:
+        return 1
+    clips, windows = found
+    print(f"config {cfg.name}  clips {len(clips)}", flush=True)
+    tracker: UltralyticsTracker | None = None
+    tables: list[pd.DataFrame] = []
+    for i, clip in enumerate(clips):
+        part = REPO_ROOT / cfg.parts_dir / f"{clip.clip_id}.parquet"
+        if part.is_file():
+            rows = pd.read_parquet(part)
+        else:
+            if tracker is None:
+                tracker = UltralyticsTracker.from_weights(resolve_weights(cfg.weights), cfg.tracker)
+            window = windows[clip.clip_id]
+            frames = range(
+                max(1, window.start_frame - cfg.pad_frames), window.end_frame + cfg.pad_frames + 1
+            )
+            # Seeded per clip, so a resumed run gives what an unbroken one gives.
+            set_deterministic(cfg.seed)
+            rows = track_clip(
+                clip,
+                frames,
+                lambda f, clip=clip: load_frame(clip.clip_path, f),
+                tracker,
+                cfg.player_class,
+            )
+            part.parent.mkdir(parents=True, exist_ok=True)
+            rows.to_parquet(part, index=False)
+        tables.append(rows)
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {rows['frame_idx'].nunique()} frames, "
+            f"{len(rows)} boxes, {rows.loc[rows['track_id'] >= 0, 'track_id'].nunique()} tracks",
+            flush=True,
+        )
+    table = pd.concat(tables, ignore_index=True)
+    out = REPO_ROOT / cfg.output
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    return 0
+
+
+def _eval_player_boxes(cfg: PlayerBoxesRunConfig) -> int:
+    """NB: the pipeline player boxes against the ground-truth boxes of the windows."""
+    found = _player_box_clips(cfg)
+    if found is None:
+        return 1
+    clips, windows = found
+    try:
+        table = pd.read_parquet(REPO_ROOT / cfg.output)
+    except FileNotFoundError as e:
+        print(f"bfcv eval: missing input: {e.filename or e}", file=sys.stderr)
+        return 1
+    touches = load_touches(REPO_ROOT / cfg.touches)
+    by_clip = dict(tuple(table.groupby("clip_id")))
+    counts: list[dict[str, Any]] = []
+    all_pairs: list[pd.DataFrame] = []
+    for clip in clips:
+        window = windows[clip.clip_id]
+        gt = gt_boxes_by_frame(load_labels(clip.clip_path))
+        rows = by_clip.get(clip.clip_id, table.iloc[:0])
+        pipeline = boxes_by_frame(rows)
+        frames = [f for f in range(window.start_frame, window.end_frame + 1) if f in gt]
+        pairs = pair_clip(clip.clip_id, pipeline, gt, frames, cfg.min_iou)
+        loose = pair_clip(clip.clip_id, pipeline, gt, frames, cfg.loose_iou)
+        n_touches, covered = touches_covered(touches.get(clip.clip_id, []), pairs)
+        in_window = rows[rows["frame_idx"].isin(frames)]
+        counts.append(
+            {
+                "action_class": clip.action_class,
+                "n_frames": len(frames),
+                "n_gt_boxes": sum(len(gt[f]) for f in frames),
+                "n_pipeline_boxes": int((in_window["track_id"] >= 0).sum()),
+                "n_untracked": int((in_window["track_id"] < 0).sum()),
+                "n_pairs": len(pairs),
+                "n_touches": n_touches,
+                "n_covered": covered,
+                "n_covered_loose": touches_covered(touches.get(clip.clip_id, []), loose)[1],
+            }
+        )
+        all_pairs.append(pairs.assign(action_class=clip.action_class))
+    per_clip = pd.DataFrame(counts)
+    pairs = pd.concat(all_pairs, ignore_index=True)
+    (REPO_ROOT / cfg.pairs).parent.mkdir(parents=True, exist_ok=True)
+    pairs.to_parquet(REPO_ROOT / cfg.pairs, index=False)
+
+    def ratio(num: float, den: float) -> float:
+        return float(num) / float(den) if den else float("nan")
+
+    rows_out: list[dict[str, object]] = []
+    for scope in [*sorted(per_clip["action_class"].unique()), "All"]:
+        c = per_clip if scope == "All" else per_clip[per_clip["action_class"] == scope]
+        players, tracks = identity(
+            pairs if scope == "All" else pairs[pairs["action_class"] == scope]
+        )
+        numbers = {
+            "n_clips": len(c),
+            "n_frames": c["n_frames"].sum(),
+            "n_gt_boxes": c["n_gt_boxes"].sum(),
+            "n_pipeline_boxes": c["n_pipeline_boxes"].sum(),
+            "n_untracked": c["n_untracked"].sum(),
+            "gt_found": ratio(c["n_pairs"].sum(), c["n_gt_boxes"].sum()),
+            "pipeline_right": ratio(c["n_pairs"].sum(), c["n_pipeline_boxes"].sum()),
+            "n_touches": c["n_touches"].sum(),
+            "touches_covered": ratio(c["n_covered"].sum(), c["n_touches"].sum()),
+            "touches_covered_loose": ratio(c["n_covered_loose"].sum(), c["n_touches"].sum()),
+            "player_share_median": players["share"].median(),
+            "player_share_worst10": players["share"].quantile(0.1),
+            "player_tracks_median": players["n_tracks"].median(),
+            "player_tracks_p90": players["n_tracks"].quantile(0.9),
+            "track_share_median": tracks["share"].median(),
+            "track_share_worst10": tracks["share"].quantile(0.1),
+        }
+        rows_out += [
+            {"check": "player_boxes", "variant": scope, "metric": m, "value": float(v)}
+            for m, v in numbers.items()
+        ]
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows_out, cfg.name, revision)
+    out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    wide = df.pivot(index="metric", columns="variant", values="value")
+    print(wide.loc[list(dict.fromkeys(df["metric"]))].to_string())
+    print(f"pairs: {cfg.pairs}")
+    print(f"results: {out}")
     return 0
 
 
@@ -2062,6 +2231,8 @@ def _eval(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "player_boxes" in raw:
+        return _eval_player_boxes(PlayerBoxesRunConfig.from_dict(path.stem, raw))
     if "pressure" in raw:
         return _eval_pressure(PressureRunConfig.from_dict(path.stem, raw))
     if "pass_reception" in raw:

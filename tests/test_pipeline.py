@@ -353,7 +353,7 @@ def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) 
 
 
 def _pipeline_config_paths() -> list[Path]:
-    """Every experiment config; ``b1_*`` to ``b5_*``, ``app_*`` and ``demo`` are touch
+    """Every experiment config; ``b1_*`` to ``b5_*``, ``nb_*``, ``app_*`` and ``demo`` are touch
     configs without a pipeline, ``a5_*`` run on video files (``test_video.py``), and
     ``h1_*``, ``h1c_*`` and ``h1g_*`` are ``a2_attack_fallback`` on every labelled clip
     (``test_heldout.py``)."""
@@ -362,7 +362,7 @@ def _pipeline_config_paths() -> list[Path]:
         p
         for p in paths
         if not p.stem.startswith(
-            ("b1_", "b2_", "b3_", "b4_", "b5_", "app_", "demo", "a5_", "h1_", "h1c_", "h1g_")
+            ("b1_", "b2_", "b3_", "b4_", "b5_", "nb_", "app_", "demo", "a5_", "h1_", "h1c_", "h1g_")
         )
     ]
 

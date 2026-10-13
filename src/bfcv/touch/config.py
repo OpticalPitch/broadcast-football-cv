@@ -15,7 +15,7 @@ from bfcv.detection import SoccanaWeights, YoloPredictConfig, YoloTrackConfig
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.touch.ball_track import ChainBallConfig
 from bfcv.touch.camera_motion import LkMotionConfig
-from bfcv.touch.tile_boxes import TileBoxConfig
+from bfcv.touch.tile_boxes import TileBoxConfig, TileRelinkConfig
 
 # Keys of ``bfcv annotate`` that a body part cannot take.
 KEY_NEXT, KEY_PREV = "d", "a"
@@ -1722,6 +1722,64 @@ class TileBoxesRunConfig:
             weights=SoccanaWeights(**d["weights"]),
             detector=YoloPredictConfig.from_dict(d["detector"], str(d["device"])),
             parts_dir=Path(d["outputs"]["parts_dir"]),
+            output=Path(d["outputs"]["player_boxes"]),
+            pairs=Path(d["outputs"]["pairs"]),
+            min_iou=float(score["min_iou"]),
+            loose_iou=float(score["loose_iou"]),
+            results_dir=Path(score["results_dir"]),
+        )
+
+
+@dataclass(frozen=True)
+class TileRelinkRunConfig:
+    """NB step D3: the box table of a ``tile_boxes`` run with the added boxes named by
+    the tracker's tracks.
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files, for the eval.
+        source: box table of the ``tile_boxes`` run, relative to the repo root.
+        relink: reach and bounds of the ids.
+        output: box table (``bfcv.touch.player_boxes.PLAYER_BOX_COLUMNS``).
+        pairs: pairs with the ground-truth boxes, written by ``eval``.
+        min_iou, loose_iou, results_dir: as ``PlayerBoxesRunConfig``.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    source: Path
+    relink: TileRelinkConfig
+    output: Path
+    pairs: Path
+    min_iou: float
+    loose_iou: float
+    results_dir: Path
+
+    @property
+    def parts_dir(self) -> Path:
+        """Nothing is written per clip; the directory of the table."""
+        return self.output.parent
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> TileRelinkRunConfig:
+        relink, score = d["tile_relink"], d["score"]
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            source=Path(d["paths"]["tile_boxes"]),
+            relink=TileRelinkConfig(
+                first_id=int(relink["first_id"]),
+                track_frames=int(relink["track_frames"]),
+                track_min_iou=float(relink["track_min_iou"]),
+                link_min_iou=float(relink["link_min_iou"]),
+            ),
             output=Path(d["outputs"]["player_boxes"]),
             pairs=Path(d["outputs"]["pairs"]),
             min_iou=float(score["min_iou"]),

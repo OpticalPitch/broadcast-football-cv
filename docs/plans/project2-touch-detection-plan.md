@@ -1832,6 +1832,67 @@ The chain, ±5 frames, all 33 clips, after the attribution:
 
 Not adopted: the `nb_*` configs stay on the tracker's boxes for the right player. What follows, not decided, each its own round with its own rule: (1) ids for the added boxes that hold, by linking a tile box to the tracker's track of the frames around it and not only to the added box of the frame before; (2) the tile boxes only where they are needed, at the kick, where they gain on both balls; (3) why precision rises on the pipeline ball, since that part of the result is a gain the rule did not ask for.
 
+### Step D3: ids for the tile boxes from the tracker's tracks (2026-10-13)
+
+D2: the tile gives the touching player a box in 94% of the touches instead of 89%, and the share of right players does not move. One measured weakness: an added box takes its id only from the added box of the frame before, and more than half of the added ids last a single frame, while the attribution reads a player over 3 frames before and after a touch. Follow-up (1) of D2, chosen by the analyst on 2026-10-13. Definition and rule written before anything is built or run.
+
+No detection is run again. The step reads the two box tables of D2 (the tracker's rows and the added boxes) and gives the added boxes new ids; boxes, frames and confidences stay as they are.
+
+- Frame by frame in order, per clip. An added box on frame f takes the id of a tracker track T if T has no box on f and has a box on a frame within 3 frames before or after f (`track_frames: 3`, the reach of the attribution) that overlaps the added box with an IoU of 0.3 or more (`track_min_iou: 0.3`, the bound of the D2 link). Per track the nearest such frame counts, the earlier one at equal distance. Pairs of a frame are one to one: nearest frame first, then largest IoU, so a track id is on a frame once.
+- An added box without a track takes the id of an added box of the frame before as in D2 (`link_min_iou: 0.3`, one to one, largest IoU first), which can now be a tracker's id carried on; an id that is already on frame f is not carried. Else a new id from 100000 on.
+- A tracker box is never changed or dropped. An added box next to a loose tracker box of the same player on the same frame (IoU under 0.5) cannot take that track's id and stays a second box; the step does not touch that case.
+- Run kind `tile_relink`, configs `nb_tilelink_boxes_gt` and `nb_tilelink_boxes_track`, tables `outputs/<config>/player_boxes.parquet`; `bfcv eval` on them is the eval of step A. Chain configs `nb_tilelink_*`: the `nb_*` ones with the box table and the paths moved, as in D2.
+- Reported next to the evals: the share of added boxes that take a tracker's id, and the frames per id of the added boxes as in D2.
+
+Pass rule, the one of D2, read on the pipeline ball, ±5: the share of right players is at least 83.9%, and the touch F1 is at most 1 point under the `nb` chain (73.3). The ground-truth ball is reported next to it.
+
+Expected, before building: the boxes found and the toucher covered are those of D2, as they have to be (the bridge reads boxes, not ids). The identity numbers of step A get better. For the right player a gain of a few points at most: D2 lost as much among the players with a tracker box as it won through the added ones, and this step only works on the second part and on players who flicker between tracker and tile. 83.9% is not expected to be reached. Compute: seconds for the ids, 50 minutes for the chain.
+
+- [x] Definition and pass rule in this doc before anything is built (2026-10-13)
+- [x] Ids from the tracks, two box tables, step A numbers (2026-10-13)
+- [x] Chain on both balls, numbers written back here (2026-10-13)
+
+Result (tables, chain and all six evals on commit `ef259f1`, 2026-10-13; `outputs/eval/nb_tilelink_*__ef259f1034a0.parquet`, log in `outputs/nb_tilelink_chain/run.log`). The ids take seconds; chain and evals 70 minutes. The first chain run ended with the session after the first pose config and was started again from the second; the table of the first was kept.
+
+The ids:
+
+| | Tile on the ground-truth ball, D2 | D3 | Tile on the pipeline ball, D2 | D3 |
+|---|---|---|---|---|
+| Added boxes that take a tracker's id | | 4,279 of 22,941 (18.7%) | | 4,307 of 22,550 (19.1%) |
+| Ids on added boxes | 7,694 | 7,506 | 8,518 | 8,329 |
+| Frames per id on added boxes: median, mean, 90th percentile | 1, 3.0, 5 | 1, 3.1, 5 | 1, 2.7, 4 | 1, 2.7, 5 |
+| Ids on one frame only | 59% | 58.4% | 63% | 62.1% |
+| Per ground-truth player: pipeline tracks, median and 90th percentile | 8, 20 | 8, 19 | 8, 21 | 8, 19 |
+| Per pipeline track: share on its main player, worst tenth | 0.67 | 0.63 | 0.67 | 0.64 |
+
+Boxes found, pipeline boxes right and toucher covered are those of D2 to the digit (91.8%, 83.8% and 83.9%, 94.4% and 94.1%), as they have to be.
+
+The chain, ±5 frames, all 33 clips, after the attribution:
+
+| | Ground-truth ball, `nb` | D2 | D3 | Pipeline ball, `nb` | D2 | D3 |
+|---|---|---|---|---|---|---|
+| Detections | 404 | 396 | 414 | 417 | 387 | 389 |
+| Precision | 84.2% | 84.6% | 82.9% | 71.0% | 76.7% | 76.6% |
+| Recall | 87.0% | 85.7% | 87.7% | 75.7% | 76.0% | 76.2% |
+| F1 | 85.5 | 85.1 | 85.2 | 73.3 | 76.3 | 76.4 |
+| Right player | 80.6% (261 of 324) | 80.9% (258 of 319) | 82.3% (269 of 327) | 78.8% (223 of 283) | 78.7% (222 of 282) | 79.5% (225 of 283) |
+| Right player: kick | 21 of 30 | 23 of 28 | 22 of 28 | 17 of 26 | 19 of 26 | 20 of 26 |
+| Right player: first contact | 12 of 25 | 10 of 24 | 11 of 25 | 10 of 16 | 10 of 17 | 6 of 15 |
+| Right player: later touches | 84.8% | 84.3% | 86.1% | 81.3% | 80.8% | 82.2% |
+| Found touches of a player without a box | 32 | 17 | 17 | 25 | 15 | 14 |
+| Right player where the player has a box | 89.4% | 85.4% | 86.8% (269 of 310) | 86.4% | 83.1% | 83.6% (225 of 269) |
+
+**By the rule, read on the pipeline ball: not met.** The share of right players is 79.5%, 83.9% was asked for. The second half holds, as in D2: touch F1 76.4 against 73.3. On the ground-truth ball 82.3%.
+
+- **As expected: a small gain, not the missing five points.** 0.8 points over D2 on the pipeline ball and 1.4 on the ground-truth ball; over the chain on the tracker's boxes alone 0.7 and 1.7. With the tile and the ids the chain is for the first time not worse on the right player than without the tile, and has the better F1 on the pipeline ball.
+- **Most added boxes are not a player the tracker has lost for a moment.** One in five takes a tracker's id; the ids on one frame only stay at 58% and 62%. The premise of the step, a player who flickers between tracker and tile, holds for a small part of the added boxes. The rest have no track near them within 3 frames: together with D2 (nine of ten pair with no ground-truth box) they are mostly boxes that are not a player of the labels at all.
+- **A box is still a weaker candidate once it is there.** Where the labelled player has a box, the chain names him in 86.8% and 83.6%, against 89.4% and 86.4% on the tracker's boxes alone. The 15 and 11 players won by the tile cost about as much among the others as they bring.
+- **The first contact on the pipeline ball falls to 6 of 15** (10 of 17 in D2, 10 of 16 on the tracker's boxes), with a recall of 54.8% against 61.3% and 58.1%. Small numbers; the kick holds its gain (20 of 26).
+- The identity numbers move little, and not all for the better: a ground-truth player is on one track less at the 90th percentile, and the worst tenth of the tracks is a little less clean (0.63 against 0.67), since a track that takes tile boxes also takes some of another player.
+- The touches change with the ids alone (414 detections against 396 on the ground-truth ball, same boxes): some stage before the attribution reads the ids and not only the boxes. Which one was not looked into in this round.
+
+Not adopted: the `nb_*` configs stay on the tracker's boxes. Read together, D2 and D3 say that more boxes near the ball are not the lever for the right player: the box is there in 94% and the chain names it in 79.5%. What is left of the D2 list, not decided: the tile only at the kick, and why the precision rises on the pipeline ball (it holds in D3). A candidate the two rounds add: the 9 of 10 added boxes that are no labelled player, which a bound on what is added (the tile box must not lie inside a tracker box, or must not be cut by the tile edge) would remove before the chain sees them.
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

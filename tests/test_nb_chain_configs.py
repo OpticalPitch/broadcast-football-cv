@@ -53,16 +53,19 @@ TILE_CHAIN = {
 }
 
 
+@pytest.mark.parametrize("step", ["tile", "tilelink"])
 @pytest.mark.parametrize(
     ("ball", "stage"), [(ball, stage) for ball, stages in TILE_CHAIN.items() for stage in stages]
 )
-def test_a_tile_config_is_its_nb_config_on_the_tile_box_table(ball: str, stage: str) -> None:
+def test_a_tile_config_is_its_nb_config_on_the_tile_box_table(
+    step: str, ball: str, stage: str
+) -> None:
     text = (REPO_ROOT / "configs" / f"nb_{stage}.yaml").read_text()
     for other in (s for stages in TILE_CHAIN.values() for s in stages):
-        text = text.replace(f"outputs/nb_{other}/", f"outputs/nb_tile_{other}/")
+        text = text.replace(f"outputs/nb_{other}/", f"outputs/nb_{step}_{other}/")
     expected = yaml.safe_load(text)
-    expected["pipeline_boxes"]["table"] = f"outputs/nb_tile_boxes_{ball}/player_boxes.parquet"
-    tile = (REPO_ROOT / "configs" / f"nb_tile_{stage}.yaml").read_text()
+    expected["pipeline_boxes"]["table"] = f"outputs/nb_{step}_boxes_{ball}/player_boxes.parquet"
+    tile = (REPO_ROOT / "configs" / f"nb_{step}_{stage}.yaml").read_text()
     assert yaml.safe_load(tile) == expected
     body = "\n".join(line.split("#")[0] for line in tile.splitlines())
     assert "outputs/nb_player_boxes/" not in body

@@ -42,6 +42,25 @@ class TileBoxConfig:
     first_id: int
 
 
+@dataclass(frozen=True)
+class TileRelinkConfig:
+    """Ids for the added boxes from the tracker's tracks (NB step D3).
+
+    Attributes:
+        first_id: ids from here on are added boxes; new ids start here again per clip.
+        track_frames: a track is looked for up to this many frames before and after.
+        track_min_iou: an added box takes a track's id from this IoU with the track's
+            box on that frame.
+        link_min_iou: without a track, an added box takes the id of an added box of the
+            previous frame from this IoU on.
+    """
+
+    first_id: int
+    track_frames: int
+    track_min_iou: float
+    link_min_iou: float
+
+
 def tile_origin(
     ball_xy_px: tuple[float, float], width: int, height: int, tile_px: int
 ) -> tuple[int, int]:
@@ -169,3 +188,70 @@ def add_tile_boxes(
     table = pd.concat([p for p in parts if len(p)] or parts[:1], ignore_index=True)
     table = table.astype({"frame_idx": "int64", "track_id": "int64"})
     return table.sort_values("frame_idx", kind="stable", ignore_index=True)
+
+
+def relink_ids(rows: pd.DataFrame, config: TileRelinkConfig) -> pd.DataFrame:
+    """One clip's box table with the added boxes named by the tracker's tracks.
+
+    Frame by frame: an added box takes the id of a track that has no box on the frame
+    and has one within ``track_frames`` frames that overlaps it; pairs are one to one,
+    nearest frame first (the earlier one at equal distance), then largest IoU. An added
+    box without a track takes the id of an added box of the previous frame
+    (``link_ids``) unless that id is already on the frame, else a new id.
+
+    Args:
+        rows: ``PLAYER_BOX_COLUMNS`` rows of one clip, as ``add_tile_boxes`` wrote them:
+            ids from ``first_id`` on are added boxes.
+        config: reach and bounds.
+
+    Returns:
+        The rows in their order with ``track_id`` replaced on the added boxes.
+    """
+    is_added = (rows["track_id"] >= config.first_id).to_numpy()
+    frame_idx = rows["frame_idx"].to_numpy(dtype=np.int64)
+    bbox = rows[_BOX].to_numpy(dtype=np.float64)
+    new_ids = rows["track_id"].to_numpy(dtype=np.int64).copy()
+    tracks: dict[int, NDArray[np.int64]] = {}  # frame -> row positions of tracker boxes
+    added: dict[int, NDArray[np.int64]] = {}  # frame -> row positions of added boxes
+    for group, mask in ((tracks, ~is_added), (added, is_added)):
+        positions = np.flatnonzero(mask)
+        for f in np.unique(frame_idx[positions]):
+            group[int(f)] = positions[frame_idx[positions] == f]
+
+    next_id = config.first_id
+    prev_frame: int | None = None
+    for f in sorted(added):
+        rows_f = added[f]
+        boxes = bbox[rows_f]
+        on_frame = {int(t) for t in new_ids[tracks[f]]} if f in tracks else set()
+        ids = np.full(len(rows_f), -1, dtype=np.int64)
+
+        # (frame distance, -IoU, added box, track) of every box and track that can pair,
+        # at the nearest frame on which they overlap.
+        candidates: list[tuple[int, float, int, int]] = []
+        seen: set[tuple[int, int]] = set()
+        for dist in range(1, config.track_frames + 1):
+            for g in (f - dist, f + dist):
+                if g not in tracks:
+                    continue
+                iou = iou_xyxy(boxes, bbox[tracks[g]])
+                for i, j in zip(*np.nonzero(iou >= config.track_min_iou), strict=True):
+                    track = int(new_ids[tracks[g][j]])
+                    if track in on_frame or (int(i), track) in seen:
+                        continue
+                    seen.add((int(i), track))
+                    candidates.append((dist, -float(iou[i, j]), int(i), track))
+        for _, _, i, track in sorted(candidates):
+            if ids[i] < 0 and track not in on_frame:
+                ids[i] = track
+                on_frame.add(track)
+
+        rest = np.flatnonzero(ids < 0)
+        prev = added[prev_frame] if prev_frame == f - 1 else np.zeros(0, dtype=np.int64)
+        prev = prev[[int(t) not in on_frame for t in new_ids[prev]]]
+        ids[rest], next_id = link_ids(
+            bbox[prev], new_ids[prev], boxes[rest], config.link_min_iou, next_id
+        )
+        new_ids[rows_f] = ids
+        prev_frame = f
+    return rows.assign(track_id=new_ids.astype(rows["track_id"].dtype))

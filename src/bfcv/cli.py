@@ -114,6 +114,7 @@ from bfcv.touch.config import (
     PressureRunConfig,
     RestKickRunConfig,
     TileBoxesRunConfig,
+    TileRelinkRunConfig,
     load_ball_track_run_config,
     load_touch_label_config,
 )
@@ -196,7 +197,7 @@ from bfcv.touch.rest_kick import (
 )
 from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
 from bfcv.touch.temporal import Conv1dFrameClassifier
-from bfcv.touch.tile_boxes import add_tile_boxes
+from bfcv.touch.tile_boxes import add_tile_boxes, relink_ids
 from bfcv.video import VideoRunConfig, extract_frames, probe, video_root
 from bfcv.video import clip_info as video_clip_info
 
@@ -257,6 +258,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "tile_relink" in raw:
+        return _run_tile_relink(TileRelinkRunConfig.from_dict(path.stem, raw))
     if "tile_boxes" in raw:
         return _run_tile_boxes(TileBoxesRunConfig.from_dict(path.stem, raw))
     if "player_boxes" in raw:
@@ -833,7 +836,7 @@ def _touch_labels(cfg: Any, clips: Sequence[ClipInfo]) -> dict[str, list[TouchLa
 
 
 def _player_box_clips(
-    cfg: PlayerBoxesRunConfig | TileBoxesRunConfig,
+    cfg: PlayerBoxesRunConfig | TileBoxesRunConfig | TileRelinkRunConfig,
 ) -> tuple[list[ClipInfo], dict] | None:
     """The labelled clips of the cohort and their windows, or None (with a message)."""
     data = (REPO_ROOT / "data").resolve()
@@ -990,7 +993,44 @@ def _run_tile_boxes(cfg: TileBoxesRunConfig) -> int:
     return 0
 
 
-def _eval_player_boxes(cfg: PlayerBoxesRunConfig | TileBoxesRunConfig) -> int:
+def _run_tile_relink(cfg: TileRelinkRunConfig) -> int:
+    """NB step D3: name the added boxes of a tile box table by the tracker's tracks."""
+    out = REPO_ROOT / cfg.output
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv: player boxes write nothing under data/: {cfg.output}", file=sys.stderr)
+        return 1
+    if not (REPO_ROOT / cfg.source).is_file():
+        print(f"bfcv run: no tile box table: {cfg.source}", file=sys.stderr)
+        return 1
+    source = pd.read_parquet(REPO_ROOT / cfg.source)
+    print(f"config {cfg.name}  clips {source['clip_id'].nunique()}", flush=True)
+    tables: list[pd.DataFrame] = []
+    lengths: list[pd.Series] = []
+    n_added = n_tracked = 0
+    for _, rows in source.groupby("clip_id", sort=False):
+        linked = relink_ids(rows, cfg.relink)
+        tables.append(linked)
+        added = linked[(rows["track_id"] >= cfg.relink.first_id).to_numpy()]
+        n_added += len(added)
+        n_tracked += int((added["track_id"] < cfg.relink.first_id).sum())
+        lengths.append(added.groupby("track_id").size())
+    table = pd.concat(tables, ignore_index=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    frames = pd.concat(lengths)
+    print(
+        f"{n_added} added boxes, {n_tracked} with a tracker's id; {len(frames)} ids on added "
+        f"boxes, frames per id: median {frames.median():.0f}, mean {frames.mean():.1f}, "
+        f"90th percentile {frames.quantile(0.9):.0f}, one frame only "
+        f"{(frames == 1).mean():.1%}"
+    )
+    print(f"wrote: {cfg.output}")
+    return 0
+
+
+def _eval_player_boxes(
+    cfg: PlayerBoxesRunConfig | TileBoxesRunConfig | TileRelinkRunConfig,
+) -> int:
     """NB: the pipeline player boxes against the ground-truth boxes of the windows."""
     found = _player_box_clips(cfg)
     if found is None:
@@ -2376,6 +2416,8 @@ def _eval(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "tile_relink" in raw:
+        return _eval_player_boxes(TileRelinkRunConfig.from_dict(path.stem, raw))
     if "tile_boxes" in raw:
         return _eval_player_boxes(TileBoxesRunConfig.from_dict(path.stem, raw))
     if "player_boxes" in raw:

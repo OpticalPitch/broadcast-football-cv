@@ -1945,6 +1945,21 @@ Read together: the gain on the pipeline ball is more than the threshold and more
 
 Two things the round leaves, neither decided: the tie-break by track id in `nearest_players` makes the pose, and with it every score, depend on the numbering of the tracks, which a tie-break on the box (its size or its position) would end; and a round that wants to use the gain would have to be its own disclosed step, with the tile boxes for the detector only and the tracker's boxes for the player.
 
+### Step D5: the tile boxes for the detector, the tracker's boxes for the player (2026-10-13)
+
+D2 to D4: with the tile boxes the detector finds the touches better on the pipeline ball (F1 76.3 against 73.3, more than the noise between two runs), and the player is not named better, since an added box is a weak candidate. So each stage gets the boxes it works best on. Chosen by the analyst on 2026-10-13. Definition and rule written before the runs. This step closes NB; it is not another try at the 83.9%.
+
+- No detection, no pose and no detector run again. The touches are those of the D2 detector (`nb_tile_touch_gt`, `nb_tile_touch_track`; D2 and not D3, the tables are the first ones and the ids do not matter to the detector beyond a tie-break). The kick from the rest and the attribution run on the tracker's boxes and their poses, as in step B.
+- Configs: `nb_mix_touch_track_kick` (`nb_touch_track_kick` with the classifier touches of `nb_tile_touch_track`), `nb_mix_attr_track` and `nb_mix_attr_gt` (`nb_attr_*` with these touches as input). Outputs moved, nothing else changes; checked by `tests/test_nb_chain_configs.py`.
+- Scored as step B, ±5 frames, both balls.
+
+Rule, read on the pipeline ball, ±5: **adopted as the chain without ground-truth boxes** if the touch F1 is 2 points or more over the `nb` chain (73.3; D4: 0.3 points is noise) and the share of right players is not more than 1 point under it (78.8%). The line of step B for the right player (83.9%) is reported next to it and is not expected to be met: the player is named on the same boxes as in step B.
+
+Expected: F1 near 76, right player near 79%. On the ground-truth ball no gain (D4).
+
+- [x] Definition and rule in this doc before the runs (2026-10-13)
+- [ ] Three configs, runs, numbers written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

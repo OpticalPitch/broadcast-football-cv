@@ -553,6 +553,35 @@ Result: **adopted.** All four tables of `a2_fit31` equal the stored `a2_attack_f
 - Held-out clips (no ball stage) took a median 52 s at 250 frames in the H1c run; at 31 they were not timed.
 - From here on new configs use `fitting_window: 31`. Existing configs and `thesis_baseline` stay at 250.
 
+### H1g: a team split that does not follow player size (2026-10-13)
+
+H1e: in 24 of 157 clips the two team clusters carry no team information (lift under 0.1), and in the low clips they follow box height and detector confidence instead, a lead found after the fact. The team stage embeds the torso band of 8 crops per track, evenly spaced over the track, with DINOv2; for a far player that band is a few pixels wide and is scaled up to the encoder's input. This round tries four changes aimed at that and runs the best one through the pipeline. Variants, selection and pass rule approved by the analyst and written before anything was computed.
+
+Variants, each a single change to the team stage of `h1_heldout`; everything after the track feature (per-clip UMAP to 3-d from 6 tracks on, KMeans k=2, same seeds) stays as it is:
+
+1. **Largest crops.** Per track the 8 rows with the tallest boxes instead of 8 evenly spaced ones.
+2. **Colour.** In place of the embedding, a colour histogram of the same torso band: Lab `a` and `b` in 8 by 8 bins, pixels that are grass left out (OpenCV HSV hue 35 to 85 with saturation and value over 40; if nothing is left, all pixels), L1-normalised, square root taken, so unit length. Does not depend on the crop size by construction.
+3. **Embedding and colour.** Both unit-length features of a track side by side, divided by the square root of 2.
+4. **Size removed.** Per clip, each embedding dimension is regressed on the log of the track's mean box height (over its sampled crops) and the residual is kept, then normalised again. Takes out what the embedding says about size. Risk named beforehand: where the teams stand at different depths, size is team information and goes with it.
+
+Screening, outside the pipeline: on the stored tables of the H1 run (boxes, tracks and frames of `outputs/h1_heldout/detections.parquet`, frames from the SSD), the team stage alone is recomputed per variant and scored with the purity and lift of H1e. An approximation: the table holds only the rows that passed the pitch filter, the pipeline clusters every tracked player. So the baseline is recomputed the same way and stands next to the pipeline's own numbers; a variant is compared to that baseline, not to H1.
+
+Selection: on the clips of train and valid (115 of the 164), the variant with the fewest clips with a lift under 0.1; a tie goes to the higher median lift. It is selected only if it has fewer such clips than the screening baseline. The numbers on test (49) and on all clips are reported next to it, since the best of four on the clips it was picked on is flattered. If no variant beats the baseline the round ends here.
+
+Pipeline run of the selected variant: a new config, `h1_heldout` with the variant and `windows.fitting_window: 31` (H1f), on the H1 homographies, all 164 clips. `bfcv eval` reports the lift next to the purity (new: lift median, clips with a lift under 0.1).
+
+Pass rule, on the pipeline run, all 157 clips with a purity:
+
+1. Clips with a lift under 0.1: at most 12 (24 in H1).
+2. Purity median at most 0.01 below H1 in each group (0.93 held-out, 0.88 standard).
+
+If both hold the variant becomes the team setting for new configs. If not, the config stays as a measured variant.
+
+- [x] Definition in this doc before anything is computed (2026-10-13, approved by the analyst)
+- [ ] Screening of the four variants, selection
+- [ ] Selected variant in the package and as a config, lift in `bfcv eval`
+- [ ] Pipeline run, eval, result written back here
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

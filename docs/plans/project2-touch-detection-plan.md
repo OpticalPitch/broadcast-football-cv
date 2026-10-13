@@ -1832,6 +1832,26 @@ The chain, ±5 frames, all 33 clips, after the attribution:
 
 Not adopted: the `nb_*` configs stay on the tracker's boxes for the right player. What follows, not decided, each its own round with its own rule: (1) ids for the added boxes that hold, by linking a tile box to the tracker's track of the frames around it and not only to the added box of the frame before; (2) the tile boxes only where they are needed, at the kick, where they gain on both balls; (3) why precision rises on the pipeline ball, since that part of the result is a gain the rule did not ask for.
 
+### Step D3: ids for the tile boxes from the tracker's tracks (2026-10-13)
+
+D2: the tile gives the touching player a box in 94% of the touches instead of 89%, and the share of right players does not move. One measured weakness: an added box takes its id only from the added box of the frame before, and more than half of the added ids last a single frame, while the attribution reads a player over 3 frames before and after a touch. Follow-up (1) of D2, chosen by the analyst on 2026-10-13. Definition and rule written before anything is built or run.
+
+No detection is run again. The step reads the two box tables of D2 (the tracker's rows and the added boxes) and gives the added boxes new ids; boxes, frames and confidences stay as they are.
+
+- Frame by frame in order, per clip. An added box on frame f takes the id of a tracker track T if T has no box on f and has a box on a frame within 3 frames before or after f (`track_frames: 3`, the reach of the attribution) that overlaps the added box with an IoU of 0.3 or more (`track_min_iou: 0.3`, the bound of the D2 link). Per track the nearest such frame counts, the earlier one at equal distance. Pairs of a frame are one to one: nearest frame first, then largest IoU, so a track id is on a frame once.
+- An added box without a track takes the id of an added box of the frame before as in D2 (`link_min_iou: 0.3`, one to one, largest IoU first), which can now be a tracker's id carried on; an id that is already on frame f is not carried. Else a new id from 100000 on.
+- A tracker box is never changed or dropped. An added box next to a loose tracker box of the same player on the same frame (IoU under 0.5) cannot take that track's id and stays a second box; the step does not touch that case.
+- Run kind `tile_relink`, configs `nb_tilelink_boxes_gt` and `nb_tilelink_boxes_track`, tables `outputs/<config>/player_boxes.parquet`; `bfcv eval` on them is the eval of step A. Chain configs `nb_tilelink_*`: the `nb_*` ones with the box table and the paths moved, as in D2.
+- Reported next to the evals: the share of added boxes that take a tracker's id, and the frames per id of the added boxes as in D2.
+
+Pass rule, the one of D2, read on the pipeline ball, ±5: the share of right players is at least 83.9%, and the touch F1 is at most 1 point under the `nb` chain (73.3). The ground-truth ball is reported next to it.
+
+Expected, before building: the boxes found and the toucher covered are those of D2, as they have to be (the bridge reads boxes, not ids). The identity numbers of step A get better. For the right player a gain of a few points at most: D2 lost as much among the players with a tracker box as it won through the added ones, and this step only works on the second part and on players who flicker between tracker and tile. 83.9% is not expected to be reached. Compute: seconds for the ids, 50 minutes for the chain.
+
+- [x] Definition and pass rule in this doc before anything is built (2026-10-13)
+- [ ] Ids from the tracks, two box tables, step A numbers
+- [ ] Chain on both balls, numbers written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

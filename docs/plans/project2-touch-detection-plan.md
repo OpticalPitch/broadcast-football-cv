@@ -1683,7 +1683,24 @@ What the step adds: the share of right players with the bridge at 0.3, and wheth
 Read: if the share of right players rises by 2.5 points or more on both balls, loose boxes are a real part of the gap and a tighter box is worth a round; under that, the gap is missing boxes and merged players, and the lever is the detector near the ball.
 
 - [x] Definition in this doc before the runs (2026-10-13)
-- [ ] Two configs, runs, numbers written back here
+- [x] Two configs, runs, numbers written back here (2026-10-13)
+
+Result (runs and evals on commit `33cbe7b`, `outputs/eval/nb_attr_*_iou03__33cbe7b4ca7a.parquet`). Detections, precision, recall and F1 are those of step B, as they have to be; only the player changes.
+
+| Right player, ±5 | Bridge at IoU 0.5 | Bridge at IoU 0.3 | Change |
+|---|---|---|---|
+| Ground-truth ball | 80.6% (261 of 324) | 83.0% (269 of 324) | +2.4 |
+| Pipeline ball | 78.8% (223 of 283) | 81.6% (231 of 283) | +2.8 |
+| Found touches of a player without a box, ground-truth ball | 32 | 20 | |
+| Found touches of a player without a box, pipeline ball | 25 | 14 | |
+
+- **By the line as written: not reached.** 2.5 points on both balls were asked for; it is 2.8 on one and 2.4 on the other. A borderline case, and read as one: loose boxes are a part of the gap, about a quarter of it, not the main part.
+- **The loose boxes are mostly the right player's box.** 13 labelled players are paired at 0.3 and not at 0.5 (346 against 333 of 373; one fewer than the 14 with a best IoU in that range, since the pairing is one to one). The analyst's click lies inside the paired box for 11 of the 13. No label changes its pair between the two bounds.
+- **Once they count, the chain names them right in about two of three:** 8 of the 12 found on the ground-truth ball, 7 of the 11 on the pipeline ball, against 89% and 86% for a player with a box at 0.5. A loose box is a worse candidate than a tight one.
+- **What is left is missing and merged boxes:** 20 and 14 found touches of a player with no box at either bound. Step B's verdict stands: 81.6% on the pipeline ball against the 83.9% the rule needs.
+- The bound stays at 0.5 in the `nb_*` configs. 0.3 is recorded as a reading, not adopted.
+
+What follows: the lever is the detector near the ball, as read beforehand. Next is a diagnosis of what the raw detector sees of the touching player on the labelled touch frames, before anything is built.
 
 ## Milestones
 

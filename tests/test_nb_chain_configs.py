@@ -45,3 +45,26 @@ def test_the_looser_bridge_changes_the_iou_and_the_outputs_only(ball: str) -> No
     expected["pipeline_boxes"]["label_min_iou"] = 0.3
     loose = yaml.safe_load((REPO_ROOT / "configs" / f"nb_attr_{ball}_iou03.yaml").read_text())
     assert loose == expected
+
+
+TILE_CHAIN = {
+    "gt": ["pose_gt", "touch_gt", "attr_gt"],
+    "track": ["pose_track", "touch_track", "touch_track_kick", "attr_track"],
+}
+
+
+@pytest.mark.parametrize(
+    ("ball", "stage"), [(ball, stage) for ball, stages in TILE_CHAIN.items() for stage in stages]
+)
+def test_a_tile_config_is_its_nb_config_on_the_tile_box_table(ball: str, stage: str) -> None:
+    text = (REPO_ROOT / "configs" / f"nb_{stage}.yaml").read_text()
+    for other in (s for stages in TILE_CHAIN.values() for s in stages):
+        text = text.replace(f"outputs/nb_{other}/", f"outputs/nb_tile_{other}/")
+    expected = yaml.safe_load(text)
+    expected["pipeline_boxes"]["table"] = f"outputs/nb_tile_boxes_{ball}/player_boxes.parquet"
+    tile = (REPO_ROOT / "configs" / f"nb_tile_{stage}.yaml").read_text()
+    assert yaml.safe_load(tile) == expected
+    body = "\n".join(line.split("#")[0] for line in tile.splitlines())
+    assert "outputs/nb_player_boxes/" not in body
+    for other in (s for stages in TILE_CHAIN.values() for s in stages):
+        assert f"outputs/nb_{other}/" not in body, other

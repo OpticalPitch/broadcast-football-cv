@@ -24,7 +24,7 @@ from bfcv.calibration import (
     tvcalib_root,
 )
 from bfcv.click import ClickSession, run_click_window
-from bfcv.detection import UltralyticsTracker, resolve_weights
+from bfcv.detection import UltralyticsDetector, UltralyticsTracker, resolve_weights
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
@@ -113,6 +113,7 @@ from bfcv.touch.config import (
     PoseRunConfig,
     PressureRunConfig,
     RestKickRunConfig,
+    TileBoxesRunConfig,
     load_ball_track_run_config,
     load_touch_label_config,
 )
@@ -175,6 +176,7 @@ from bfcv.touch.labels import (
 )
 from bfcv.touch.player_boxes import (
     NO_PIPELINE_BOX,
+    PLAYER_BOX_COLUMNS,
     boxes_by_frame,
     bridge_labels,
     identity,
@@ -194,6 +196,7 @@ from bfcv.touch.rest_kick import (
 )
 from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
 from bfcv.touch.temporal import Conv1dFrameClassifier
+from bfcv.touch.tile_boxes import add_tile_boxes
 from bfcv.video import VideoRunConfig, extract_frames, probe, video_root
 from bfcv.video import clip_info as video_clip_info
 
@@ -254,6 +257,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "tile_boxes" in raw:
+        return _run_tile_boxes(TileBoxesRunConfig.from_dict(path.stem, raw))
     if "player_boxes" in raw:
         return _run_player_boxes(PlayerBoxesRunConfig.from_dict(path.stem, raw))
     if "pressure" in raw:
@@ -827,7 +832,9 @@ def _touch_labels(cfg: Any, clips: Sequence[ClipInfo]) -> dict[str, list[TouchLa
     return bridged
 
 
-def _player_box_clips(cfg: PlayerBoxesRunConfig) -> tuple[list[ClipInfo], dict] | None:
+def _player_box_clips(
+    cfg: PlayerBoxesRunConfig | TileBoxesRunConfig,
+) -> tuple[list[ClipInfo], dict] | None:
     """The labelled clips of the cohort and their windows, or None (with a message)."""
     data = (REPO_ROOT / "data").resolve()
     written = [cfg.parts_dir, cfg.output, cfg.pairs, cfg.results_dir]
@@ -898,7 +905,92 @@ def _run_player_boxes(cfg: PlayerBoxesRunConfig) -> int:
     return 0
 
 
-def _eval_player_boxes(cfg: PlayerBoxesRunConfig) -> int:
+def _run_tile_boxes(cfg: TileBoxesRunConfig) -> int:
+    """NB step D2: add the boxes of a tile around the ball to the tracker's boxes."""
+    found = _player_box_clips(cfg)
+    if found is None:
+        return 1
+    clips, windows = found
+    try:
+        tracked_of = _box_table(REPO_ROOT / cfg.tracked)
+    except FileNotFoundError:
+        print(f"bfcv run: no player box table: {cfg.tracked}", file=sys.stderr)
+        return 1
+    track_rows_of: dict[str, pd.DataFrame] = {}
+    if cfg.ball_track is not None:
+        if not (REPO_ROOT / cfg.ball_track).is_file():
+            print(f"bfcv run: no ball track table: {cfg.ball_track}", file=sys.stderr)
+            return 1
+        ball_table = pd.read_parquet(REPO_ROOT / cfg.ball_track)
+        track_rows_of = {str(c): rows for c, rows in ball_table.groupby("clip_id")}
+        missing = [c.clip_id for c in clips if c.clip_id not in track_rows_of]
+        if missing:
+            print(
+                f"bfcv run: no ball track for {', '.join(missing)}: {cfg.ball_track}",
+                file=sys.stderr,
+            )
+            return 1
+    ball = "gt" if cfg.ball_track is None else "track"
+    print(f"config {cfg.name}  clips {len(clips)}  ball {ball}", flush=True)
+    detector: UltralyticsDetector | None = None
+    tables: list[pd.DataFrame] = []
+    for i, clip in enumerate(clips):
+        part = REPO_ROOT / cfg.parts_dir / f"{clip.clip_id}.parquet"
+        if part.is_file():
+            rows = pd.read_parquet(part)
+        else:
+            if detector is None:
+                detector = UltralyticsDetector.from_weights(
+                    resolve_weights(cfg.weights), cfg.detector
+                )
+            if cfg.ball_track is None or cfg.ball_max_bridge is None:
+                labels = load_labels(clip.clip_path)
+                ball_xy = {f: b.centre_px for f, b in gt_ball_by_frame(labels).items()}
+            else:
+                series = from_track_rows(
+                    clip.clip_id, track_rows_of[clip.clip_id], cfg.ball_max_bridge
+                )
+                ball_xy = {
+                    int(f): (float(x), float(y))
+                    for f, (x, y) in zip(series.frame_idx, series.xy_px, strict=True)
+                    if not np.isnan(x)
+                }
+            window = windows[clip.clip_id]
+            frames = range(
+                max(1, window.start_frame - cfg.pad_frames), window.end_frame + cfg.pad_frames + 1
+            )
+            tracked = tracked_of.get(clip.clip_id)
+            if tracked is None:
+                tracked = pd.DataFrame(columns=PLAYER_BOX_COLUMNS)
+            # Seeded per clip, so a resumed run gives what an unbroken one gives.
+            set_deterministic(cfg.seed)
+            rows = add_tile_boxes(
+                clip,
+                tracked,
+                frames,
+                ball_xy,
+                lambda f, clip=clip: load_frame(clip.clip_path, f),
+                detector,
+                cfg.tile,
+            )
+            part.parent.mkdir(parents=True, exist_ok=True)
+            rows.to_parquet(part, index=False)
+        tables.append(rows)
+        added = rows[rows["track_id"] >= cfg.tile.first_id]
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(rows)} boxes, {len(added)} added boxes "
+            f"on {added['frame_idx'].nunique()} frames, {added['track_id'].nunique()} added ids",
+            flush=True,
+        )
+    table = pd.concat(tables, ignore_index=True)
+    out = REPO_ROOT / cfg.output
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    return 0
+
+
+def _eval_player_boxes(cfg: PlayerBoxesRunConfig | TileBoxesRunConfig) -> int:
     """NB: the pipeline player boxes against the ground-truth boxes of the windows."""
     found = _player_box_clips(cfg)
     if found is None:
@@ -2284,6 +2376,8 @@ def _eval(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "tile_boxes" in raw:
+        return _eval_player_boxes(TileBoxesRunConfig.from_dict(path.stem, raw))
     if "player_boxes" in raw:
         return _eval_player_boxes(PlayerBoxesRunConfig.from_dict(path.stem, raw))
     if "pressure" in raw:

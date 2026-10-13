@@ -11,10 +11,11 @@ from typing import Any
 
 import yaml
 
-from bfcv.detection import SoccanaWeights, YoloTrackConfig
+from bfcv.detection import SoccanaWeights, YoloPredictConfig, YoloTrackConfig
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.touch.ball_track import ChainBallConfig
 from bfcv.touch.camera_motion import LkMotionConfig
+from bfcv.touch.tile_boxes import TileBoxConfig
 
 # Keys of ``bfcv annotate`` that a body part cannot take.
 KEY_NEXT, KEY_PREV = "d", "a"
@@ -1640,6 +1641,86 @@ class PlayerBoxesRunConfig:
             weights=SoccanaWeights(**d["weights"]),
             player_class=int(d["player_class"]),
             tracker=YoloTrackConfig.from_dict(d["player_tracker"], str(d["device"])),
+            parts_dir=Path(d["outputs"]["parts_dir"]),
+            output=Path(d["outputs"]["player_boxes"]),
+            pairs=Path(d["outputs"]["pairs"]),
+            min_iou=float(score["min_iou"]),
+            loose_iou=float(score["loose_iou"]),
+            results_dir=Path(score["results_dir"]),
+        )
+
+
+@dataclass(frozen=True)
+class TileBoxesRunConfig:
+    """NB step D2: boxes from a tile around the ball, added to the tracker's boxes.
+
+    Attributes:
+        name: config name.
+        seed: seed set before every clip.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows: window file, relative to the repo root; only labelled clips run.
+        touches: touch label file, for the labelled players the eval looks for.
+        pad_frames: frames before and after each window that get a tile.
+        tracked: the tracker's box table (``bfcv run nb_player_boxes``) the tile boxes
+            are added to.
+        ball_track: ball track table the tile follows; None for the ground-truth ball.
+        ball_max_bridge: lost runs of the ball track up to this many frames are
+            interpolated; None for the ground-truth ball, which is taken as labelled.
+        tile: tile size, the overlap bound and the ids of the added boxes.
+        weights: detector weights.
+        detector: detector arguments on the tile; every class it keeps is a player.
+        parts_dir: ``<parts_dir>/<clip_id>.parquet`` per finished clip.
+        output: box table (``bfcv.touch.player_boxes.PLAYER_BOX_COLUMNS``), the
+            tracker's rows and the added ones.
+        pairs: pairs with the ground-truth boxes, written by ``eval``.
+        min_iou: a pipeline box and a ground-truth box are a pair from this IoU.
+        loose_iou: second, looser bound the touch coverage is also given at.
+        results_dir: directory of the per-run results tables.
+    """
+
+    name: str
+    seed: int
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    pad_frames: int
+    tracked: Path
+    ball_track: Path | None
+    ball_max_bridge: int | None
+    tile: TileBoxConfig
+    weights: SoccanaWeights
+    detector: YoloPredictConfig
+    parts_dir: Path
+    output: Path
+    pairs: Path
+    min_iou: float
+    loose_iou: float
+    results_dir: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> TileBoxesRunConfig:
+        tile, score, paths = d["tile_boxes"], d["score"], d["paths"]
+        ball_track = paths.get("ball_track")
+        return cls(
+            name=name,
+            seed=int(d["seed"]),
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            pad_frames=int(tile["pad_frames"]),
+            tracked=Path(paths["player_boxes"]),
+            ball_track=None if ball_track is None else Path(ball_track),
+            ball_max_bridge=None if ball_track is None else int(tile["ball_max_bridge"]),
+            tile=TileBoxConfig(
+                tile_px=int(tile["tile_px"]),
+                overlap_iou=float(tile["overlap_iou"]),
+                link_min_iou=float(tile["link_min_iou"]),
+                first_id=int(tile["first_id"]),
+            ),
+            weights=SoccanaWeights(**d["weights"]),
+            detector=YoloPredictConfig.from_dict(d["detector"], str(d["device"])),
             parts_dir=Path(d["outputs"]["parts_dir"]),
             output=Path(d["outputs"]["player_boxes"]),
             pairs=Path(d["outputs"]["pairs"]),

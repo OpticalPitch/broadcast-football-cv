@@ -122,19 +122,24 @@ def boxes_by_frame(rows: pd.DataFrame) -> dict[int, list[GtBox]]:
     return dict(sorted(boxes.items()))
 
 
+def iou_xyxy(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
+    """(len(a), len(b)) intersection over union of two (N, 4) arrays of xyxy boxes."""
+    w = np.minimum(a[:, None, 2], b[None, :, 2]) - np.maximum(a[:, None, 0], b[None, :, 0])
+    h = np.minimum(a[:, None, 3], b[None, :, 3]) - np.maximum(a[:, None, 1], b[None, :, 1])
+    inter = np.clip(w, 0, None) * np.clip(h, 0, None)
+    area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
+    area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+    union = area_a[:, None] + area_b[None, :] - inter
+    return np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
+
+
 def iou_matrix(a: Sequence[GtBox], b: Sequence[GtBox]) -> NDArray[np.float64]:
     """(len(a), len(b)) intersection over union of two box lists."""
     if not a or not b:
         return np.zeros((len(a), len(b)))
     pa = np.array([[x.x1_px, x.y1_px, x.x2_px, x.y2_px] for x in a])
     pb = np.array([[x.x1_px, x.y1_px, x.x2_px, x.y2_px] for x in b])
-    w = np.minimum(pa[:, None, 2], pb[None, :, 2]) - np.maximum(pa[:, None, 0], pb[None, :, 0])
-    h = np.minimum(pa[:, None, 3], pb[None, :, 3]) - np.maximum(pa[:, None, 1], pb[None, :, 1])
-    inter = np.clip(w, 0, None) * np.clip(h, 0, None)
-    area_a = (pa[:, 2] - pa[:, 0]) * (pa[:, 3] - pa[:, 1])
-    area_b = (pb[:, 2] - pb[:, 0]) * (pb[:, 3] - pb[:, 1])
-    union = area_a[:, None] + area_b[None, :] - inter
-    return np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
+    return iou_xyxy(pa, pb)
 
 
 def pair_frame(

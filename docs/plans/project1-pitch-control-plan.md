@@ -448,7 +448,26 @@ Expected, before looking: the jump finds what the loss finds, single frames and 
 Second question, description only, no rule: why SNGS-074 has a high loss on a correct fit. Looked at: its loss per frame against its error, the six frames that stay against the 25 that go, and the frames themselves.
 
 - [x] Definition in this doc before any signal is computed (2026-10-13)
-- [ ] Diagnosis and result written back here
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. Frame table with the signals: `outputs/h1_heldout/h1d_frames.parquet`. All frames are 1920 by 1080; the median width of the scale signal is 14.9 m.
+
+| Signal | Threshold | AUC wrong, failed | Other frames dropped | Wrong caught (of 293) | Failed caught (of 96) | 2 to 5 m caught (of 197) | Of the 19 the loss misses | Good clips losing over half |
+|---|---|---|---|---|---|---|---|---|
+| Loss | 0.0236 | 0.67, 0.96 | 1.0% | 83 | 77 | 6 | 0 | SNGS-074 |
+| Jump | 2.72 m | 0.71, 0.88 | 1.0% | 82 | 75 | 7 | 1 | none |
+| Scale | 0.58 | 0.74, 0.87 | 1.0% | 49 | 40 | 9 | 0 | SNGS-043 |
+| Rows | 0.37 | 0.51, 0.66 | 1.0% | 26 | 26 | 0 | 0 | SNGS-058, SNGS-083 |
+
+- **By the rule: no signal adds to the loss.** The best catches 1 of the 19 failed frames the loss misses; 10 were asked for. No frame of SNGS-089 is caught by any of them.
+- **SNGS-089 looks ordinary from every side.** Jump median 0.35 m (all frames: 0.39 m), scale 22 m of pitch across half the frame (the middle half of all frames is 13 to 18 m, 5% are over 24 m), rows as any clip. The fit is smooth, plausibly zoomed, keeps the players on the pitch, and is 10 m off. Nothing that looks at one clip's homographies alone separates it. The same holds for the 2 to 5 m clips: at most 9 of 197 frames caught.
+- **The jump finds what the loss finds, as expected, and without the cost.** 74 failed frames are caught by both, 3 by the loss only, 1 by the jump only; together 78 of 96. The jump drops no frame of SNGS-074 (its jumps are 0.1 to 0.6 m) and no correct clip loses more than half its frames. Its not-wrong frames dropped are mostly the neighbours of failed frames in the clips that break (SNGS-146 11, SNGS-115 9, SNGS-138 8, SNGS-191 8), since a frame next to a broken one has a large jump too. It misses 2 failed frames of SNGS-138, where the fit stays broken from one frame to the next. Not a rule result and not built: as a replacement for the loss it would have to go through its own round.
+- **Scale and rows are weaker than the loss** and each costs a correct clip. Rows finds only SNGS-143-like frames; a clip with a few players in view moves it as much as a bad fit does.
+- Of the 197 frames without enough GT to judge, the jump flags 28 (SNGS-077 and SNGS-190, 14 each); the loss dropped 80 there. Which is right cannot be said.
+
+SNGS-074, description. The loss is 0.011 to 0.018 on frames 1 to 3 and 9 to 11 and 0.027 to 0.035 on the other 25, a plateau just over the threshold, far from the collapsed fits (median 0.25). Error, jump and scale do not move with it: the error is 0.2 to 0.7 m throughout, the jump 0.1 to 0.6 m, the width 22.8 to 24.2 m. The frames show a wide view of the centre circle and one penalty area in a slow pan, lines clearly visible, nothing unusual to the eye. Of the 45 frames with a loss between the threshold and 0.04, 25 are this clip and 1 is a failed frame. Why the loss sits higher on these frames was not found; TVCalib's per-segment losses were not kept by the run.
+
+What follows, not decided: a wrong fit of the SNGS-089 kind is not found from the homographies of its own clip. What is left is a reference outside the clip (a second calibration method, or the analyst's look at a rendered overlay), which is a different kind of step. For the collapsed fits the jump is the better candidate than the loss; whether that is worth a round is open, given that it would remove the same 80% of failed frames and SNGS-089 would stay.
 
 
 ## L1: Commercial licensing (gate before any customer work)

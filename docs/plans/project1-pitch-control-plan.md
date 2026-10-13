@@ -493,7 +493,46 @@ Read as: a class is **the main cause** if it holds at least 10 of the 19 clips. 
 Expected, before looking: mostly mixed, a few goalkeeper clusters, tracks rare (ByteTrack on 31 frames has little time to swap ids). A guess, there is no earlier number behind it.
 
 - [x] Definition in this doc before looking (2026-10-13)
-- [ ] Diagnosis and result written back here
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. Per-clip table: `outputs/h1_heldout/h1e_clips.parquet`; its purity equals the H1 purity on all 157 clips.
+
+| Class | Low clips (19) | Other clips (138) |
+|---|---|---|
+| Tracks | 0 | 1 |
+| Goalkeeper cluster | 1 (SNGS-024) | 3 |
+| One cluster | 7 | 3 |
+| Mixed | 11 | 131 |
+
+| Median, 10th to 90th percentile over clips | Low clips | Other clips |
+|---|---|---|
+| Track ceiling | 1.00, 0.94 to 1.00 | 0.99, 0.94 to 1.00 |
+| Share of the smaller cluster | 0.40, 0.21 to 0.48 | 0.45, 0.34 to 0.49 |
+| Share of the larger GT side | 0.57, 0.54 to 0.62 | 0.57, 0.51 to 0.66 |
+| Lift | 0.01, 0.00 to 0.11 | 0.35, 0.15 to 0.47 |
+| Tracks in the count | 17, 10 to 27 | 19, 11 to 30 |
+
+- **By the rule: mixed is the main cause, 11 of 19.** The class says little by itself: it is the rest class and any clip with two working clusters is in it too (131 of the 138 others). What the numbers behind it say is below.
+- **The clusters of the low clips carry no team information at all.** Lift is 0.01 in the median: 9 of the 19 clips score exactly what putting every player in one team scores, and none is more than 0.13 above it. A purity of 0.55 to 0.70 here is the share of the larger side, not a half-working split.
+- **Not the tracks.** The ceiling is 1.00 in the median and never under 0.86 in a low clip; the tracks are as clean as in the good clips. The expectation held.
+- **Not the goalkeepers.** One clip (SNGS-024, 5 tracks, the smaller cluster is the goalkeeper alone). Fewer than expected.
+- **"One cluster" is not one cluster.** All 7 are in the class because both clusters have the same majority side, not because one is small (the smaller holds 13% to 48%, six of the seven over 29%). They are the same picture as the mixed ones: two groups of real size, cut across the teams. The class boundary between the two was not useful; together they are 18 of 19.
+- **Purity overstates.** 24 of the 157 clips have a lift under 0.1 and 9 of them pass the 0.7 line, because the frame shows mostly one team. The count of clips where the team split does not work is nearer 24 (15%) than 19 (12%).
+- No action class stands out: Shots on target 4, Clearance 3, Corner 3, two each of Goal, Yellow card and Offside, one each of Kick-off, Foul and Substitution.
+
+Looked at after the result, not part of the definition: what the two clusters follow instead. Per clip, how well a single track feature separates the tracks of the two clusters (ROC AUC folded at 0.5, so 0.5 is no relation and 1.0 a clean cut).
+
+| Track feature, median AUC | Low clips | Other clips |
+|---|---|---|
+| Mean detector confidence | 0.85 | 0.64 |
+| Mean box height in pixels | 0.82 | 0.59 |
+| Rows in the track | 0.77 | 0.60 |
+| Pitch `y_m` (depth from the camera side) | 0.77 | 0.60 |
+| Pitch `x_m` | 0.70 | 0.63 |
+
+In the low clips the clusters follow how large and how well detected a player is: near players against far players, not one team against the other. 16 of the 19 have at least one of the five features at 0.8 or more, against 39 of the 138 others. Read with care: the features were chosen after seeing the result, the best of five is reported, and an AUC over 10 to 28 tracks is noisy (the fold lifts both columns). It is a lead, not a finding: the DINOv2 embedding of a small or blurred torso crop seems to say more about the crop than about the shirt.
+
+What follows, not decided: the tracker and the goalkeepers are ruled out, so a fix belongs in the embedding or the crop (crop size normalisation, crops taken only from frames where the box is large enough, or a colour feature next to the embedding). Each would be a new config with its own round, and the lift should be reported next to the purity from here on.
 
 
 ## L1: Commercial licensing (gate before any customer work)

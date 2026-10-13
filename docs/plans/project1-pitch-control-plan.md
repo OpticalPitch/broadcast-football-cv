@@ -350,6 +350,48 @@ Result. 4887 frames of 158 clips have at least 4 GT boxes; 293 are wrong (over 2
 
 What follows from it, not decided: a loss threshold near 0.024 would be a cheap guard that takes out the collapsed fits (77 of 96 failed frames, at 1% of good frames lost) and leaves the two other kinds, SNGS-089 and the 2 to 4 m clips, untouched. Those need a signal that looks at the scene instead of the fit, as listed above. Building the guard is a new config and its own step.
 
+### H1c: loss guard, a TVCalib loss threshold in the pipeline (2026-10-13)
+
+H1b showed that `loss_ndc_total` finds a fit that did not converge and nothing else. This step builds that as a guard and measures what it does to the pipeline's output. Written before the guard was run; the frame counts below are arithmetic on the H1 tables, not results.
+
+Definition:
+
+- A frame whose `loss_ndc_total` is over the threshold has no usable homography: `TVCalibCache` marks it `valid=False`, exactly as a non-finite matrix. `run_clip` is not changed; it already leaves such a frame out of the rows and of the team fit, and skips a clip with no frame left.
+- Off by default. A config turns it on with `calibration_guard.max_loss_ndc`; without the key nothing changes, so `thesis_baseline` and every config on the golden cache give what they gave.
+- Threshold 0.0236, the value of H1b over all 164 clips (99th percentile of the loss of frames under 2 m). **It was picked on the frames it is now judged on.** The value from train and valid alone was 0.0246. No held-out clips are left to pick it on, so the numbers below say what the guard does on these clips, not what the threshold would do on other footage.
+- Config `h1c_loss_guard`: `h1_heldout`, value for value, plus the guard. It reads the homographies of the H1 run (`outputs/h1_heldout/homographies.parquet`), no new calibration, and writes its own tables under `outputs/h1c_loss_guard/`.
+
+Known before the run, from the H1 homography table and the H1b frame table:
+
+- 209 of 5084 frames are over the threshold: 207 of 4061 held-out (5.1%), 2 of 1023 standard (SNGS-079 and SNGS-199, one frame each). 26 clips lose at least one frame, 138 lose none.
+- Two clips lose all 31 frames and are skipped: SNGS-143 (the 74 m failure) and SNGS-147 (Clearance, 3.5 m). Five more keep fewer than 15: SNGS-190 (4), SNGS-074 (6), SNGS-077 (9), SNGS-138 (12), SNGS-146 (13).
+- Of the 209, 129 are frames with at least 4 GT boxes: 77 failed (over 5 m), 6 wrong (2 to 5 m), 46 not wrong. The other 80 have too few GT boxes to judge (SNGS-190 and SNGS-077 have no GT at all).
+- 19 failed frames stay, 17 of them SNGS-089. The 2 to 4 m clips stay. The guard is not expected to touch either.
+- So the valid rate of the held-out group becomes 94.9%, and the H1 line "95% or more" reads not met. The seven H1 lines stay in the config unchanged and are printed, not judged here.
+- Positions of the frames that stay cannot change: the tracker sees every frame as before and each frame is projected with its own matrix. What can change is the team fit of the 26 clips (fewer frames) and, on the two standard clips, the ball and pitch control. That is what the run adds to the arithmetic.
+
+Run: the 138 clips that lose no frame give bit-identical tables (same frames, per-clip seeds), so their parts are copied from `outputs/h1_heldout/parts/` and the 26 others are run. Three of the 138, one per split, are run as well and compared to their H1 part with exact equality; if one differs, all 164 are run.
+
+Eval, `bfcv eval h1c_loss_guard`: the H1 metrics on the guarded run, next to H1, plus three numbers for the guard itself. A frame's calibration error is taken through the unguarded matrix (H1b: median over its GT boxes, at least 4 boxes; failed over 5 m, wrong over 2 m).
+
+- **Bad rows out:** pipeline player rows in failed frames, in H1 and in this run.
+- **Price:** GT players matched over all GT rows (a dropped frame counts as missed), both groups.
+- **Frames dropped** by kind: failed, wrong, not wrong, not judged.
+
+Pass rule, fixed before the run. The guard is **worth keeping** if both hold:
+
+1. At least 75% of the pipeline player rows in failed frames are gone.
+2. GT players matched over all GT rows falls by at most 1.5 points on the held-out group (95.6% in H1) and by at most 0.3 points on the standard group (97.6%).
+
+Reported without a rule: position error median and p90, calibration error median and p90 (the p90 of 1.93 m is expected lower, the median unchanged), pipeline players matched, team purity median and clips under 0.7, and per clip the purity of the 26 before and after (too few clips for a rule; the clips with 4 to 13 frames are the ones to look at). All of it for all clips; no split rule, after H1b.
+
+What follows: if worth keeping, the guard is the setting for configs on live TVCalib from here on (video files, A5). If not, the config stays as a measured variant. Neither moves the cohort configs on the golden cache. A minimum number of frames per clip and a second signal from the scene are not part of this step.
+
+- [x] Definition and pass rule in this doc before the run (2026-10-13, approved by the analyst the same day)
+- [ ] `calibration_guard.max_loss_ndc` in `TVCalibCache` and `PipelineConfig`, off by default; goldens unchanged
+- [ ] `configs/h1c_loss_guard.yaml`, run on the 26 clips plus 3 checks
+- [ ] Guard numbers in `bfcv eval`, results written back here
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

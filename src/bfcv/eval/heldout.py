@@ -57,8 +57,10 @@ CLIP_STATS = {
 Row = dict[str, object]
 
 
-def gt_players(labels: Mapping[str, Any], clip: ClipInfo, max_frame: int) -> pd.DataFrame:
-    """GT players and goalkeepers of frames ``1..max_frame``, on the pitch only.
+def gt_players(
+    labels: Mapping[str, Any], clip: ClipInfo, max_frame: int, margin_m: float
+) -> pd.DataFrame:
+    """GT players and goalkeepers of frames ``1..max_frame``, on or near the pitch.
 
     The position is the label's ``bbox_pitch`` bottom middle, moved from the centre
     spot to the corner origin: the rule of the thesis ``detections_gt_full.parquet``.
@@ -67,6 +69,7 @@ def gt_players(labels: Mapping[str, Any], clip: ClipInfo, max_frame: int) -> pd.
         labels: the clip's ``Labels-GameState.json``.
         clip: the clip, for the key columns.
         max_frame: last frame kept.
+        margin_m: rows up to this far outside the pitch are kept (the thesis table: 2 m).
 
     Returns:
         ``GT_COLUMNS`` in label order; ``track_id`` is -1 without one.
@@ -82,7 +85,7 @@ def gt_players(labels: Mapping[str, Any], clip: ClipInfo, max_frame: int) -> pd.
             continue
         x_m = pitch["x_bottom_middle"] + PITCH_LENGTH_M / 2
         y_m = pitch["y_bottom_middle"] + PITCH_WIDTH_M / 2
-        if not on_pitch(x_m, y_m):
+        if not on_pitch(x_m, y_m, margin_m):
             continue
         box = a.get("bbox_image") or {}
         attributes = a.get("attributes") or {}

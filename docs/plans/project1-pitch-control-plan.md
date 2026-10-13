@@ -232,6 +232,8 @@ Run, config `h1_heldout`:
 
 Ground truth: built from the label files into `outputs/h1_heldout/gt_detections.parquet`, players and goalkeepers, position `bbox_pitch` bottom middle moved to the corner origin, rows on the pitch only, team `left` or `right`. Checked on 2026-10-12 against `data/reference/detections_gt_full.parquet`: the same rule gives its 18539 rows on the 32 clips with exactly the same positions and sides (the 136 label rows it lacks are off the pitch). The build repeats this check with exact equality before anything is scored.
 
+Correction, 2026-10-13, after the run and before any score was computed: the build's check stopped the first eval. "On the pitch only" gave 18112 rows on the 32 clips, 427 fewer than the reference. The check of 2026-10-12 had compared positions and sides without applying the pitch filter and read the 136 missing rows as "off the pitch". The thesis table keeps players up to 2 m outside the lines (the 427 rows; the 136 are further out). The rule is now `heldout.gt_margin_m: 2.0`, with which the built table equals the reference row for row, and the GT table is written only once it does. No metric, threshold or pipeline output changed.
+
 Metrics, each for standard and held-out, pooled over the rows of the group and as the median and the worst tenth (p10 or p90) over clips; by action class and by split as a second table:
 
 | Question | Metric |

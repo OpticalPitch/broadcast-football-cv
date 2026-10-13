@@ -49,6 +49,7 @@ def test_the_heldout_config_is_a2_attack_fallback_on_every_labelled_clip() -> No
     assert len(held.actions) == 10 and not set(held.actions) & set(cfg.actions)
     assert held.calibration.max_frame == 2 * cfg.frame_window + 1
     assert held.match_gate_m == base["eval"]["match_gate_m"]
+    assert held.gt_margin_m == 2.0
     for path in [*held.written(), cfg.homographies]:
         assert path.parts[:2] == ("outputs", "h1_heldout")
 
@@ -128,20 +129,23 @@ def test_gt_players_keeps_players_on_the_pitch_in_the_window() -> None:
         "annotations": [
             _ann("i1", 4, 0.0, 0.0),
             _ann("i2", 9, -52.5, 34.0, cat=2, role="goalkeeper", team="right"),
-            _ann("i2", 5, -52.6, 0.0),  # off the pitch
+            _ann("i2", 5, -53.6, 0.0),  # more than the margin off the pitch
+            _ann("i2", 7, -53.0, 0.0),  # within the margin
             _ann("i2", 11, 0.0, 0.0, cat=3, role="referee"),
             _ann("i3", 4, 1.0, 1.0),  # after the window
             _ann("gone", 4, 1.0, 1.0),
             {**_ann("i1", 6, 1.0, 1.0), "bbox_pitch": None},
         ],
     }
-    gt = gt_players(labels, CLIP, max_frame=2)
+    gt = gt_players(labels, CLIP, max_frame=2, margin_m=1.0)
     assert list(gt.columns) == GT_COLUMNS
     assert gt[["frame_idx", "track_id", "x_m", "y_m", "team", "role"]].values.tolist() == [
         [1, 4, 52.5, 34.0, "left", "player"],
         [2, 9, 0.0, 68.0, "right", "goalkeeper"],
+        [2, 7, -0.5, 34.0, "left", "player"],
     ]
-    assert gt[["foot_x_px", "foot_y_px"]].values.tolist() == [[115.0, 280.0]] * 2
+    assert gt[["foot_x_px", "foot_y_px"]].values.tolist() == [[115.0, 280.0]] * 3
+    assert len(gt_players(labels, CLIP, max_frame=2, margin_m=0.0)) == 2
     assert set(gt["action_class"]) == {"Foul"} and set(gt["clip_id"]) == {"SNGS-001"}
 
 

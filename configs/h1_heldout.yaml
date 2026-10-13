@@ -149,8 +149,12 @@ heldout:
   cohort: outputs/h1_heldout/cohort.parquet  # the clips of the run, written by `run`
   # GT players of frames 1..31, built from the label files on the first eval run
   # (needs SOCCERNET_LOCAL_DIR once): players and goalkeepers, `bbox_pitch` bottom
-  # middle at the corner origin, on the pitch only.
+  # middle at the corner origin, rows up to `gt_margin_m` outside the pitch.
   gt_detections: outputs/h1_heldout/gt_detections.parquet
+  # The margin of the thesis GT table: with 2.0 the built table equals it row for row
+  # (18539 rows on 32 clips); with 0.0 it lacks 427 of them. Found on 2026-10-13 by the
+  # reference check, before anything was scored.
+  gt_margin_m: 2.0
   clips: outputs/h1_heldout/clips.parquet  # per-clip numbers, written by `eval`
   # The thesis GT table of 32 cohort clips. The built table has to reproduce it
   # exactly on the clips both have, or eval stops.

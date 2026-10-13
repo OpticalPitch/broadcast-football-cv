@@ -85,6 +85,7 @@ class HeldoutConfig:
         cohort: table of the clips of the run, written by ``run``, read by ``eval``.
         gt_detections: GT players built from the labels on the first eval run.
         clips: per-clip numbers, written by ``eval``.
+        gt_margin_m: GT rows up to this far outside the pitch are kept.
         reference_gt: the thesis GT table the built one has to reproduce.
         reference_run: the standard clips on cached homographies, None for none.
         match_gate_m: largest matched distance of a pipeline and a GT player.
@@ -102,6 +103,7 @@ class HeldoutConfig:
     cohort: Path
     gt_detections: Path
     clips: Path
+    gt_margin_m: float
     reference_gt: Path
     reference_run: ReferenceRun | None
     match_gate_m: float
@@ -122,6 +124,7 @@ class HeldoutConfig:
             cohort=Path(h["cohort"]),
             gt_detections=Path(h["gt_detections"]),
             clips=Path(h["clips"]),
+            gt_margin_m=float(h["gt_margin_m"]),
             reference_gt=Path(h["reference_gt"]),
             reference_run=(
                 None

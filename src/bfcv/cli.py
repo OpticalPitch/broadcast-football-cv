@@ -477,20 +477,24 @@ def _run_heldout(name: str, raw: Mapping[str, Any]) -> int:
 
 
 def _heldout_gt(held: HeldoutConfig, cohort: pd.DataFrame, max_frame: int) -> pd.DataFrame:
-    """The GT players of the cohort, built from the labels on the first call."""
+    """The GT players of the cohort, built from the labels on the first call. The table
+    is written only once it reproduces the reference."""
     path = REPO_ROOT / held.gt_detections
     if path.is_file():
         return pd.read_parquet(path)
+    reference = pd.read_parquet(REPO_ROOT / held.reference_gt)
     root = gsr_root(REPO_ROOT / ".env")
     parts = [
         gt_players(
             load_labels(root / split / clip_id),
             ClipInfo(split, clip_id, root / split / clip_id, action, 0),
             max_frame,
+            held.gt_margin_m,
         )
         for split, clip_id, action in cohort.itertuples(index=False, name=None)
     ]
     gt = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=GT_COLUMNS)
+    check_reference(gt, reference)
     path.parent.mkdir(parents=True, exist_ok=True)
     gt.to_parquet(path, index=False)
     return gt

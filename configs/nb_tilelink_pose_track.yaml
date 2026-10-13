@@ -1,6 +1,7 @@
 # NB (Project 2), step D3: `nb_pose_track` on the tracker's boxes plus the boxes of a tile around
 # the ball, named by the tracker's tracks (`nb_tilelink_boxes_track`),
-# with the paths moved; nothing else changes (tests/test_nb_chain_configs.py). Comments below are those of the original.
+# with the paths moved; nothing else changes (tests/test_nb_chain_configs.py). Comments
+# below are those of the original.
 # Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB step D3.
 
 paths:

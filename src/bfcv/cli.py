@@ -34,6 +34,7 @@ from bfcv.eval.heldout import (
     guard_frames,
     guard_rows,
     score,
+    team_rows,
 )
 from bfcv.eval.heldout import result_rows as heldout_result_rows
 from bfcv.eval.results import git_revision, results_table, write_results
@@ -571,6 +572,8 @@ def _eval_heldout(name: str, raw: Mapping[str, Any]) -> int:
         (REPO_ROOT / held.guard.frames).parent.mkdir(parents=True, exist_ok=True)
         frames.to_parquet(REPO_ROOT / held.guard.frames, index=False)
         rows += guard_rows(frames, unguarded, scores, cfg.actions, held.purity_low, held.guard)
+    if held.team is not None:
+        rows += team_rows(scores, cfg.actions, held.team)
     if held.reference_run is not None:
         ref = held.reference_run
         standard = cohort[cohort["action_class"].isin(cfg.actions)]
@@ -604,6 +607,12 @@ def _eval_heldout(name: str, raw: Mapping[str, Any]) -> int:
         for r in df[df["check"] == "guard_pass"].itertuples():
             print(f"guard pass rule {r.metric}: {'met' if r.value else 'not met'}")
         print(f"per frame: {held.guard.frames}")
+    if held.team is not None:
+        team = df[df["check"] == "team"].pivot(index="metric", columns="variant", values="value")
+        metrics = list(dict.fromkeys(df.loc[df["check"] == "team", "metric"]))
+        print(team.loc[metrics, ["all", STANDARD, HELDOUT]].to_string())
+        for r in df[df["check"] == "team_pass"].itertuples():
+            print(f"team pass rule {r.metric}: {'met' if r.value else 'not met'}")
     print(f"per clip: {held.clips}")
     print(f"results: {out}")
     return 0

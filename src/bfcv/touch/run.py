@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -13,7 +12,7 @@ import pandas as pd
 from bfcv.interfaces import Image, PoseEstimator
 from bfcv.io import ClipInfo
 from bfcv.touch.config import PoseRunConfig
-from bfcv.touch.gt_boxes import gt_boxes_by_frame
+from bfcv.touch.gt_boxes import GtBox
 from bfcv.touch.labels import TouchWindow
 from bfcv.touch.pose import N_KEYPOINTS, feet_scored, keypoint_height_px, nearest_players
 
@@ -58,7 +57,7 @@ class ClipPoseRun:
 def pose_clip(
     clip: ClipInfo,
     window: TouchWindow,
-    labels: Mapping[str, Any],
+    boxes: Mapping[int, Sequence[GtBox]],
     ball_xy_px: Mapping[int, tuple[float, float]],
     load: Callable[[int], Image | None],
     estimator: PoseEstimator,
@@ -69,14 +68,13 @@ def pose_clip(
     Args:
         clip: the clip.
         window: its labelled frame window, inclusive.
-        labels: its ``Labels-GameState.json``, for the player boxes.
+        boxes: its player boxes per frame, from the labels or from the pipeline.
         ball_xy_px: ball centre per frame in image pixels, from the labels or from a
             ball track; frames without one get no pose.
         load: frame_idx -> (H, W, 3) BGR image, None if the frame is missing.
         estimator: the pose stage.
         cfg: run config.
     """
-    boxes = gt_boxes_by_frame(labels)
     parts: list[pd.DataFrame] = []
     n_frames = n_no_ball = n_no_player = 0
     pose_s = 0.0

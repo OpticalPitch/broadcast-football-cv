@@ -43,6 +43,30 @@ RESERVED_KEYS = frozenset(
 
 
 @dataclass(frozen=True)
+class PipelineBoxes:
+    """NB: where a touch config takes its player boxes from when not from the labels.
+
+    Attributes:
+        table: box table written by ``bfcv run nb_player_boxes``
+            (``bfcv.touch.player_boxes.PLAYER_BOX_COLUMNS``), relative to the repo root.
+        label_min_iou: the labels name ground-truth track ids. A labelled player is the
+            pipeline box paired with its ground-truth box on the touch frame (Hungarian
+            on the IoU), from this IoU on.
+    """
+
+    table: Path
+    label_min_iou: float
+
+    @classmethod
+    def from_optional(cls, d: Mapping[str, Any]) -> PipelineBoxes | None:
+        """The ``pipeline_boxes`` section of a touch config, None without one."""
+        section = d.get("pipeline_boxes")
+        if section is None:
+            return None
+        return cls(Path(section["table"]), float(section["label_min_iou"]))
+
+
+@dataclass(frozen=True)
 class TouchLabelConfig:
     """Where the touch labels live and how ``bfcv annotate`` behaves.
 
@@ -135,6 +159,8 @@ class PoseRunConfig:
         nearest_k: players posed per frame, the ones nearest the ball.
         min_keypoint_score: keypoints below this score are not used for the height.
         output: pose table (``bfcv.touch.run.POSE_COLUMNS``), relative to the repo root.
+        pipeline_boxes: NB, the pipeline's player boxes in place of the labels' boxes;
+            None for the ground-truth boxes.
     """
 
     name: str
@@ -147,6 +173,7 @@ class PoseRunConfig:
     nearest_k: int
     min_keypoint_score: float
     output: Path
+    pipeline_boxes: PipelineBoxes | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PoseRunConfig:
@@ -159,6 +186,7 @@ class PoseRunConfig:
             raise ValueError("paths.ball_track and pose.ball_max_bridge are set together")
         return cls(
             name=name,
+            pipeline_boxes=PipelineBoxes.from_optional(d),
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
@@ -471,6 +499,8 @@ class ContactRunConfig:
             repo root.
         candidates: all trajectory change peaks from the lowest sweep value with their
             nearest body point, same columns; None for ``kink``.
+        pipeline_boxes: NB, the pipeline's player boxes in place of the labels' boxes;
+            None for the ground-truth boxes.
     """
 
     name: str
@@ -494,6 +524,7 @@ class ContactRunConfig:
     sweep_max_dist: tuple[float, ...]
     output: Path
     candidates: Path | None
+    pipeline_boxes: PipelineBoxes | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> ContactRunConfig:
@@ -522,6 +553,7 @@ class ContactRunConfig:
             raise ValueError("paths.ball_track is set if and only if contact.ball is track")
         return cls(
             name=name,
+            pipeline_boxes=PipelineBoxes.from_optional(d),
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
@@ -783,6 +815,8 @@ class ClassifierRunConfig:
             a model that was not trained on its held-out unit, relative to the repo root.
         frame_scores: the out-of-fold score of every window frame
             (``bfcv.touch.classifier.SCORE_COLUMNS``), relative to the repo root.
+        pipeline_boxes: NB, the pipeline's player boxes in place of the labels' boxes;
+            None for the ground-truth boxes.
     """
 
     name: str
@@ -804,6 +838,7 @@ class ClassifierRunConfig:
     pass_rule: ClassifierPassRule | None
     output: Path
     frame_scores: Path
+    pipeline_boxes: PipelineBoxes | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> ClassifierRunConfig:
@@ -826,6 +861,7 @@ class ClassifierRunConfig:
         low, high = (float(v) for v in d["proximity"]["height_ratio"])
         return cls(
             name=name,
+            pipeline_boxes=PipelineBoxes.from_optional(d),
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
@@ -944,6 +980,8 @@ class RestKickRunConfig:
         output: the merged touches (``TOUCH_COLUMNS``), relative to the repo root.
         kicks: one row per clip (``bfcv.touch.rest_kick.KICK_COLUMNS``), relative to the
             repo root.
+        pipeline_boxes: NB, the pipeline's player boxes in place of the labels' boxes;
+            None for the ground-truth boxes.
     """
 
     name: str
@@ -964,6 +1002,7 @@ class RestKickRunConfig:
     pass_rule: RestKickPassRule | None
     output: Path
     kicks: Path
+    pipeline_boxes: PipelineBoxes | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> RestKickRunConfig:
@@ -974,6 +1013,7 @@ class RestKickRunConfig:
             raise ValueError("score.pass_rule.radius must be one of score.touch_radii")
         return cls(
             name=name,
+            pipeline_boxes=PipelineBoxes.from_optional(d),
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
@@ -1094,6 +1134,8 @@ class AttributionRunConfig:
         output: the touches with the learned ``track_id``, relative to the repo root.
         candidates: every candidate of every touch with its score
             (``bfcv.touch.attribution.CANDIDATE_COLUMNS``), relative to the repo root.
+        pipeline_boxes: NB, the pipeline's player boxes in place of the labels' boxes;
+            None for the ground-truth boxes.
     """
 
     name: str
@@ -1116,6 +1158,7 @@ class AttributionRunConfig:
     pass_rule: AttributionPassRule | None
     output: Path
     candidates: Path
+    pipeline_boxes: PipelineBoxes | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> AttributionRunConfig:
@@ -1134,6 +1177,7 @@ class AttributionRunConfig:
         kicks = paths.get("kicks")
         return cls(
             name=name,
+            pipeline_boxes=PipelineBoxes.from_optional(d),
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),

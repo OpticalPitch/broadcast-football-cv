@@ -10,6 +10,7 @@ labelled touch has a box, and how well a pipeline track follows one player.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -37,6 +38,9 @@ PLAYER_BOX_COLUMNS = [
 ]
 # One row per pair of a pipeline box and a ground-truth box on a frame.
 PAIR_COLUMNS = ["clip_id", "frame_idx", "track_id", "gt_track_id", "iou"]
+# Player id of a labelled touch whose player has no pipeline box on the touch frame. No
+# track has it, so such a touch is never attributed to the right player.
+NO_PIPELINE_BOX = -2
 # Role of a pipeline box: the detector's player class holds goalkeepers too.
 PIPELINE_ROLE = "player"
 
@@ -218,3 +222,30 @@ def identity(pairs: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     players = side("gt_track_id", "track_id").rename(columns={"n_other": "n_tracks"})
     tracks = side("track_id", "gt_track_id").drop(columns="n_other")
     return players, tracks
+
+
+def bridge_labels(
+    touches: Sequence[TouchLabel],
+    pipeline: Mapping[int, Sequence[GtBox]],
+    gt: Mapping[int, Sequence[GtBox]],
+    min_iou: float,
+) -> list[TouchLabel]:
+    """A clip's touch labels with the player named by its pipeline track.
+
+    The labels name ground-truth track ids. Each is replaced by the pipeline track
+    paired with that player's ground-truth box on the touch frame, or by
+    ``NO_PIPELINE_BOX`` if there is none. A label without a player id keeps none.
+    """
+    out: list[TouchLabel] = []
+    for t in touches:
+        if t.track_id is None:
+            out.append(t)
+            continue
+        f = t.frame_idx
+        pairs = pair_frame(pipeline.get(f, ()), gt.get(f, ()), min_iou)
+        track = next(
+            (pipeline[f][i].track_id for i, j, _ in pairs if gt[f][j].track_id == t.track_id),
+            NO_PIPELINE_BOX,
+        )
+        out.append(replace(t, track_id=track))
+    return out

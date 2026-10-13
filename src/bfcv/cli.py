@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -165,9 +166,17 @@ from bfcv.touch.first_contact import (
 )
 from bfcv.touch.first_contact import result_rows as first_contact_result_rows
 from bfcv.touch.gt_boxes import GtBall, GtBox, gt_ball_by_frame, gt_boxes_by_frame
-from bfcv.touch.labels import TouchWindow, load_touches, load_windows, save_clip_labels
+from bfcv.touch.labels import (
+    TouchLabel,
+    TouchWindow,
+    load_touches,
+    load_windows,
+    save_clip_labels,
+)
 from bfcv.touch.player_boxes import (
+    NO_PIPELINE_BOX,
     boxes_by_frame,
+    bridge_labels,
     identity,
     pair_clip,
     touches_covered,
@@ -682,7 +691,7 @@ def _run_pose(cfg: PoseRunConfig) -> int:
         run = pose_clip(
             clip,
             windows[clip.clip_id],
-            labels,
+            _player_boxes(cfg, clip, labels),
             ball_xy,
             lambda f, clip=clip: load_frame(clip.clip_path, f),
             estimator,
@@ -772,6 +781,50 @@ def _run_depth(cfg: DepthRunConfig) -> int:
     for line in depth_summary_lines(runs):
         print(line)
     return 0
+
+
+@functools.lru_cache(maxsize=4)
+def _box_table(path: Path) -> dict[str, pd.DataFrame]:
+    """A pipeline box table by clip, read once."""
+    return {str(c): rows for c, rows in pd.read_parquet(path).groupby("clip_id")}
+
+
+def _player_boxes(cfg: Any, clip: ClipInfo, labels: Mapping[str, Any]) -> dict[int, list[GtBox]]:
+    """A clip's player boxes for a touch config: the pipeline's with ``pipeline_boxes``
+    set (NB), else the labels' ground-truth boxes."""
+    source = getattr(cfg, "pipeline_boxes", None)
+    if source is None:
+        return gt_boxes_by_frame(labels)
+    rows = _box_table(REPO_ROOT / source.table).get(clip.clip_id)
+    return {} if rows is None else boxes_by_frame(rows)
+
+
+def _touch_labels(cfg: Any, clips: Sequence[ClipInfo]) -> dict[str, list[TouchLabel]]:
+    """The touch labels of a touch config. With ``pipeline_boxes`` set (NB) every
+    labelled player is named by the pipeline track paired with its ground-truth box."""
+    labels = load_touches(REPO_ROOT / cfg.touches)
+    source = getattr(cfg, "pipeline_boxes", None)
+    if source is None:
+        return labels
+    bridged: dict[str, list[TouchLabel]] = dict(labels)
+    for clip in clips:
+        if clip.clip_id not in labels:
+            continue
+        clip_labels = load_labels(clip.clip_path)
+        bridged[clip.clip_id] = bridge_labels(
+            labels[clip.clip_id],
+            _player_boxes(cfg, clip, clip_labels),
+            gt_boxes_by_frame(clip_labels),
+            source.label_min_iou,
+        )
+    named = [t for c in clips for t in bridged.get(c.clip_id, []) if t.track_id is not None]
+    n_without = sum(t.track_id == NO_PIPELINE_BOX for t in named)
+    print(
+        f"labels bridged to {source.table}: {len(named) - n_without} of {len(named)} "
+        f"labelled players have a pipeline box (IoU {source.label_min_iou})",
+        flush=True,
+    )
+    return bridged
 
 
 def _player_box_clips(cfg: PlayerBoxesRunConfig) -> tuple[list[ClipInfo], dict] | None:
@@ -1186,7 +1239,7 @@ def _run_contact(cfg: ContactRunConfig) -> int:
         if series is None:
             return 1
         change = trajectory_change(series, motions.get(clip.clip_id), cfg.contact)
-        boxes = gt_boxes_by_frame(labels)
+        boxes = _player_boxes(cfg, clip, labels)
         note = ""
         if cfg.proximity is None:
             touches = baseline_touches(clip, series, change, boxes, cfg.contact)
@@ -1247,7 +1300,7 @@ def _eval_touch_table(
     if clips is None:
         return None
     windows = load_windows(REPO_ROOT / cfg.windows)
-    labels = load_touches(REPO_ROOT / cfg.touches)
+    labels = _touch_labels(cfg, clips)
     detected = detections_by_clip(pd.read_parquet(REPO_ROOT / cfg.output))
     runs: list[tuple[ClipInfo, ContactCounts]] = []
     check: list[tuple[ClipInfo, ContactCounts]] = []
@@ -1288,7 +1341,7 @@ def _eval_contact(cfg: ContactRunConfig) -> int:
         return 1
     clips, runs, perfect, out = scored
     windows = load_windows(REPO_ROOT / cfg.windows)
-    labels = load_touches(REPO_ROOT / cfg.touches)
+    labels = _touch_labels(cfg, clips)
     if cfg.pass_radius is not None:
         for action, bounds in cfg.pass_rule.items():
             pooled = pool_contact([c for clip, c in runs if clip.action_class == action])
@@ -1362,7 +1415,7 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
         return 1
     motions, track_rows_of, pose_rows_of = tables
     windows = load_windows(REPO_ROOT / cfg.windows)
-    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    touch_labels = _touch_labels(cfg, clips)
     groups = feature_groups(cfg.features)
     columns = feature_columns(cfg.features)
     change_column = f"change_w{cfg.features.half_windows[0]}"
@@ -1388,7 +1441,7 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
         series = _ball_series(cfg, clip, window, labels, track_rows_of)
         if series is None:
             return 1
-        boxes = gt_boxes_by_frame(labels)
+        boxes = _player_boxes(cfg, clip, labels)
         table = frame_features(
             window,
             series,
@@ -1586,7 +1639,7 @@ def _run_rest_kick(cfg: RestKickRunConfig) -> int:
                 cfg.rest_kick.seed_frames,
             )
         kick = kick_from_rest(tracker.tracklets(detections, frames), seed, motion, cfg.rest_kick)
-        touch = kick_touch(clip, kick, gt_boxes_by_frame(load_labels(clip.clip_path)))
+        touch = kick_touch(clip, kick, _player_boxes(cfg, clip, load_labels(clip.clip_path)))
         own = classifier[classifier["clip_id"] == clip.clip_id]
         merged = merge_kick(own, touch, cfg.rest_kick.replace_radius)
         touch_tables.append(merged)
@@ -1625,7 +1678,7 @@ def _eval_rest_kick(cfg: RestKickRunConfig) -> int:
         return 1
     clips, runs, perfect, out = scored
     windows = load_windows(REPO_ROOT / cfg.windows)
-    labels = load_touches(REPO_ROOT / cfg.touches)
+    labels = _touch_labels(cfg, clips)
 
     def count(table: pd.DataFrame) -> list[tuple[ClipInfo, ContactCounts]]:
         found = detections_by_clip(table)
@@ -1687,7 +1740,7 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
         return 1
     motions, track_rows_of, pose_rows_of = tables
     windows = load_windows(REPO_ROOT / cfg.windows)
-    touch_labels = load_touches(REPO_ROOT / cfg.touches)
+    touch_labels = _touch_labels(cfg, clips)
     stored = pd.read_parquet(REPO_ROOT / cfg.input_touches)
     kick_of: dict[str, int] = {}
     if cfg.kicks is not None:
@@ -1713,7 +1766,7 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
             series,
             motions.get(clip.clip_id),
             pose_rows_of.get(clip.clip_id, pd.DataFrame(columns=POSE_COLUMNS)),
-            gt_boxes_by_frame(labels),
+            _player_boxes(cfg, clip, labels),
             cfg.contact,
             cfg.proximity,
         )
@@ -1830,7 +1883,7 @@ def _eval_attribution(cfg: AttributionRunConfig) -> int:
         return 1
     clips, runs, perfect, out = scored
     windows = load_windows(REPO_ROOT / cfg.windows)
-    labels = load_touches(REPO_ROOT / cfg.touches)
+    labels = _touch_labels(cfg, clips)
     found = detections_by_clip(pd.read_parquet(REPO_ROOT / cfg.input_touches))
     baseline = pool_contact(
         [

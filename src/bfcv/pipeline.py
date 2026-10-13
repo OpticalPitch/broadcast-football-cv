@@ -63,7 +63,12 @@ from bfcv.io import (
 )
 from bfcv.pitch_control import PitchControlConfig, pitch_control_rows
 from bfcv.team import HsvKMeansConfig, HsvKMeansTeamAssigner, thesis_xywh
-from bfcv.team_embedding import EmbeddingKMeansTeamAssigner, EmbeddingTeamConfig, HfImageEmbedder
+from bfcv.team_embedding import (
+    ColourHistEmbedder,
+    EmbeddingKMeansTeamAssigner,
+    EmbeddingTeamConfig,
+    HfImageEmbedder,
+)
 from bfcv.tiling import TileConfig, TiledDetector
 from bfcv.tracking import UntrackedDetector
 
@@ -283,7 +288,8 @@ def _team_assigner(
     if isinstance(cfg, HsvKMeansConfig):
         return HsvKMeansTeamAssigner(cfg)
     embedder = HfImageEmbedder(cfg.model, local_files_only=local_files_only)
-    return EmbeddingKMeansTeamAssigner(cfg, embedder)
+    extra = [] if cfg.colour is None else [ColourHistEmbedder(cfg.colour)]
+    return EmbeddingKMeansTeamAssigner(cfg, embedder, extra)
 
 
 def load_config(path: Path) -> PipelineConfig:

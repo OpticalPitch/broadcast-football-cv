@@ -578,7 +578,23 @@ Pass rule, on the pipeline run, all 157 clips with a purity:
 If both hold the variant becomes the team setting for new configs. If not, the config stays as a measured variant.
 
 - [x] Definition in this doc before anything is computed (2026-10-13, approved by the analyst)
-- [ ] Screening of the four variants, selection
+- [x] Screening of the four variants, selection (2026-10-13, below)
+
+Screening result, written before the pipeline run. Features of all 79513 player rows: `outputs/h1g_screen/`. The screening baseline gives the pipeline's purity exactly on 114 of the 157 clips (the others differ through the rows the table lacks, by up to 0.33 on a clip); it has 22 clips with a lift under 0.1 where the pipeline has 24.
+
+| Clips with a lift under 0.1; lift median; purity median; clips under 0.7 | Train and valid (114) | Test (43) | All (157) |
+|---|---|---|---|
+| Baseline | 18; 0.32; 0.90; 14 | 4; 0.33; 0.92; 3 | 22; 0.32; 0.91; 17 |
+| 1 Largest crops | 22; 0.28; 0.88; 17 | 7; 0.32; 0.90; 7 | 29; 0.29; 0.88; 24 |
+| 2 Colour | 7; 0.36; 0.93; 1 | 3; 0.37; 0.94; 1 | 10; 0.36; 0.94; 2 |
+| 3 Embedding and colour | 7; 0.38; 0.95; 2 | 3; 0.38; 0.95; 2 | 10; 0.38; 0.95; 4 |
+| 4 Size removed | 11; 0.36; 0.93; 5 | 3; 0.34; 0.92; 2 | 14; 0.36; 0.93; 7 |
+
+- **Selected: 3, embedding and colour.** On train and valid it ties with colour alone at 7 clips and has the higher median lift (0.38 against 0.36), which is the tie rule. On test the two are level as well (3 clips each).
+- Colour alone is as good on the count and better on the clips under 0.7 (2 against 4 on all clips). The rule picks 3; colour alone is the closest alternative and was not run through the pipeline.
+- Largest crops is worse than the baseline on every number. Taking the tallest boxes of a track does not help; the cause is not that single crops are small but that some players are small throughout.
+- Size removed helps (18 to 11) but less than colour, so the size direction is part of what goes wrong and not all of it.
+- Both groups move the same way: on the standard clips 3 to 1 clips with a low lift, on the held-out ones 19 to 9.
 - [ ] Selected variant in the package and as a config, lift in `bfcv eval`
 - [ ] Pipeline run, eval, result written back here
 

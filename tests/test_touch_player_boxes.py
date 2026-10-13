@@ -13,12 +13,14 @@ from bfcv import cli
 from bfcv.eval.results import Revision
 from bfcv.interfaces import Detections, Image, Tracks
 from bfcv.io import ClipInfo
-from bfcv.touch.config import PlayerBoxesRunConfig
+from bfcv.touch.config import ClassifierRunConfig, PlayerBoxesRunConfig
 from bfcv.touch.gt_boxes import GtBox
 from bfcv.touch.labels import TouchLabel
 from bfcv.touch.player_boxes import (
+    NO_PIPELINE_BOX,
     PLAYER_BOX_COLUMNS,
     boxes_by_frame,
+    bridge_labels,
     identity,
     iou_matrix,
     pair_clip,
@@ -209,3 +211,68 @@ def test_run_resumes_and_eval_scores_the_boxes(
     raw["outputs"]["player_boxes"] = "data/player_boxes.parquet"
     assert cli._run_player_boxes(PlayerBoxesRunConfig.from_dict("nb", raw)) == 1
     assert "nothing under data/" in capsys.readouterr().err
+
+
+def test_bridge_labels_names_the_player_by_its_pipeline_track() -> None:
+    pipeline = {2: [_box(1, 0), _box(5, 100)], 4: [_box(1, 200)]}
+    gt = {2: [_box(8, 101), _box(9, 1)], 4: [_box(9, 0)]}
+    touches = [
+        TouchLabel("valid", "SNGS-001", 2, 9, 3.0, 4.0, "foot"),
+        TouchLabel("valid", "SNGS-001", 4, 9, 0.0, 0.0, "head"),  # the box there is elsewhere
+        TouchLabel("valid", "SNGS-001", 2, None, 0.0, 0.0, "foot"),
+        TouchLabel("valid", "SNGS-001", 7, 9, 0.0, 0.0, "foot"),  # a frame without boxes
+    ]
+    bridged = bridge_labels(touches, pipeline, gt, 0.5)
+    assert [t.track_id for t in bridged] == [1, NO_PIPELINE_BOX, None, NO_PIPELINE_BOX]
+    assert bridged[0] == TouchLabel("valid", "SNGS-001", 2, 1, 3.0, 4.0, "foot")
+
+
+def test_a_touch_config_takes_boxes_and_label_players_from_the_pipeline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clip, _ = _make_clip(tmp_path / "gsr", 6, 1)
+    path = clip.clip_path / "Labels-GameState.json"
+    labels = json.loads(path.read_text())
+    image_of = {int(i["file_name"][:6]): i["image_id"] for i in labels["images"]}
+    labels["annotations"] = [
+        {
+            "image_id": image_of[f],
+            "category_id": 1,
+            "track_id": 4,
+            "attributes": {"role": "player", "team": "left"},
+            "bbox_image": {"x": 10.0, "y": 20.0, "w": 20.0, "h": 60.0},
+        }
+        for f in (2, 3)
+    ]
+    path.write_text(json.dumps(labels))
+    image = np.zeros((100, 300, 3), dtype=np.uint8)
+    rows = track_clip(clip, [2], lambda f: image, ScriptedTracker(), PLAYER)
+    (tmp_path / "outputs").mkdir()
+    rows.to_parquet(tmp_path / "outputs" / "boxes.parquet", index=False)
+    pd.DataFrame(
+        [("valid", clip.clip_id, f, 4, 1.0, 1.0, "foot") for f in (2, 3)],
+        columns=["split", "clip_id", "frame_idx", "track_id", "x_px", "y_px", "body_part"],
+    ).to_csv(tmp_path / "touches.csv", index=False)
+
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "nb_touch_gt.yaml").read_text())
+    raw["touch_labels"]["touches"] = "touches.csv"
+    raw["pipeline_boxes"]["table"] = "outputs/boxes.parquet"
+    on_pipeline = ClassifierRunConfig.from_dict("nb", raw)
+    del raw["pipeline_boxes"]
+    on_labels = ClassifierRunConfig.from_dict("gt", raw)
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    cli._box_table.cache_clear()
+
+    loaded = json.loads(path.read_text())
+    assert [b.track_id for b in cli._player_boxes(on_labels, clip, loaded)[2]] == [4]
+    assert list(cli._player_boxes(on_labels, clip, loaded)) == [2, 3]
+    assert cli._player_boxes(on_pipeline, clip, loaded) == boxes_by_frame(rows)
+    other = ClipInfo("valid", "SNGS-999", clip.clip_path, "Corner", 375)
+    assert cli._player_boxes(on_pipeline, other, loaded) == {}
+
+    assert [t.track_id for t in cli._touch_labels(on_labels, [clip])[clip.clip_id]] == [4, 4]
+    assert capsys.readouterr().out == ""
+    bridged = cli._touch_labels(on_pipeline, [clip])[clip.clip_id]
+    assert [t.track_id for t in bridged] == [7, NO_PIPELINE_BOX]  # no pipeline box on frame 3
+    assert "1 of 2 labelled players have a pipeline box" in capsys.readouterr().out
+    cli._box_table.cache_clear()

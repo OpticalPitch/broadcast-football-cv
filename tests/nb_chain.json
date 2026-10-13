@@ -1,0 +1,93 @@
+{
+  "b2_pose_gt": [
+    "nb_pose_gt",
+    [
+      [
+        "outputs/b2_pose_gt/",
+        "outputs/nb_pose_gt/"
+      ]
+    ]
+  ],
+  "b3_pose_track": [
+    "nb_pose_track",
+    [
+      [
+        "outputs/b3_pose_track/",
+        "outputs/nb_pose_track/"
+      ]
+    ]
+  ],
+  "b5_touch_gt_stacked": [
+    "nb_touch_gt",
+    [
+      [
+        "outputs/b2_pose_gt/",
+        "outputs/nb_pose_gt/"
+      ],
+      [
+        "outputs/b5_touch_gt_stacked/",
+        "outputs/nb_touch_gt/"
+      ]
+    ]
+  ],
+  "b5_touch_track_stacked": [
+    "nb_touch_track",
+    [
+      [
+        "outputs/b3_pose_track/",
+        "outputs/nb_pose_track/"
+      ],
+      [
+        "outputs/b5_touch_track_stacked/",
+        "outputs/nb_touch_track/"
+      ]
+    ]
+  ],
+  "b5_touch_track_stacked_kick": [
+    "nb_touch_track_kick",
+    [
+      [
+        "outputs/b5_touch_track_stacked_kick/",
+        "outputs/nb_touch_track_kick/"
+      ],
+      [
+        "outputs/b5_touch_track_stacked/",
+        "outputs/nb_touch_track/"
+      ]
+    ]
+  ],
+  "b5_attr_gt_stacked": [
+    "nb_attr_gt",
+    [
+      [
+        "outputs/b2_pose_gt/",
+        "outputs/nb_pose_gt/"
+      ],
+      [
+        "outputs/b5_touch_gt_stacked/",
+        "outputs/nb_touch_gt/"
+      ],
+      [
+        "outputs/b5_attr_gt_stacked/",
+        "outputs/nb_attr_gt/"
+      ]
+    ]
+  ],
+  "b5_attr_track_stacked": [
+    "nb_attr_track",
+    [
+      [
+        "outputs/b3_pose_track/",
+        "outputs/nb_pose_track/"
+      ],
+      [
+        "outputs/b5_touch_track_stacked_kick/",
+        "outputs/nb_touch_track_kick/"
+      ],
+      [
+        "outputs/b5_attr_track_stacked/",
+        "outputs/nb_attr_track/"
+      ]
+    ]
+  ]
+}

@@ -12,7 +12,7 @@ from bfcv import cli
 from bfcv.cli import main
 from bfcv.io import ClipInfo
 from bfcv.touch.config import PoseRunConfig, load_pose_run_config
-from bfcv.touch.gt_boxes import gt_ball_by_frame
+from bfcv.touch.gt_boxes import gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow
 from bfcv.touch.pose import N_KEYPOINTS
 from bfcv.touch.run import POSE_COLUMNS, pose_clip, summary_lines
@@ -86,7 +86,7 @@ def test_pose_clip_poses_the_nearest_players_inside_the_window() -> None:
     run = pose_clip(
         clip,
         TouchWindow("train", "SNGS-1", 2, 5),
-        _labels(),
+        gt_boxes_by_frame(_labels()),
         _balls(),
         lambda f: IMAGE,
         fake,
@@ -110,9 +110,14 @@ def test_pose_clip_picks_the_players_by_the_given_ball_positions() -> None:
     clip = ClipInfo("train", "SNGS-1", Path("unused"), "Corner", 375)
     track = {2: (320.0, 150.0), 3: (120.0, 150.0)}  # frame 2 inside box 2, frame 3 has no GT ball
     run = pose_clip(
-        clip, TouchWindow("train", "SNGS-1", 2, 5), _labels(), track, lambda f: IMAGE, FakePose(),
+        clip,
+        TouchWindow("train", "SNGS-1", 2, 5),
+        gt_boxes_by_frame(_labels()),
+        track,
+        lambda f: IMAGE,
+        FakePose(),
         _config(),
-    )  # fmt: skip
+    )
     assert (run.n_frames, run.n_no_ball, run.n_no_player) == (4, 2, 0)
     assert run.rows["frame_idx"].tolist() == [2, 2, 3]
     assert run.rows["track_id"].tolist() == [2, 3, 1]
@@ -158,7 +163,7 @@ def test_pose_clip_skips_missing_frames_and_handles_no_pose() -> None:
     run = pose_clip(
         clip,
         TouchWindow("train", "SNGS-1", 3, 4),
-        _labels(),
+        gt_boxes_by_frame(_labels()),
         _balls(),
         lambda f: None,
         FakePose(),
@@ -178,7 +183,12 @@ def test_summary_lines_report_per_action_and_all() -> None:
         clip = ClipInfo("train", clip_id, Path("unused"), action, 375)
         window = TouchWindow("train", clip_id, 1, 5)
         runs.append(
-            (clip, pose_clip(clip, window, _labels(), _balls(), lambda f: IMAGE, fake, cfg))
+            (
+                clip,
+                pose_clip(
+                    clip, window, gt_boxes_by_frame(_labels()), _balls(), lambda f: IMAGE, fake, cfg
+                ),
+            )
         )
     lines = summary_lines(runs, cfg)
     assert [line.split(":")[0] for line in lines] == ["Corner", "Direct free-kick", "All"]

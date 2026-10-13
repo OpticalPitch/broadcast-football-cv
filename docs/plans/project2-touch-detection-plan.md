@@ -1638,14 +1638,39 @@ Result (run 2026-10-13, 60 minutes for 33 clips, 0.2 s per frame; eval on commit
 
 ### Step B: the chain on the pipeline boxes
 
-- A touch config reads its player boxes from `paths.player_boxes` when the key is set and from the labels when it is not. Nothing else changes in any stage; every existing config gives what it gave.
-- Configs `*_nb`, the chain on the stacked-tree touches with the boxes swapped, on both balls: pose for the 5 nearest players, detector, kick from the rest, learned attribution. The ground-truth ball with pipeline boxes separates what the boxes cost from what the ball costs; the pipeline ball with pipeline boxes is the chain without any ground truth in its input.
+- A touch config reads its player boxes from the table named in its `pipeline_boxes` section when it has one and from the labels when it has not. Nothing else changes in any stage; every existing config gives what it gave. (Written as `paths.player_boxes` at first; a section of its own holds the IoU of the label bridge too. Changed before any run.)
+- Configs `nb_*`, the chain on the stacked-tree touches with the boxes swapped, on both balls: pose, detector, kick from the rest (pipeline ball), learned attribution. Each is its original with the paths moved and the box source added, checked by `tests/test_nb_chain_configs.py`: `nb_pose_gt` and `nb_pose_track` (from `b2_pose_gt` and `b3_pose_track`, the 2 nearest players, which is what the stacked chain reads; "the 5 nearest" in the first draft of this section was wrong), `nb_touch_gt`, `nb_touch_track`, `nb_touch_track_kick`, `nb_attr_gt`, `nb_attr_track`. The ground-truth ball with pipeline boxes separates what the boxes cost from what the ball costs; the pipeline ball with pipeline boxes is the chain without any ground truth in its input.
 - Touches are scored as before, against `data/labels/touches.csv` at ±2 and ±5 frames.
 - **Right player** needs a bridge, since the labels name ground-truth track ids and the chain now names pipeline track ids: the labelled player's ground-truth box on the frame is paired with a pipeline box as in step A (IoU 0.5), and the attributed box is right if it is that one. A labelled player without a paired pipeline box counts as wrong and is counted separately. The same bridge gives the attribution model its training target.
 - Pass rule, per ball, against the chain on ground-truth boxes on the same ball (the stacked chain: pipeline ball precision 74.7%, recall 75.4%, right player 88.9%; ground-truth ball 86.6%, 85.7%, 93.4%): **holds without ground-truth boxes** if the touch F1 at ±5 is at most 5 points lower and the share of right players is at most 5 points lower. Read on the pipeline ball; the ground-truth ball is reported next to it.
 
-- [ ] Box source switch, `*_nb` configs
-- [ ] Runs on both balls, numbers written back here
+- [x] Box source switch (`pipeline_boxes` section, `cli._player_boxes`, `cli._touch_labels`, `player_boxes.bridge_labels`), `nb_*` configs
+- [x] Runs on both balls, numbers written back here (2026-10-13)
+
+Result (runs 2026-10-13, 51 minutes for the seven configs; all eight evals, the originals too, on commit `6ff99fd`, `outputs/eval/nb_*__6ff99fdbd7e4.parquet`). ±5 frames, all 33 clips, after the whole chain (the attribution configs). The label bridge finds a pipeline box for 333 of the 373 labelled players, as step A.
+
+| | Ground-truth ball, ground-truth boxes | Ground-truth ball, pipeline boxes | Pipeline ball, ground-truth boxes | Pipeline ball, pipeline boxes |
+|---|---|---|---|---|
+| Detections | 387 | 404 | 395 | 417 |
+| Precision | 86.6% | 84.2% | 74.7% | 71.0% |
+| Recall | 85.7% | 87.0% | 75.4% | 75.7% |
+| F1 | 86.1 | 85.5 | 75.1 | 73.3 |
+| Right player | 93.4% (298 of 319) | 80.6% (261 of 324) | 88.9% (249 of 280) | 78.8% (223 of 283) |
+| Right player: kick | 100% (28 of 28) | 70.0% (21 of 30) | 100% (26 of 26) | 65.4% (17 of 26) |
+| Right player: first contact | 73.9% (17 of 23) | 48.0% (12 of 25) | 68.8% (11 of 16) | 62.5% (10 of 16) |
+| Right player: later touches | 94.4% | 84.8% | 89.1% | 81.3% |
+| Kick recall | 90.9% | 97.0% | 84.8% | 84.8% |
+| First contact recall | 83.9% | 90.3% | 58.1% | 58.1% |
+
+**By the rule, read on the pipeline ball: does not hold without ground-truth boxes.** The touch F1 is 1.8 points lower (5 allowed), the share of right players 10.1 points lower (5 allowed). On the ground-truth ball the same picture: F1 0.6 points lower, right player 12.8 points lower.
+
+- **Finding the touches does not need the labels' boxes.** F1 moves by 0.6 and 1.8 points, recall is the same or higher, precision 2 to 4 points lower with 17 and 22 more detections. The detector reads the distance from the ball to the nearest bodies, and a pipeline box is as good for that as a labelled one. The detector alone, before the kick and the attribution: F1 85.5 against 86.1 and 72.7 against 74.6.
+- **Naming the player does, and most of the loss is the box that is not there.** Of the touches found with a labelled player, 32 of 324 (ground-truth ball) and 25 of 283 (pipeline ball) are of a player without a pipeline box and count as wrong by definition: 9.9 and 8.8 points. Where the player has a box the chain is right in 89.4% and 86.4%, which is 4.0 and 2.5 points under the chain on ground-truth boxes. So most of the gap, three quarters of it or more, is detection and pairing (step A); the rest is the attribution picking wrong among the boxes it has.
+- **The kick loses most.** With ground-truth boxes the kick from the rest names the taker every time; with pipeline boxes in 70% and 65%. Step A: the taker has no box at 9 of 31 kicks. The first contact on the ground-truth ball falls from 17 of 23 to 12 of 25.
+- **The learned attribution adds almost nothing on pipeline boxes:** 80.6% against 79.9% for the nearest box on the ground-truth ball, 78.8% against 77.4% on the pipeline ball (3.7 and 3.2 points on ground-truth boxes). Without its pose features it is as good or better (81.5% and 79.2%). The original configs' own pass rule (the ranker against the nearest box) is not met by either `nb_attr_*`. The ranker was not tuned again and the round does not say whether it could be.
+- The bridge is strict in one way: it pairs on the label frame, and a touch found up to 5 frames off is attributed on its own frame. A track that changes id in between counts as wrong. Not counted; with a median 7 tracks per player and window it is the smaller effect.
+
+What follows, not decided: the touch detector can run on the pipeline's own boxes as it is. For the player, the lever is the box, not the ranker: players the detector misses at the edge of the frame (the taker) and players merged into one box in a crowd. Candidates, each its own round: a lower detector confidence or tiles around the ball for the boxes near it, and a pairing bound under IoU 0.5 (step A: 92.8% covered at 0.3), which would show how much is a loose box and how much a missing one. The applications without ground truth stay a separate plan; step A adds to it that a player's identity does not hold over a window.
 
 ## Milestones
 

@@ -595,8 +595,39 @@ Screening result, written before the pipeline run. Features of all 79513 player 
 - Largest crops is worse than the baseline on every number. Taking the tallest boxes of a track does not help; the cause is not that single crops are small but that some players are small throughout.
 - Size removed helps (18 to 11) but less than colour, so the size direction is part of what goes wrong and not all of it.
 - Both groups move the same way: on the standard clips 3 to 1 clips with a low lift, on the held-out ones 19 to 9.
-- [ ] Selected variant in the package and as a config, lift in `bfcv eval`
-- [ ] Pipeline run, eval, result written back here
+- [x] Selected variant in the package and as a config, lift in `bfcv eval` (`ColourHistEmbedder`, `team.colour`, `configs/h1g_team_colour.yaml`, `eval.heldout.team_rows`)
+- [x] Pipeline run, eval, result written back here (2026-10-13, below)
+
+Result of the pipeline run (164 clips, 44 minutes, 16 s per clip; eval on commit `fb28cd3`). `outputs/eval/h1g_team_colour__fb28cd3332fb.parquet`, per clip `outputs/h1g_team_colour/clips.parquet`. Every column of the detections table but the team label equals the H1 table, so the run differs from H1 in the teams only (and confirms H1f on all 164 clips).
+
+**By the rule: passed, all three lines.**
+
+| Pass rule line | Rule | Measured | |
+|---|---|---|---|
+| Clips with a lift under 0.1, all 157 | at most 12 | 11 (24 in H1) | met |
+| Purity median, held-out | at least 0.919 | 0.972 (0.929 in H1) | met |
+| Purity median, standard | at least 0.866 | 0.889 (0.876 in H1) | met |
+
+| | Held-out, H1 | Held-out, colour | Standard, H1 | Standard, colour |
+|---|---|---|---|---|
+| Purity, median over clips | 0.93 | 0.97 | 0.88 | 0.89 |
+| Purity, worst tenth of clips | 0.67 | 0.84 | 0.72 | 0.83 |
+| Clips under a purity of 0.7 | 16 of 125 | 4 of 125 | 3 of 32 | 0 of 32 |
+| Lift, median | 0.35 | 0.39 | 0.30 | 0.31 |
+| Clips with a lift under 0.1 | 21 | 10 | 3 | 1 |
+
+- **The bad clips are mostly repaired, the good ones mostly untouched.** Of the 24 clips with a low lift 16 are fixed and 8 stay; 78 of the 157 clips change their lift by 0.02 or less. The clips under a purity of 0.7 fall from 19 to 4.
+- **It is not free.** 3 clips are new under a lift of 0.1 (SNGS-170 0.12 to 0.00, SNGS-192 0.13 to 0.00, SNGS-122 0.18 to 0.09), and 5 clips lose more than 0.1 of lift, among them three that were near perfect (SNGS-059 purity 0.99 to 0.77, SNGS-132 1.00 to 0.85, SNGS-196 1.00 to 0.89). 31 clips gain more than 0.1. Why the five get worse was not looked at; kits of a similar colour are the obvious candidate.
+- **What stays:** five of the eleven have a lift of 0.00 before and after with a high purity (SNGS-033, 099, 153, 051 at 0.80 to 0.95; SNGS-024 at 0.60). Their frames show mostly one team, so the clusters have little to find and the purity says little; SNGS-024 is the goalkeeper clip of H1e.
+- **The screening held.** It gave 10 clips with a low lift for this variant, the pipeline gives 11; the purity is the same on 135 of 157 clips.
+- **The limit named before the run applies:** the variant was the best of four on train and valid, and the pass rule is scored on all clips, which include those. On test alone the screening had 4 clips with a low lift for the baseline and 3 for the variant, too few to say anything by themselves.
+- Detection, position and calibration numbers are those of H1, as they have to be.
+
+What follows: `team.colour` is the team setting for new configs. What it does to pitch control is not known from this run (no ground truth for it on the 131, and the 33 here run on live TVCalib): on the 33 standard clips `pc_in_box` changes in 27 and by more than 0.1 on some frame in 20. Measured next, as its own config on the golden cache with the six checks (below).
+
+Pitch control check, defined before its run (2026-10-13): config `a2_team_colour`, which is `a2_fit31` (equal to `a2_attack_fallback`, H1f) plus `team.colour`, on the 33 cohort clips and the golden cache, scored with `bfcv eval` like every pipeline config. Reported next to `a2_attack_fallback`: team purity against GT sides, `pc_in_box` bias and the clip MAE and Spearman of the pitch control metrics, and the A4 ranking test. No pass rule: the team setting was decided above on the team numbers; this says what the change is worth downstream, whichever way it comes out.
+
+- [ ] `configs/a2_team_colour.yaml`, run, eval, numbers written back here
 
 
 ## L1: Commercial licensing (gate before any customer work)

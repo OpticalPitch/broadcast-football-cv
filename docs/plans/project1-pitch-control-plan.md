@@ -428,6 +428,112 @@ Frames dropped, as counted before the run: 209 (77 failed, 6 wrong, 46 not wrong
 
 What follows, by the rule fixed before the run: the guard is not made the setting for live TVCalib configs. `h1c_loss_guard` stays as a measured variant and `calibration_guard.max_loss_ndc` stays in the code, off by default. Not decided and not tried here: why SNGS-074 has a high loss on a correct fit (not looked at), and the second signal from the scene named in H1b, which SNGS-089 needs in any case.
 
+### H1d: can a signal from the scene flag a wrong homography? (2026-10-13)
+
+H1c closed with two things the loss cannot do: it drops SNGS-074, a correct clip, and it does not see SNGS-089, a fit that converged to the wrong place. H1b named signals that look at the scene instead of the fit. This is the diagnosis of those, on the tables of the H1 run: no new run, no pipeline change, no code in the package. Written before any of the signals was computed.
+
+Frames, error and kinds as in H1b and H1c (`outputs/h1c_loss_guard/guard_frames.parquet`): 4887 judged frames, 293 wrong (over 2 m), 96 of them failed (over 5 m). Signals, one value per frame, all without ground truth, each oriented so that higher is more suspicious:
+
+- **Jump.** Nine image points (a 3 by 3 grid at 25%, 50% and 75% of the width and 60%, 75% and 90% of the height, the part of a broadcast frame that shows grass) are projected to the pitch through the homography of the frame and of its neighbour. The jump to a neighbour is the median distance over the nine points in metres; the frame's value is the larger of its jumps to the previous and the next frame. A camera moves little in 1/25 s.
+- **Scale.** The distance in metres between the projections of the two image points at 25% and 75% of the width, 60% of the height: how much pitch half the frame width shows. The signal is the absolute log ratio to the median of that distance over all 5084 frames. A fit in the wrong place often has the wrong zoom.
+- **Rows.** The pipeline player rows of the frame over the largest such count of any frame of the clip, as one minus that share. A bad fit throws players off the pitch (H1c).
+- The loss (`loss_ndc_total`) stands next to them as the reference.
+
+Score per signal, as H1b: ROC AUC for wrong and for failed frames, and what is caught at the threshold that drops 1% of the frames that are not wrong. All clips, no split rule (H1b); the threshold is picked on the frames it is judged on. Reported with it: how many of the 19 failed frames the loss misses are caught (17 are SNGS-089), how many of the 197 frames between 2 and 5 m, and the clips whose judged frames are all not wrong that lose more than half of them (what SNGS-074 is for the loss).
+
+Read as **adds to the loss** if a signal catches at least 10 of the 19 failed frames the loss misses at its 1% threshold. Otherwise it does not. Nothing is built either way; a guard from a signal that adds would be its own step with its own rule.
+
+Expected, before looking: the jump finds what the loss finds, single frames and parts of clips that broke, and is blind to a clip that is wrong on every frame in the same way (SNGS-089, the 2 to 4 m clips). Rows should find the collapsed fits and not SNGS-089, which keeps its players. Scale is the only one of the three with a chance on SNGS-089; close-up clips (Yellow card, Substitution) may cost it good frames.
+
+Second question, description only, no rule: why SNGS-074 has a high loss on a correct fit. Looked at: its loss per frame against its error, the six frames that stay against the 25 that go, and the frames themselves.
+
+- [x] Definition in this doc before any signal is computed (2026-10-13)
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. Frame table with the signals: `outputs/h1_heldout/h1d_frames.parquet`. All frames are 1920 by 1080; the median width of the scale signal is 14.9 m.
+
+| Signal | Threshold | AUC wrong, failed | Other frames dropped | Wrong caught (of 293) | Failed caught (of 96) | 2 to 5 m caught (of 197) | Of the 19 the loss misses | Good clips losing over half |
+|---|---|---|---|---|---|---|---|---|
+| Loss | 0.0236 | 0.67, 0.96 | 1.0% | 83 | 77 | 6 | 0 | SNGS-074 |
+| Jump | 2.72 m | 0.71, 0.88 | 1.0% | 82 | 75 | 7 | 1 | none |
+| Scale | 0.58 | 0.74, 0.87 | 1.0% | 49 | 40 | 9 | 0 | SNGS-043 |
+| Rows | 0.37 | 0.51, 0.66 | 1.0% | 26 | 26 | 0 | 0 | SNGS-058, SNGS-083 |
+
+- **By the rule: no signal adds to the loss.** The best catches 1 of the 19 failed frames the loss misses; 10 were asked for. No frame of SNGS-089 is caught by any of them.
+- **SNGS-089 looks ordinary from every side.** Jump median 0.35 m (all frames: 0.39 m), scale 22 m of pitch across half the frame (the middle half of all frames is 13 to 18 m, 5% are over 24 m), rows as any clip. The fit is smooth, plausibly zoomed, keeps the players on the pitch, and is 10 m off. Nothing that looks at one clip's homographies alone separates it. The same holds for the 2 to 5 m clips: at most 9 of 197 frames caught.
+- **The jump finds what the loss finds, as expected, and without the cost.** 74 failed frames are caught by both, 3 by the loss only, 1 by the jump only; together 78 of 96. The jump drops no frame of SNGS-074 (its jumps are 0.1 to 0.6 m) and no correct clip loses more than half its frames. Its not-wrong frames dropped are mostly the neighbours of failed frames in the clips that break (SNGS-146 11, SNGS-115 9, SNGS-138 8, SNGS-191 8), since a frame next to a broken one has a large jump too. It misses 2 failed frames of SNGS-138, where the fit stays broken from one frame to the next. Not a rule result and not built: as a replacement for the loss it would have to go through its own round.
+- **Scale and rows are weaker than the loss** and each costs a correct clip. Rows finds only SNGS-143-like frames; a clip with a few players in view moves it as much as a bad fit does.
+- Of the 197 frames without enough GT to judge, the jump flags 28 (SNGS-077 and SNGS-190, 14 each); the loss dropped 80 there. Which is right cannot be said.
+
+SNGS-074, description. The loss is 0.011 to 0.018 on frames 1 to 3 and 9 to 11 and 0.027 to 0.035 on the other 25, a plateau just over the threshold, far from the collapsed fits (median 0.25). Error, jump and scale do not move with it: the error is 0.2 to 0.7 m throughout, the jump 0.1 to 0.6 m, the width 22.8 to 24.2 m. The frames show a wide view of the centre circle and one penalty area in a slow pan, lines clearly visible, nothing unusual to the eye. Of the 45 frames with a loss between the threshold and 0.04, 25 are this clip and 1 is a failed frame. Why the loss sits higher on these frames was not found; TVCalib's per-segment losses were not kept by the run.
+
+What follows, not decided: a wrong fit of the SNGS-089 kind is not found from the homographies of its own clip. What is left is a reference outside the clip (a second calibration method, or the analyst's look at a rendered overlay), which is a different kind of step. For the collapsed fits the jump is the better candidate than the loss; whether that is worth a round is open, given that it would remove the same 80% of failed frames and SNGS-089 would stay.
+
+### H1e: what goes wrong in the clips with a low team purity? (2026-10-13)
+
+H1 left this open: 19 of the 157 clips with a purity have one under 0.7 (16 of 125 held-out, 3 of 32 standard, down to 0.54), and nothing is known about why. A diagnosis on the tables of the H1 run (`h1_heldout`, unguarded): no new run, no pipeline change, no package code. Written before anything but the per-clip purity was looked at.
+
+Unit as in the purity of H1: a pipeline player row matched to a GT player that has a side. Per clip:
+
+- **Track ceiling.** Teams are assigned per track. Each pipeline track counts for the GT side most of its rows are matched to; the ceiling is the rows on their track's majority side over all rows. No assignment of whole tracks can score higher. A low ceiling means the tracker joins players of both sides in one track, or the matching does.
+- **Cluster sizes.** The share of the rows in the smaller of the two clusters, and whether both clusters have the same majority side.
+- **Goalkeepers.** The share of the smaller cluster's rows that are matched to a GT goalkeeper (`role`). Goalkeepers wear a third and fourth kit and belong to a side in the labels.
+- **Lift.** Purity minus the share of the larger GT side: what the clusters add over putting every player in one team. Reported for all 157 clips, since a clip that shows mostly one team has a high purity whatever the clusters do.
+- Context per clip: tracks, rows, action class.
+
+Each of the 19 clips gets one class, the first that applies:
+
+1. **Tracks:** track ceiling under 0.85.
+2. **Goalkeeper cluster:** at least half of the smaller cluster's rows are goalkeepers.
+3. **One cluster:** the smaller cluster has under 15% of the rows, or both clusters have the same majority side.
+4. **Mixed:** the rest. Two clusters of real size with different majorities, both impure: the embedding separates the players by something other than the team.
+
+Read as: a class is **the main cause** if it holds at least 10 of the 19 clips. Otherwise there is no single cause. The same four numbers are given for the 138 other clips, so a class that is as common among the good clips is seen as such. Nothing is built; a fix would be its own step.
+
+Expected, before looking: mostly mixed, a few goalkeeper clusters, tracks rare (ByteTrack on 31 frames has little time to swap ids). A guess, there is no earlier number behind it.
+
+- [x] Definition in this doc before looking (2026-10-13)
+- [x] Diagnosis and result written back here (2026-10-13)
+
+Result. Per-clip table: `outputs/h1_heldout/h1e_clips.parquet`; its purity equals the H1 purity on all 157 clips.
+
+| Class | Low clips (19) | Other clips (138) |
+|---|---|---|
+| Tracks | 0 | 1 |
+| Goalkeeper cluster | 1 (SNGS-024) | 3 |
+| One cluster | 7 | 3 |
+| Mixed | 11 | 131 |
+
+| Median, 10th to 90th percentile over clips | Low clips | Other clips |
+|---|---|---|
+| Track ceiling | 1.00, 0.94 to 1.00 | 0.99, 0.94 to 1.00 |
+| Share of the smaller cluster | 0.40, 0.21 to 0.48 | 0.45, 0.34 to 0.49 |
+| Share of the larger GT side | 0.57, 0.54 to 0.62 | 0.57, 0.51 to 0.66 |
+| Lift | 0.01, 0.00 to 0.11 | 0.35, 0.15 to 0.47 |
+| Tracks in the count | 17, 10 to 27 | 19, 11 to 30 |
+
+- **By the rule: mixed is the main cause, 11 of 19.** The class says little by itself: it is the rest class and any clip with two working clusters is in it too (131 of the 138 others). What the numbers behind it say is below.
+- **The clusters of the low clips carry no team information at all.** Lift is 0.01 in the median: 9 of the 19 clips score exactly what putting every player in one team scores, and none is more than 0.13 above it. A purity of 0.55 to 0.70 here is the share of the larger side, not a half-working split.
+- **Not the tracks.** The ceiling is 1.00 in the median and never under 0.86 in a low clip; the tracks are as clean as in the good clips. The expectation held.
+- **Not the goalkeepers.** One clip (SNGS-024, 5 tracks, the smaller cluster is the goalkeeper alone). Fewer than expected.
+- **"One cluster" is not one cluster.** All 7 are in the class because both clusters have the same majority side, not because one is small (the smaller holds 13% to 48%, six of the seven over 29%). They are the same picture as the mixed ones: two groups of real size, cut across the teams. The class boundary between the two was not useful; together they are 18 of 19.
+- **Purity overstates.** 24 of the 157 clips have a lift under 0.1 and 9 of them pass the 0.7 line, because the frame shows mostly one team. The count of clips where the team split does not work is nearer 24 (15%) than 19 (12%).
+- No action class stands out: Shots on target 4, Clearance 3, Corner 3, two each of Goal, Yellow card and Offside, one each of Kick-off, Foul and Substitution.
+
+Looked at after the result, not part of the definition: what the two clusters follow instead. Per clip, how well a single track feature separates the tracks of the two clusters (ROC AUC folded at 0.5, so 0.5 is no relation and 1.0 a clean cut).
+
+| Track feature, median AUC | Low clips | Other clips |
+|---|---|---|
+| Mean detector confidence | 0.85 | 0.64 |
+| Mean box height in pixels | 0.82 | 0.59 |
+| Rows in the track | 0.77 | 0.60 |
+| Pitch `y_m` (depth from the camera side) | 0.77 | 0.60 |
+| Pitch `x_m` | 0.70 | 0.63 |
+
+In the low clips the clusters follow how large and how well detected a player is: near players against far players, not one team against the other. 16 of the 19 have at least one of the five features at 0.8 or more, against 39 of the 138 others. Read with care: the features were chosen after seeing the result, the best of five is reported, and an AUC over 10 to 28 tracks is noisy (the fold lifts both columns). It is a lead, not a finding: the DINOv2 embedding of a small or blurred torso crop seems to say more about the crop than about the shirt.
+
+What follows, not decided: the tracker and the goalkeepers are ruled out, so a fix belongs in the embedding or the crop (crop size normalisation, crops taken only from frames where the box is large enough, or a colour feature next to the embedding). Each would be a new config with its own round, and the lift should be reported next to the purity from here on.
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

@@ -1893,6 +1893,28 @@ The chain, ±5 frames, all 33 clips, after the attribution:
 
 Not adopted: the `nb_*` configs stay on the tracker's boxes. Read together, D2 and D3 say that more boxes near the ball are not the lever for the right player: the box is there in 94% and the chain names it in 79.5%. What is left of the D2 list, not decided: the tile only at the kick, and why the precision rises on the pipeline ball (it holds in D3). A candidate the two rounds add: the 9 of 10 added boxes that are no labelled player, which a bound on what is added (the tile box must not lie inside a tracker box, or must not be cut by the tile edge) would remove before the chain sees them.
 
+### Step D4: why the touch precision rises with the tile boxes on the pipeline ball (2026-10-13)
+
+D2 and D3: with the tile boxes the touch precision on the pipeline ball is 76.7% and 76.6% against 71.0%, with the same number of right touches and about 30 detections fewer; on the ground-truth ball nothing of the kind (84.6% and 82.9% against 84.2%). The rule did not ask for it and the rounds did not explain it. Follow-up (2) of D2, chosen by the analyst on 2026-10-13. A diagnosis on tables that exist: nothing is detected, trained or run again, and nothing is adopted by it. Written before the numbers are read.
+
+The gain is already there after the detector alone (`nb_touch_track` F1 72.7, `nb_tile_touch_track` 75.7, `nb_tilelink_touch_track` 75.8, before the kick and the attribution), so the readings are on the detector's stored frame scores (`frame_scores.parquet`: the out-of-fold score of every window frame and the threshold of its fold) of three runs per ball: tracker boxes (`nb`), with tile boxes (D2), with tile boxes and track ids (D3). Touches are scored as always, ±5 frames against `data/labels/touches.csv`.
+
+1. **The operating point.** The thresholds the nine folds chose, per run.
+2. **The scores without the threshold.** One threshold for all clips, each value of the config's grid (0.05 to 0.95), the same peak picking (`score_peaks`, radius 5): detections, precision, recall, F1 per run. Read: the best F1 over the grid, and the precision at the grid value where the recall is nearest to that of `nb` at its own best.
+3. **Which detections go.** The detections of `nb` and of D2 at their own thresholds, paired one to one within 5 frames per clip: in both, only in `nb`, only in D2, each split into right and false. Per clip: in how many clips the false detections fall, stay, rise.
+4. **Whether an added box is at the ball where a false detection goes.** For the false detections only `nb` has: on how many of them one of the 2 players nearest the ball in the pose table of D2 is an added box (id from 100000 on), against the same share over all window frames with a pose.
+5. **What the ids change (D3 against D2).** The boxes are the same and the touches are not (414 against 396 detections on the ground-truth ball). Checked: whether the two pose tables are the same apart from the ids, and where in the code a stage before the attribution reads an id.
+
+What each outcome would mean, fixed beforehand:
+
+- **Operating point:** the best F1 over the grid of D2 is less than 1 point over that of `nb`. The scores are as good as before and the folds picked another threshold; the gain is not one to build on.
+- **Better scores:** the best F1 over the grid of D2 is 2 points or more over that of `nb`, and at the recall of `nb` the precision is 3 points or more higher. The tile boxes carry information for the detector. Supported further if reading 4 shows the added box at the ball clearly more often on the false detections that go than on all frames (twice the share or more), and if the false detections fall in clearly more clips than they rise (reading 3).
+- **Between the two:** reported as mixed, no claim.
+- The ground-truth ball is the control: the same readings, where no gain was measured.
+
+- [x] Definition in this doc before the numbers are read (2026-10-13)
+- [ ] Diagnosis and result written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

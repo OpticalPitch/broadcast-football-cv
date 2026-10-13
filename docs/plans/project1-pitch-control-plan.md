@@ -350,6 +350,84 @@ Result. 4887 frames of 158 clips have at least 4 GT boxes; 293 are wrong (over 2
 
 What follows from it, not decided: a loss threshold near 0.024 would be a cheap guard that takes out the collapsed fits (77 of 96 failed frames, at 1% of good frames lost) and leaves the two other kinds, SNGS-089 and the 2 to 4 m clips, untouched. Those need a signal that looks at the scene instead of the fit, as listed above. Building the guard is a new config and its own step.
 
+### H1c: loss guard, a TVCalib loss threshold in the pipeline (2026-10-13)
+
+H1b showed that `loss_ndc_total` finds a fit that did not converge and nothing else. This step builds that as a guard and measures what it does to the pipeline's output. Written before the guard was run; the frame counts below are arithmetic on the H1 tables, not results.
+
+Definition:
+
+- A frame whose `loss_ndc_total` is over the threshold has no usable homography: `TVCalibCache` marks it `valid=False`, exactly as a non-finite matrix. `run_clip` is not changed; it already leaves such a frame out of the rows and of the team fit, and skips a clip with no frame left.
+- Off by default. A config turns it on with `calibration_guard.max_loss_ndc`; without the key nothing changes, so `thesis_baseline` and every config on the golden cache give what they gave.
+- Threshold 0.0236, the value of H1b over all 164 clips (99th percentile of the loss of frames under 2 m). **It was picked on the frames it is now judged on.** The value from train and valid alone was 0.0246. No held-out clips are left to pick it on, so the numbers below say what the guard does on these clips, not what the threshold would do on other footage.
+- Config `h1c_loss_guard`: `h1_heldout`, value for value, plus the guard. It reads the homographies of the H1 run (`outputs/h1_heldout/homographies.parquet`), no new calibration, and writes its own tables under `outputs/h1c_loss_guard/`.
+
+Known before the run, from the H1 homography table and the H1b frame table:
+
+- 209 of 5084 frames are over the threshold: 207 of 4061 held-out (5.1%), 2 of 1023 standard (SNGS-079 and SNGS-199, one frame each). 26 clips lose at least one frame, 138 lose none.
+- Two clips lose all 31 frames and are skipped: SNGS-143 (the 74 m failure) and SNGS-147 (Clearance, 3.5 m). Five more keep fewer than 15: SNGS-190 (4), SNGS-074 (6), SNGS-077 (9), SNGS-138 (12), SNGS-146 (13).
+- Of the 209, 129 are frames with at least 4 GT boxes: 77 failed (over 5 m), 6 wrong (2 to 5 m), 46 not wrong. The other 80 have too few GT boxes to judge (SNGS-190 and SNGS-077 have no GT at all).
+- 19 failed frames stay, 17 of them SNGS-089. The 2 to 4 m clips stay. The guard is not expected to touch either.
+- So the valid rate of the held-out group becomes 94.9%, and the H1 line "95% or more" reads not met. The seven H1 lines stay in the config unchanged and are printed, not judged here.
+- Positions of the frames that stay cannot change: the tracker sees every frame as before and each frame is projected with its own matrix. What can change is the team fit of the 26 clips (fewer frames) and, on the two standard clips, the ball and pitch control. That is what the run adds to the arithmetic.
+
+Run: the 138 clips that lose no frame give bit-identical tables (same frames, per-clip seeds), so their parts are copied from `outputs/h1_heldout/parts/` and the 26 others are run. Three of the 138, one per split, are run as well and compared to their H1 part with exact equality; if one differs, all 164 are run.
+
+Eval, `bfcv eval h1c_loss_guard`: the H1 metrics on the guarded run, next to H1, plus three numbers for the guard itself. A frame's calibration error is taken through the unguarded matrix (H1b: median over its GT boxes, at least 4 boxes; failed over 5 m, wrong over 2 m).
+
+- **Bad rows out:** pipeline player rows in failed frames, in H1 and in this run.
+- **Price:** GT players matched over all GT rows (a dropped frame counts as missed), both groups.
+- **Frames dropped** by kind: failed, wrong, not wrong, not judged.
+
+Pass rule, fixed before the run. The guard is **worth keeping** if both hold:
+
+1. At least 75% of the pipeline player rows in failed frames are gone.
+2. GT players matched over all GT rows falls by at most 1.5 points on the held-out group (95.6% in H1) and by at most 0.3 points on the standard group (97.6%).
+
+Reported without a rule: position error median and p90, calibration error median and p90 (the p90 of 1.93 m is expected lower, the median unchanged), pipeline players matched, team purity median and clips under 0.7, and per clip the purity of the 26 before and after (too few clips for a rule; the clips with 4 to 13 frames are the ones to look at). All of it for all clips; no split rule, after H1b.
+
+What follows: if worth keeping, the guard is the setting for configs on live TVCalib from here on (video files, A5). If not, the config stays as a measured variant. Neither moves the cohort configs on the golden cache. A minimum number of frames per clip and a second signal from the scene are not part of this step.
+
+- [x] Definition and pass rule in this doc before the run (2026-10-13, approved by the analyst the same day)
+- [x] `calibration_guard.max_loss_ndc` in `TVCalibCache` and `PipelineConfig`, off by default; goldens unchanged
+- [x] `configs/h1c_loss_guard.yaml`, run on the 26 clips plus 3 checks
+- [x] Guard numbers in `bfcv eval` (`eval.heldout.guard_frames`, `guard_rows`), results written back here (2026-10-13, below)
+
+Result (run and eval 2026-10-13, commit `18b0e35`). `outputs/eval/h1c_loss_guard__18b0e35bb243.parquet`, per frame `outputs/h1c_loss_guard/guard_frames.parquet`, per clip `outputs/h1c_loss_guard/clips.parquet`. The three check clips (SNGS-021, SNGS-060, SNGS-116 with its ball and pitch control tables) equal their H1 parts exactly, so the 135 copied parts stand. The eval's frame table reproduces H1b: 4887 judged frames, 293 over 2 m, 96 failed.
+
+**By the rule: not worth keeping.** Two of the three lines are not met.
+
+| Pass rule line | Rule | Measured | |
+|---|---|---|---|
+| Pipeline player rows in failed frames gone, all clips | at least 75% | 63.2% (1009 to 371) | not met |
+| GT matched over all GT rows, held-out | at most 1.5 points lower | 1.9 points (95.6% to 93.7%) | not met |
+| GT matched over all GT rows, standard | at most 0.3 points lower | 0.2 points (97.6% to 97.4%) | met |
+
+| | Held-out, H1 | Held-out, guard | Standard, H1 | Standard, guard |
+|---|---|---|---|---|
+| Frames with a usable homography | 100% | 94.9% | 100% | 99.8% |
+| Clips without rows | 0 | 2 | 0 | 0 |
+| GT players matched (frames with pipeline players) | 95.7% | 96.9% | 97.6% | 97.6% |
+| GT players matched, over all GT rows | 95.6% | 93.7% | 97.6% | 97.4% |
+| Pipeline players matched | 90.5% | 92.8% | 85.5% | 85.5% |
+| Position error, median, p90 | 0.83 m, 2.07 m | 0.83 m, 2.05 m | 0.78 m, 1.72 m | 0.78 m, 1.72 m |
+| Calibration error, median, p90 | 0.68 m, 1.93 m | 0.67 m, 1.78 m | 0.58 m, 1.22 m | 0.58 m, 1.22 m |
+| Per clip, worst tenth: calibration error median | 1.67 m | 1.39 m | 0.97 m | 0.97 m |
+| Team purity, median over clips | 0.93 | 0.92 | 0.88 | 0.88 |
+| Clips in purity, excluded, under 0.7 | 125, 3, 16 | 125, 3, 16 | 32, 0, 3 | 32, 0, 4 |
+
+Frames dropped, as counted before the run: 209 (77 failed, 6 wrong, 46 not wrong, 80 not judged); 19 failed frames stay.
+
+- **The frames went as predicted, the rows did not follow them.** 80% of the failed frames are dropped but only 63% of the player rows in them. A collapsed fit throws most players off the pitch, so its frames carry few rows (SNGS-143: 135 rows in 31 frames). SNGS-089, the fit that converged to the wrong place, keeps a full set of players per frame: 354 of the 371 bad rows left are this one clip. The 75% line was set from the frame count and did not take that into account.
+- **The price is one clip.** Of the 1058 matched GT rows the held-out group loses, 499 are SNGS-074 (Clearance): 25 of its 31 frames are over the threshold and every one of them is correct (calibration error median 0.45 m). Without that clip the drop is 1.0 points and the line would hold; with it the guard throws away a good clip to remove bad ones. H1b counted these 25 among the "1% of good frames lost" without saying that they sit in one clip.
+- **What it does take out.** SNGS-143 is gone entirely (was 74 m off, 3% matched). SNGS-138 falls from 14.9 m to 0.56 m calibration error on the 12 frames left, and its purity rises from 0.59 to 0.69. SNGS-146, 191 and 115 lose their failed frames. The tail of the calibration error moves (p90 1.93 m to 1.78 m, worst tenth of clips 1.67 m to 1.39 m), the median does not.
+- **What it does not,** as stated before: SNGS-089 (8.5 m) and the 2 to 4 m clips are where they were. SNGS-147 (3.5 m off) is dropped whole, but on 31 frames without enough GT boxes to judge.
+- **Not judged:** 80 dropped frames in SNGS-147, 190 and 077. SNGS-190 and 077 keep 4 and 9 frames and have no ground truth, so nothing here says whether their rows got better.
+- **Team fit, few frames.** No clip with few frames left got worse: SNGS-074 on 6 frames has purity 0.98 (0.94 before), SNGS-138 on 12 has 0.69 (0.59), SNGS-146 on 13 has 0.94 (0.94). The moves are elsewhere and both ways, on clips that lost a single frame: SNGS-022 0.95 to 0.87, SNGS-051 0.95 to 0.89, SNGS-165 0.78 to 0.86, SNGS-081 0.80 to 0.87. One frame out of 31 changes the clusters by up to 0.08; that is the noise of the team fit, not an effect of the guard.
+- **Standard group.** Two frames dropped. SNGS-199 is unchanged apart from the frame. SNGS-079 loses one frame and its purity goes from 0.77 to 0.69 (the fourth clip under 0.7), its attacker and defender counts move by up to 3 and `pc_in_box` by up to 0.024 on the frames that stay. Ball positions are identical for all 33.
+- The 138 clips without a dropped frame have the same per-clip numbers as in H1.
+
+What follows, by the rule fixed before the run: the guard is not made the setting for live TVCalib configs. `h1c_loss_guard` stays as a measured variant and `calibration_guard.max_loss_ndc` stays in the code, off by default. Not decided and not tried here: why SNGS-074 has a high loss on a correct fit (not looked at), and the second signal from the scene named in H1b, which SNGS-089 needs in any case.
+
 
 ## L1: Commercial licensing (gate before any customer work)
 

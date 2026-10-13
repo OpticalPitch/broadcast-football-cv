@@ -123,10 +123,20 @@ class TVCalibCache:
     The parquet has one row per (split, clip_id, frame_idx) with the world-to-image
     matrix in columns ``h00`` to ``h22``. Frames whose matrix is non-finite or
     singular are kept with ``valid=False`` and a NaN ``H``.
+
+    With ``max_loss_ndc`` (the loss guard, H1c) a frame whose ``loss_ndc_total`` is
+    over it is kept the same way: TVCalib returns a finite matrix also for a fit that
+    did not converge, and its loss is what shows it. A frame without a loss stays.
     """
 
-    def __init__(self, cache_path: Path) -> None:
+    def __init__(self, cache_path: Path, max_loss_ndc: float | None = None) -> None:
         df = pd.read_parquet(cache_path)
+        if max_loss_ndc is None:
+            over = np.zeros(len(df), dtype=bool)
+        elif "loss_ndc_total" not in df.columns:
+            raise ValueError(f"max_loss_ndc is set but {cache_path} has no loss_ndc_total")
+        else:
+            over = df["loss_ndc_total"].to_numpy(dtype=np.float64) > max_loss_ndc
 
         splits_per_clip = df.groupby("clip_id")["split"].nunique()
         ambiguous = sorted(splits_per_clip.index[splits_per_clip > 1])
@@ -146,7 +156,7 @@ class TVCalibCache:
             H = np.full((len(rows), 3, 3), np.nan)
             valid = np.zeros(len(rows), dtype=bool)
             for i, row in enumerate(rows):
-                H_pitch = image_to_pitch(matrices[row])
+                H_pitch = None if over[row] else image_to_pitch(matrices[row])
                 if H_pitch is not None:
                     H[i] = H_pitch
                     valid[i] = True

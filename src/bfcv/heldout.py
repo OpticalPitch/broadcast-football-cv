@@ -59,6 +59,50 @@ class Expectation:
 
 
 @dataclass(frozen=True)
+class GuardConfig:
+    """H1c: how a run with the loss guard is scored against the same run without it.
+
+    A frame is judged with at least ``min_boxes`` GT boxes; its calibration error is
+    the median over them through the unguarded homography.
+
+    Attributes:
+        baseline_detections: detections of the run without the guard.
+        frames: per-frame table written by ``eval``.
+        min_boxes: GT boxes a frame needs to be judged.
+        wrong_m: a frame over this calibration error is wrong.
+        failed_m: a frame over this one is failed.
+        bad_rows_removed_min: pass rule, share of the pipeline player rows in failed
+            frames that has to be gone, all clips.
+        gt_matched_all_max_drop_heldout: pass rule, GT players matched over all GT
+            rows may fall this far on the held-out group (0.015 is 1.5 points).
+        gt_matched_all_max_drop_standard: the same on the standard group.
+    """
+
+    baseline_detections: Path
+    frames: Path
+    min_boxes: int
+    wrong_m: float
+    failed_m: float
+    bad_rows_removed_min: float
+    gt_matched_all_max_drop_heldout: float
+    gt_matched_all_max_drop_standard: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> GuardConfig:
+        rule = d["pass"]
+        return cls(
+            baseline_detections=Path(d["baseline_detections"]),
+            frames=Path(d["frames"]),
+            min_boxes=int(d["min_boxes"]),
+            wrong_m=float(d["wrong_m"]),
+            failed_m=float(d["failed_m"]),
+            bad_rows_removed_min=float(rule["bad_rows_removed_min"]),
+            gt_matched_all_max_drop_heldout=float(rule["gt_matched_all_max_drop_heldout"]),
+            gt_matched_all_max_drop_standard=float(rule["gt_matched_all_max_drop_standard"]),
+        )
+
+
+@dataclass(frozen=True)
 class ReferenceRun:
     """An earlier run on the standard clips, scored next to this one.
 
@@ -95,6 +139,7 @@ class HeldoutConfig:
         results_dir: directory of the per-run results tables.
         expect: what "holds" means for the held-out group.
         calibration: live TVCalib settings.
+        guard: H1c scoring of the loss guard, None for a run without one.
     """
 
     actions: tuple[str, ...]
@@ -112,6 +157,7 @@ class HeldoutConfig:
     results_dir: Path
     expect: Expectation
     calibration: TVCalibRunConfig
+    guard: GuardConfig | None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any], standard_actions: Sequence[str]) -> HeldoutConfig:
@@ -137,6 +183,7 @@ class HeldoutConfig:
             results_dir=Path(h["results_dir"]),
             expect=Expectation.from_dict(h["expect"]),
             calibration=TVCalibRunConfig.from_dict(d["calibration"]),
+            guard=GuardConfig.from_dict(h["guard"]) if h.get("guard") else None,
         )
         both = sorted(set(cfg.actions) & set(standard_actions))
         if both:
@@ -147,7 +194,15 @@ class HeldoutConfig:
 
     def written(self) -> list[Path]:
         """Every path a run or an eval of this config writes."""
-        return [self.parts_dir, self.work_dir, self.cohort, self.gt_detections, self.clips]
+        guard = [] if self.guard is None else [self.guard.frames]
+        return [
+            self.parts_dir,
+            self.work_dir,
+            self.cohort,
+            self.gt_detections,
+            self.clips,
+            *guard,
+        ]
 
 
 def write_part(part_dir: Path, run: ClipRun) -> None:

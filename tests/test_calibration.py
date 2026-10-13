@@ -49,6 +49,26 @@ def test_non_finite_and_singular_frames_are_invalid(tmp_path: Path) -> None:
     assert np.isnan(hom.H[1:]).all()
 
 
+def test_a_frame_over_the_loss_threshold_is_invalid(tmp_path: Path) -> None:
+    losses = [0.01, 0.03, 0.02, np.nan]
+    rows = [
+        {**_row("test", "SNGS-001", f, np.eye(3)), "loss_ndc_total": loss}
+        for f, loss in enumerate(losses, start=1)
+    ]
+    path = _write(tmp_path, rows)
+    assert TVCalibCache(path).homographies("SNGS-001").valid.all()
+    hom = TVCalibCache(path, max_loss_ndc=0.02).homographies("SNGS-001")
+    # Over the threshold only: a frame at it and one without a loss stay.
+    assert hom.valid.tolist() == [True, False, True, True]
+    assert np.isnan(hom.H[1]).all() and np.isfinite(hom.H[[0, 2, 3]]).all()
+
+
+def test_the_loss_guard_needs_the_loss_column(tmp_path: Path) -> None:
+    path = _write(tmp_path, [_row("test", "SNGS-001", 1, np.eye(3))])
+    with pytest.raises(ValueError, match="no loss_ndc_total"):
+        TVCalibCache(path, max_loss_ndc=0.02)
+
+
 def test_identity_maps_pixel_origin_to_pitch_centre(tmp_path: Path) -> None:
     path = _write(tmp_path, [_row("test", "SNGS-001", 1, np.eye(3))])
     H = TVCalibCache(path).homographies("SNGS-001").H[0]

@@ -1,6 +1,8 @@
 """H1, the held-out test: config, per-clip parts, GT from the labels, the metrics."""
 
+import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -15,10 +17,13 @@ from bfcv.eval.heldout import (
     GT_COLUMNS,
     REFERENCE_COLUMNS,
     calibration_error,
+    calibration_frames,
     check_reference,
     expectation,
     group_of,
     gt_players,
+    guard_frames,
+    guard_rows,
     result_rows,
     score,
     summarise,
@@ -52,6 +57,26 @@ def test_the_heldout_config_is_a2_attack_fallback_on_every_labelled_clip() -> No
     assert held.gt_margin_m == 2.0
     for path in [*held.written(), cfg.homographies]:
         assert path.parts[:2] == ("outputs", "h1_heldout")
+
+
+def test_the_guard_config_is_h1_heldout_plus_the_loss_guard() -> None:
+    base, guard_raw = _raw("h1_heldout"), _raw("h1c_loss_guard")
+    changed = {k for k in base.keys() | guard_raw.keys() if base.get(k) != guard_raw.get(k)}
+    assert changed == {"outputs", "heldout", "calibration_guard"}
+    assert PipelineConfig.from_dict("h1_heldout", base).max_loss_ndc is None
+    assert load_config(THESIS).max_loss_ndc is None
+    cfg = PipelineConfig.from_dict("h1c_loss_guard", guard_raw)
+    held = HeldoutConfig.from_dict(guard_raw, cfg.actions)
+    assert cfg.max_loss_ndc == 0.0236
+    assert cfg.homographies == Path("outputs/h1_heldout/homographies.parquet")
+    assert (
+        held.guard is not None and held.expect == HeldoutConfig.from_dict(base, cfg.actions).expect
+    )
+    assert held.guard.baseline_detections == Path(base["outputs"]["detections"])
+    assert (held.guard.min_boxes, held.guard.wrong_m, held.guard.failed_m) == (4, 2.0, 5.0)
+    assert HeldoutConfig.from_dict(base, cfg.actions).guard is None
+    for path in held.written():
+        assert path.parts[:2] == ("outputs", "h1c_loss_guard")
 
 
 def test_heldout_actions_must_not_repeat_the_cohort() -> None:
@@ -341,6 +366,112 @@ def test_expectation_has_absolute_and_relative_lines() -> None:
     ]
 
 
+def test_guard_frames_and_rows_count_what_the_guard_dropped(tmp_path: Path) -> None:
+    """Clip 1 (standard), frames 1 to 3 with four GT boxes: frame 2 is fine and dropped,
+    frame 3 is 10 m off and dropped. Clip 2 (held-out): frame 1 has one box and is
+    dropped, frame 2 is 10 m off and stays."""
+    xs = (10.0, 20.0, 30.0, 40.0)
+    gt = pd.concat(
+        [
+            _gt([(f, i, x, 30.0, "left") for f in (1, 2, 3) for i, x in enumerate(xs)]),
+            _gt(
+                [(1, 0, 10.0, 30.0, "left"), *((2, i, x, 30.0, "left") for i, x in enumerate(xs))],
+                "SNGS-002",
+            ),
+        ],
+        ignore_index=True,
+    )
+    far = ((gt["clip_id"] == "SNGS-001") & (gt["frame_idx"] == 3)) | (
+        (gt["clip_id"] == "SNGS-002") & (gt["frame_idx"] == 2)
+    )
+    gt["foot_x_px"] = gt["x_m"] - 52.5
+    gt["foot_y_px"] = gt["y_m"] - 34.0 + np.where(far, 10.0, 0.5)
+    losses = {("SNGS-001", 1): 0.0, ("SNGS-001", 2): 0.5, ("SNGS-001", 3): 0.5}
+    losses |= {("SNGS-002", 1): 0.5, ("SNGS-002", 2): 0.0}
+    path = tmp_path / "homographies.parquet"
+    pd.DataFrame(
+        [["valid", c, f, *np.eye(3).ravel(), loss] for (c, f), loss in losses.items()],
+        columns=CACHE_COLUMNS,
+    ).to_parquet(path, index=False)
+    plain, guarded = TVCalibCache(path), TVCalibCache(path, max_loss_ndc=0.1)
+    before = pd.concat(
+        [
+            _detections([(f, x, 31.0, 0, False) for f in (1, 2, 3) for x in xs[:3]]),
+            _detections([(1, 10.0, 31.0, 0, False), (1, 10.0, 31.0, -1, True)], "SNGS-002"),
+            _detections([(2, x, 31.0, 0, False) for x in xs[:2]], "SNGS-002"),
+        ],
+        ignore_index=True,
+    )
+    kept = (before["clip_id"] == "SNGS-001") & (before["frame_idx"] == 1)
+    kept |= (before["clip_id"] == "SNGS-002") & (before["frame_idx"] == 2)
+    after = before[kept].reset_index(drop=True)
+    cohort = pd.DataFrame(
+        [("valid", "SNGS-001", "Corner"), ("valid", "SNGS-002", "Foul")],
+        columns=["split", "clip_id", "action_class"],
+    )
+    guard = HeldoutConfig.from_dict(_raw("h1c_loss_guard"), ["Corner", "Direct free-kick"]).guard
+    assert guard is not None
+
+    frames = guard_frames(
+        cohort,
+        gt,
+        calibration_frames(cohort["clip_id"], plain, 3),
+        calibration_frames(cohort["clip_id"], guarded, 3),
+        before,
+        after,
+        guard,
+    )
+    columns = ["clip_id", "frame_idx", "kind", "dropped", "rows_before", "rows_after"]
+    assert frames[columns].values.tolist() == [
+        ["SNGS-001", 1, "ok", False, 3, 3],
+        ["SNGS-001", 2, "ok", True, 3, 0],
+        ["SNGS-001", 3, "failed", True, 3, 0],
+        ["SNGS-002", 1, "unjudged", True, 1, 0],
+        ["SNGS-002", 2, "failed", False, 2, 2],
+    ]
+    assert frames["err_m"].round(6).tolist()[:3] == [0.5, 0.5, 10.0]
+    assert np.isnan(frames["err_m"].iloc[3]) and frames["n_boxes"].tolist() == [4, 4, 4, 1, 4]
+
+    scores = [score(cohort, d, gt, c, 3, 5.0, 1) for d, c in ((before, plain), (after, guarded))]
+    rows = pd.DataFrame(guard_rows(frames, *scores, ["Corner"], 0.7, guard))
+    value = rows[rows["check"] == "guard"].set_index(["variant", "metric"])["value"]
+    assert value["all"][["frames", "frames_dropped", "failed_frames", "failed_kept"]].tolist() == [
+        5,
+        3,
+        2,
+        1,
+    ]
+    assert value["all"][
+        [f"dropped_{k}" for k in ("failed", "wrong", "ok", "unjudged")]
+    ].tolist() == [
+        1,
+        0,
+        1,
+        1,
+    ]
+    assert (value["all", "bad_rows_before"], value["all", "bad_rows_after"]) == (5, 2)
+    assert value["all", "bad_rows_removed"] == pytest.approx(0.6)
+    assert value[STANDARD, "bad_rows_removed"] == 1.0 and value[HELDOUT, "bad_rows_removed"] == 0.0
+    assert value[STANDARD, "gt_matched_all_before"] == pytest.approx(9 / 12)
+    assert value[STANDARD, "gt_matched_all_drop"] == pytest.approx(6 / 12)
+    assert value[HELDOUT, "gt_matched_all_drop"] == pytest.approx(1 / 5)
+    assert ("all", "gt_matched_all_drop") not in value.index
+    met = rows[rows["check"] == "guard_pass"].set_index("metric")["value"]
+    assert met.to_dict() == {
+        "bad_rows_removed_min": 0.0,
+        "gt_matched_all_max_drop_heldout": 0.0,
+        "gt_matched_all_max_drop_standard": 0.0,
+    }
+    loose = replace(
+        guard,
+        bad_rows_removed_min=0.6,
+        gt_matched_all_max_drop_heldout=0.2,
+        gt_matched_all_max_drop_standard=0.5,
+    )
+    loose_rows = pd.DataFrame(guard_rows(frames, *scores, ["Corner"], 0.7, loose))
+    assert loose_rows.loc[loose_rows["check"] == "guard_pass", "value"].all()
+
+
 def _heldout_raw(tmp_path: Path) -> dict:
     """The thesis config with the held-out sections, everything written under outputs/."""
     raw = yaml.safe_load(THESIS.read_text())
@@ -444,3 +575,28 @@ def test_heldout_run_resumes_and_eval_scores_it(
     assert n_gt[STANDARD] == 1 and n_gt[HELDOUT] == 1
     assert len(pd.read_parquet(out / "gt_detections.parquet")) == 2
     assert len(pd.read_parquet(out / "clips.parquet")) == 2
+
+    # H1c: the same clips with a loss guard that drops nothing, against the run above.
+    guarded = copy.deepcopy(raw)
+    for section in ("outputs", "heldout"):
+        guarded[section] = {
+            k: v.replace("outputs/h/", "outputs/g/") if isinstance(v, str) else v
+            for k, v in guarded[section].items()
+        }
+    guarded["heldout"]["guard"] = {
+        **_raw("h1c_loss_guard")["heldout"]["guard"],
+        "baseline_detections": "outputs/h/detections.parquet",
+        "frames": "outputs/g/guard_frames.parquet",
+    }
+    assert cli._run_heldout("g", guarded) == 1  # a guard section without a threshold
+    assert "needs calibration_guard" in capsys.readouterr().err
+    guarded["calibration_guard"] = {"max_loss_ndc": 1.0}
+    assert cli._run_heldout("g", guarded) == 0
+    assert len(calls["calibrate"]) == 2  # the homography table of the first run
+    assert cli._eval_heldout("g", guarded) == 0
+    guard = pd.read_parquet(tmp_path / "outputs" / "eval" / f"g__{'c' * 12}.parquet")
+    guard = guard[guard["check"] == "guard"].set_index(["variant", "metric"])["value"]
+    assert guard["all", "frames"] > 0 and guard["all", "frames_dropped"] == 0
+    assert guard[HELDOUT, "gt_matched_all_drop"] == 0.0
+    assert not pd.read_parquet(tmp_path / "outputs" / "g" / "guard_frames.parquet")["dropped"].any()
+    assert "guard pass rule bad_rows_removed_min: not met" in capsys.readouterr().out

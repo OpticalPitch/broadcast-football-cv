@@ -24,7 +24,7 @@ from bfcv.calibration import (
     valid_by_frame,
 )
 from bfcv.eval.matching import FRAME_KEYS, match_players
-from bfcv.heldout import HELDOUT, STANDARD, Expectation
+from bfcv.heldout import HELDOUT, STANDARD, Expectation, GuardConfig
 from bfcv.io import ClipInfo, frame_image_ids
 from bfcv.touch.gt_boxes import PLAYER_CATEGORIES
 
@@ -62,6 +62,8 @@ _GT_DTYPES = {
     "foot_x_px": "float64",
     "foot_y_px": "float64",
 }
+# H1c: what a frame is by its calibration error without the guard.
+GUARD_KINDS = ("failed", "wrong", "ok", "unjudged")
 
 Row = dict[str, object]
 
@@ -377,6 +379,126 @@ def result_rows(
     met = expectation(summaries[HELDOUT], summaries[STANDARD], expect)
     rows += [
         {"check": "heldout_expectation", "variant": HELDOUT, "metric": m, "value": float(ok)}
+        for m, ok in met.items()
+    ]
+    return rows
+
+
+def guard_frames(
+    cohort: pd.DataFrame,
+    gt: pd.DataFrame,
+    unguarded: Mapping[str, Mapping[int, Any]],
+    kept: Mapping[str, Mapping[int, Any]],
+    before: pd.DataFrame,
+    after: pd.DataFrame,
+    guard: GuardConfig,
+) -> pd.DataFrame:
+    """H1c: one row per frame that has a homography without the guard.
+
+    Args:
+        cohort: ``split, clip_id, action_class`` per clip.
+        gt: ``gt_players`` rows of the cohort.
+        unguarded, kept: ``calibration_frames`` without and with the guard.
+        before, after: detections of the run without and with the guard.
+        guard: the frame kinds' bounds.
+
+    Returns:
+        ``split, clip_id, action_class, frame_idx``, ``err_m`` (median calibration
+        error over the frame's GT boxes through the unguarded homography, NaN for a
+        frame with fewer than ``guard.min_boxes``), ``n_boxes``, ``kind`` (one of
+        ``GUARD_KINDS``), ``dropped`` and the pipeline player rows of the frame in
+        the two runs, ``rows_before`` and ``rows_after``.
+    """
+    keys = ["clip_id", "frame_idx"]
+    err = gt[keys].assign(err_m=calibration_error(gt, unguarded)).dropna()
+    per_frame = err.groupby(keys)["err_m"].agg(err_m="median", n_boxes="size")
+    frames = pd.DataFrame(
+        [
+            (split, clip_id, action, frame_idx)
+            for split, clip_id, action in cohort[[*CLIP_KEYS, "action_class"]].itertuples(
+                index=False, name=None
+            )
+            for frame_idx in sorted(unguarded[clip_id])
+        ],
+        columns=[*CLIP_KEYS, "action_class", "frame_idx"],
+    ).join(per_frame, on=keys)
+    frames["n_boxes"] = frames["n_boxes"].fillna(0).astype(np.int64)
+    judged = frames["n_boxes"] >= guard.min_boxes
+    frames["err_m"] = frames["err_m"].where(judged).astype("float64")
+    frames["kind"] = np.select(
+        [~judged, frames["err_m"] > guard.failed_m, frames["err_m"] > guard.wrong_m],
+        ["unjudged", "failed", "wrong"],
+        "ok",
+    )
+    frames["dropped"] = [
+        f not in kept[c] for c, f in zip(frames["clip_id"], frames["frame_idx"], strict=True)
+    ]
+    for name, detections in (("rows_before", before), ("rows_after", after)):
+        players = detections[~detections["is_referee"].astype(bool)]
+        counts = players.groupby(keys).size().rename(name)
+        frames = frames.join(counts, on=keys)
+        frames[name] = frames[name].fillna(0).astype(np.int64)
+    return frames
+
+
+def guard_rows(
+    frames: pd.DataFrame,
+    before: Scores,
+    after: Scores,
+    standard_actions: Iterable[str],
+    purity_low: float,
+    guard: GuardConfig,
+) -> list[Row]:
+    """H1c results rows: what the guard dropped, the bad rows it took out and what it
+    cost, for all clips and per group (check ``guard``), then the pass rule as 1 (met)
+    or 0 (check ``guard_pass``).
+
+    Args:
+        frames: ``guard_frames`` output.
+        before, after: ``score`` of the run without and with the guard.
+    """
+    group = frames["action_class"].map(lambda a: group_of(a, standard_actions))
+    numbers: dict[str, dict[str, float]] = {}
+    for variant, f in [("all", frames), *((g, frames[group == g]) for g in (STANDARD, HELDOUT))]:
+        dropped = f[f["dropped"]]
+        failed = f[f["kind"] == "failed"]
+        bad_before = int(failed["rows_before"].sum())
+        bad_after = int(failed["rows_after"].sum())
+        out = {"frames": len(f), "frames_dropped": len(dropped)}
+        out |= {f"dropped_{kind}": int((dropped["kind"] == kind).sum()) for kind in GUARD_KINDS}
+        out |= {
+            "failed_frames": len(failed),
+            "failed_kept": int((~failed["dropped"]).sum()),
+            "bad_rows_before": bad_before,
+            "bad_rows_after": bad_after,
+            "bad_rows_removed": _ratio(bad_before - bad_after, bad_before),
+        }
+        if variant != "all":
+            ids = f["clip_id"].unique()
+            was = summarise(before, ids, purity_low)["gt_matched_all"]
+            now = summarise(after, ids, purity_low)["gt_matched_all"]
+            out |= {
+                "gt_matched_all_before": was,
+                "gt_matched_all_after": now,
+                "gt_matched_all_drop": was - now,
+            }
+        numbers[variant] = {k: float(v) for k, v in out.items()}
+    met = {
+        "bad_rows_removed_min": numbers["all"]["bad_rows_removed"] >= guard.bad_rows_removed_min,
+        "gt_matched_all_max_drop_heldout": (
+            numbers[HELDOUT]["gt_matched_all_drop"] <= guard.gt_matched_all_max_drop_heldout
+        ),
+        "gt_matched_all_max_drop_standard": (
+            numbers[STANDARD]["gt_matched_all_drop"] <= guard.gt_matched_all_max_drop_standard
+        ),
+    }
+    rows: list[Row] = [
+        {"check": "guard", "variant": v, "metric": m, "value": value}
+        for v, values in numbers.items()
+        for m, value in values.items()
+    ]
+    rows += [
+        {"check": "guard_pass", "variant": "all", "metric": m, "value": float(ok)}
         for m, ok in met.items()
     ]
     return rows

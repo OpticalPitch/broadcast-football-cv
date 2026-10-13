@@ -26,7 +26,15 @@ from bfcv.click import ClickSession, run_click_window
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
-from bfcv.eval.heldout import GT_COLUMNS, check_reference, gt_players, score
+from bfcv.eval.heldout import (
+    GT_COLUMNS,
+    calibration_frames,
+    check_reference,
+    gt_players,
+    guard_frames,
+    guard_rows,
+    score,
+)
 from bfcv.eval.heldout import result_rows as heldout_result_rows
 from bfcv.eval.results import git_revision, results_table, write_results
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
@@ -370,6 +378,9 @@ def _heldout_configs(
     ``data/``."""
     cfg = PipelineConfig.from_dict(name, raw)
     held = HeldoutConfig.from_dict(raw, cfg.actions)
+    if held.guard is not None and cfg.max_loss_ndc is None:
+        print("bfcv: heldout.guard needs calibration_guard.max_loss_ndc", file=sys.stderr)
+        return None
     outputs = OutputPaths.from_dict(raw["outputs"])
     data = (REPO_ROOT / "data").resolve()
     written = [*outputs.all(), cfg.homographies, *held.written(), held.results_dir]
@@ -444,7 +455,7 @@ def _run_heldout(name: str, raw: Mapping[str, Any]) -> int:
             try:
                 if stages is None:
                     stages = build_stages(cfg, REPO_ROOT)
-                stages = replace(stages, calibrator=TVCalibCache(cache))
+                stages = replace(stages, calibrator=TVCalibCache(cache, cfg.max_loss_ndc))
                 # Seeded per clip, so a resumed run gives what an unbroken one gives.
                 set_deterministic(cfg.seed)
                 run = run_clip(clip, stages, cfg)
@@ -521,19 +532,45 @@ def _eval_heldout(name: str, raw: Mapping[str, Any]) -> int:
         return 1
     print(f"GT from the labels equals {held.reference_gt} on {n_checked} clips")
 
-    def scored(dets: pd.DataFrame, homographies: Path, clips: pd.DataFrame) -> list:
+    def scored(
+        dets: pd.DataFrame,
+        homographies: Path,
+        clips: pd.DataFrame,
+        max_loss_ndc: float | None = None,
+    ) -> list:
         scores = score(
             clips,
             dets,
             gt,
-            TVCalibCache(REPO_ROOT / homographies),
+            TVCalibCache(REPO_ROOT / homographies, max_loss_ndc),
             n_frames,
             held.match_gate_m,
             held.purity_min_matched,
         )
         return [scores, heldout_result_rows(scores, cfg.actions, held.purity_low, held.expect)]
 
-    scores, rows = scored(detections, cfg.homographies, cohort)
+    scores, rows = scored(detections, cfg.homographies, cohort, cfg.max_loss_ndc)
+    if held.guard is not None:
+        # H1c: the same run without the guard, on the same homography table.
+        try:
+            baseline = pd.read_parquet(REPO_ROOT / held.guard.baseline_detections)
+        except FileNotFoundError as e:
+            print(f"bfcv eval: missing input: {e.filename or e}", file=sys.stderr)
+            return 1
+        unguarded, _ = scored(baseline, cfg.homographies, cohort)
+        cache = REPO_ROOT / cfg.homographies
+        frames = guard_frames(
+            cohort,
+            gt,
+            calibration_frames(cohort["clip_id"], TVCalibCache(cache), n_frames),
+            calibration_frames(cohort["clip_id"], TVCalibCache(cache, cfg.max_loss_ndc), n_frames),
+            baseline,
+            detections,
+            held.guard,
+        )
+        (REPO_ROOT / held.guard.frames).parent.mkdir(parents=True, exist_ok=True)
+        frames.to_parquet(REPO_ROOT / held.guard.frames, index=False)
+        rows += guard_rows(frames, unguarded, scores, cfg.actions, held.purity_low, held.guard)
     if held.reference_run is not None:
         ref = held.reference_run
         standard = cohort[cohort["action_class"].isin(cfg.actions)]
@@ -560,6 +597,13 @@ def _eval_heldout(name: str, raw: Mapping[str, Any]) -> int:
     print(wide.loc[[m for m in dict.fromkeys(groups["metric"]) if m in wide.index]].to_string())
     for r in df[df["check"] == "heldout_expectation"].itertuples():
         print(f"expectation {r.metric}: {'met' if r.value else 'not met'}")
+    if held.guard is not None:
+        guard = df[df["check"] == "guard"].pivot(index="metric", columns="variant", values="value")
+        metrics = list(dict.fromkeys(df.loc[df["check"] == "guard", "metric"]))
+        print(guard.loc[metrics, ["all", STANDARD, HELDOUT]].to_string())
+        for r in df[df["check"] == "guard_pass"].itertuples():
+            print(f"guard pass rule {r.metric}: {'met' if r.value else 'not met'}")
+        print(f"per frame: {held.guard.frames}")
     print(f"per clip: {held.clips}")
     print(f"results: {out}")
     return 0

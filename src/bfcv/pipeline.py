@@ -191,6 +191,8 @@ class PipelineConfig:
             ``ball_detector``. With it, ``ball_positions`` gets an ``autonomous``
             column.
         pitch_control: pitch control model settings.
+        max_loss_ndc: the loss guard (H1c, ``calibration_guard.max_loss_ndc``): a frame
+            whose TVCalib loss is over it has no usable homography. None for no guard.
     """
 
     name: str
@@ -212,6 +214,7 @@ class PipelineConfig:
     ball_track: KalmanBallConfig | None
     ball_fallback: BallFallbackConfig | None
     pitch_control: PitchControlConfig
+    max_loss_ndc: float | None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PipelineConfig:
@@ -246,6 +249,9 @@ class PipelineConfig:
                 BallFallbackConfig.from_dict(d["ball_fallback"]) if "ball_fallback" in d else None
             ),
             pitch_control=PitchControlConfig.from_dict(d["pitch_control"]),
+            max_loss_ndc=(
+                float(d["calibration_guard"]["max_loss_ndc"]) if "calibration_guard" in d else None
+            ),
         )
         if cfg.player_tracker.classes != (cfg.player_class, cfg.referee_class):
             raise ValueError("player_tracker.classes must be [player_class, referee_class]")
@@ -359,7 +365,7 @@ def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool
     pinned weights."""
     weights_path = resolve_weights(cfg.weights, local_files_only=local_files_only)
     return Stages(
-        calibrator=TVCalibCache(repo_root / cfg.homographies),
+        calibrator=TVCalibCache(repo_root / cfg.homographies, cfg.max_loss_ndc),
         player=UltralyticsTracker.from_weights(weights_path, cfg.player_tracker),
         teams=_team_assigner(cfg.team, local_files_only=local_files_only),
         ball=_ball_stages(cfg, weights_path, repo_root),

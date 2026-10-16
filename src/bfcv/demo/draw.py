@@ -18,7 +18,13 @@ from bfcv.interfaces import Image
 from bfcv.touch.gt_boxes import GtBall
 
 # RGB, 0 to 255. The two sides, players without a side, and the highlights.
-TEAM_RGB = {"left": (38, 110, 201), "right": (214, 69, 65)}
+# Label sides, and the pipeline's two team clusters (NC) in the same two colours.
+TEAM_RGB = {
+    "left": (38, 110, 201),
+    "right": (214, 69, 65),
+    "0": (38, 110, 201),
+    "1": (214, 69, 65),
+}
 NO_TEAM_RGB = (150, 150, 150)
 FOUND_RGB = (255, 196, 0)
 LABEL_RGB = (40, 180, 99)

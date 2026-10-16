@@ -2042,6 +2042,31 @@ The TVCalib cache ends at frame 31; carried by the camera motion it holds to abo
 - Expectation, no rule: median 1.2 m or less and under 5% of the boxes over 5 m, no clip median over 2 m (TVCalib cached on frame 31: 0.63 m; live TVCalib differs from the cache by a median 0.16 to 0.21 m; none of the 33 was in the H1 tail).
 - Compute by estimate: 35 minutes of TVCalib. Licence as A5: TVCalib is MIT, its segmenter is trained on SoccerNet (L1).
 
+Fixed at the build, before the run (2026-10-16): the table holds the key frames only, in the cache format (`TVCalibCache` reads it), not one row per frame with `key_frame` and `frames_carried`. The homography of every other frame is carried on reading (`bfcv.touch.window_calib.window_homography`), and the eval writes the key frame and the frames carried next to each error (`outputs/nc_window_calib/errors.parquet`). Same homographies, a smaller table.
+
+Result (run 2026-10-16 on the code of `48a49c2`, 59 minutes for 33 clips, of which the first 35 beside NC1; alone about 1.5 minutes per clip; eval on `22e11d8`, same NC2 code; `outputs/eval/nc_window_calib__22e11d8e6488.parquet`). 714 key frames. Scored on the 16,365 window frames with a label homography, all ground-truth player boxes.
+
+| | All | Corner | Direct free-kick |
+|---|---|---|---|
+| Frames without a homography | 0 | 0 | 0 |
+| Player boxes | 253,672 | 145,942 | 107,730 |
+| Median error | 0.72 m | 0.71 m | 0.74 m |
+| p90 | 1.73 m | 1.71 m | 1.75 m |
+| Over 2 m | 7.0% | 7.0% | 7.1% |
+| Over 5 m | 1.0% | 1.2% | 0.8% |
+| Per clip median: median, largest | 0.71 m, 0.93 m | 0.71 m, 0.93 m | 0.71 m, 0.93 m |
+| Clips with a median over 2 m | 0 | 0 | 0 |
+
+| Frames carried | Boxes | Median | p90 | Over 2 m | Over 5 m |
+|---|---|---|---|---|---|
+| 0 (the key frame) | 9,932 | 0.57 m | 1.37 m | 4.2% | 0.9% |
+| 1 to 12 | 122,207 | 0.64 m | 1.50 m | 5.1% | 0.9% |
+| 13 to 24 | 121,533 | 0.83 m | 1.94 m | 9.3% | 1.2% |
+
+- **Expectation met:** median 0.72 m (1.2 m or less asked), 1.0% over 5 m (under 5%), no clip median over 2 m (largest 0.93 m, SNGS-167).
+- The key frame itself is as good as TVCalib on frame 31 of the cache (0.57 m against 0.63 m). Carrying costs about 0.25 m over 24 frames; a key frame every 25 frames holds the whole window where the carry from frame 31 drifted by 8 m.
+- The motion never breaks inside a key frame interval: every scored frame has a homography.
+
 NC1 and NC2 are independent and can run side by side.
 
 ### NC3: the applications on the pipeline's inputs
@@ -2072,7 +2097,7 @@ Compute: NC1 and NC2 under an hour side by side, NC3 minutes per config. One PR 
 
 - [x] Definition and rule in this doc, bounds fixed by the analyst (2026-10-16)
 - [x] NC1: teams over the windows, numbers written back here (2026-10-16)
-- [ ] NC2: homographies over the windows, numbers written back here
+- [x] NC2: homographies over the windows, numbers written back here (2026-10-16)
 - [ ] NC3: six application configs, runs, rule, numbers written back here
 
 ## Milestones

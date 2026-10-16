@@ -42,6 +42,7 @@ from bfcv.eval.heldout import result_rows as heldout_result_rows
 from bfcv.eval.results import git_revision, results_table, write_results
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
 from bfcv.interfaces import FrameClassifier, FrameMotion, TeamAssigner
+from bfcv.io import ClipFrames as ClipImages
 from bfcv.io import (
     ClipInfo,
     OutputPaths,
@@ -1156,7 +1157,7 @@ def _run_window_teams(cfg: WindowTeamsRunConfig) -> int:
             rows = boxes_of.get(clip.clip_id, no_boxes).reset_index(drop=True)
             # Seeded per clip, so a resumed run gives what an unbroken one gives.
             set_deterministic(cfg.seed)
-            team = assign_window_teams(rows, assigner, ClipFrames(clip.clip_path))
+            team = assign_window_teams(rows, assigner, ClipImages(clip.clip_path))
             gt_id, side = paired_sides(
                 rows,
                 pairs_of.get(clip.clip_id, no_pairs),

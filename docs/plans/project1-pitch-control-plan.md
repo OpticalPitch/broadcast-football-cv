@@ -677,6 +677,18 @@ Not on the product path: Depth Anything V2 (B4, not adopted), SigLIP (A1 alterna
 
 Two things hold for any pretrained model: weights pretrained on COCO carry COCO's terms, CC BY 4.0 for the annotations and the Flickr terms of each photographer for the images, which the COCO Consortium does not own ([COCO terms of use](https://cocodataset.org/#termsofuse)); and Objects365 checkpoints are named by D-FINE itself as not commercially cleared. COCO-pretrained detectors are used commercially in industry, but the image side is a residual risk, not a cleared one.
 
+### The SoccerNet NDA, read 2026-10-16
+
+The NDA with KAUST that gave access to the SoccerNet video, read by section (the signed copy's Exhibit A (b), what the analyst wrote as his purpose, and its Effective Date are not in the template and still to be checked). A reading, not legal advice.
+
+- **Use is bound to the Purposes (section 3 b, Exhibit A):** for the data disclosed by KAUST, "use only for non-commercial research purposes and do not distribute to tiers" (read: third parties). Developing, training or evaluating a commercial product on it lies outside, and so does evaluating a commercial model on it, the question left open above.
+- **No disclosure to third parties (section 3 c):** customers, investors and partners may not see the data. The demo shows SoccerNet frames and stays internal.
+- **No licence (section 8):** the NDA grants no right to the content, and KAUST does not hold the broadcast copyright. The obligations expire two years after the Effective Date (section 10), but expiry does not make the footage usable for a product.
+- **Return on request (section 6):** all copies go back to KAUST when it asks in writing.
+- **Written permission is the route (sections 10 and 12):** a wider use needs KAUST's permission or an amendment in writing. Saudi law applies (section 11).
+
+What follows for this plan: SoccerNet is research data only, also inside this repo. The product's models and its evaluation set come from owned or licensed footage; the measured numbers of this repo describe the research pipeline, not the product. Before any commercial use of results from this repo: a written request to KAUST (for example, internal evaluation of a commercial system) and a lawyer's reading, since the development here already has a commercial intent.
+
 ### Options per blocker
 
 **Detection.** An Ultralytics Enterprise licence alone does not solve it: the Soccana weights stay out, so new weights are needed in every option.
@@ -695,7 +707,7 @@ Two things hold for any pretrained model: weights pretrained on COCO carry COCO'
 
 ### Recommended order
 
-1. Now, no footage needed: read the SoccerNet NDA text for evaluation use with a commercial model, and the Body7 dataset terms. Hours, not days.
+1. Now, no footage needed: the Body7 dataset terms; a written request to KAUST and a lawyer's reading of the NDA (read 2026-10-16, see above). Owned footage is now also the product's evaluation set, not only its training data.
 2. Now, on the stored tables: one disclosed round, the touch detector without the pose features on the chain without ground truth, so that the pose question is decided by a number.
 3. With the first owned footage (A5): one labelling plan that covers boxes, pitch lines and touches.
 4. Detector option (b) with RF-DETR or D-FINE behind `Detector`, measured against the current chain; (a) only if (b) clearly underperforms.
@@ -705,7 +717,8 @@ Two things hold for any pretrained model: weights pretrained on COCO carry COCO'
 - [ ] Calibration: segmenter replacement trained on owned and synthetic frames
 - [ ] Pose: Body7 terms read, or pose dropped after a measured round
 - [ ] Touch models retrained on owned footage
-- [ ] SoccerNet NDA read for evaluation use with a commercial model
+- [x] SoccerNet NDA read (2026-10-16): non-commercial research only, no third parties, no licence; evaluation of a commercial model is outside it
+- [ ] Written request to KAUST and a lawyer's reading of the NDA; the signed Exhibit A (b) and Effective Date checked
 - [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet.
 
 ## Milestones

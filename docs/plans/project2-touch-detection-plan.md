@@ -1986,7 +1986,7 @@ Result (runs and evals on commit `3603b27`, 9 minutes; `outputs/eval/nb_mix_attr
 
 ## NC: the applications without ground truth (2026-10-16)
 
-NB took the ground-truth boxes out of the touch chain. The applications (first contact, pass reception, pressure at receipt) still take three things from the labels: the team of a player (`attributes.team`), the homography inside the windows (fitted to the label boxes) and, through the touch table, the player ids. On other footage there are none. This step replaces all three with the pipeline's own and measures what the applications lose. Pipeline ball only: it is the product case, and the ground-truth ball has its numbers from NB. Written before anything is built or run; the bounds of the rule are the analyst's to fix.
+NB took the ground-truth boxes out of the touch chain. The applications (first contact, pass reception, pressure at receipt) still take three things from the labels: the team of a player (`attributes.team`), the homography inside the windows (fitted to the label boxes) and, through the touch table, the player ids. On other footage there are none. This step replaces all three with the pipeline's own and measures what the applications lose. Pipeline ball only: it is the product case, and the ground-truth ball has its numbers from NB. Decided with the analyst on 2026-10-16: the ground-truth ball stays out; since NC1 and NC2 do not depend on the ball, it can be added later as three configs, as its own decision (for example if the pipeline ball lands near a bound). Written before anything is built or run; the bounds of the rule are the analyst's to fix.
 
 What each application reads, and where it comes from now and in NC:
 

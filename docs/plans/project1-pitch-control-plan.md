@@ -654,14 +654,59 @@ Pitch control result, 31 clips with GT, both evals on commit `0d14b96` (`outputs
 
 ## L1: Commercial licensing (gate before any customer work)
 
-Licensing homework only, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts.
+Licensing homework, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts. Not legal advice: a lawyer reads the final picture before the first contract.
 
-- [ ] Detector: Soccana weights (hf.co/Adit-jain/soccana) declare no licence and are fine-tuned partly on SoccerNet-derived data, so they are out for commercial use. Ultralytics code and YOLO11 base weights are AGPL-3.0. Options, no decision yet:
-  - Ultralytics Enterprise licence
-  - a different, permissively licensed detector (e.g. a permissive YOLO fork) behind `Detector`
-  - a fresh model trained on footage we own or have licensed
-- [ ] Calibration: TVCalib code (github.com/MM4SPA/tvcalib) is MIT. Its line segmentation submodule (github.com/jtheiner/sn-calibration-segmentation, fork of github.com/SoccerNet/sn-calibration) declares no licence, and the checkpoint it runs with (`train_59.pt`, a torchvision DeepLabV3-ResNet101) is trained on SoccerNet-Calibration, so the calibration stage as run in the thesis is not commercially clean. The MIT optimiser is reusable with a replacement line segmenter trained on clean data.
-- [ ] Training data dependency: A5's own amateur or academy recordings (with permission) are the plausible source of commercially clean detector training data. Do not start collecting for this yet.
+### Inventory of the product path (2026-10-16)
+
+The product path is the chain that runs on footage without labels: detection and tracking, teams, calibration, camera motion, pose, the touch detector with the kick and the attribution, Pitch Control and the applications (NC). Checked against the upstream licence files on 2026-10-16.
+
+| Component | What runs now | Licence | Status |
+|---|---|---|---|
+| Player and ball detector, weights | Soccana (hf.co/Adit-jain/soccana) | none declared; fine-tuned partly on SoccerNet-derived data | **blocker** |
+| Detector and tracker code | Ultralytics 8.3.107 (YOLO11, ByteTrack wrapper) | AGPL-3.0; per Ultralytics it applies to SaaS and APIs too, and to models trained from scratch ([licence page](https://www.ultralytics.com/license), [request page](https://www.ultralytics.com/request-license)) | **blocker** unless an Enterprise licence (price on request) |
+| Tracking algorithm | ByteTrack | MIT ([ifzhang/ByteTrack](https://github.com/ifzhang/ByteTrack)); an Apache 2.0 implementation in [roboflow/trackers](https://github.com/roboflow/trackers) | clean outside Ultralytics |
+| Team embedding | DINOv2 small and the colour histogram | DINOv2 code and weights Apache 2.0 ([facebookresearch/dinov2](https://github.com/facebookresearch/dinov2)); the histogram is own code | clean |
+| Calibration optimiser | TVCalib | MIT ([MM4SPA/tvcalib](https://github.com/MM4SPA/tvcalib)) | clean |
+| Calibration line segmenter | `train_59.pt` (DeepLabV3-ResNet101) from the TVCalib submodule | submodule declares no licence; trained on SoccerNet-Calibration | **blocker** |
+| Pose | RTMPose-m Body7 through rtmlib | rtmlib Apache 2.0; no licence stated for the weights; Body7 is AI Challenger, COCO, CrowdPose, MPII, sub-JHMDB, Halpe, PoseTrack18 ([mmpose RTMPose](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose)); Halpe declares no terms and takes its train images from HICO-DET ([Halpe-FullBody](https://github.com/Fang-Haoshu/Halpe-FullBody)) | **unclear**, treat as a blocker |
+| Touch detector, kick, attribution | scikit-learn trees | the models are trained on our labels of SoccerNet frames, so they derive from data under the SoccerNet NDA | **blocker**: retrain on own data |
+| Camera motion, Pitch Control, applications, eval | own code on OpenCV, NumPy, SciPy, pandas | own copyright (thesis code MIT, own), dependencies Apache 2.0 or BSD | clean |
+| SoccerNet GSR video and labels | eval and development data | NDA for the video ([SoccerNet DevKit](https://github.com/SilvioGiancola/SoccerNetv2-DevKit)); commercial use not granted | eval only; whether evaluating a commercial model on it is allowed is not checked |
+
+Not on the product path: Depth Anything V2 (B4, not adopted), SigLIP (A1 alternative), Streamlit (Apache 2.0, demo only).
+
+Two things hold for any pretrained model: weights pretrained on COCO carry COCO's terms, CC BY 4.0 for the annotations and the Flickr terms of each photographer for the images, which the COCO Consortium does not own ([COCO terms of use](https://cocodataset.org/#termsofuse)); and Objects365 checkpoints are named by D-FINE itself as not commercially cleared. COCO-pretrained detectors are used commercially in industry, but the image side is a residual risk, not a cleared one.
+
+### Options per blocker
+
+**Detection.** An Ultralytics Enterprise licence alone does not solve it: the Soccana weights stay out, so new weights are needed in every option.
+
+- (a) Ultralytics Enterprise plus own weights trained on owned footage. Keeps the code and the goldens' detector family; price on request; AGPL obligations end only with the contract.
+- (b) An Apache 2.0 detector behind `Detector`, fine-tuned on owned footage for players, goalkeepers, referees and the ball, with ByteTrack from an Apache or MIT implementation behind `Tracker`. Candidates: RF-DETR, whose package and the Nano to Large detection weights are Apache 2.0 while XL, 2XL and the smallest sizes are under Roboflow's PML 1.0 ([roboflow/rf-detr](https://github.com/roboflow/rf-detr)); D-FINE, Apache 2.0, COCO checkpoints only ([Peterande/D-FINE](https://github.com/Peterande/D-FINE)). Both start from COCO pretraining.
+- (c) Train from scratch on owned footage only. Cleanest, needs the most labelled data.
+
+**Calibration.** Keep the MIT optimiser of TVCalib and replace the segmenter: a line segmentation model trained on owned frames with drawn pitch lines, plus synthetic frames. Google Research Football is Apache 2.0 ([google-research/football](https://github.com/google-research/football)) and has served as a synthetic renderer for pitch keypoints in published work ([Golovkin et al., CVPRW 2025](https://arxiv.org/abs/2504.06357)); a simpler own renderer from the pitch template is the other way. Checked and ruled out: PnLCalib and No Bells Just Whistles are GPL-2.0 and their weights are trained on SoccerNet ([mguti97/PnLCalib](https://github.com/mguti97/PnLCalib)). Commercial calibration vendors were not looked at.
+
+**Pose.** (a) Read the terms of the seven Body7 datasets and decide; (b) a COCO-only or AIC plus COCO model (mmpose lists AIC plus COCO RTMPose weights as `.pth` only, so it would need an ONNX export, and AI Challenger's terms are unknown too); (c) measure the touch detector without the pose features: if the loss is small, pose leaves the product path and the question goes away; (d) train pose on owned data, the most expensive.
+
+**Learned touch models.** Retrain the trees on touches labelled by hand on owned footage, with the B1 annotator. The method and the code are ours; only the training data has to change. The 391 touches of the cohort are the reference for how many labels a working model needs.
+
+**Footage.** Customer footage comes with the customer's rights to it; broadcast footage belongs to the rights holders. The contract has to grant the processing. Owned or licensed footage is also the training data of every replacement above, so one labelling effort (boxes, pitch lines, touches) serves detection, calibration and the touch models together. This is the same footage A5 waits for.
+
+### Recommended order
+
+1. Now, no footage needed: read the SoccerNet NDA text for evaluation use with a commercial model, and the Body7 dataset terms. Hours, not days.
+2. Now, on the stored tables: one disclosed round, the touch detector without the pose features on the chain without ground truth, so that the pose question is decided by a number.
+3. With the first owned footage (A5): one labelling plan that covers boxes, pitch lines and touches.
+4. Detector option (b) with RF-DETR or D-FINE behind `Detector`, measured against the current chain; (a) only if (b) clearly underperforms.
+5. Segmenter retrain behind the TVCalib optimiser, measured as NC2 was.
+
+- [ ] Detector: decision between (a), (b), (c); recommendation (b)
+- [ ] Calibration: segmenter replacement trained on owned and synthetic frames
+- [ ] Pose: Body7 terms read, or pose dropped after a measured round
+- [ ] Touch models retrained on owned footage
+- [ ] SoccerNet NDA read for evaluation use with a commercial model
+- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet.
 
 ## Milestones
 

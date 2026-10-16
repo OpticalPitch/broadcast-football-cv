@@ -242,6 +242,24 @@ def test_calibrate_stages_the_first_frames_and_reads_the_result(tmp_path: Path) 
     assert list(table["frame_idx"]) == [1, 2, 3] and set(table["clip_id"]) == {"a"}
 
 
+def test_calibrate_stages_the_frames_given_that_exist(tmp_path: Path) -> None:
+    clip = ClipInfo("video", "a", tmp_path / "a", NO_ACTION, 1)
+    _frames(clip.clip_path, 5)
+    staged: list[list[str]] = []
+
+    def fake_run(cmd: list[str], cwd: Path, check: bool) -> None:
+        images = Path(cmd[cmd.index("--images_path") + 1])
+        out = Path(cmd[cmd.index("--output_dir") + 1])
+        staged.append(sorted(p.name for p in images.iterdir()))
+        (out / "calib.json").write_text(json.dumps(_calib_json(clip, [2, 5])))
+
+    table = calibrate(
+        clip, (WIDTH, HEIGHT), tmp_path / "tv", tmp_path / "w", RUN, fake_run, [2, 5, 8]
+    )
+    assert staged == [[f"video__a__{f:06d}.jpg" for f in (2, 5)]]  # frame 8 does not exist
+    assert list(table["frame_idx"]) == [2, 5]
+
+
 def test_calibrate_fails_loudly(tmp_path: Path) -> None:
     empty = ClipInfo("video", "a", tmp_path / "a", NO_ACTION, 1)
     with pytest.raises(RuntimeError, match="no frame to calibrate"):

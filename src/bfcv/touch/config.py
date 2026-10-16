@@ -1,7 +1,7 @@
 """Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
-run (B3), the touch classifier and the kick from the rest (B5) and the first contact
-pass reception and pressure applications and the teams over the windows (NC1), loaded
-from ``configs/<name>.yaml``."""
+run (B3), the touch classifier and the kick from the rest (B5), the first contact, pass
+reception and pressure applications, and the teams and homographies over the windows (NC1,
+NC2), loaded from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from bfcv.calibration import TVCalibRunConfig
 from bfcv.detection import SoccanaWeights, YoloPredictConfig, YoloTrackConfig
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.team_embedding import EmbeddingTeamConfig
@@ -1844,4 +1845,67 @@ class WindowTeamsRunConfig:
             output=Path(d["outputs"]["player_teams"]),
             lift_low=float(d["score"]["lift_low"]),
             results_dir=Path(d["score"]["results_dir"]),
+        )
+
+
+@dataclass(frozen=True)
+class WindowCalibRunConfig:
+    """NC2: homographies over the label windows from TVCalib key frames.
+
+    Attributes:
+        name: config name.
+        seed: seed set before every clip.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows: window file; only labelled clips run.
+        pad_frames: frames before and after each window, as the camera motion run pads.
+        every: a key frame every this many frames from the first padded frame.
+        calibration: live TVCalib settings; ``max_frame`` is not used, the key frames
+            are staged.
+        camera_motion: camera motion table over the padded windows.
+        parts_dir: ``<parts_dir>/<clip_id>.parquet`` per finished clip.
+        work_dir: TVCalib's staged frames and output, per clip.
+        output: key frame homographies in the cache format (``calibration.CACHE_COLUMNS``).
+        errors: per ground-truth box errors, written by ``eval``.
+        far_m: errors over this are counted, next to 2 m.
+        results_dir: directory of the per-run results tables.
+    """
+
+    name: str
+    seed: int
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    pad_frames: int
+    every: int
+    calibration: TVCalibRunConfig
+    camera_motion: Path
+    parts_dir: Path
+    work_dir: Path
+    output: Path
+    errors: Path
+    far_m: float
+    results_dir: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> WindowCalibRunConfig:
+        calib, out, score = d["window_calib"], d["outputs"], d["score"]
+        every = int(calib["every"])
+        if every < 1:
+            raise ValueError(f"window_calib.every must be >= 1, not {every}")
+        return cls(
+            name=name,
+            seed=int(d["seed"]),
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            pad_frames=int(calib["pad_frames"]),
+            every=every,
+            calibration=TVCalibRunConfig.from_dict(d["calibration"]),
+            camera_motion=Path(d["paths"]["camera_motion"]),
+            parts_dir=Path(out["parts_dir"]),
+            work_dir=Path(out["work_dir"]),
+            output=Path(out["homographies"]),
+            errors=Path(out["errors"]),
+            far_m=float(score["far_m"]),
+            results_dir=Path(score["results_dir"]),
         )

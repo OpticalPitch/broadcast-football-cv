@@ -309,8 +309,9 @@ def calibrate(
     work_dir: Path,
     cfg: TVCalibRunConfig,
     run: Callable[..., Any] = subprocess.run,
+    frames: Sequence[int] | None = None,
 ) -> pd.DataFrame:
-    """Run TVCalib on the first frames of one clip.
+    """Run TVCalib on the first frames of one clip, or on the frames given.
 
     Args:
         clip: the clip; frames ``1..cfg.max_frame`` that exist on disk are calibrated.
@@ -319,6 +320,8 @@ def calibrate(
         work_dir: scratch directory of this clip; emptied first.
         cfg: run settings.
         run: ``subprocess.run``; replaced in tests.
+        frames: the frames to calibrate in place of ``1..cfg.max_frame`` (NC2, key
+            frames of a window); those that exist on disk are staged.
 
     Returns:
         Cache rows (``CACHE_COLUMNS``), one per frame TVCalib returned a matrix for.
@@ -331,7 +334,7 @@ def calibrate(
     images_dir.mkdir(parents=True)
     out_dir.mkdir(parents=True)
     n_staged = 0
-    for frame_idx in range(1, cfg.max_frame + 1):
+    for frame_idx in range(1, cfg.max_frame + 1) if frames is None else frames:
         source = frame_path(clip.clip_path, frame_idx)
         if source.is_file():
             shutil.copy(source, images_dir / _staged_name(clip, frame_idx))

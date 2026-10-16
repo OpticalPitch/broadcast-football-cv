@@ -117,6 +117,7 @@ from bfcv.touch.config import (
     RestKickRunConfig,
     TileBoxesRunConfig,
     TileRelinkRunConfig,
+    WindowCalibRunConfig,
     WindowTeamsRunConfig,
     load_ball_track_run_config,
     load_touch_label_config,
@@ -202,6 +203,7 @@ from bfcv.touch.rest_kick import (
 from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
 from bfcv.touch.temporal import Conv1dFrameClassifier
 from bfcv.touch.tile_boxes import add_tile_boxes, relink_ids
+from bfcv.touch.window_calib import key_frames, player_errors, seed_frame, window_homography
 from bfcv.touch.window_teams import (
     TEAM_COLUMNS,
     assign_window_teams,
@@ -269,6 +271,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "window_calib" in raw:
+        return _run_window_calib(WindowCalibRunConfig.from_dict(path.stem, raw))
     if "window_teams" in raw:
         return _run_window_teams(WindowTeamsRunConfig.from_dict(path.stem, raw))
     if "tile_relink" in raw:
@@ -852,12 +856,17 @@ def _player_box_clips(
     cfg: PlayerBoxesRunConfig | TileBoxesRunConfig | TileRelinkRunConfig | WindowTeamsRunConfig,
 ) -> tuple[list[ClipInfo], dict] | None:
     """The labelled clips of the cohort and their windows, or None (with a message)."""
+    return _window_clips(cfg, [cfg.parts_dir, cfg.output, cfg.pairs, cfg.results_dir])
+
+
+def _window_clips(cfg: Any, written: Sequence[Path]) -> tuple[list[ClipInfo], dict] | None:
+    """The clips of ``cfg``'s cohort with a label window and their windows, or None (with
+    a message), also when one of the ``written`` paths lies under data/."""
     data = (REPO_ROOT / "data").resolve()
-    written = [cfg.parts_dir, cfg.output, cfg.pairs, cfg.results_dir]
     protected = [p for p in written if (REPO_ROOT / p).resolve().is_relative_to(data)]
     if protected:
         print(
-            f"bfcv: player boxes write nothing under data/: {', '.join(map(str, protected))}",
+            f"bfcv: a window run writes nothing under data/: {', '.join(map(str, protected))}",
             file=sys.stderr,
         )
         return None
@@ -1249,6 +1258,171 @@ def _eval_window_teams(cfg: WindowTeamsRunConfig) -> int:
     print(f"clips with a lift under {cfg.lift_low}: {len(low)}")
     for r in low.itertuples(index=False):
         print(f"  {r.clip_id}: purity {r.purity:.3f}, lift {r.lift:.3f}")
+    print(f"results: {out}")
+    return 0
+
+
+def _run_window_calib(cfg: WindowCalibRunConfig) -> int:
+    """NC2: TVCalib on the key frames of the padded label windows, one clip at a time."""
+    written = [cfg.parts_dir, cfg.work_dir, cfg.output, cfg.errors, cfg.results_dir]
+    found = _window_clips(cfg, written)
+    if found is None:
+        return 1
+    clips, windows = found
+    try:
+        tvcalib = tvcalib_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    print(f"config {cfg.name}  clips {len(clips)}  a key frame every {cfg.every}", flush=True)
+    tables: list[pd.DataFrame] = []
+    failed: list[str] = []
+    for i, clip in enumerate(clips):
+        part = REPO_ROOT / cfg.parts_dir / f"{clip.clip_id}.parquet"
+        if part.is_file():
+            rows = pd.read_parquet(part)
+        else:
+            window = windows[clip.clip_id]
+            keys = key_frames(
+                max(1, window.start_frame - cfg.pad_frames),
+                window.end_frame + cfg.pad_frames,
+                cfg.every,
+            )
+            image = load_frame(clip.clip_path, keys[0])
+            # Seeded per clip, so a resumed run gives what an unbroken one gives.
+            set_deterministic(cfg.seed)
+            try:
+                if image is None:
+                    raise RuntimeError(f"frame {keys[0]} is missing")
+                rows = calibrate(
+                    clip,
+                    (image.shape[1], image.shape[0]),
+                    tvcalib,
+                    REPO_ROOT / cfg.work_dir / clip.clip_id,
+                    cfg.calibration,
+                    frames=keys,
+                )
+            except (RuntimeError, subprocess.CalledProcessError) as e:
+                print(f"  [{i + 1}] {clip.clip_id}: calibration failed: {e}", file=sys.stderr)
+                failed.append(clip.clip_id)
+                continue
+            part.parent.mkdir(parents=True, exist_ok=True)
+            rows.to_parquet(part, index=False)
+        tables.append(rows)
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(rows)} key frames "
+            f"{int(rows['frame_idx'].min())} to {int(rows['frame_idx'].max())}",
+            flush=True,
+        )
+    if failed:
+        print(
+            f"bfcv run: {len(failed)} clips failed, no table written; run again to retry: "
+            f"{', '.join(failed)}",
+            file=sys.stderr,
+        )
+        return 1
+    table = pd.concat(tables, ignore_index=True)
+    out = REPO_ROOT / cfg.output
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    return 0
+
+
+def _eval_window_calib(cfg: WindowCalibRunConfig) -> int:
+    """NC2: the key frame homographies, carried, against those of the label boxes."""
+    written = [cfg.parts_dir, cfg.work_dir, cfg.output, cfg.errors, cfg.results_dir]
+    found = _window_clips(cfg, written)
+    if found is None:
+        return 1
+    clips, windows = found
+    try:
+        cache = TVCalibCache(REPO_ROOT / cfg.output)
+        motion_of = load_motion(REPO_ROOT / cfg.camera_motion)
+    except FileNotFoundError as e:
+        print(f"bfcv eval: missing input: {e.filename or e}", file=sys.stderr)
+        return 1
+    errors: list[pd.DataFrame] = []
+    frames_out: list[dict[str, object]] = []
+    for clip in clips:
+        window = windows[clip.clip_id]
+        labels = load_labels(clip.clip_path)
+        gt = gt_boxes_by_frame(labels)
+        reference = label_homography(labels)
+        homographies = cache.homographies(clip.clip_id)
+        motion = motion_of[clip.clip_id]
+        pipeline = window_homography(homographies, motion)
+        for frame in range(window.start_frame, window.end_frame + 1):
+            boxes = gt.get(frame)
+            if not boxes:
+                continue
+            H_ref = reference(frame)
+            if H_ref is None:
+                continue
+            H = pipeline(frame)
+            frames_out.append({"action_class": clip.action_class, "has_homography": H is not None})
+            if H is None:
+                continue
+            seed = seed_frame(homographies, frame)
+            errors.append(
+                pd.DataFrame(
+                    {
+                        "clip_id": clip.clip_id,
+                        "action_class": clip.action_class,
+                        "frame_idx": frame,
+                        "key_frame": seed,
+                        "frames_carried": frame - int(seed),
+                        "error_m": player_errors(boxes, H, H_ref),
+                    }
+                )
+            )
+    table = pd.concat(errors, ignore_index=True)
+    (REPO_ROOT / cfg.errors).parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(REPO_ROOT / cfg.errors, index=False)
+    frames = pd.DataFrame(frames_out)
+
+    def shares(e: pd.Series, prefix: str) -> dict[str, float]:
+        return {
+            f"{prefix}n_boxes": len(e),
+            f"{prefix}median_m": e.median(),
+            f"{prefix}p90_m": e.quantile(0.9),
+            f"{prefix}over_2m": (e > 2.0).mean(),
+            f"{prefix}over_far": (e > cfg.far_m).mean(),
+        }
+
+    rows_out: list[dict[str, object]] = []
+    for scope in [*sorted(table["action_class"].unique()), "All"]:
+        t = table if scope == "All" else table[table["action_class"] == scope]
+        f = frames if scope == "All" else frames[frames["action_class"] == scope]
+        per_clip = t.groupby("clip_id")["error_m"].median()
+        numbers: dict[str, float] = {
+            "n_clips": per_clip.size,
+            "n_frames": len(f),
+            "n_frames_without_homography": int((~f["has_homography"]).sum()),
+            **shares(t["error_m"], ""),
+            **shares(t.loc[t["frames_carried"] == 0, "error_m"], "key_"),
+            **shares(t.loc[t["frames_carried"].between(1, 12), "error_m"], "carried_1_12_"),
+            **shares(t.loc[t["frames_carried"].between(13, 24), "error_m"], "carried_13_24_"),
+            "clip_median_median_m": per_clip.median(),
+            "clip_median_max_m": per_clip.max(),
+            "clip_median_n_over_2m": int((per_clip > 2.0).sum()),
+        }
+        rows_out += [
+            {"check": "window_calib", "variant": scope, "metric": m, "value": float(v)}
+            for m, v in numbers.items()
+        ]
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows_out, cfg.name, revision)
+    out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    wide = df.pivot(index="metric", columns="variant", values="value")
+    print(wide.loc[list(dict.fromkeys(df["metric"]))].to_string())
+    per_clip = table.groupby("clip_id")["error_m"].median().sort_values(ascending=False)
+    print("clips with the largest median error:")
+    for clip_id, err in per_clip.head(5).items():
+        print(f"  {clip_id}: {err:.2f} m")
+    print(f"errors: {cfg.errors}")
     print(f"results: {out}")
     return 0
 
@@ -2552,6 +2726,8 @@ def _eval(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "window_calib" in raw:
+        return _eval_window_calib(WindowCalibRunConfig.from_dict(path.stem, raw))
     if "window_teams" in raw:
         return _eval_window_teams(WindowTeamsRunConfig.from_dict(path.stem, raw))
     if "tile_relink" in raw:

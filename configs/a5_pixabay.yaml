@@ -124,9 +124,10 @@ videos:
   work_dir: outputs/a5_pixabay/tvcalib  # staged frames and TVCalib's own output
   jpeg_quality: 95
   clips:
-    # Pixabay Content License (see SOURCE.txt next to the file). 1920x1080, 29.97 fps,
-    # 261 frames: the taker at the flag, then the camera zooms to the goal mouth.
-    - {clip_id: PIX-001, file: 27070-362130237.mp4, action_class: Corner}
+    # https://pixabay.com/videos/id-27070/, Pixabay Content License (SOURCE.txt next to the
+    # file). 1920x1080, 29.97 fps, 261 frames: the taker at the flag, then the camera zooms
+    # to the goal mouth.
+    - {clip_id: PIX-001, file: pixabay/27070-362130237.mp4, action_class: Corner}
 
 calibration:  # live TVCalib (checkout under TVCALIB_DIR), the settings of the thesis batch run
   max_frame: 31  # frames 1..31, the pitch control window, as the cached cohort

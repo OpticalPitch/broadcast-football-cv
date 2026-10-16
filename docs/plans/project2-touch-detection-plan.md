@@ -2044,7 +2044,7 @@ NC1 and NC2 are independent and can run side by side.
 - Scored by the existing evals, against the same reference from the labels. The player of a found first contact or pass is right if the label bridge of NB step B (IoU 0.5 on the frame) maps it to the labelled player. Read next to the evals: found passes whose two ids bridge to the same labelled player (the identity cost of the premise).
 - The pass list depends on the touches and the teams only, the homography on nothing of it; spot, Pitch Control and the pressure distance depend on the homography. So L2 against L1 on the pass list is the cost of NC1, and the spot error of the right passes and first contacts in L2 is the cost of NC2.
 
-Rule, pipeline ball, all clips, ±5, L2 against L1 (bounds proposed, to be fixed by the analyst before the first run): **the applications hold without ground truth** if the pass precision and the pass recall of L2 are each at most 5 points under L1, and the median spot error of the right passes in L2 is 2 m or less. First contact (one clip is 4 points) and pressure are reported as counts beside it. L1 against L0 is reported, not judged.
+Rule, pipeline ball, all clips, ±5, L2 against L1 (bounds proposed by Claude and fixed by the analyst on 2026-10-16, before anything was built): **the applications hold without ground truth** if the pass precision and the pass recall of L2 are each at most 5 points under L1, and the median spot error of the right passes in L2 is 2 m or less. First contact (one clip is 4 points) and pressure are reported as counts beside it. L1 against L0 is reported, not judged.
 
 What the outcomes mean, fixed beforehand:
 
@@ -2055,7 +2055,7 @@ Expected, before building: L1 loses against L0 what NB lost on the player (a pas
 
 Compute: NC1 and NC2 under an hour side by side, NC3 minutes per config. One PR per step: NC1, NC2, NC3.
 
-- [ ] Definition and rule in this doc, bounds fixed by the analyst (2026-10-16)
+- [x] Definition and rule in this doc, bounds fixed by the analyst (2026-10-16)
 - [ ] NC1: teams over the windows, numbers written back here
 - [ ] NC2: homographies over the windows, numbers written back here
 - [ ] NC3: six application configs, runs, rule, numbers written back here

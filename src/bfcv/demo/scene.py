@@ -26,6 +26,29 @@ PASS_KEYS = ["clip_id", "pass_frame", "reception_frame", "passer_id", "receiver_
 
 
 @dataclass(frozen=True)
+class PipelineScene:
+    """NC: where a variant without labels takes its players and homographies from.
+
+    Attributes:
+        player_teams: box table with the team clusters of ``bfcv run nc_window_teams``.
+        window_homographies: key frame homographies of ``bfcv run nc_window_calib``.
+        camera_motion: camera motion table over the padded windows.
+    """
+
+    player_teams: Path
+    window_homographies: Path
+    camera_motion: Path
+
+    def paths(self) -> dict[str, Path]:
+        """Name -> path of every table the scene reads."""
+        return {
+            "player_teams": self.player_teams,
+            "window_homographies": self.window_homographies,
+            "camera_motion": self.camera_motion,
+        }
+
+
+@dataclass(frozen=True)
 class BallTables:
     """The stored tables of one ball variant, all relative to the repo root.
 
@@ -36,6 +59,8 @@ class BallTables:
         first_contacts, passes, pressure: the application tables.
         ball_track: per-frame ball track; None for the ground-truth ball, whose boxes
             come from the labels.
+        pipeline: players, teams and homographies of the pipeline (NC); None for those
+            of the labels.
     """
 
     label: str
@@ -45,6 +70,7 @@ class BallTables:
     passes: Path
     pressure: Path
     ball_track: Path | None
+    pipeline: PipelineScene | None = None
 
     def tables(self) -> dict[str, Path]:
         """Name -> path of every table the variant reads."""
@@ -81,6 +107,7 @@ class DemoConfig:
         balls = {}
         for key, b in d["balls"].items():
             track = b.get("ball_track")
+            scene = b.get("pipeline")
             balls[str(key)] = BallTables(
                 label=str(b["label"]),
                 touches=Path(b["touches"]),
@@ -89,6 +116,13 @@ class DemoConfig:
                 passes=Path(b["passes"]),
                 pressure=Path(b["pressure"]),
                 ball_track=None if track is None else Path(track),
+                pipeline=None
+                if scene is None
+                else PipelineScene(
+                    Path(scene["player_teams"]),
+                    Path(scene["window_homographies"]),
+                    Path(scene["camera_motion"]),
+                ),
             )
         if not balls:
             raise ValueError("balls must name at least one variant")
@@ -257,7 +291,8 @@ class FrameScene:
         frame: frame index.
         boxes: the labelled player boxes of the frame.
         xy_m: (N, 2) pitch metres of each box's bottom centre; None without a homography.
-        attacking: the attacking team (``left`` or ``right``), None if unknown.
+        attacking: the attacking team (``left`` or ``right``, or a pipeline team cluster
+            ``0`` or ``1``), None if unknown.
         control: (ny, nx) attacking control in [0, 1]; None without a homography or
             without an attacking team.
     """
@@ -304,3 +339,17 @@ def frame_scene(
         is_def = np.array([b.team is not None and b.team != attacking for b in on_frame])
         control = control_surface(xy[is_att], xy[is_def], grid, cfg)
     return FrameScene(frame, on_frame, xy, attacking, control)
+
+
+def pipeline_player(rows: pd.DataFrame, frame: int, gt_track_id: int | None) -> int | None:
+    """The pipeline box a labelled player is paired with on a frame (NC), or None.
+
+    Args:
+        rows: one clip's rows of the ``nc_window_teams`` table.
+        frame: frame index.
+        gt_track_id: the labelled player's ground-truth track id.
+    """
+    if gt_track_id is None:
+        return None
+    hit = rows[(rows["frame_idx"] == frame) & (rows["gt_track_id"] == gt_track_id)]
+    return None if hit.empty else int(hit["track_id"].iloc[0])

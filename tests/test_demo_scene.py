@@ -11,6 +11,7 @@ from bfcv.demo.scene import (
     demo_clips,
     frame_scene,
     load_demo_config,
+    pipeline_player,
 )
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.touch.gt_boxes import GtBox
@@ -88,8 +89,14 @@ def _story(tables: dict[str, pd.DataFrame] | None = None):
 
 def test_the_demo_config_loads() -> None:
     cfg = load_demo_config(REPO_ROOT / "configs" / "demo.yaml")
-    assert list(cfg.balls) == ["gt", "track"]
+    assert list(cfg.balls) == ["pipeline", "gt", "track"]
     assert cfg.balls["gt"].ball_track is None
+    assert cfg.balls["gt"].pipeline is None and cfg.balls["track"].pipeline is None
+    scene = cfg.balls["pipeline"].pipeline
+    assert scene is not None
+    assert scene.player_teams == Path("outputs/nc_window_teams/player_teams.parquet")
+    assert set(scene.paths()) == {"player_teams", "window_homographies", "camera_motion"}
+    assert cfg.balls["pipeline"].touches == Path("outputs/nb_attr_track/touches.parquet")
     assert "ball_track" in cfg.balls["track"].tables()
     assert "ball_track" not in cfg.balls["gt"].tables()
     assert (cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny) == (60, 40)
@@ -162,3 +169,12 @@ def test_demo_clips_come_from_the_first_contact_table() -> None:
     clips = demo_clips(table, Path("/gsr"))
     assert [c.clip_id for c in clips] == ["SNGS-1", "SNGS-2"]
     assert clips[0].clip_path == Path("/gsr/train/SNGS-1") and clips[1].action_class == "Corner"
+
+
+def test_a_labelled_player_is_shown_as_the_pipeline_box_paired_with_him() -> None:
+    rows = pd.DataFrame(
+        {"frame_idx": [10, 10, 11], "track_id": [3, 4, 3], "gt_track_id": [20, -1, 21]}
+    )
+    assert pipeline_player(rows, 10, 20) == 3
+    assert pipeline_player(rows, 11, 20) is None  # paired with another player there
+    assert pipeline_player(rows, 10, None) is None

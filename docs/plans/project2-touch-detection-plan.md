@@ -1595,6 +1595,8 @@ Built 2026-10-09, `bfcv.demo` and `configs/demo.yaml`; start with `uv run --grou
 - Checked on the cohort: all 33 clips load on both balls without an error (Streamlit's `AppTest`), the cards of two clips match the stored rows.
 - Streamlit (Apache 2.0, https://github.com/streamlit/streamlit) is its own dependency group; the pinned packages of the pipeline did not move in the lock file. The server is bound to localhost, since the page shows SoccerNet frames.
 
+Added 2026-10-16 after NC, chosen by the analyst: a third variant, **Pipeline only, no labels**, shown first. It reads the tables of the chain without ground truth (`nb_attr_track`, `nb_touch_track`, `nc_first_contact`, `nc_pass_reception`, `nc_pressure`) and draws the tracker's boxes with the team clusters of NC1 (the two clusters in the two side colours) on the key frame homographies of NC2. With the hand labels on, the labelled player is marked on the pipeline box paired with him. No new number and no new rule. Checked with Streamlit's `AppTest`: all 33 clips load on all three variants and step to the next touch without an error.
+
 ## NB: the chain without ground-truth boxes (2026-10-13)
 
 Every touch number so far uses the GSR ground-truth player boxes, also in the "pipeline ball" variant: the pose is taken on them, the distances to the ball are measured to them, and the touching player is one of them. On other footage there are none. This step replaces them with the pipeline's own tracked player boxes and measures what the chain loses. Scope, order and pass rule approved by the analyst and written before any run.

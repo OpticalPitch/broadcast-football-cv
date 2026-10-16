@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from bfcv.calibration import TVCalibCache
 from bfcv.demo.draw import draw_frame, draw_pitch, draw_timeline
 from bfcv.demo.scene import (
     ClipStory,
@@ -22,12 +23,16 @@ from bfcv.demo.scene import (
     demo_clips,
     frame_scene,
     load_demo_config,
+    pipeline_player,
 )
 from bfcv.io import gsr_root, load_frame, load_labels
 from bfcv.pitch_control import PitchGrid
+from bfcv.touch.camera_motion import load_motion
 from bfcv.touch.first_contact import label_homography
 from bfcv.touch.gt_boxes import gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import load_touches, load_windows
+from bfcv.touch.window_calib import window_homography
+from bfcv.touch.window_teams import team_boxes_by_frame
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG = "demo"
@@ -55,6 +60,35 @@ def _tables(name: str, ball: str) -> dict[str, pd.DataFrame]:
 def _clip_labels(clip_path: str):
     labels = load_labels(Path(clip_path))
     return gt_boxes_by_frame(labels), gt_ball_by_frame(labels), label_homography(labels)
+
+
+@st.cache_resource(show_spinner="Reading the pipeline's players and homographies", max_entries=4)
+def _pipeline_scene(name: str, ball: str, clip_id: str):
+    """NC: the clip's pipeline boxes with their team clusters, the key frame homographies
+    carried by the camera motion, and the box table rows for naming labelled players."""
+    scene = _config(name).balls[ball].pipeline
+    rows = _pipeline_rows(str(REPO_ROOT / scene.player_teams))
+    rows = rows[rows["clip_id"] == clip_id]
+    homography_of = window_homography(
+        _key_frames(str(REPO_ROOT / scene.window_homographies)).homographies(clip_id),
+        _motion(str(REPO_ROOT / scene.camera_motion))[clip_id],
+    )
+    return team_boxes_by_frame(rows, "team"), homography_of, rows
+
+
+@st.cache_resource(show_spinner=False)
+def _pipeline_rows(path: str) -> pd.DataFrame:
+    return pd.read_parquet(path)
+
+
+@st.cache_resource(show_spinner=False)
+def _key_frames(path: str) -> TVCalibCache:
+    return TVCalibCache(Path(path))
+
+
+@st.cache_resource(show_spinner=False)
+def _motion(path: str):
+    return load_motion(Path(path))
 
 
 @st.cache_resource(show_spinner=False)
@@ -151,7 +185,10 @@ def main() -> None:
     missing = [
         str(path)
         for ball in cfg.balls.values()
-        for path in ball.tables().values()
+        for path in [
+            *ball.tables().values(),
+            *([] if ball.pipeline is None else ball.pipeline.paths().values()),
+        ]
         if not (REPO_ROOT / path).is_file()
     ]
     if missing:
@@ -170,12 +207,17 @@ def main() -> None:
         show_control = st.toggle("Pitch Control surface", value=True)
         show_labels = st.toggle("Hand labels", value=True)
         st.caption(
-            "Player boxes and teams are the SoccerNet GSR labels in both variants. "
+            "With the ground-truth and the pipeline ball, player boxes, teams and "
+            "homographies are the SoccerNet GSR labels. Pipeline only uses none of them: "
+            "the tracker's boxes, team clusters fitted over the clip, TVCalib on key frames. "
             "Yellow marks what the pipeline found, green what was labelled by hand."
         )
 
     story = _story(name, ball, clip)
     boxes, gt_ball, homography_of = _clip_labels(str(clip.clip_path))
+    pipeline_rows = None
+    if cfg.balls[ball].pipeline is not None:
+        boxes, homography_of, pipeline_rows = _pipeline_scene(name, ball, clip.clip_id)
     window = story.window
     key = f"frame/{clip.clip_id}"
     if key not in st.session_state:
@@ -196,6 +238,9 @@ def main() -> None:
 
     toucher = story.toucher(frame)
     labelled = story.labelled_toucher(frame) if show_labels else None
+    if pipeline_rows is not None:
+        # The labels name ground-truth players; on pipeline boxes the paired box counts.
+        labelled = pipeline_player(pipeline_rows, frame, labelled)
     found = [
         (int(f), None if pd.isna(t) else int(t))
         for f, t in zip(story.found["frame_idx"], story.found["track_id"], strict=True)
@@ -219,7 +264,7 @@ def main() -> None:
         video.image(draw_frame(image, scene, seen, toucher, labelled), width="stretch")
     pitch.pyplot(draw_pitch(scene, story, show_control, toucher, labelled), width="stretch")
     if scene.attacking is not None:
-        colour = {"left": "blue", "right": "red"}[scene.attacking]
+        colour = {"left": "blue", "right": "red", "0": "blue", "1": "red"}[scene.attacking]
         pitch.caption(
             f"The {colour} side takes the set piece; the surface is {colour} where it would "
             "reach the ball first. Star: first contact found. Arrow: pass under way, dotted "

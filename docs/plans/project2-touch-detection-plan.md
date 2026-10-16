@@ -2016,6 +2016,21 @@ Identity costs a few passes and a few closing speeds, not the applications. No t
 - Expectation, no rule: purity median 0.90 or more and lift under 0.1 in at most 4 of 33 clips (H1g on 31 frames: purity median 0.97, 11 of 164 clips under 0.1). The window is 20 times longer, with goalkeepers and short tracks in it.
 - Compute by estimate: under half an hour (about 4,500 tracks, 8 crops each).
 
+Result (run 2026-10-16 on the code of `d1b9b86`, about 35 minutes for 33 clips while NC2 ran beside it; eval on `22e11d8`, which holds the same NC1 code; `outputs/eval/nc_window_teams__22e11d8e6488.parquet`). Every one of the 270,412 boxes of the padded windows has a track and so a team. Scored over the 239,862 boxes paired with a ground-truth box on the window frames.
+
+| | All | Corner | Direct free-kick |
+|---|---|---|---|
+| Purity, median over clips | 0.924 | 0.930 | 0.918 |
+| Purity, lowest clip | 0.789 | 0.789 | 0.823 |
+| Lift, median | 0.370 | 0.362 | 0.379 |
+| Clips with a lift under 0.1 | 0 of 33 | 0 | 0 |
+| Touching player with a paired box | 333 of 373 | 199 of 227 | 134 of 146 |
+| Of those, box in the right team | 90.4% | 86.9% | 95.5% |
+| Kick taker with a paired box, right team | 20 of 22 | 6 of 8 | 14 of 14 |
+
+- **Expectation met:** purity median 0.92 (0.90 asked), no clip under a lift of 0.1 (at most 4 allowed). Over a window of 600 frames the clusters are less pure than over 31 frames in H1g (0.97), as expected, but no clip loses the teams.
+- The touching player is put in the wrong team about one time in ten, at corners one time in eight. The 40 touches without a paired box are those of NB step A.
+
 ### NC2: homographies over the windows
 
 The TVCalib cache ends at frame 31; carried by the camera motion it holds to about 200 frames and drifts by 8 m beyond 300 (pass reception premise). Live TVCalib on every window frame would take about 14 hours (2.9 s per frame, 17,465 padded frames).
@@ -2056,7 +2071,7 @@ Expected, before building: L1 loses against L0 what NB lost on the player (a pas
 Compute: NC1 and NC2 under an hour side by side, NC3 minutes per config. One PR per step: NC1, NC2, NC3.
 
 - [x] Definition and rule in this doc, bounds fixed by the analyst (2026-10-16)
-- [ ] NC1: teams over the windows, numbers written back here
+- [x] NC1: teams over the windows, numbers written back here (2026-10-16)
 - [ ] NC2: homographies over the windows, numbers written back here
 - [ ] NC3: six application configs, runs, rule, numbers written back here
 

@@ -41,7 +41,8 @@ from bfcv.eval.heldout import (
 from bfcv.eval.heldout import result_rows as heldout_result_rows
 from bfcv.eval.results import git_revision, results_table, write_results
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
-from bfcv.interfaces import FrameClassifier, FrameMotion
+from bfcv.interfaces import FrameClassifier, FrameMotion, TeamAssigner
+from bfcv.io import ClipFrames as ClipImages
 from bfcv.io import (
     ClipInfo,
     OutputPaths,
@@ -60,6 +61,7 @@ from bfcv.pipeline import (
     build_stages,
     run_clip,
     run_pipeline,
+    team_assigner,
     write_run,
 )
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
@@ -115,6 +117,7 @@ from bfcv.touch.config import (
     RestKickRunConfig,
     TileBoxesRunConfig,
     TileRelinkRunConfig,
+    WindowTeamsRunConfig,
     load_ball_track_run_config,
     load_touch_label_config,
 )
@@ -177,6 +180,7 @@ from bfcv.touch.labels import (
 )
 from bfcv.touch.player_boxes import (
     NO_PIPELINE_BOX,
+    PAIR_COLUMNS,
     PLAYER_BOX_COLUMNS,
     boxes_by_frame,
     bridge_labels,
@@ -198,6 +202,13 @@ from bfcv.touch.rest_kick import (
 from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
 from bfcv.touch.temporal import Conv1dFrameClassifier
 from bfcv.touch.tile_boxes import add_tile_boxes, relink_ids
+from bfcv.touch.window_teams import (
+    TEAM_COLUMNS,
+    assign_window_teams,
+    paired_sides,
+    team_purity,
+    touch_teams,
+)
 from bfcv.video import VideoRunConfig, extract_frames, probe, video_root
 from bfcv.video import clip_info as video_clip_info
 
@@ -258,6 +269,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "window_teams" in raw:
+        return _run_window_teams(WindowTeamsRunConfig.from_dict(path.stem, raw))
     if "tile_relink" in raw:
         return _run_tile_relink(TileRelinkRunConfig.from_dict(path.stem, raw))
     if "tile_boxes" in raw:
@@ -836,7 +849,7 @@ def _touch_labels(cfg: Any, clips: Sequence[ClipInfo]) -> dict[str, list[TouchLa
 
 
 def _player_box_clips(
-    cfg: PlayerBoxesRunConfig | TileBoxesRunConfig | TileRelinkRunConfig,
+    cfg: PlayerBoxesRunConfig | TileBoxesRunConfig | TileRelinkRunConfig | WindowTeamsRunConfig,
 ) -> tuple[list[ClipInfo], dict] | None:
     """The labelled clips of the cohort and their windows, or None (with a message)."""
     data = (REPO_ROOT / "data").resolve()
@@ -1113,6 +1126,129 @@ def _eval_player_boxes(
     wide = df.pivot(index="metric", columns="variant", values="value")
     print(wide.loc[list(dict.fromkeys(df["metric"]))].to_string())
     print(f"pairs: {cfg.pairs}")
+    print(f"results: {out}")
+    return 0
+
+
+def _run_window_teams(cfg: WindowTeamsRunConfig) -> int:
+    """NC1: the team clusters of the pipeline's player boxes, fitted per label window."""
+    found = _player_box_clips(cfg)
+    if found is None:
+        return 1
+    clips, _ = found
+    try:
+        boxes_of = _box_table(REPO_ROOT / cfg.boxes)
+        pairs_of = _box_table(REPO_ROOT / cfg.pairs)
+    except FileNotFoundError as e:
+        print(f"bfcv run: missing input: {e.filename or e}", file=sys.stderr)
+        return 1
+    print(f"config {cfg.name}  clips {len(clips)}", flush=True)
+    assigner: TeamAssigner | None = None
+    no_boxes = pd.DataFrame(columns=PLAYER_BOX_COLUMNS)
+    no_pairs = pd.DataFrame(columns=PAIR_COLUMNS)
+    tables: list[pd.DataFrame] = []
+    for i, clip in enumerate(clips):
+        part = REPO_ROOT / cfg.parts_dir / f"{clip.clip_id}.parquet"
+        if part.is_file():
+            rows = pd.read_parquet(part)
+        else:
+            if assigner is None:
+                assigner = team_assigner(cfg.team, local_files_only=False)
+            rows = boxes_of.get(clip.clip_id, no_boxes).reset_index(drop=True)
+            # Seeded per clip, so a resumed run gives what an unbroken one gives.
+            set_deterministic(cfg.seed)
+            team = assign_window_teams(rows, assigner, ClipImages(clip.clip_path))
+            gt_id, side = paired_sides(
+                rows,
+                pairs_of.get(clip.clip_id, no_pairs),
+                gt_boxes_by_frame(load_labels(clip.clip_path)),
+            )
+            rows = rows.assign(
+                team=team, gt_track_id=gt_id, gt_side=pd.array(side, dtype="string")
+            )[TEAM_COLUMNS]
+            part.parent.mkdir(parents=True, exist_ok=True)
+            rows.to_parquet(part, index=False)
+        tables.append(rows)
+        purity = team_purity(rows)
+        sizes = rows.loc[rows["team"] >= 0, "team"].value_counts().sort_index()
+        print(
+            f"  [{i + 1}] {clip.split}/{clip.clip_id}: {len(rows)} boxes, boxes per team "
+            f"{sizes.to_dict()}, purity {purity['purity']:.3f}, lift {purity['lift']:.3f}",
+            flush=True,
+        )
+    table = pd.concat(tables, ignore_index=True)
+    out = REPO_ROOT / cfg.output
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, index=False)
+    print(f"wrote: {cfg.output}")
+    return 0
+
+
+def _eval_window_teams(cfg: WindowTeamsRunConfig) -> int:
+    """NC1: purity and lift of the window teams, and the team of the touching player."""
+    found = _player_box_clips(cfg)
+    if found is None:
+        return 1
+    clips, windows = found
+    try:
+        table_of = _box_table(REPO_ROOT / cfg.output)
+    except FileNotFoundError as e:
+        print(f"bfcv eval: missing input: {e.filename or e}", file=sys.stderr)
+        return 1
+    touches = load_touches(REPO_ROOT / cfg.touches)
+    per_clip: list[dict[str, object]] = []
+    per_touch: list[dict[str, object]] = []
+    for clip in clips:
+        rows = table_of.get(clip.clip_id)
+        if rows is None:
+            continue
+        window = windows[clip.clip_id]
+        inside = rows[rows["frame_idx"].between(window.start_frame, window.end_frame)]
+        per_clip.append(
+            {"clip_id": clip.clip_id, "action_class": clip.action_class, **team_purity(inside)}
+        )
+        per_touch += [
+            {"action_class": clip.action_class, **t}
+            for t in touch_teams(inside, touches.get(clip.clip_id, []))
+        ]
+    clip_table = pd.DataFrame(per_clip)
+    touch_table = pd.DataFrame(per_touch)
+
+    rows_out: list[dict[str, object]] = []
+    for scope in [*sorted(clip_table["action_class"].unique()), "All"]:
+        c = clip_table if scope == "All" else clip_table[clip_table["action_class"] == scope]
+        t = touch_table if scope == "All" else touch_table[touch_table["action_class"] == scope]
+        kick = t[t["kick"]]
+        numbers = {
+            "n_clips": len(c),
+            "n_boxes": c["n"].sum(),
+            "purity_median": c["purity"].median(),
+            "purity_min": c["purity"].min(),
+            "lift_median": c["lift"].median(),
+            "lift_n_low": (c["lift"] < cfg.lift_low).sum(),
+            "n_touches": len(t),
+            "touch_n_scored": (t["status"] == "scored").sum(),
+            "touch_n_no_box": (t["status"] == "no box").sum(),
+            "touch_n_no_team": (t["status"] == "no team").sum(),
+            "touch_team_right": t.loc[t["status"] == "scored", "right"].mean(),
+            "kick_n_scored": (kick["status"] == "scored").sum(),
+            "kick_team_right": kick.loc[kick["status"] == "scored", "right"].mean(),
+        }
+        rows_out += [
+            {"check": "window_teams", "variant": scope, "metric": m, "value": float(v)}
+            for m, v in numbers.items()
+        ]
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows_out, cfg.name, revision)
+    out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    wide = df.pivot(index="metric", columns="variant", values="value")
+    print(wide.loc[list(dict.fromkeys(df["metric"]))].to_string())
+    low = clip_table[clip_table["lift"] < cfg.lift_low].sort_values("lift")
+    print(f"clips with a lift under {cfg.lift_low}: {len(low)}")
+    for r in low.itertuples(index=False):
+        print(f"  {r.clip_id}: purity {r.purity:.3f}, lift {r.lift:.3f}")
     print(f"results: {out}")
     return 0
 
@@ -2416,6 +2552,8 @@ def _eval(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "window_teams" in raw:
+        return _eval_window_teams(WindowTeamsRunConfig.from_dict(path.stem, raw))
     if "tile_relink" in raw:
         return _eval_player_boxes(TileRelinkRunConfig.from_dict(path.stem, raw))
     if "tile_boxes" in raw:

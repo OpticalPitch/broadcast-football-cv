@@ -282,9 +282,10 @@ def _team_config(d: Mapping[str, Any]) -> HsvKMeansConfig | EmbeddingTeamConfig:
     raise ValueError(f"unknown team.method {method!r}; use hsv_kmeans or embedding_kmeans")
 
 
-def _team_assigner(
+def team_assigner(
     cfg: HsvKMeansConfig | EmbeddingTeamConfig, *, local_files_only: bool
 ) -> TeamAssigner:
+    """The team assigner of a ``team`` section."""
     if isinstance(cfg, HsvKMeansConfig):
         return HsvKMeansTeamAssigner(cfg)
     embedder = HfImageEmbedder(cfg.model, local_files_only=local_files_only)
@@ -373,7 +374,7 @@ def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool
     return Stages(
         calibrator=TVCalibCache(repo_root / cfg.homographies, cfg.max_loss_ndc),
         player=UltralyticsTracker.from_weights(weights_path, cfg.player_tracker),
-        teams=_team_assigner(cfg.team, local_files_only=local_files_only),
+        teams=team_assigner(cfg.team, local_files_only=local_files_only),
         ball=_ball_stages(cfg, weights_path, repo_root),
     )
 

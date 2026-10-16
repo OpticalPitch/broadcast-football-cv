@@ -1,6 +1,7 @@
 """Configs of the touch labels (B1), the pose run (B2), the ball track run and the contact
 run (B3), the touch classifier and the kick from the rest (B5) and the first contact
-pass reception and pressure applications, loaded from ``configs/<name>.yaml``."""
+pass reception and pressure applications and the teams over the windows (NC1), loaded
+from ``configs/<name>.yaml``."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import yaml
 
 from bfcv.detection import SoccanaWeights, YoloPredictConfig, YoloTrackConfig
 from bfcv.pitch_control import PitchControlConfig
+from bfcv.team_embedding import EmbeddingTeamConfig
 from bfcv.touch.ball_track import ChainBallConfig
 from bfcv.touch.camera_motion import LkMotionConfig
 from bfcv.touch.tile_boxes import TileBoxConfig, TileRelinkConfig
@@ -1785,4 +1787,61 @@ class TileRelinkRunConfig:
             min_iou=float(score["min_iou"]),
             loose_iou=float(score["loose_iou"]),
             results_dir=Path(score["results_dir"]),
+        )
+
+
+@dataclass(frozen=True)
+class WindowTeamsRunConfig:
+    """NC1: the team clusters of the pipeline's player boxes over the label windows.
+
+    Attributes:
+        name: config name.
+        seed: seed set before every clip.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows, touches: label files; the touches for the eval.
+        boxes: box table of ``bfcv run nb_player_boxes``, relative to the repo root.
+        pairs: its pairs with the ground-truth boxes (``bfcv eval nb_player_boxes``).
+        team: the team assigner, as the ``team`` section of the pipeline configs;
+            ``method: embedding_kmeans`` only.
+        parts_dir: ``<parts_dir>/<clip_id>.parquet`` per finished clip.
+        output: box table with teams (``bfcv.touch.window_teams.TEAM_COLUMNS``).
+        lift_low: clips with a lift under this are counted.
+        results_dir: directory of the per-run results tables.
+    """
+
+    name: str
+    seed: int
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    touches: Path
+    boxes: Path
+    pairs: Path
+    team: EmbeddingTeamConfig
+    parts_dir: Path
+    output: Path
+    lift_low: float
+    results_dir: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> WindowTeamsRunConfig:
+        team = d["window_teams"]["team"]
+        if team["method"] != "embedding_kmeans":
+            raise ValueError(
+                f"window_teams: team.method must be embedding_kmeans, not {team['method']!r}"
+            )
+        return cls(
+            name=name,
+            seed=int(d["seed"]),
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            touches=Path(d["touch_labels"]["touches"]),
+            boxes=Path(d["paths"]["player_boxes"]),
+            pairs=Path(d["paths"]["pairs"]),
+            team=EmbeddingTeamConfig.from_dict(team),
+            parts_dir=Path(d["outputs"]["parts_dir"]),
+            output=Path(d["outputs"]["player_teams"]),
+            lift_low=float(d["score"]["lift_low"]),
+            results_dir=Path(d["score"]["results_dir"]),
         )

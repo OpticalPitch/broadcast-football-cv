@@ -1984,6 +1984,82 @@ Result (runs and evals on commit `3603b27`, 9 minutes; `outputs/eval/nb_mix_attr
 - Left open and not planned: the tie-break by track id in `nearest_players`, the tile only at the kick, a bound on which tile boxes are added.
 - Next, as its own plan: the applications without ground truth (first contact, pass reception, pressure), which need teams over the windows, homographies without labels and an identity that holds over a window (step A: a median of 7 tracks per player).
 
+## NC: the applications without ground truth (2026-10-16)
+
+NB took the ground-truth boxes out of the touch chain. The applications (first contact, pass reception, pressure at receipt) still take three things from the labels: the team of a player (`attributes.team`), the homography inside the windows (fitted to the label boxes) and, through the touch table, the player ids. On other footage there are none. This step replaces all three with the pipeline's own and measures what the applications lose. Pipeline ball only: it is the product case, and the ground-truth ball has its numbers from NB. Decided with the analyst on 2026-10-16: the ground-truth ball stays out; since NC1 and NC2 do not depend on the ball, it can be added later as three configs, as its own decision (for example if the pipeline ball lands near a bound). Written before anything is built or run; the bounds of the rule are the analyst's to fix.
+
+What each application reads, and where it comes from now and in NC:
+
+| Input | Now (`app_*_track_stacked`) | NC |
+|---|---|---|
+| Touches and their player | `b5_attr_track_stacked`, ground-truth boxes | `nb_attr_track`, the tracker's boxes (NB step B) |
+| Player boxes on a frame | label boxes | `nb_player_boxes` |
+| Team of a box | label side | a team clustering over the window (NC1) |
+| Homography on a frame | fitted to the label boxes; carried from frame 31 for the first contact | TVCalib on key frames of the window, carried between them (NC2) |
+| Identity over the window | label ids | the tracker's ids, unchanged (see below) |
+
+### Premise: identity over the window (counted 2026-10-16, no build)
+
+Step A found a ground-truth player spread over a median 7 tracks per window. What that costs the applications was counted on the step A pairs (IoU 0.5) and the labelled touches:
+
+- **Pairs of consecutive labelled touches by the same player** (a dribble, 147 pairs; the pass rule must not take them for a pass): both players have a pipeline box in 133; the two boxes carry the same pipeline id in 112, two ids in 21 (median gap 25 frames). So up to 21 same-player pairs can turn into a pass or a turnover, against 94 labelled passes.
+- **Pairs by two players** with a box on both frames: 146, of which 2 have the same pipeline id on both.
+- **Pressure lookback:** a ground-truth player paired on frame t and on t - 10 is on the same pipeline id in 91.4% of 217,776 cases, so the closing speed is empty for about one opponent in eleven.
+
+Identity costs a few passes and a few closing speeds, not the applications. No track stitching is built in NC; the cost shows in the runs below (counted, not removed).
+
+### NC1: teams over the windows
+
+- Run kind `window_teams`, config `nc_window_teams` (`bfcv.touch.window_teams`). Per clip, the team assigner of `a2_team_colour` (DINOv2 small with the colour histogram, UMAP, KMeans with 2 clusters, 8 crops per track), value for value, fitted on all tracks of the padded label window of `nb_player_boxes` and nothing else. The assigner is the package one, unchanged; the window is its clip.
+- One table, `outputs/nc_window_teams/player_teams.parquet`: the rows of `nb_player_boxes` with `team` (the cluster, `0` or `1`, per clip) and `gt_side` (the side of the ground-truth box paired at IoU 0.5 in the step A pairs, empty without a pair). The second column is for the eval and for the ladder in NC3, never for the pipeline variant.
+- `bfcv eval nc_window_teams`, over the paired boxes of the window frames (unpadded), box-weighted: per clip the clusters are mapped to sides by majority; **purity** (boxes whose cluster maps to their side) and **lift** (purity minus the share of the larger side), as H1. And on the labelled touches: of the touching players with a paired box, the share whose box has the right team; the same for the kick taker.
+- Expectation, no rule: purity median 0.90 or more and lift under 0.1 in at most 4 of 33 clips (H1g on 31 frames: purity median 0.97, 11 of 164 clips under 0.1). The window is 20 times longer, with goalkeepers and short tracks in it.
+- Compute by estimate: under half an hour (about 4,500 tracks, 8 crops each).
+
+### NC2: homographies over the windows
+
+The TVCalib cache ends at frame 31; carried by the camera motion it holds to about 200 frames and drifts by 8 m beyond 300 (pass reception premise). Live TVCalib on every window frame would take about 14 hours (2.9 s per frame, 17,465 padded frames).
+
+- Run kind `window_calib`, config `nc_window_calib` (`bfcv.calibration` and `bfcv.touch.window_calib`). TVCalib (the settings of `h1_heldout`) on key frames: the first padded frame of each window and every 25th frame after it, about 730 frames in all. Every other frame takes the homography of the key frame before it, carried by the camera motion of `b3_camera_motion` (`carry_homography`); at most 24 frames carried, where the first contact premise showed no measurable loss. Where the motion breaks between the key frame and the frame, the frame has no homography until the next key frame. No check on the key frame's own result (H1c was not adopted).
+- `calibrate` takes the list of frames to stage; with none given it stages `1..max_frame` as now, so the video configs and the goldens do not move.
+- One table, `outputs/nc_window_calib/homographies.parquet`, the columns of the cache plus `key_frame` and `frames_carried`. One clip at a time into parts, resumable. Nothing is written under `data/`.
+- `bfcv eval nc_window_calib`, as the premise checks of the applications: on every window frame with a label homography, the bottom centre of every ground-truth player box projected by both; median, p90, over 2 m, over 5 m, all frames and by frames carried (0, 1 to 12, 13 to 24); per clip median, and clips over 2 m.
+- Expectation, no rule: median 1.2 m or less and under 5% of the boxes over 5 m, no clip median over 2 m (TVCalib cached on frame 31: 0.63 m; live TVCalib differs from the cache by a median 0.16 to 0.21 m; none of the 33 was in the H1 tail).
+- Compute by estimate: 35 minutes of TVCalib. Licence as A5: TVCalib is MIT, its segmenter is trained on SoccerNet (L1).
+
+NC1 and NC2 are independent and can run side by side.
+
+### NC3: the applications on the pipeline's inputs
+
+- The three applications read their player boxes and teams from a table when the config has a `pipeline_boxes` section (`table`, `team_column`: `team` or `gt_side`) and the labels otherwise, as the touch chain does since NB step B; and the homography from `window` (NC2) as a third choice next to `labels` and `carried`. No rule of an application changes: first contact is the second touch, a pass two consecutive touches by two ids of one team, the pressure as built.
+- Two levels per application, so that the cost of NC1 and NC2 is read apart from the cost of the boxes, which NB measured and accepted:
+
+| Level | Touches and boxes | Teams | Homography | Configs |
+|---|---|---|---|---|
+| L0 (exists) | ground truth | labels | labels (first contact: carried) | `app_*_track_stacked` |
+| L1 | `nb_attr_track`, `nb_player_boxes` | labels, through the pairs (`gt_side`) | labels (first contact: carried) | `nc_first_contact_l1`, `nc_pass_reception_l1`, `nc_pressure_l1` |
+| L2 | the same | NC1 (`team`) | NC2 | `nc_first_contact`, `nc_pass_reception`, `nc_pressure` |
+
+- L2 has no ground truth in its input. A box without a pair has no team in L1; that is part of what L1 costs.
+- Scored by the existing evals, against the same reference from the labels. The player of a found first contact or pass is right if the label bridge of NB step B (IoU 0.5 on the frame) maps it to the labelled player. Read next to the evals: found passes whose two ids bridge to the same labelled player (the identity cost of the premise).
+- The pass list depends on the touches and the teams only, the homography on nothing of it; spot, Pitch Control and the pressure distance depend on the homography. So L2 against L1 on the pass list is the cost of NC1, and the spot error of the right passes and first contacts in L2 is the cost of NC2.
+
+Rule, pipeline ball, all clips, ±5, L2 against L1 (bounds proposed by Claude and fixed by the analyst on 2026-10-16, before anything was built): **the applications hold without ground truth** if the pass precision and the pass recall of L2 are each at most 5 points under L1, and the median spot error of the right passes in L2 is 2 m or less. First contact (one clip is 4 points) and pressure are reported as counts beside it. L1 against L0 is reported, not judged.
+
+What the outcomes mean, fixed beforehand:
+
+- **Holds:** the applications run as built on footage without labels; A5 uses the NC configs once footage is there. NC is closed.
+- **Not met on the pass list:** the teams over a window are the limit; the NC1 numbers say which clips. **Not met on the spot:** the key frame calibration is; the NC2 numbers say which frames. Either way the numbers are written back and NC is closed; a further round is a new decision, not part of NC.
+
+Expected, before building: L1 loses against L0 what NB lost on the player (a pass needs two right players: recall from 39.4% towards 31%). L2 against L1: a team purity of 0.95 gets the team of a pair wrong about one time in ten, so a few points of pass precision and recall; the spot error of the right passes from about 0.1 m (labels) to about 1 m.
+
+Compute: NC1 and NC2 under an hour side by side, NC3 minutes per config. One PR per step: NC1, NC2, NC3.
+
+- [x] Definition and rule in this doc, bounds fixed by the analyst (2026-10-16)
+- [ ] NC1: teams over the windows, numbers written back here
+- [ ] NC2: homographies over the windows, numbers written back here
+- [ ] NC3: six application configs, runs, rule, numbers written back here
+
 ## Milestones
 
 - **P2-M1:** B1 to B3, first measured numbers

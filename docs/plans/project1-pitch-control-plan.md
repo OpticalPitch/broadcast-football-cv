@@ -212,6 +212,15 @@ Round trip, config `a5_roundtrip`: the first four corners and the first four fre
 - 8 clips, the cohort A1 and A2 were tuned on, and a mild shift (same camera, same pitch, only compression): this says the video path works, not how the pipeline does on other footage.
 
 
+### First footage outside SoccerNet: one Pixabay corner (2026-10-16)
+
+A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with one clip and without `eval:`. The clip is an amateur corner under floodlights from Pixabay (Pixabay Content License; machine learning use left unclear by its terms, so not training or evaluation data, see L1): 1920 by 1080, 29.97 fps, 261 frames. It opens on the taker at the corner flag with a narrow view of the corner area, then the camera zooms to the goal mouth.
+
+- **The run goes through end to end** without code changes: frames cut, TVCalib live on frames 1 to 31 (22 s), detection, teams, ball stage.
+- **The calibration is wrong.** The pitch lines projected back with the homography of frame 1 do not lie on the painted lines; the opening view shows a corner area with few lines and a spare goal behind it. TVCalib returns a matrix anyway (its loss median 0.15), as H1 found.
+- **The detector is not the limit here.** On frame 1 Soccana finds 4 players, the ball and the referee; on frames 100 and 200, 14 and 10 players. The pipeline keeps 1 to 5 players per frame (53 rows over 31 frames) and no ball, since everything that projects off the pitch through the wrong homography is dropped. So no Pitch Control.
+- What it says for A5: the first thing that breaks on amateur footage from a single zooming camera is the calibration of a narrow opening view, before detection. Matches recorded with a wide fixed or panoramic camera (Veo, Pixellot) would be the fairer test of the product; this clip is the hard case.
+
 ## H1: Held-out test on the labelled GSR clips (2026-10-12)
 
 Goal: every number so far comes from the 33 set-piece clips the pipeline was developed on. The dataset has 164 labelled clips. Measure detection, position error, calibration and team assignment on all 164 and report the 33 and the other 131 apart. Definitions, expectation and limits below were written before any run on the 131.

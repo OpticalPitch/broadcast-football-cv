@@ -208,7 +208,9 @@ from bfcv.touch.window_teams import (
     TEAM_COLUMNS,
     assign_window_teams,
     paired_sides,
+    team_boxes_by_frame,
     team_purity,
+    to_pipeline_ids,
     touch_teams,
 )
 from bfcv.video import VideoRunConfig, extract_frames, probe, video_root
@@ -2356,6 +2358,59 @@ def _eval_attribution(cfg: AttributionRunConfig) -> int:
     return 0 if perfect and same else 1
 
 
+def _app_boxes(cfg: Any, clip: ClipInfo, labels: Mapping[str, Any]) -> dict[int, list[GtBox]]:
+    """An application's player boxes with teams: the pipeline's with ``pipeline_boxes``
+    set (NC3), else the labels' ground-truth boxes."""
+    source = getattr(cfg, "pipeline_boxes", None)
+    if source is None:
+        return gt_boxes_by_frame(labels)
+    rows = _box_table(REPO_ROOT / source.table).get(clip.clip_id)
+    return {} if rows is None else team_boxes_by_frame(rows, source.team_column)
+
+
+def _labels_as_pipeline(
+    cfg: Any, clips: Sequence[ClipInfo], reference: pd.DataFrame, columns: Mapping[str, str]
+) -> pd.DataFrame:
+    """A reference table from the labels, with its players named by the pipeline boxes
+    when the application runs on them (NC3); unchanged otherwise."""
+    source = getattr(cfg, "pipeline_boxes", None)
+    if source is None or reference.empty:
+        return reference
+    table_of = _box_table(REPO_ROOT / source.table)
+    parts = []
+    for clip in clips:
+        own = reference[reference["clip_id"] == clip.clip_id]
+        rows = table_of.get(clip.clip_id)
+        if rows is None:
+            rows = pd.DataFrame(columns=TEAM_COLUMNS).astype({"frame_idx": "int64"})
+        parts.append(to_pipeline_ids(own, rows, columns))
+    return pd.concat(parts, ignore_index=True).astype(reference.dtypes.to_dict())
+
+
+@functools.lru_cache(maxsize=2)
+def _key_frames(path: Path) -> TVCalibCache:
+    """The key frame homographies of an NC2 run, read once."""
+    return TVCalibCache(path)
+
+
+@functools.lru_cache(maxsize=2)
+def _motion_table(path: Path) -> dict[str, FrameMotion]:
+    """A camera motion table by clip, read once."""
+    return load_motion(path)
+
+
+def _app_homography(cfg: Any, labels: Mapping[str, Any], clip: ClipInfo) -> HomographyOf:
+    """An application's homography: NC2's key frames carried by the camera motion with
+    ``window`` set (NC3), else the one fitted to the label boxes."""
+    window = getattr(cfg, "window", None)
+    if window is None:
+        return label_homography(labels)
+    return window_homography(
+        _key_frames(REPO_ROOT / window.homographies).homographies(clip.clip_id),
+        _motion_table(REPO_ROOT / window.camera_motion)[clip.clip_id],
+    )
+
+
 def _run_first_contact(cfg: FirstContactRunConfig) -> int:
     """Application: the first contact of every clip, from a touch table."""
     out = REPO_ROOT / cfg.output
@@ -2366,6 +2421,13 @@ def _run_first_contact(cfg: FirstContactRunConfig) -> int:
     if clips is None:
         return 1
     inputs = {"input touch table": cfg.input_touches}
+    if cfg.pipeline_boxes is not None:
+        inputs |= {"box table with teams": cfg.pipeline_boxes.table}
+    if cfg.window is not None:
+        inputs |= {
+            "key frame homographies": cfg.window.homographies,
+            "window camera motion table": cfg.window.camera_motion,
+        }
     if cfg.homography == "carried":
         inputs |= {
             "homography cache": cfg.homographies,
@@ -2391,7 +2453,7 @@ def _run_first_contact(cfg: FirstContactRunConfig) -> int:
         labels = load_labels(clip.clip_path)
         homography_of: HomographyOf
         if calib is None:
-            homography_of = label_homography(labels)
+            homography_of = _app_homography(cfg, labels, clip)
         else:
             if clip.clip_id not in window_motion or clip.clip_id not in lead_motion:
                 print(f"bfcv run: no camera motion for {clip.clip_id}", file=sys.stderr)
@@ -2413,7 +2475,7 @@ def _run_first_contact(cfg: FirstContactRunConfig) -> int:
                 (int(f), None if pd.isna(t) else int(t))
                 for f, t in zip(own["frame_idx"], own["track_id"], strict=True)
             ],
-            gt_boxes_by_frame(labels),
+            _app_boxes(cfg, clip, labels),
             homography_of,
             grid,
             cfg.pitch_control,
@@ -2466,7 +2528,8 @@ def _eval_first_contact(cfg: FirstContactRunConfig) -> int:
         rows.append(first_contact_row(clip, reference, "labels"))
     reference_table = first_contact_table(rows)
     found = found[found["clip_id"].isin(reference_table["clip_id"])]
-    compared = compare(found, reference_table, cfg.radius, cfg.far_m)
+    named = _labels_as_pipeline(cfg, clips, reference_table, {"track_id": "contact_frame"})
+    compared = compare(found, named, cfg.radius, cfg.far_m)
     check = compare(reference_table, reference_table, cfg.radius, cfg.far_m)["All"]
     perfect = (
         check["n_found"] == check["n_reference"]
@@ -2506,17 +2569,18 @@ def _clip_passes(
     clip: ClipInfo,
     touches: list[tuple[int, int | None]],
     grid: PitchGrid,
+    cfg: Any = None,
 ) -> tuple[
     list[pass_reception.TouchPair],
     list[dict[str, object]],
     dict[int, list[GtBox]],
     HomographyOf,
 ]:
-    """The touch pairs of one clip and the rows of its passes, on the label homography,
-    with the clip's player boxes and homographies."""
+    """The touch pairs of one clip and the rows of its passes, with the clip's player
+    boxes and homographies: those of ``cfg`` (NC3), the labels' without it."""
     labels = load_labels(clip.clip_path)
-    boxes = gt_boxes_by_frame(labels)
-    homography_of = label_homography(labels)
+    boxes = _app_boxes(cfg, clip, labels)
+    homography_of = _app_homography(cfg, labels, clip)
     pairs = pass_reception.touch_pairs(touches, boxes)
     rows = pass_reception.pass_rows(clip, pairs, boxes, homography_of, grid, pitch_control)
     return pairs, rows, boxes, homography_of
@@ -2536,7 +2600,8 @@ def _run_pass_reception(cfg: PassReceptionRunConfig) -> int:
         return 1
     touches = pd.read_parquet(REPO_ROOT / cfg.input_touches)
     grid = PitchGrid.build(cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny)
-    print(f"config {cfg.name}  clips {len(clips)}  homography labels", flush=True)
+    homography = "labels" if cfg.window is None else "window"
+    print(f"config {cfg.name}  clips {len(clips)}  homography {homography}", flush=True)
     rows: list[dict[str, object]] = []
     kinds: dict[str, dict[str, int]] = {}
     for i, clip in enumerate(clips):
@@ -2549,6 +2614,7 @@ def _run_pass_reception(cfg: PassReceptionRunConfig) -> int:
                 for f, t in zip(own["frame_idx"], own["track_id"], strict=True)
             ],
             grid,
+            cfg,
         )
         rows += clip_rows
         counted = {k: sum(p.kind == k for p in pairs) for k in pass_reception.KINDS}
@@ -2590,7 +2656,10 @@ def _eval_pass_reception(cfg: PassReceptionRunConfig) -> int:
         labelled = [(t.frame_idx, t.track_id) for t in touch_labels.get(clip.clip_id, [])]
         rows += _clip_passes(cfg.pitch_control, clip, labelled, grid)[1]
     reference = pass_reception.pass_table(rows)
-    compared = pass_reception.compare(found, reference, clips, cfg.radius, cfg.far_m)
+    named = _labels_as_pipeline(
+        cfg, clips, reference, {"passer_id": "pass_frame", "receiver_id": "reception_frame"}
+    )
+    compared = pass_reception.compare(found, named, clips, cfg.radius, cfg.far_m)
     check = pass_reception.compare(reference, reference, clips, cfg.radius, cfg.far_m)["All"]
     perfect = (
         check["n_right"] == check["n_reference"] == check["n_found"]
@@ -2644,8 +2713,8 @@ def _run_pressure(cfg: PressureRunConfig) -> int:
         labels = load_labels(clip.clip_path)
         clip_rows = pressure.pressure_rows(
             passes[passes["clip_id"] == clip.clip_id],
-            gt_boxes_by_frame(labels),
-            label_homography(labels),
+            _app_boxes(cfg, clip, labels),
+            _app_homography(cfg, labels, clip),
             cfg.pressure,
         )
         rows += clip_rows
@@ -2687,7 +2756,17 @@ def _eval_pressure(cfg: PressureRunConfig) -> int:
             pass_reception.pass_table(pass_rows), boxes, homography_of, cfg.pressure
         )
     reference = pressure.pressure_table(rows)
-    compared = pressure.compare(found, reference, clips, cfg.radius, cfg.far_m)
+    named = _labels_as_pipeline(
+        cfg,
+        clips,
+        reference,
+        {
+            "passer_id": "pass_frame",
+            "receiver_id": "reception_frame",
+            "opponent_id": "reception_frame",
+        },
+    )
+    compared = pressure.compare(found, named, clips, cfg.radius, cfg.far_m)
     check = pressure.compare(reference, reference, clips, cfg.radius, cfg.far_m)["All"]
     perfect = (
         check["n_right"] == len(reference)

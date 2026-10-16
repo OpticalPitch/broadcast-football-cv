@@ -17,7 +17,7 @@ import pandas as pd
 from bfcv.interfaces import Detections, Image, TeamAssigner, Tracks
 from bfcv.touch.gt_boxes import GtBox
 from bfcv.touch.labels import TouchLabel
-from bfcv.touch.player_boxes import PLAYER_BOX_COLUMNS
+from bfcv.touch.player_boxes import NO_PIPELINE_BOX, PIPELINE_ROLE, PLAYER_BOX_COLUMNS
 
 # The box table with the team cluster of the box's track (-1 without one), and the
 # ground-truth box it is paired with on its frame and that box's side (-1 and empty
@@ -157,4 +157,73 @@ def touch_teams(table: pd.DataFrame, touches: Sequence[TouchLabel]) -> list[dict
         else:
             status, right = "scored", sides.get(found[0]) == found[1]
         out.append({"kick": i == 0, "status": status, "right": bool(right)})
+    return out
+
+
+def team_boxes_by_frame(rows: pd.DataFrame, team_column: str) -> dict[int, list[GtBox]]:
+    """One clip's boxes with their team, in the shape of ``gt_boxes.gt_boxes_by_frame``.
+
+    NC3: the applications read a box's team as ground-truth boxes carry theirs. Boxes
+    without a track id are left out, as in ``player_boxes.boxes_by_frame``.
+
+    Args:
+        rows: ``TEAM_COLUMNS`` rows of one clip.
+        team_column: ``team`` (the window's cluster, as ``"0"`` or ``"1"``) or
+            ``gt_side`` (the side of the paired ground-truth box).
+
+    Returns:
+        frame_idx -> boxes in table order; a box without a team has ``team`` None.
+    """
+    if team_column not in ("team", "gt_side"):
+        raise ValueError(f"team_column must be team or gt_side, not {team_column!r}")
+    boxes: dict[int, list[GtBox]] = {}
+    tracked = rows[rows["track_id"] >= 0]
+    for r in tracked.itertuples(index=False):
+        if team_column == "team":
+            team = None if r.team < 0 else str(int(r.team))
+        else:
+            team = None if pd.isna(r.gt_side) else str(r.gt_side)
+        boxes.setdefault(int(r.frame_idx), []).append(
+            GtBox(
+                int(r.track_id),
+                PIPELINE_ROLE,
+                float(r.x1_px),
+                float(r.y1_px),
+                float(r.x2_px),
+                float(r.y2_px),
+                team,
+            )
+        )
+    return dict(sorted(boxes.items()))
+
+
+def to_pipeline_ids(
+    table: pd.DataFrame, rows: pd.DataFrame, columns: Mapping[str, str]
+) -> pd.DataFrame:
+    """A reference table from the labels with its player ids named as the pipeline's.
+
+    NC3: a labelled player is the pipeline box paired with his ground-truth box on the
+    frame (the label bridge of NB step B, the pairs of ``nb_player_boxes``), and
+    ``NO_PIPELINE_BOX`` without one, so that no found player can be him.
+
+    Args:
+        table: one clip's reference table.
+        rows: ``TEAM_COLUMNS`` rows of the clip.
+        columns: id column -> the frame column it is read on.
+
+    Returns:
+        ``table`` with the id columns replaced; empty ids stay empty.
+    """
+    paired = rows[rows["gt_track_id"] >= 0]
+    track_of = {
+        (int(f), int(g)): int(t)
+        for f, g, t in paired[["frame_idx", "gt_track_id", "track_id"]].itertuples(index=False)
+    }
+    out = table.copy()
+    for id_column, frame_column in columns.items():
+        named = [
+            pd.NA if pd.isna(i) or pd.isna(f) else track_of.get((int(f), int(i)), NO_PIPELINE_BOX)
+            for i, f in zip(table[id_column], table[frame_column], strict=True)
+        ]
+        out[id_column] = pd.array(named, dtype=table[id_column].dtype)
     return out

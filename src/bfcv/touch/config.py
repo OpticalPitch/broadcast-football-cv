@@ -1348,6 +1348,64 @@ class DepthRunConfig:
 
 
 @dataclass(frozen=True)
+class AppBoxes:
+    """NC3: where an application takes its player boxes and their teams from when not
+    from the labels.
+
+    Attributes:
+        table: box table with teams of ``bfcv run nc_window_teams``
+            (``bfcv.touch.window_teams.TEAM_COLUMNS``), relative to the repo root.
+        team_column: ``team`` (the window's clusters) or ``gt_side`` (the side of the
+            paired ground-truth box, level L1).
+    """
+
+    table: Path
+    team_column: str
+
+    @classmethod
+    def from_optional(cls, d: Mapping[str, Any]) -> AppBoxes | None:
+        """The ``pipeline_boxes`` section of an application config, None without one."""
+        section = d.get("pipeline_boxes")
+        if section is None:
+            return None
+        column = str(section["team_column"])
+        if column not in ("team", "gt_side"):
+            raise ValueError(f"pipeline_boxes.team_column must be team or gt_side, not {column!r}")
+        return cls(Path(section["table"]), column)
+
+
+@dataclass(frozen=True)
+class WindowHomographies:
+    """NC3: the homographies of ``bfcv run nc_window_calib``, key frames carried by the
+    camera motion (``homography: window``).
+
+    Attributes:
+        homographies: key frame table in the TVCalib cache format.
+        camera_motion: camera motion table over the padded windows.
+    """
+
+    homographies: Path
+    camera_motion: Path
+
+    @classmethod
+    def from_paths(cls, source: str, paths: Mapping[str, Any]) -> WindowHomographies | None:
+        """The window homographies for ``homography: window``, None for another source.
+
+        Raises:
+            ValueError: if ``paths.window_homographies`` is set for another source or
+                missing for ``window``.
+        """
+        given = paths.get("window_homographies")
+        if (source == "window") != (given is not None):
+            raise ValueError(
+                "paths.window_homographies is set if and only if the homography is window"
+            )
+        if given is None:
+            return None
+        return cls(Path(given), Path(paths["camera_motion"]))
+
+
+@dataclass(frozen=True)
 class FirstContactRunConfig:
     """First contact at the set piece: who, where, with what Pitch Control.
 
@@ -1357,8 +1415,9 @@ class FirstContactRunConfig:
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         input_touches: touch table (``TOUCH_COLUMNS``) the first contact is taken from,
             relative to the repo root.
-        homography: ``labels`` (fitted from the label boxes of the frame) or ``carried``
-            (the cached homography of the first frames, carried on by the camera motion).
+        homography: ``labels`` (fitted from the label boxes of the frame), ``carried``
+            (the cached homography of the first frames, carried on by the camera motion)
+            or ``window`` (NC2's key frames, carried by the camera motion).
         homographies: cached TVCalib homographies, relative to the repo root; None for
             ``labels``.
         lead_in_motion, camera_motion: camera motion tables up to the label window and
@@ -1370,6 +1429,8 @@ class FirstContactRunConfig:
         far_m: spot errors above this many metres are counted.
         results_dir: where ``bfcv eval`` writes its table, relative to the repo root.
         output: first contact table (``FIRST_CONTACT_COLUMNS``), relative to the repo root.
+        pipeline_boxes: NC3, the player boxes and teams; None for the labels'.
+        window: NC3, the homographies for ``window``; None for another source.
     """
 
     name: str
@@ -1388,13 +1449,17 @@ class FirstContactRunConfig:
     far_m: float
     results_dir: Path
     output: Path
+    pipeline_boxes: AppBoxes | None = None
+    window: WindowHomographies | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> FirstContactRunConfig:
         paths, fc, pc = d["paths"], d["first_contact"], d["pitch_control"]
         source = str(fc["homography"])
-        if source not in ("labels", "carried"):
-            raise ValueError(f"first_contact.homography must be labels or carried, not {source!r}")
+        if source not in ("labels", "carried", "window"):
+            raise ValueError(
+                f"first_contact.homography must be labels, carried or window, not {source!r}"
+            )
         carried = {
             "paths.homographies": paths.get("homographies"),
             "paths.lead_in_motion": paths.get("lead_in_motion"),
@@ -1402,8 +1467,15 @@ class FirstContactRunConfig:
             "first_contact.max_seed_frame": fc.get("max_seed_frame"),
         }
         for key, value in carried.items():
+            if key == "paths.camera_motion" and source == "window":
+                if value is None:
+                    raise ValueError("paths.camera_motion is needed for the window homography")
+                continue
             if (source == "carried") != (value is not None):
                 raise ValueError(f"{key} is set if and only if the homography is carried")
+        window = WindowHomographies.from_paths(source, paths)
+        if window is not None:
+            carried["paths.camera_motion"] = None
         if int(d["score"]["radius"]) < 0 or float(d["score"]["far_m"]) <= 0:
             raise ValueError("score.radius must not be negative and score.far_m positive")
 
@@ -1435,6 +1507,8 @@ class FirstContactRunConfig:
             far_m=float(d["score"]["far_m"]),
             results_dir=Path(d["score"]["results_dir"]),
             output=Path(d["outputs"]["first_contacts"]),
+            pipeline_boxes=AppBoxes.from_optional(d),
+            window=window,
         )
 
 
@@ -1469,6 +1543,8 @@ class PassReceptionRunConfig:
         pass_rule: the bounds, None without a pass rule.
         results_dir: where ``bfcv eval`` writes its table, relative to the repo root.
         output: pass table (``PASS_COLUMNS``), relative to the repo root.
+        pipeline_boxes: NC3, the player boxes and teams; None for the labels'.
+        window: NC3, the window homographies; None for the label homography.
     """
 
     name: str
@@ -1483,13 +1559,15 @@ class PassReceptionRunConfig:
     pass_rule: PassRule | None
     results_dir: Path
     output: Path
+    pipeline_boxes: AppBoxes | None = None
+    window: WindowHomographies | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PassReceptionRunConfig:
         pc, score = d["pitch_control"], d["score"]
         source = str(d["pass_reception"]["homography"])
-        if source != "labels":
-            raise ValueError(f"pass_reception.homography must be labels, not {source!r}")
+        if source not in ("labels", "window"):
+            raise ValueError(f"pass_reception.homography must be labels or window, not {source!r}")
         if int(score["radius"]) < 0 or float(score["far_m"]) <= 0:
             raise ValueError("score.radius must not be negative and score.far_m positive")
         rule = score.get("pass_rule")
@@ -1517,6 +1595,8 @@ class PassReceptionRunConfig:
             pass_rule=rule,
             results_dir=Path(score["results_dir"]),
             output=Path(d["outputs"]["passes"]),
+            pipeline_boxes=AppBoxes.from_optional(d),
+            window=WindowHomographies.from_paths(source, d["paths"]),
         )
 
 
@@ -1551,6 +1631,9 @@ class PressureRunConfig:
         far_m: distance differences above this many metres are counted.
         results_dir: where ``bfcv eval`` writes its table, relative to the repo root.
         output: pressure table (``PRESSURE_COLUMNS``), relative to the repo root.
+        pipeline_boxes: NC3, the player boxes and teams; None for the labels'.
+        window: NC3, the window homographies (``pressure.homography: window``); None for
+            the label homography.
     """
 
     name: str
@@ -1565,10 +1648,15 @@ class PressureRunConfig:
     far_m: float
     results_dir: Path
     output: Path
+    pipeline_boxes: AppBoxes | None = None
+    window: WindowHomographies | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PressureRunConfig:
         p, score = d["pressure"], d["score"]
+        source = str(p.get("homography", "labels"))
+        if source not in ("labels", "window"):
+            raise ValueError(f"pressure.homography must be labels or window, not {source!r}")
         if int(p["lookback_frames"]) < 1 or float(p["fps"]) <= 0:
             raise ValueError(
                 "pressure.lookback_frames must be at least 1 and pressure.fps positive"
@@ -1588,6 +1676,8 @@ class PressureRunConfig:
             far_m=float(score["far_m"]),
             results_dir=Path(score["results_dir"]),
             output=Path(d["outputs"]["pressure"]),
+            pipeline_boxes=AppBoxes.from_optional(d),
+            window=WindowHomographies.from_paths(source, d["paths"]),
         )
 
 

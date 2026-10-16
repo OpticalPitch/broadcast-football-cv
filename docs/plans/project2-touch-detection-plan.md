@@ -2095,10 +2095,45 @@ Expected, before building: L1 loses against L0 what NB lost on the player (a pas
 
 Compute: NC1 and NC2 under an hour side by side, NC3 minutes per config. One PR per step: NC1, NC2, NC3.
 
+Result (runs and evals 2026-10-16 on `22e11d8`, minutes per config; `outputs/eval/nc_*__22e11d8e6488.parquet`, logs in `outputs/nc_l1_chain/` and `outputs/nc_l2_chain/`; the labels scored against themselves are perfect in every eval; nothing was changed after the runs). The hashes `22e11d8` (NC1 to NC3 code) and `48a49c2` (NC2 code) are the branch tips before the result commits were rebased in; the code is the same. Pipeline ball, ±5, all 33 clips.
+
+| | L0 (`app_*_track_stacked`) | L1 (pipeline boxes, label teams) | L2 (nothing from the labels) |
+|---|---|---|---|
+| Pass: found | 114 | 124 | 144 |
+| Pass: both frames matched / both players right | 40 / 37 | 35 / 33 | 36 / 31 |
+| Pass: precision | 32.5% | 26.6% | 21.5% |
+| Pass: recall | 39.4% | 35.1% | 33.0% |
+| Pass: spot error of the right ones, median (over 5 m) | 0.14 m (0) | 0.51 m (0) | 1.06 m (1) |
+| First contact: picked, of 27 with a reference | 27 | 22 | 25 |
+| First contact: kick / first contact within 5 frames | 21 / 13 | 15 / 10 | 17 / 10 |
+| First contact: found with the right player / side | 9 / 10 | 8 / 6 | 8 / 8 |
+| First contact: side right on any frame | 15 of 27 | 12 of 22 | 15 of 25 |
+| First contact: spot error of the found, median | 1.66 m | 1.68 m | 0.83 m |
+| Pressure: right passes compared, same nearest opponent | 31, 31 | 29, 29 | 26, 23 |
+| Pressure: distance / closing speed difference, median | 0.04 m / 0.08 m/s | 0.31 m / 0.98 m/s | 0.40 m / 0.86 m/s |
+| Pressure over all found passes: nearest opponent, median (labels 5.19 m) | 4.37 m | 4.77 m | 5.05 m |
+
+| NC rule, L2 against L1 | L1 | L2 | Change | Bound | |
+|---|---|---|---|---|---|
+| Pass precision | 26.6% | 21.5% | -5.1 points | at most 5 under | no |
+| Pass recall | 35.1% | 33.0% | -2.1 points | at most 5 under | yes |
+| Spot error of the right passes, median | | 1.06 m | | 2 m or less | yes |
+
+**By the rule: not met, on the pass precision, by 0.1 point.** Recall and spot hold. As fixed beforehand, NC is closed with this result.
+
+- **What the precision loss is.** L2 lists 20 passes more than L1 (144 against 124). In L1 a pipeline box without a paired ground-truth box has no team, so it can be in no pass; in L2 every box has its cluster. 23 of the 144 passes in L2 have a passer or receiver on such a box, and by the bridge none of them can be right. Without them L2 has 31 right of 121 (25.6%), a point under L1. So most of what the rule measured is passes through boxes the labels cannot name (people the labels lack, a second box on a player, a player the pairing missed at IoU 0.5), and the team errors of NC1 cost about one point. A reading next to the rule, it does not change the outcome. The outcome fixed beforehand said "the teams are the limit"; the reading says this is only a small part of it.
+- **Identity, as the premise said:** 16 of the 124 passes in L1 and 12 of the 144 in L2 have the same labelled player at both ends, one player on two ids. That is a tenth of the list and costs both levels about the same.
+- **Calibration is not a limit.** The spot of a right pass is off by a median of 1.06 m in L2, the error of NC2 plus the reception up to 5 frames off. For the first contact the key frames are better than the carried homography of L0 and L1 (0.83 m against 1.66 m and 1.68 m).
+- **First contact without ground truth is where it was.** 8 found with the right player in L1 and L2 against 9 in L0; side right on any frame 15 of 25. L1 lost 6 clips to a taker without a team (no paired box, so no label side); in L2 the taker's box has a cluster, and 3 clips are lost (taker without a box).
+- **Pressure** keeps the same nearest opponent in 23 of 26 right passes, the distance within 0.40 m. The closing speed is off by a median of 0.9 m/s on pipeline boxes (L1 and L2) against 0.08 m/s on label boxes; the opponent's box 10 frames earlier is another or a shifted box more often. Not looked into further. Over all found passes the distance distribution of L2 (median 5.05 m) is nearer the labels' (5.19 m) than L0 is (4.37 m); with 144 passes, of which a fifth are right, a description and not a finding.
+- The ground-truth ball stays out, as decided. The result lies 0.1 point from the bound, the case named for a check on the ground-truth ball; that check is its own decision.
+
+Verdict: the applications run end to end on broadcast clips without any label in the input. The pipeline's own calibration and teams hold (NC1 and NC2 met their expectations), and the loss against L1 is mostly passes through boxes the labels cannot score. The lists remain limited by the touch side, as on ground truth: under a third of the listed passes are real. NC is closed; next is A5 when foreign footage is there.
+
 - [x] Definition and rule in this doc, bounds fixed by the analyst (2026-10-16)
 - [x] NC1: teams over the windows, numbers written back here (2026-10-16)
 - [x] NC2: homographies over the windows, numbers written back here (2026-10-16)
-- [ ] NC3: six application configs, runs, rule, numbers written back here
+- [x] NC3: six application configs, runs, rule, numbers written back here (2026-10-16; rule not met on the pass precision by 0.1 point, NC closed)
 
 ## Milestones
 

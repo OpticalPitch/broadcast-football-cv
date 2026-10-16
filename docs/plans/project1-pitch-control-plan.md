@@ -677,17 +677,31 @@ Not on the product path: Depth Anything V2 (B4, not adopted), SigLIP (A1 alterna
 
 Two things hold for any pretrained model: weights pretrained on COCO carry COCO's terms, CC BY 4.0 for the annotations and the Flickr terms of each photographer for the images, which the COCO Consortium does not own ([COCO terms of use](https://cocodataset.org/#termsofuse)); and Objects365 checkpoints are named by D-FINE itself as not commercially cleared. COCO-pretrained detectors are used commercially in industry, but the image side is a residual risk, not a cleared one.
 
-### The SoccerNet NDA, read 2026-10-16
+### The SoccerNet NDA and the SoccerNet team's answers, read 2026-10-16
 
-The NDA with KAUST that gave access to the SoccerNet video, read by section (the signed copy's Exhibit A (b), what the analyst wrote as his purpose, and its Effective Date are not in the template and still to be checked). A reading, not legal advice.
+The NDA with KAUST that gave access to the SoccerNet video, signed 2026-04-26 for the MSc thesis, read by section, together with the written answers of the SoccerNet team (Silvio Giancola, 2026-06-01 and 2026-07-19) to the analyst's request about publishing the thesis. A reading, not legal advice.
 
-- **Use is bound to the Purposes (section 3 b, Exhibit A):** for the data disclosed by KAUST, "use only for non-commercial research purposes and do not distribute to tiers" (read: third parties). Developing, training or evaluating a commercial product on it lies outside, and so does evaluating a commercial model on it, the question left open above.
-- **No disclosure to third parties (section 3 c):** customers, investors and partners may not see the data. The demo shows SoccerNet frames and stays internal.
-- **No licence (section 8):** the NDA grants no right to the content, and KAUST does not hold the broadcast copyright. The obligations expire two years after the Effective Date (section 10), but expiry does not make the footage usable for a product.
-- **Return on request (section 6):** all copies go back to KAUST when it asks in writing.
-- **Written permission is the route (sections 10 and 12):** a wider use needs KAUST's permission or an amendment in writing. Saudi law applies (section 11).
+The NDA:
 
-What follows for this plan: SoccerNet is research data only, also inside this repo. The product's models and its evaluation set come from owned or licensed footage; the measured numbers of this repo describe the research pipeline, not the product. Before any commercial use of results from this repo: a written request to KAUST (for example, internal evaluation of a commercial system) and a lawyer's reading, since the development here already has a commercial intent.
+- **Use is bound to the Purposes (section 3 b, Exhibit A):** for the data disclosed by KAUST, "use only for non-commercial research purposes and do not distribute to tiers" (read: third parties).
+- **No disclosure to third parties (section 3 c), no licence (section 8), return on request (section 6).**
+- **Term (section 10):** the obligations end two years after the Effective Date, so on 2026-04-26 plus two years, 2028-04-26. Written permission or a written amendment is the route to a wider use (sections 10 and 12). Saudi law applies (section 11).
+
+What the SoccerNet team said in writing:
+
+- **KAUST holds no copyright in the videos; the leagues do.** The NDA only lets KAUST distribute the data while protecting itself. Using the video for a purpose of one's own is a question for the leagues. Their rule of thumb: non-commercial use is fair use; redistribution is not allowed either way.
+- **The GSR annotations are theirs and open** ("you can do whatever you want with them"; `Labels-GameState.json` is downloadable without the NDA and is not Confidential Information under section 2 a). Tables derived only from the labels may be published.
+- **Content derived from the video "theoretically holds the same copyright"** as the video: detections, homographies and, by the same reasoning, models trained on the frames.
+- **Short annotated clips** (5 to 10 seconds, with the pipeline's overlay, a caption naming SoccerNet as research data) are fine for academic dissemination on GitHub or LinkedIn; raw frames and general social media reposts are not.
+- One line of the 2026-06-01 answer reads "as long as you are using the data for commercial use, and not making any profit"; from its context it means non-commercial use. Not to be relied on either way.
+
+What follows for this plan:
+
+- **The blocker is the leagues' copyright, not the NDA.** It does not end in 2028: product models trained on SoccerNet frames, and an evaluation of the product on them, are commercial use of the leagues' video and need their permission, which is not realistic per league. The product's models and its evaluation set come from owned or licensed footage. The numbers measured in this repo describe the research pipeline, not the product.
+- **The GSR labels are usable**, for example as the definition of the pitch model, reference tables and published benchmark numbers. They do not replace frames for training: a line segmenter or a detector still needs images.
+- **Showing the work:** short annotated clips with academic framing, as the SoccerNet team allows; not in commercial material, a sales deck or a customer demo. The Streamlit demo stays internal.
+- **The touch labels made in this repo** (`data/labels/`) are frame numbers, ids and clicks on the video; whether they count as derived content is open. Kept private until a lawyer has read it.
+- Before any commercial use of anything made in this repo: a lawyer's reading of the NDA and of these answers.
 
 ### Options per blocker
 
@@ -707,7 +721,7 @@ What follows for this plan: SoccerNet is research data only, also inside this re
 
 ### Recommended order
 
-1. Now, no footage needed: the Body7 dataset terms; a written request to KAUST and a lawyer's reading of the NDA (read 2026-10-16, see above). Owned footage is now also the product's evaluation set, not only its training data.
+1. Now, no footage needed: the Body7 dataset terms; a lawyer's reading of the NDA and the SoccerNet team's answers (read 2026-10-16, see above). Owned or licensed footage is the product's evaluation set too, not only its training data.
 2. Now, on the stored tables: one disclosed round, the touch detector without the pose features on the chain without ground truth, so that the pose question is decided by a number.
 3. With the first owned footage (A5): one labelling plan that covers boxes, pitch lines and touches.
 4. Detector option (b) with RF-DETR or D-FINE behind `Detector`, measured against the current chain; (a) only if (b) clearly underperforms.
@@ -717,8 +731,8 @@ What follows for this plan: SoccerNet is research data only, also inside this re
 - [ ] Calibration: segmenter replacement trained on owned and synthetic frames
 - [ ] Pose: Body7 terms read, or pose dropped after a measured round
 - [ ] Touch models retrained on owned footage
-- [x] SoccerNet NDA read (2026-10-16): non-commercial research only, no third parties, no licence; evaluation of a commercial model is outside it
-- [ ] Written request to KAUST and a lawyer's reading of the NDA; the signed Exhibit A (b) and Effective Date checked
+- [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
+- [ ] A lawyer's reading of the NDA and the answers before any commercial use
 - [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet.
 
 ## Milestones

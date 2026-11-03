@@ -1,0 +1,337 @@
+# Licensing audit
+
+Audit date: 2026-11-03. Read-only: nothing was installed, downloaded or changed to produce it. Not legal advice; a lawyer reads the final picture before the first contract (see L1 in `docs/plans/project1-pitch-control-plan.md`, which also holds the options per blocker).
+
+## Scope
+
+Three environments, each read from its installed package metadata (`importlib.metadata`) and its source tree:
+
+| Environment | Path | What it is |
+|---|---|---|
+| bfcv | this repo, `.venv` (from `uv.lock`) | the current pipeline, Project 1 and 2, demo |
+| thesis | `soccernet-setpiece-vision` @ `v1.0-thesis` (path in `CLAUDE.local.md`), `.venv` | frozen MSc thesis repo, read-only reference |
+| TVCalib | `$TVCALIB_DIR`, `.venv`, with the `sn_segmentation` submodule | external checkout both repos call as a subprocess for live calibration |
+
+Models are the ones referenced by `configs/`, by the thesis scripts, by TVCalib, and the ones found in the local model caches (`~/.cache/huggingface/hub`, `~/.cache/torch/hub`, `~/.cache/rtmlib`).
+
+## Scenarios and verdicts
+
+- **(a) Closed SaaS distribution:** customers use a proprietary hosted service over the network (upload footage, get results in an app or API). Code stays on our servers. AGPL section 13 applies to this; GPL and LGPL do not, as nothing is conveyed. Where shipping the software to a customer (on-prem install) changes the answer, the note says so.
+- **(b) Paid analysis services run in-house:** only our machines run the code; customers receive reports, tables or annotated video.
+
+Verdicts: **Blocks**, **No** (with the obligation that remains, if any), **UNVERIFIED** (could not be confirmed from a primary source in this audit; the reason is given).
+
+## Summary
+
+| | (a) closed SaaS | (b) in-house services |
+|---|---|---|
+| Ultralytics code and every YOLO weight file (Soccana, YOLO11) | Blocks | Blocks per Ultralytics' published terms; AGPL text alone UNVERIFIED |
+| Soccana weights | Blocks | Blocks |
+| TVCalib segmenter `train_59.pt` and `sn_segmentation` code | Blocks | Blocks |
+| Touch trees, attribution model (trained on SoccerNet labels) | Blocks | Blocks |
+| SoccerNet video and everything derived from it | Blocks | Blocks |
+| RTMPose Body7 weights | UNVERIFIED, treat as Blocks | UNVERIFIED, treat as Blocks |
+| ImageNet backbone inside `train_59.pt` | UNVERIFIED | UNVERIFIED |
+| Everything else on the product path (torch, OpenCV, scikit-learn, NumPy stack, transformers, DINOv2, TVCalib optimiser, own code) | No (notices) | No |
+
+`supervision` is not installed in any of the three environments and not imported anywhere.
+
+## Table 1: models and weights
+
+| Model | Where used | Licence | Training data | (a) closed SaaS | (b) in-house | Source |
+|---|---|---|---|---|---|---|
+| Soccana `Model/weights/best.pt` @ `305936007fe7` (YOLO11n fine-tune) | bfcv `thesis_baseline` and every pipeline config, thesis `run_optimized_pipeline.py`; product path, player and ball detector | none declared on the model card or in the API `cardData`; as an Ultralytics-trained model, AGPL-3.0 per Ultralytics | dataset `Adit-jain/Soccana_player_ball_detection_v1` (no licence declared): "SoccerNet dataset, video game renders, and publicly available match footage", raw images from eight Roboflow Universe datasets (their licences UNVERIFIED) | **Blocks**: no licence, AGPL base, SoccerNet in training | **Blocks**: same | [model card](https://huggingface.co/Adit-jain/soccana), [dataset card](https://huggingface.co/datasets/Adit-jain/Soccana_player_ball_detection_v1) |
+| YOLO11 base weights (inside Soccana via fine-tuning) | indirect | AGPL-3.0 | COCO | **Blocks** without Enterprise licence | **Blocks** per Ultralytics' terms (internal use listed as Enterprise); AGPL text alone UNVERIFIED | [ultralytics.com/license](https://www.ultralytics.com/license) |
+| TVCalib segmenter `data/segment_localization/train_59.pt` (DeepLabV3-ResNet101) | TVCalib `run_inference.py`, called by bfcv `calibration.calibrate` (H1, A5, NC) and by the thesis `run_tvcalib_batch.py`; product path, calibration | none (submodule `jtheiner/sn-calibration-segmentation` has no LICENSE; neither has its upstream `SoccerNet/sn-calibration`) | SoccerNet-Calibration; backbone initialised from torchvision ResNet101 ImageNet1K_V1 (`src/segmentation/README.md`) | **Blocks** | **Blocks** | [jtheiner/sn-calibration-segmentation](https://github.com/jtheiner/sn-calibration-segmentation), [SoccerNet/sn-calibration](https://github.com/SoccerNet/sn-calibration) |
+| torchvision ResNet101 IMAGENET1K_V1 (`resnet101-63fe2227.pth`, torch hub cache) | pretraining init of `train_59.pt`; also downloaded by `deeplabv3_resnet101()` at TVCalib inference before the checkpoint is loaded with `strict=False` | torchvision code BSD-3; weights carry no own licence statement here | ImageNet-1k | **UNVERIFIED**: whether ImageNet's non-commercial research terms bind weights trained on it was not checked | **UNVERIFIED**: same | `sn_segmentation/src/custom_extremities.py:225`, [torchvision](https://github.com/pytorch/vision) |
+| RTMPose-m SimCC Body7 Halpe26 ONNX (`rtmpose-m_simcc-body7_pt-body7-halpe26_700e-256x192`) | bfcv B2 to NC pose configs (`model_url`), via rtmlib; product path, touch features | no licence stated for the weights (rtmlib Apache-2.0, mmpose Apache-2.0 cover code only) | Body7: AI Challenger, COCO, CrowdPose, MPII, sub-JHMDB, Halpe, PoseTrack18 | **UNVERIFIED**: dataset terms not read (COCO annotations CC BY 4.0, images under each Flickr user's terms; Halpe declares none; others not checked); treat as Blocks | **UNVERIFIED**: same | [rtmlib](https://github.com/Tau-J/rtmlib), [mmpose RTMPose](https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose), [COCO terms](https://cocodataset.org/#termsofuse) |
+| DINOv2 small `facebook/dinov2-small` @ `ed25f3a31f01` | bfcv A1, H1e, NC team configs; product path, team embedding | Apache-2.0 | LVD-142M (curated web images); terms of the images UNVERIFIED, residual risk only | **No** (Apache notice) | **No** | [HF API](https://huggingface.co/api/models/facebook/dinov2-small), [facebookresearch/dinov2](https://github.com/facebookresearch/dinov2) |
+| SigLIP base `google/siglip-base-patch16-224` @ `7fd15f0689c7` | bfcv `a1_siglip_teams` only; not on product path | Apache-2.0 | WebLI (not public); not checked | **No** | **No** | [HF API](https://huggingface.co/api/models/google/siglip-base-patch16-224) |
+| Depth Anything V2 Small `depth-anything/Depth-Anything-V2-Small-hf` | bfcv `b4_depth_*` only; not adopted, not on product path | Apache-2.0 (Small only; the larger variants were not checked in this audit, UNVERIFIED) | synthetic plus pseudo-labelled real images; not checked | **No** | **No** | [HF API](https://huggingface.co/api/models/depth-anything/Depth-Anything-V2-Small-hf) |
+| RF-DETR SoccerNet `julianzu9612/RFDETR-Soccernet` | only in the local HF cache; referenced by no code or config in either repo | Apache-2.0 declared | SoccerNet-Tracking | **Blocks** (training data) | **Blocks** (training data) | [HF API](https://huggingface.co/api/models/julianzu9612/RFDETR-Soccernet) |
+| Touch frame classifier (scikit-learn `HistGradientBoostingClassifier`, `bfcv/touch/classifier.py`) and attribution model (`bfcv/touch/attribution.py`) | bfcv `b5_*`, `nb_*`, `nc_*`, `app_*`; product path | own code; the fitted models are not persisted, they are fit at run time out of fold | hand labels in `data/labels/` on SoccerNet GSR frames | **Blocks** as trained; retrain on owned footage | **Blocks** as trained | local code |
+| Conv1d temporal touch model (`bfcv/touch/temporal.py`, torch) | bfcv `b5_touch_*_temporal`; not adopted | own code; not persisted | same labels | **Blocks** as trained | **Blocks** as trained | local code |
+
+Not counted: `distilbert-base-uncased-finetuned-sst-2-english` sits in the HF cache but nothing in either repo references it.
+
+## Table 2: code dependencies that matter
+
+Versions are the installed ones (bfcv / thesis / TVCalib, a dash where absent). The full transitive list is in the appendix.
+
+| Package | Versions | Licence | (a) closed SaaS | (b) in-house | Note |
+|---|---|---|---|---|---|
+| ultralytics | 8.3.107 / 8.3.107 / - | AGPL-3.0 | **Blocks** without Enterprise licence | **Blocks** per Ultralytics' terms; **UNVERIFIED** under the AGPL text alone | Ultralytics lists SaaS, APIs, internal business tools and R&D as needing Enterprise, and says trained models fall under AGPL ([licence page](https://www.ultralytics.com/license)). The AGPL text itself only obliges on conveying or on remote interaction with a modified version; bfcv does not modify the package (it wraps `torch.load` at call time in `bfcv/detection.py`). Swappable behind `Detector` and `Tracker`. |
+| ultralytics-thop | 2.0.19 / 2.0.19 / - | AGPL-3.0 | **Blocks** | as ultralytics | transitive of ultralytics; goes when ultralytics goes |
+| TVCalib (`tvcalib/`, `run_inference.py`) | external checkout | MIT (local `LICENSE`, Copyright 2022 MM4SPA) | **No** (MIT notice) | **No** | optimiser is reusable; [MM4SPA/tvcalib](https://github.com/MM4SPA/tvcalib) |
+| sn_segmentation (TVCalib submodule code) | external checkout | none declared | **Blocks** | **Blocks** | no licence means all rights reserved; the code that runs `train_59.pt` |
+| torch | 2.12.0 (all) | BSD-3-Clause | **No** | **No** | a Linux GPU deployment from PyPI also pulls NVIDIA CUDA wheels under NVIDIA's licence: not installed here, **UNVERIFIED** |
+| torchvision | 0.27.0 (all) | BSD-3-Clause | **No** | **No** | pretrained weights see Table 1 |
+| opencv-python, opencv-python-headless | 4.13.0.92 (all; headless only in TVCalib) | OpenCV Apache-2.0, packaging scripts MIT; wheels bundle FFmpeg LGPL-2.1, non-headless Linux wheels Qt 5 LGPL-3 | **No** for hosted SaaS; for an on-prem install, LGPL notices and replaceable libraries | **No** | [opencv/opencv-python](https://github.com/opencv/opencv-python) |
+| scikit-learn | 1.8.0 / 1.8.0 / - | BSD-3-Clause | **No** | **No** | |
+| numpy, scipy, pandas, pyarrow | pinned (bfcv `pyproject.toml`) | BSD-3 (numpy, scipy, pandas), Apache-2.0 (pyarrow) | **No** | **No** | |
+| transformers, tokenizers, safetensors, huggingface-hub | 5.17.0, 0.23.2, 0.8.0, 1.17.0 (bfcv) | Apache-2.0 | **No** | **No** | huggingface-hub also in thesis (Soccana download) and TVCalib |
+| rtmlib | 0.0.16 / - / - | Apache-2.0 | **No** | **No** | weights see Table 1 |
+| onnxruntime | 1.30.0 / - / - | MIT | **No** | **No** | |
+| umap-learn, pynndescent, numba, llvmlite | 0.5.12, 0.6.0, 0.67.0, 0.49.0 (bfcv) | BSD-3, BSD-2, BSD-2, BSD-2 AND Apache-2.0 WITH LLVM-exception | **No** | **No** | A1 embedding path |
+| lap | 0.5.13 / 0.5.13 / - | BSD-2-Clause | **No** | **No** | ByteTrack assignment inside ultralytics |
+| kornia, pytorch-lightning, torchmetrics | 0.8.2, 2.6.4, 1.9.0 (TVCalib) | Apache-2.0 | **No** | **No** | |
+| SoccerNet (package) | - / 0.1.62 / 0.1.62 | MIT | **No** for the code | **No** for the code | the downloader and the pitch template TVCalib imports (`SoccerNet.Evaluation.utils_calibration.SoccerPitch`); the data it downloads is in Table 3 |
+| certifi, tqdm, fqdn | all envs (fqdn thesis only) | MPL-2.0 (tqdm MPL-2.0 AND MIT) | **No** | **No** | file-level copyleft, only modified MPL files would have to be published |
+| pingouin | - / 0.6.1 / - | GPL-3.0 | **No** for hosted SaaS; **Blocks** in closed software shipped on-prem | **No** | thesis ICC statistics only, not on the product path |
+| statsbombpy | - / 1.18.0 / - | none declared (metadata and repository) | **UNVERIFIED** | **UNVERIFIED** | thesis context table only; [statsbomb/statsbombpy](https://github.com/statsbomb/statsbombpy) |
+| imageio-ffmpeg | - / 0.6.0 / - | BSD-2-Clause (wrapper) | **UNVERIFIED**: licence of the bundled ffmpeg binary not checked | **UNVERIFIED** | thesis MP4 export only |
+| pycocoevalcap | - / 1.2 / 1.2 | UNKNOWN in metadata | **UNVERIFIED** | **UNVERIFIED** | transitive, imported by neither repo's code |
+| matplotlib, mplsoccer, seaborn | all envs (mplsoccer thesis only) | PSF-based, MIT, BSD-3 | **No** | **No** | |
+| streamlit | 1.65.0 / - / - | Apache-2.0 | **No** | **No** | demo only; the demo shows SoccerNet frames, so it stays internal (Table 3) |
+| jupyter stack (jupyterlab, notebook, ipykernel, ...) | thesis | BSD-3 | **No** | **No** | notebooks only |
+| supervision | not installed | n/a | n/a | n/a | not present in any environment |
+
+## Table 3: data
+
+| Data | Where | Terms | (a) closed SaaS | (b) in-house | Source |
+|---|---|---|---|---|---|
+| SoccerNet GSR video and frames | `SOCCERNET_LOCAL_DIR` | NDA with KAUST (signed 2026-04-26, non-commercial research, ends 2028-04-26); copyright held by the leagues, which does not end | **Blocks** (training, evaluation and demos of a product) | **Blocks** | L1 section, SoccerNet team's written answers 2026-06-01 and 2026-07-19 |
+| SoccerNet GSR labels (`Labels-GameState.json`) | same | open per the SoccerNet team's written answer ("do whatever you want with them"); no licence file | **UNVERIFIED** formally; usable per the answer | **UNVERIFIED** formally; usable per the answer | L1 section |
+| Content derived from the video: `data/golden/` (homography cache, detections, pitch control), `outputs/`, demo images | this repo | per the SoccerNet team, "theoretically holds the same copyright" as the video | **Blocks** | **Blocks** | L1 section |
+| Touch labels `data/labels/touches.csv`, `touch_windows.csv`, clicks `data/clicks/` | this repo | own work made on SoccerNet frames; whether derived content is open | **UNVERIFIED**, treat as Blocks | **UNVERIFIED**, treat as Blocks | L1 section |
+| `data/reference/setpieces.parquet` (StatsBomb Euro 2024 open data) | this repo, thesis | StatsBomb user agreement (`LICENSE.pdf`, not read); stated purpose "research projects and genuine interest in football analytics", attribution required | **UNVERIFIED** | **UNVERIFIED** | [statsbomb/open-data](https://github.com/statsbomb/open-data) |
+| Pixabay corner clip (`a5_pixabay`) | `VIDEO_LOCAL_DIR` | Pixabay Content License; machine learning use left unclear by its terms | **UNVERIFIED** (smoke test only, no training or evaluation) | **UNVERIFIED** | A5 section of the Project 1 plan |
+
+## Artifacts trained or tuned on SoccerNet data
+
+### Trained
+
+| Artifact | SoccerNet part | Persisted | Where |
+|---|---|---|---|
+| Soccana detector weights | partly: SoccerNet among the dataset's sources | yes, HF cache | `configs/thesis_baseline.yaml` `weights`, thesis `run_optimized_pipeline.py` |
+| TVCalib segmenter `train_59.pt` | SoccerNet-Calibration | yes, `$TVCALIB_DIR/data/segment_localization/` | TVCalib `run_inference.py` |
+| RF-DETR SoccerNet weights | SoccerNet-Tracking | yes, HF cache only, unused | none |
+| Touch frame classifier (trees on 15-frame rows) | hand labels on SoccerNet GSR frames, `data/labels/` | no, fit at run time out of fold | `bfcv/touch/classifier.py`, `configs/b5_touch_*_stacked.yaml`, `nb_*touch*`, `nc_*` |
+| Attribution model | same labels | no, fit at run time out of fold | `bfcv/touch/attribution.py`, `configs/b5_attr_*`, `nb_*attr*` |
+| Conv1d temporal model (not adopted) | same labels | no | `bfcv/touch/temporal.py`, `configs/b5_touch_*_temporal.yaml` |
+| Team KMeans (HSV or embedding) | fit per clip on that clip's frames, unsupervised | no, nothing carries over between clips | `bfcv/team.py`, `bfcv/team_embedding.py` |
+
+### Tuned (parameters chosen by measuring on SoccerNet clips)
+
+Lower risk than trained weights: these are numbers in configs, not learned from the frames. Whether parameters chosen on the leagues' video count as derived content is **UNVERIFIED** (not covered by the SoccerNet team's answers).
+
+| What was chosen on SoccerNet | Config or module |
+|---|---|
+| Detector settings (player conf 0.25, ball conf 0.15, imgsz 1280); whether these were tuned on the cohort or taken over as defaults is **UNVERIFIED** | thesis `run_optimized_pipeline.py`, `configs/thesis_baseline.yaml` |
+| Ball tracker (Kalman noise, gates, max gap, fallback, corner tiles) | `configs/a2_ball_track.yaml`, `a2_ball_fallback.yaml`, `a2_corner_tiles.yaml`, `b3_ball_track*.yaml` |
+| Team stage: colour histogram adopted next to DINOv2, `fitting_window` 31 | `configs/a2_team_colour.yaml`, `a2_fit31.yaml`, `h1g_team_colour.yaml` |
+| Touch detector: row window radius 7 (15-frame rows), NMS radius 5, peak and threshold radii | `configs/b5_touch_*_nms5.yaml`, `b5_touch_*_stacked.yaml` |
+| Kick from the rest (rule based, thresholds) | `bfcv/touch/rest_kick.py`, `configs/b5_touch_*_kick.yaml` |
+| Attribution with 5 candidates | `configs/b5_attr_*_k5.yaml`, `b5_pose_*_k5.yaml` |
+| Loss guard (not adopted) | `configs/h1c_loss_guard.yaml` |
+| Application rules (first contact, pass reception, pressure) measured on the cohort | `configs/app_*.yaml`, `nc_*.yaml` |
+
+## Appendix: all installed packages
+
+From the package metadata of each environment on 2026-11-03 (`License-Expression`, else the licence classifiers, else a short `License` field). Copyleft and unknown entries in bold. `setuptools` 79.0.1 in TVCalib carries no licence metadata; setuptools is MIT upstream.
+
+| Package | bfcv | thesis | TVCalib | Licence (package metadata) |
+|---|---|---|---|---|
+| aiohappyeyeballs |  |  | 2.6.2 | Python Software Foundation License |
+| aiohttp |  |  | 3.13.5 | Apache-2.0 AND MIT |
+| aiosignal |  |  | 1.4.0 | Apache Software License |
+| altair | 6.3.0 |  |  | BSD License |
+| annotated-doc | 0.0.4 | 0.0.4 | 0.0.4 | MIT |
+| anyio | 4.13.0 | 4.13.0 | 4.13.0 | MIT |
+| appnope |  | 0.1.4 |  | BSD License |
+| argon2-cffi |  | 25.1.0 |  | MIT |
+| argon2-cffi-bindings |  | 25.1.0 |  | MIT |
+| arrow |  | 1.4.0 |  | Apache Software License |
+| asttokens |  | 3.0.1 |  | Apache 2.0 |
+| async-lru |  | 2.3.0 |  | MIT License |
+| attrs | 26.1.0 | 26.1.0 | 26.1.0 | MIT |
+| babel |  | 2.18.0 | 2.18.0 | BSD License |
+| beautifulsoup4 |  | 4.14.3 |  | MIT License |
+| bleach |  | 6.3.0 |  | Apache Software License |
+| boto3 |  | 1.43.36 | 1.43.13 | Apache-2.0 |
+| botocore |  | 1.43.36 | 1.43.13 | Apache-2.0 |
+| cattrs |  | 26.1.0 |  | MIT License |
+| certifi | 2026.5.20 | 2026.5.20 | 2026.5.20 | **Mozilla Public License 2.0 (MPL 2.0)** |
+| cffi |  | 2.0.0 |  | MIT |
+| charset-normalizer | 3.4.7 | 3.4.7 | 3.4.7 | MIT |
+| click | 8.4.1 | 8.4.1 | 8.4.1 | BSD-3-Clause |
+| comm |  | 0.2.3 |  | BSD License |
+| contourpy | 1.3.3 | 1.3.3 | 1.3.3 | BSD License |
+| cycler | 0.12.1 | 0.12.1 | 0.12.1 | BSD License |
+| debugpy |  | 1.8.20 |  | MIT License |
+| decorator |  | 5.3.1 |  | BSD-2-Clause |
+| defusedxml |  | 0.7.1 |  | Python Software Foundation License |
+| executing |  | 2.2.1 |  | MIT License |
+| fastjsonschema |  | 2.21.2 |  | BSD License |
+| filelock | 3.29.0 | 3.29.0 | 3.29.0 | MIT |
+| flatbuffers | 25.12.19 |  |  | Apache Software License |
+| fonttools | 4.63.0 | 4.63.0 | 4.63.0 | MIT |
+| fqdn |  | 1.5.1 |  | **Mozilla Public License 2.0 (MPL 2.0)** |
+| frozenlist |  |  | 1.8.0 | Apache-2.0 |
+| fsspec | 2026.4.0 | 2026.4.0 | 2026.4.0 | BSD-3-Clause |
+| google-measurement-protocol |  | 1.1.0 | 1.1.0 | BSD License |
+| h11 | 0.16.0 | 0.16.0 | 0.16.0 | MIT License |
+| hf-xet | 1.5.0 | 1.5.0 | 1.5.0 | Apache-2.0 |
+| httpcore | 1.0.9 | 1.0.9 | 1.0.9 | BSD-3-Clause |
+| httptools | 0.8.0 |  |  | MIT |
+| httpx | 0.28.1 | 0.28.1 | 0.28.1 | BSD License |
+| huggingface-hub | 1.17.0 | 1.17.0 | 1.16.1 | Apache Software License |
+| idna | 3.17 | 3.17 | 3.16 | BSD-3-Clause |
+| imageio-ffmpeg |  | 0.6.0 |  | BSD License |
+| inflect |  | 7.5.0 |  | MIT License |
+| iniconfig | 2.3.0 |  |  | MIT |
+| ipykernel |  | 7.2.0 |  | BSD-3-Clause |
+| ipython |  | 9.13.0 |  | BSD-3-Clause |
+| ipython-pygments-lexers |  | 1.1.1 |  | BSD License |
+| ipywidgets |  | 8.1.8 |  | BSD License |
+| isoduration |  | 20.11.0 |  | ISC License (ISCL) |
+| itsdangerous | 2.2.0 |  |  | BSD License |
+| jedi |  | 0.20.0 |  | MIT License |
+| jinja2 | 3.1.6 | 3.1.6 | 3.1.6 | BSD License |
+| jmespath |  | 1.1.0 | 1.1.0 | MIT License |
+| joblib | 1.5.3 | 1.5.3 |  | BSD-3-Clause |
+| json5 |  | 0.14.0 |  | Apache Software License |
+| jsonpointer |  | 3.1.1 |  | BSD License |
+| jsonschema | 4.26.0 | 4.26.0 |  | MIT |
+| jsonschema-specifications | 2025.9.1 | 2025.9.1 |  | MIT |
+| jupyter |  | 1.1.1 |  | BSD License |
+| jupyter-client |  | 8.8.0 |  | BSD License |
+| jupyter-console |  | 6.6.3 |  | BSD License |
+| jupyter-core |  | 5.9.1 |  | BSD-3-Clause |
+| jupyter-events |  | 0.12.1 |  | BSD License |
+| jupyter-lsp |  | 2.3.1 |  | BSD License |
+| jupyter-server |  | 2.18.2 |  | BSD License |
+| jupyter-server-terminals |  | 0.5.4 |  | BSD License |
+| jupyterlab |  | 4.5.7 |  | BSD License |
+| jupyterlab-pygments |  | 0.3.0 |  | BSD License |
+| jupyterlab-server |  | 2.28.0 |  | BSD License |
+| jupyterlab-widgets |  | 3.0.16 |  | BSD License |
+| kiwisolver | 1.5.0 | 1.5.0 | 1.5.0 | BSD License |
+| kornia |  |  | 0.8.2 | Apache Software License |
+| kornia-rs |  |  | 0.1.14 | Apache Software License |
+| lap | 0.5.13 | 0.5.13 |  | BSD-2-Clause |
+| lark |  | 1.3.1 |  | MIT License |
+| lightning-utilities |  |  | 0.15.3 | Apache-2.0 |
+| llvmlite | 0.49.0 |  |  | BSD-2-Clause AND Apache-2.0 WITH LLVM-exception |
+| markdown-it-py | 4.2.0 | 4.2.0 | 4.2.0 | MIT License |
+| markupsafe | 3.0.3 | 3.0.3 | 3.0.3 | BSD-3-Clause |
+| matplotlib | 3.10.9 | 3.10.9 | 3.10.9 | Python Software Foundation License |
+| matplotlib-inline |  | 0.2.2 |  | BSD-3-Clause |
+| mdurl | 0.1.2 | 0.1.2 | 0.1.2 | MIT License |
+| mistune |  | 3.2.1 |  | BSD License |
+| more-itertools |  | 11.1.0 |  | MIT |
+| mplsoccer |  | 1.6.1 |  | MIT |
+| mpmath | 1.3.0 | 1.3.0 | 1.3.0 | BSD License |
+| multidict |  |  | 6.7.1 | Apache License 2.0 |
+| narwhals | 2.26.0 |  |  | MIT |
+| nbclient |  | 0.10.4 |  | BSD License |
+| nbconvert |  | 7.17.1 |  | BSD License |
+| nbformat |  | 5.10.4 |  | BSD License |
+| nest-asyncio |  | 1.6.0 |  | BSD License |
+| networkx | 3.6.1 | 3.6.1 | 3.6.1 | BSD-3-Clause |
+| notebook |  | 7.5.6 |  | BSD License |
+| notebook-shim |  | 0.2.4 |  | BSD License |
+| numba | 0.67.0 |  |  | BSD License |
+| numpy | 2.1.1 | 2.1.1 | 2.4.4 | BSD License / BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
+| onnxruntime | 1.30.0 |  |  | MIT License |
+| opencv-python | 4.13.0.92 | 4.13.0.92 | 4.13.0.92 | Apache Software License |
+| opencv-python-headless |  |  | 4.13.0.92 | Apache Software License |
+| overrides |  | 7.7.0 |  | Apache License, Version 2.0 |
+| packaging | 26.2 | 26.2 | 26.2 | Apache-2.0 OR BSD-2-Clause |
+| pandas | 3.0.3 | 3.0.3 | 3.0.3 | BSD License |
+| pandas-flavor |  | 0.8.1 |  | MIT License |
+| pandocfilters |  | 1.5.1 |  | BSD License |
+| parso |  | 0.8.7 |  | MIT License |
+| patsy |  | 1.0.2 |  | BSD License |
+| pexpect |  | 4.9.0 |  | ISC License (ISCL) |
+| pillow | 12.2.0 | 12.2.0 | 12.2.0 | MIT-CMU |
+| pingouin |  | 0.6.1 |  | **GPL-3.0** |
+| pip |  |  | 26.1.1 | MIT |
+| platformdirs |  | 4.10.0 |  | MIT |
+| pluggy | 1.6.0 |  |  | MIT License |
+| prices |  | 1.1.1 | 1.1.1 | BSD License |
+| prometheus-client |  | 0.25.0 |  | Apache-2.0 AND BSD-2-Clause |
+| prompt-toolkit |  | 3.0.52 |  | BSD License |
+| propcache |  |  | 0.5.2 | Apache Software License |
+| protobuf | 7.36.2 |  |  | 3-Clause BSD License |
+| psutil | 7.2.2 | 7.2.2 |  | BSD-3-Clause |
+| ptyprocess |  | 0.7.0 |  | ISC License (ISCL) |
+| pure-eval |  | 0.2.3 |  | MIT License |
+| py-cpuinfo | 9.0.0 | 9.0.0 |  | MIT License |
+| pyarrow | 24.0.0 | 24.0.0 |  | Apache-2.0 |
+| pycocoevalcap |  | 1.2 | 1.2 | **UNKNOWN** |
+| pycocotools |  | 2.0.11 | 2.0.11 | FreeBSD |
+| pycparser |  | 3.0 |  | BSD-3-Clause |
+| pydeck | 0.9.3 |  |  | Apache License 2.0 |
+| pygments | 2.20.0 | 2.20.0 | 2.20.0 | BSD-2-Clause |
+| pynndescent | 0.6.0 |  |  | BSD-2-Clause |
+| pyparsing | 3.3.2 | 3.3.2 | 3.3.2 | MIT |
+| pytest | 9.1.1 |  |  | MIT |
+| python-dateutil | 2.9.0.post0 | 2.9.0.post0 | 2.9.0.post0 | BSD License / Apache Software License |
+| python-dotenv | 1.2.2 | 1.2.2 |  | BSD-3-Clause |
+| python-json-logger |  | 4.1.0 |  | BSD-2-Clause |
+| python-multipart | 0.0.32 |  |  | Apache-2.0 |
+| pytorch-lightning |  |  | 2.6.4 | Apache Software License |
+| pyyaml | 6.0.3 | 6.0.3 | 6.0.3 | MIT License |
+| pyzmq |  | 27.1.0 |  | BSD License |
+| referencing | 0.37.0 | 0.37.0 |  | MIT |
+| regex | 2026.9.10 |  |  | Apache-2.0 AND CNRI-Python |
+| requests | 2.34.2 | 2.34.2 | 2.34.2 | Apache Software License |
+| requests-cache |  | 1.3.2 |  | BSD-2-Clause |
+| rfc3339-validator |  | 0.1.4 |  | MIT License |
+| rfc3986-validator |  | 0.1.1 |  | MIT License |
+| rfc3987-syntax |  | 1.1.0 |  | MIT |
+| rich | 15.0.0 | 15.0.0 | 15.0.0 | MIT License |
+| rpds-py | 2026.9.1 | 2026.5.1 |  | MIT |
+| rtmlib | 0.0.16 |  |  | Apache License 2.0 |
+| ruff | 0.16.8 |  |  | MIT |
+| s3transfer |  | 0.19.0 | 0.17.0 | Apache Software License |
+| safetensors | 0.8.0 |  |  | Apache Software License |
+| scikit-learn | 1.8.0 | 1.8.0 |  | BSD-3-Clause |
+| scikit-video |  | 1.1.11 | 1.1.11 | BSD License |
+| scipy | 1.17.1 | 1.17.1 | 1.17.1 | BSD License |
+| seaborn | 0.13.2 | 0.13.2 |  | BSD License |
+| send2trash |  | 2.1.0 |  | BSD-3-Clause |
+| setuptools | 81.0.0 | 81.0.0 | 79.0.1 | **MIT / UNKNOWN** |
+| shellingham | 1.5.4 | 1.5.4 | 1.5.4 | ISC License (ISCL) |
+| six | 1.17.0 | 1.17.0 | 1.17.0 | MIT License |
+| soccernet |  | 0.1.62 | 0.1.62 | MIT License |
+| soupsieve |  | 2.8.4 |  | MIT |
+| stack-data |  | 0.6.3 |  | MIT License |
+| starlette | 1.7.0 |  |  | BSD-3-Clause |
+| statsbombpy |  | 1.18.0 |  | **UNKNOWN** |
+| statsmodels |  | 0.14.6 |  | BSD License |
+| streamlit | 1.65.0 |  |  | Apache-2.0 |
+| sympy | 1.14.0 | 1.14.0 | 1.14.0 | BSD License |
+| tabulate |  | 0.10.0 |  | MIT |
+| terminado |  | 0.18.1 |  | BSD License |
+| threadpoolctl | 3.6.0 | 3.6.0 |  | BSD License |
+| tinycss2 |  | 1.4.0 |  | BSD License |
+| tokenizers | 0.23.2 |  |  | Apache Software License |
+| toml | 0.10.2 |  |  | MIT License |
+| torch | 2.12.0 | 2.12.0 | 2.12.0 | BSD-3-Clause |
+| torchmetrics |  |  | 1.9.0 | Apache Software License |
+| torchvision | 0.27.0 | 0.27.0 | 0.27.0 | BSD |
+| tornado |  | 6.5.6 |  | Apache Software License |
+| tqdm | 4.67.3 | 4.67.3 | 4.67.3 | **MPL-2.0 AND MIT** |
+| traitlets |  | 5.15.0 |  | BSD License |
+| transformers | 5.17.0 |  |  | Apache 2.0 License |
+| typeguard |  | 4.5.2 |  | MIT |
+| typer | 0.25.1 | 0.25.1 | 0.25.1 | MIT |
+| typing-extensions | 4.15.0 | 4.15.0 | 4.15.0 | PSF-2.0 |
+| tzdata |  | 2026.2 |  | Apache-2.0 |
+| ultralytics | 8.3.107 | 8.3.107 |  | **GNU Affero General Public License v3 or later (AGPLv3+)** |
+| ultralytics-thop | 2.0.19 | 2.0.19 |  | **GNU Affero General Public License v3 or later (AGPLv3+)** |
+| umap-learn | 0.5.12 |  |  | BSD |
+| uri-template |  | 1.3.0 |  | MIT License |
+| url-normalize |  | 3.0.0 |  | MIT |
+| urllib3 | 2.7.0 | 2.7.0 | 2.7.0 | MIT |
+| uvicorn | 0.54.0 |  |  | BSD-3-Clause |
+| wcwidth |  | 0.7.0 |  | MIT |
+| webcolors |  | 25.10.0 |  | BSD License |
+| webencodings |  | 0.5.1 |  | BSD License |
+| websocket-client |  | 1.9.0 |  | Apache Software License |
+| websockets | 17.2 |  |  | BSD-3-Clause |
+| widgetsnbextension |  | 4.0.15 |  | BSD License |
+| xarray |  | 2026.4.0 |  | Apache-2.0 |
+| yarl |  |  | 1.24.2 | Apache-2.0 |

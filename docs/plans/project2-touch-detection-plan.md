@@ -2139,6 +2139,6 @@ Verdict: the applications run end to end on broadcast clips without any label in
 
 ## Milestones
 
-- **P2-M1:** B1 to B3, first measured numbers
-- **P2-M2:** B4, depth comparison
-- **P2-M3:** Applications and demo; B5 and B6 only if needed
+- [x] **P2-M1:** B1 to B3, first measured numbers. Reached 2026-10-06 (end of B3)
+- [x] **P2-M2:** B4, depth comparison. Reached 2026-10-06: measured, premise does not hold on either ball, depth not built into the ranker (the B4 compare checkbox stays open for the user to close)
+- [x] **P2-M3:** Applications and demo; B5 and B6 only if needed. Reached 2026-10-09: first contact, pass reception (pass rule not met on precision), pressure at receipt, Streamlit demo; B5 built, B6 not needed

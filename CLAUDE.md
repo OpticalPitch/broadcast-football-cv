@@ -3,12 +3,17 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 Broadcast pitch control and ball-touch detection from SoccerNet GSR clips (package `bfcv`).
-Continuation of the MSc thesis repo `soccernet-setpiece-vision` (frozen at tag `v1.0-thesis`, read-only reference; its local path is in `CLAUDE.local.md`).
+Continuation of the MSc thesis repo `soccernet-setpiece-vision` (frozen at tag `v1.0-thesis`, read-only reference; its local path is in `CLAUDE.local.md`, which is gitignored and must be created on each machine).
+
+The repo has two roles. The research core (thesis parity, goldens, measured rounds) is strict. The product path (anything that could run on customer footage) additionally follows the licence rules below. Commercial intent: the repo is private.
 
 ## Plans
 - `docs/plans/project1-pitch-control-plan.md` (pitch control, A1 to A5, L1 licensing) and `docs/plans/project2-touch-detection-plan.md` (touches, B1 to B6, applications) are the source of truth for scope, order, decisions and every measured number. Read the relevant section before starting a task.
-- Do not add features, metrics or folders that are not in the plan. Ask first.
-- A measuring round is disclosed: definitions, bounds and pass rules go into the plan doc and the config before the run, and nothing is changed after a run without a written decision. Results, including "not met", are written back into the plan doc.
+- Anything that enters a measuring round (features, metrics, configs, new folders under `src/`) must be in the plan. Add it to the plan first, or ask.
+- Supporting changes need no plan entry: helpers, tests, fixtures, and refactors that leave behaviour and goldens identical.
+- Exploration goes into `notebooks/`. Notebooks read outputs and never contain pipeline logic.
+- A measuring round is disclosed: definitions, bounds and pass rules go into the plan doc and the config before the run, and nothing is changed after a run without a written decision. Results, including "not met", are written back into the plan doc. Bounds and pass-rule values are the owner's decision: propose them, do not invent them.
+- `docs/licensing.md` is the licence inventory (audit of 2026-11-03). L1 in the Project 1 plan holds the options per blocker.
 
 ## Commands
 - Install: `uv sync`
@@ -34,12 +39,17 @@ Continuation of the MSc thesis repo `soccernet-setpiece-vision` (frozen at tag `
 - `bfcv eval` writes one results table per run to `outputs/eval/<config>__<commit>[-dirty].parquet`, with config name and commit hash.
 - Pipeline configs: only the six checks in the plan (the five from Eval plus the A4 ranking test). Thesis-grade stats (ICC, Bland-Altman, bootstrap) are not part of per-run eval.
 - Touch and application configs are scored against the hand labels in `data/labels/` at ±2 and ±5 frames; a pass rule, where there is one, is in the config.
+- Numbers measured on SoccerNet frames describe the research pipeline, not a product. Say so wherever they are reported.
 
 ## Thesis parity
-- The pipeline was ported from the thesis one cut point at a time and is bit-reproducible on CPU with fixed seeds, so the regression tests (`@pytest.mark.golden`) use exact equality against `data/golden/` (checksums in `tests/golden/MANIFEST.sha256`). Any tolerance must be explicit in the test and never loosened silently. Core dependencies are pinned in `pyproject.toml` for this reason; do not bump them.
+- The pipeline was ported from the thesis one cut point at a time and is bit-reproducible on CPU with fixed seeds, so the regression tests (`@pytest.mark.golden`) use exact equality against `data/golden/` (checksums in `tests/golden/MANIFEST.sha256`). Any tolerance must be explicit in the test and never loosened silently.
 - `configs/thesis_baseline.yaml` must keep reproducing the goldens. Thesis behaviour that looks wrong (e.g. the `pc_in_box` sign inversion) is not "fixed" in place; changes come as new configs and are measured through eval.
 - If a regression test fails, report the diff.
 - `data/reference/` holds the ground truth for eval; `setpieces.parquet` there is the thesis StatsBomb Euro 2024 context table, not the SoccerNet cohort. The cohort is the 33 clips of the homography cache (SNGS-125 has no ground truth in frames 1 to 31).
+
+## Dependencies
+- Core dependencies are pinned in `pyproject.toml` for golden reproducibility. Do not bump them.
+- A new dependency goes into its own optional group, never into the core set, so goldens stay untouched. It needs a licence check first (see Licence rules).
 
 ## Code style
 - Python 3.11+, type hints, dataclasses for stage outputs, NumPy arrays with documented shapes and units (pixels vs metres, frame index vs seconds).
@@ -48,11 +58,19 @@ Continuation of the MSc thesis repo `soccernet-setpiece-vision` (frozen at tag `
 
 ## Data and licensing
 - `data/`, `weights/` and `outputs/` are gitignored. Reading them and running the pipeline is fine; never commit anything from them, and never write under `data/` from a run (`data/golden/` is never overwritten).
-- SoccerNet data and weights trained on it: non-commercial only. Images that show SoccerNet frames are for research use, not for public material.
-- The repo is private with commercial intent; open licence questions are listed under L1 in the Project 1 plan. Ultralytics is AGPL-3.0: keep it swappable behind `Detector`. Pose/depth models must be Apache 2.0 or similar (rtmlib/RTMPose, Depth Anything V2 Small).
+- SoccerNet video is under an NDA for non-commercial research; the leagues hold the copyright. Weights trained on SoccerNet, and anything derived from the video, are research only.
+- Ultralytics is AGPL-3.0: keep it swappable behind `Detector` and `Tracker`. Pose and depth models must be Apache 2.0 or similar (rtmlib/RTMPose weights are UNVERIFIED, see the audit).
 - Other footage: local files only, nothing is downloaded by the code.
 
+### Licence rules for the product path
+- Before adding a dependency or model weights, check the licence against a primary source and add a row to `docs/licensing.md` in the same PR: licence, training data, verdict for closed SaaS and for in-house services. If it cannot be confirmed, the verdict is UNVERIFIED, never "fine".
+- Copyleft code (AGPL, GPL), weights without a licence, and anything trained on SoccerNet or on data of unknown terms live only behind a protocol adapter in an optional dependency group. Product-path code outside the adapter never imports them.
+- SoccerNet-derived material (frames, renderings, demo images, golden outputs, tables derived from the video) never goes into the README, a landing page, a deck, sales material or a customer demo. Short annotated clips with academic framing, as the SoccerNet team allowed, are the only exception.
+- Models for the product are trained only on owned or licensed footage. Collecting footage follows the decision recorded in L1; do not start before it.
+- Customer footage is processed only under a written agreement; training on it needs separate, explicit rights.
+
 ## Workflow
-- Start non-trivial tasks in plan mode and wait for approval.
-- Small commits, conventional commit messages, feature branches, PRs into `main`. Never push to `main`.
+- Tasks with a checkbox in a plan file: implement directly on a feature branch, small commits, conventional commit messages, PR into `main`. Never push to `main`.
+- Plan mode first, and wait for approval, for: tasks without a plan entry; changes to `pipeline.run_clip` or any ported stage; anything touching goldens or pinned dependencies; and every measuring round (definitions and pass rule are written and approved before the run).
 - After each task: run tests and ruff, then tick the matching checkbox in the plan file and write the result there.
+- If a request conflicts with a rule in this file, say so and ask. Do not silently work around it.

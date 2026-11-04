@@ -1,4 +1,4 @@
-# broadcast-football-cv
+# optical-pitch
 
 Pitch control and ball-touch detection from a single broadcast camera, measured on set pieces of the SoccerNet Game State Reconstruction dataset (https://github.com/SoccerNet/sn-gamestate).
 

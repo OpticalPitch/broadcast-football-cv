@@ -34,7 +34,8 @@ dataset:
     name: ignore
     splits: [valid, test]
 
-  # The split, by match. Decided 2026-11-16: 5 train, 1 valid, 3 test; test holds the snow
+  # The split, by match. Decided 2026-11-16: 8 train, 1 valid, 3 test over the 12 Wyscout
+  # matches (5 train while 9 matches were counted); test holds the snow
   # match, one Eliteserien match without snow and one EFL match. The folders are named
   # here once the footage is in place, the owner approves the table, and `split_frozen`
   # is set to true before any training. A run refuses a folder that is not listed.
@@ -76,7 +77,7 @@ dataset:
     # of the same shot is under this, so a static stretch gives one frame. Starting value.
     min_diff: 6.0
     diff_size: [64, 36]  # width, height the frames are scaled to for that difference
-    per_match: 200  # decided 2026-11-16: the same cap for every Wyscout match, 1800 in total
+    per_match: 200  # decided 2026-11-16: the same cap for every Wyscout match, 2400 in total
     seed: 0
 
   prelabel:  # the current detector, pipeline settings

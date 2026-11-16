@@ -64,7 +64,7 @@ detector_round:
       backend: rfdetr
       weights:
         file: rf-detr-medium.pth  # under RFDETR_WEIGHTS_DIR, downloaded by hand
-        sha256: null
+        sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16
       resolution: null  # the checkpoint's own, 576
       class_names: {1: person, 37: ball}  # COCO: person, sports ball
       agnostic_nms_iou: null  # one person class, nothing to merge

@@ -50,9 +50,9 @@ def _scene(colour: tuple[int, int, int], offset: int = 0) -> np.ndarray:
     return image
 
 
-def _write(path: Path, scenes: list[tuple[tuple[int, int, int], int]]) -> None:
+def _write(path: Path, scenes: list[tuple[tuple[int, int, int], int]], fps: float = FPS) -> None:
     """One shot per ``(colour, n_frames)``, hard cuts in between."""
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), FPS, (WIDTH, HEIGHT))
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (WIDTH, HEIGHT))
     assert writer.isOpened()
     for colour, n in scenes:
         for i in range(n):

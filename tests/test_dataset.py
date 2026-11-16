@@ -26,12 +26,14 @@ from bfcv.dataset import (
     keep_distinct,
     label_changes,
     scan_candidates,
+    stride_frames,
     write_images,
 )
 from bfcv.shots import Shot
 
 CLASSES = ("player", "goalkeeper", "referee", "ball")
-SAMPLING = SamplingConfig(stride=10, min_diff=6.0, diff_size=(64, 36), per_match=4, seed=0)
+# 0.4 s is 10 frames at the 25 fps of the synthetic clips.
+SAMPLING = SamplingConfig(stride_s=0.4, min_diff=6.0, diff_size=(64, 36), per_match=4, seed=0)
 
 
 def test_candidates_are_a_stride_apart_and_start_inside_the_shot() -> None:
@@ -111,7 +113,7 @@ def _raw(matches: list[dict[str, Any]] | None = None) -> dict[str, Any]:
             "matches": matches,
             "shots": {"cut": cut, "main_camera": main_camera, "detector": None},
             "sampling": {
-                "stride": 10,
+                "stride_s": 0.4,
                 "min_diff": 6.0,
                 "diff_size": [64, 36],
                 "per_match": 4,
@@ -174,7 +176,7 @@ def test_scan_takes_main_camera_shots_only_and_drops_near_duplicates(tmp_path: P
     # One frame per main-camera shot: the first candidate; the rest look the same.
     assert scan_candidates(video, shots, SAMPLING) == [(1, 6), (3, 76)]
     # Without the filter: every stride step of the two main-camera shots.
-    loose = SamplingConfig(stride=10, min_diff=0.0, diff_size=(64, 36), per_match=4, seed=0)
+    loose = SamplingConfig(stride_s=0.4, min_diff=0.0, diff_size=(64, 36), per_match=4, seed=0)
     assert scan_candidates(video, shots, loose) == [
         (1, 6),
         (1, 16),
@@ -185,6 +187,49 @@ def test_scan_takes_main_camera_shots_only_and_drops_near_duplicates(tmp_path: P
         (3, 96),
         (3, 106),
     ]
+
+
+def test_the_stride_is_a_time_and_becomes_frames_at_the_rate_of_the_file() -> None:
+    assert stride_frames(1.0, 25.0) == 25
+    assert stride_frames(1.0, 30000 / 1001) == 30
+    assert stride_frames(1.0, 60.0) == 60
+    assert stride_frames(0.01, 25.0) == 1  # never under one frame
+
+
+def test_scan_spaces_candidates_by_time_not_by_frames(tmp_path: Path) -> None:
+    loose = SamplingConfig(stride_s=0.4, min_diff=0.0, diff_size=(64, 36), per_match=4, seed=0)
+    shots = [Shot(1, 80, 0.9, float("nan"), float("nan"), True)]
+    slow, fast = tmp_path / "slow.avi", tmp_path / "fast.avi"
+    _write(slow, [(GRASS, 80)])  # 25 fps: 0.4 s is 10 frames
+    _write(fast, [(GRASS, 80)], fps=50)  # 50 fps: 0.4 s is 20 frames
+    assert [f for _, f in scan_candidates(slow, shots, loose)] == [6, 16, 26, 36, 46, 56, 66, 76]
+    assert [f for _, f in scan_candidates(fast, shots, loose)] == [11, 31, 51, 71]
+
+
+def test_a_match_can_carry_its_own_frame_count() -> None:
+    raw = _raw()
+    raw["dataset"]["matches"][0]["frames"] = 2
+    cfg = DatasetRunConfig.from_dict("ds", raw)
+    assert [cfg.cap(m) for m in cfg.matches] == [2, 4, 4]
+    # The count is part of what fixes the frame list.
+    assert [m["frames"] for m in cfg.settings()["matches"]] == [2, 4, 4]
+    raw["dataset"]["matches"][0]["frames"] = 0
+    with pytest.raises(ValueError, match="frames"):
+        DatasetRunConfig.from_dict("ds", raw)
+
+
+def test_a_match_folder_can_lie_in_a_source_directory() -> None:
+    raw = _raw()
+    raw["dataset"]["root"] = "."
+    sources = ("wyscout", "wyscout", "streams")
+    for match, source in zip(raw["dataset"]["matches"], sources, strict=True):
+        match["folder"] = f"{source}/{match['folder']}"
+    cfg = DatasetRunConfig.from_dict("ds", raw)
+    assert [m.folder for m in cfg.matches] == ["wyscout/m1", "wyscout/m2", "streams/m3"]
+    for folder in ("../m1", "/abs/m1", "wyscout/../m1"):
+        raw["dataset"]["matches"][0]["folder"] = folder
+        with pytest.raises(ValueError, match="folder"):
+            DatasetRunConfig.from_dict("ds", raw)
 
 
 def test_write_images_gives_size_and_checksum(tmp_path: Path) -> None:

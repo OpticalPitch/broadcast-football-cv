@@ -499,10 +499,8 @@ def _sample_dataset(
             n_shots += len(shots)
             n_main += sum(s.main_camera for s in shots)
             candidates += [(path, n, f) for n, f in scan_candidates(path, shots, cfg.sampling)]
-        picked = [
-            candidates[i]
-            for i in even_cut(len(candidates), cfg.sampling.per_match, cfg.sampling.seed)
-        ]
+        cap = cfg.cap(match)
+        picked = [candidates[i] for i in even_cut(len(candidates), cap, cfg.sampling.seed)]
         for path in files:
             mine = [(n, f) for p, n, f in picked if p == path]
             names = [image_name(match.folder, path.name, f) for _, f in mine]
@@ -526,7 +524,7 @@ def _sample_dataset(
                 }
                 for (n, f), name, (w, h, sha) in zip(mine, names, info, strict=True)
             ]
-        short = cfg.sampling.per_match - len(picked)
+        short = cap - len(picked)
         print(
             f"  {match.folder}: {len(files)} files, {n_main} of {n_shots} shots main camera, "
             f"{len(candidates)} candidates, {len(picked)} frames"
@@ -551,8 +549,15 @@ def _run_dataset(name: str, raw: Mapping[str, Any]) -> int:
     except RuntimeError as e:
         print(f"bfcv run: {e}", file=sys.stderr)
         return 1
-    on_disk = {p.name for p in root.iterdir() if p.is_dir()} if root.is_dir() else set()
-    listed = {m.folder for m in cfg.matches}
+    # Every directory that holds a listed match holds listed matches only.
+    listed = {Path(m.folder).as_posix() for m in cfg.matches}
+    on_disk = {
+        (parent / p.name).as_posix()
+        for parent in {Path(folder).parent for folder in listed}
+        if (root / parent).is_dir()
+        for p in (root / parent).iterdir()
+        if p.is_dir()
+    }
     if on_disk != listed:
         print(
             f"bfcv run: the folders under {root} and dataset.matches differ. "

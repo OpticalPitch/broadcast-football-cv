@@ -1,10 +1,12 @@
-# A6, PR 3: the detector dataset from the Wyscout event clips. Frames from main-camera
+# A6, PR 3: the detector dataset from the Wyscout event clips and, in train only, from the
+# free full-match streams. Frames from main-camera
 # shots only, split by MATCH, pre-labelled by the current detector and corrected by hand
 # in CVAT (self-hosted). `bfcv run a6_dataset` samples and pre-labels, `bfcv eval
 # a6_dataset` checks the corrected COCO exports and writes the layout a training run reads.
 #
-# Training and evaluation data for the detector by the owner decision of 2026-11-16
-# (Project 1 plan, L1); licence state UNVERIFIED (docs/licensing.md, Table 3). Everything
+# Training and evaluation data for the detector by the two owner decisions of 2026-11-16
+# (Project 1 plan, L1): the Wyscout clips for training and evaluation, the streams for
+# training. Licence state UNVERIFIED for both (docs/licensing.md, Table 3). Everything
 # is written under outputs/, nothing is committed, nothing is shown.
 device: cpu  # the detectors of the pre-labels; mps is fine, nothing here is a golden
 
@@ -14,7 +16,9 @@ weights:  # the current detector: pre-labels, and the box signal of the main-cam
   revision: 305936007fe7d19ea528d73d08ccd7e70d088adf  # main @ 2025-08-30
 
 dataset:
-  root: wyscout  # under VIDEO_LOCAL_DIR, one folder per match
+  # VIDEO_LOCAL_DIR itself: a match folder is wyscout/<match> or streams/<match>. Every
+  # folder of a source directory that holds a listed match has to be listed.
+  root: .
   glob: "*.mp4"  # the files inside a match folder
   out_dir: outputs/a6_dataset  # frames, pre-labels, corrected labels, the training layout
   results_dir: outputs/eval
@@ -25,7 +29,10 @@ dataset:
   # match, one Eliteserien match without snow and one EFL match. The folders are named
   # here once the footage is in place, the owner approves the table, and `split_frozen`
   # is set to true before any training. A run refuses a folder that is not listed.
-  #   - {folder: <name>, competition: Eliteserien, team: <followed team>, snow: false, split: train}
+  #   - {folder: wyscout/<name>, competition: Eliteserien, team: <followed team>, snow: false, split: train}
+  # Decided 2026-11-16 as well: the stream matches go into train only, 50 frames each
+  # (`frames`), so valid and test stay Wyscout matches.
+  #   - {folder: streams/<name>, competition: <league>, snow: false, split: train, frames: 50}
   split_frozen: false
   matches: []
 
@@ -53,12 +60,14 @@ dataset:
       agnostic_nms: true
 
   sampling:
-    stride: 25  # one candidate per second at 25 fps; starting value
+    # Seconds between two candidates of a shot; starting value. A time since 2026-11-16:
+    # the Wyscout clips run at 25 fps (25 frames), the streams at 30 to 60 fps.
+    stride_s: 1.0
     # A candidate is dropped when its mean absolute grey difference to the last kept frame
     # of the same shot is under this, so a static stretch gives one frame. Starting value.
     min_diff: 6.0
     diff_size: [64, 36]  # width, height the frames are scaled to for that difference
-    per_match: 200  # decided 2026-11-16: the same cap for every match, 1800 in total
+    per_match: 200  # decided 2026-11-16: the same cap for every Wyscout match, 1800 in total
     seed: 0
 
   prelabel:  # the current detector, pipeline settings

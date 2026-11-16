@@ -1,7 +1,7 @@
 """Detector dataset from video files (A6): frames, a split by match, labels in COCO format.
 
 Frames are sampled from the main-camera shots of each file (``bfcv.shots``): one
-candidate every ``stride`` frames, near duplicates dropped, then an even cut to the same
+candidate every ``stride_s`` seconds, near duplicates dropped, then an even cut to a fixed
 number per match. The split is by match, named in the config, never by frame or clip.
 The current detector pre-labels the frames; the boxes are corrected by hand in an
 external annotation tool and read back from its COCO export.
@@ -30,6 +30,7 @@ from scipy.optimize import linear_sum_assignment
 
 from bfcv.interfaces import Detector, Image
 from bfcv.shots import Shot, ShotConfig, _frames
+from bfcv.video import probe
 
 SPLITS = ("train", "valid", "test")
 ANNOTATIONS_FILE = "_annotations.coco.json"
@@ -56,12 +57,14 @@ class Match:
     """One match: a folder of files that all go into the same split.
 
     Attributes:
-        folder: folder name under the dataset root.
+        folder: folder under the dataset root, either a name or ``<source>/<name>`` when
+            the matches lie in several source directories.
         competition: league of the match.
         snow: True if snow covers the pitch or its lines.
         split: ``train``, ``valid`` or ``test``.
         team: the team the clips follow, for the overlap of teams between the splits;
             empty if unknown.
+        frames: frames kept for this match; None takes ``sampling.per_match``.
     """
 
     folder: str
@@ -69,6 +72,7 @@ class Match:
     snow: bool
     split: str
     team: str = ""
+    frames: int | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Match:
@@ -78,6 +82,7 @@ class Match:
             snow=bool(d["snow"]),
             split=str(d["split"]),
             team=str(d.get("team", "")),
+            frames=None if d.get("frames") is None else int(d["frames"]),
         )
 
 
@@ -86,15 +91,17 @@ class SamplingConfig:
     """How frames are taken from the main-camera shots.
 
     Attributes:
-        stride: frames between two candidates of a shot.
+        stride_s: seconds between two candidates of a shot. A time, not a frame count,
+            because the files do not share a frame rate; see ``stride_frames``.
         min_diff: a candidate is dropped when its mean absolute grey difference to the
             last kept frame of the same shot is below this, in grey levels (0 to 255).
         diff_size: ``(width, height)`` the frames are scaled to for that difference.
-        per_match: frames kept per match, an even cut over its candidates.
+        per_match: frames kept per match, an even cut over its candidates, unless the
+            match names its own count.
         seed: seed of the cut.
     """
 
-    stride: int
+    stride_s: float
     min_diff: float
     diff_size: tuple[int, int]
     per_match: int
@@ -103,14 +110,16 @@ class SamplingConfig:
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> SamplingConfig:
         cfg = cls(
-            stride=int(d["stride"]),
+            stride_s=float(d["stride_s"]),
             min_diff=float(d["min_diff"]),
             diff_size=(int(d["diff_size"][0]), int(d["diff_size"][1])),
             per_match=int(d["per_match"]),
             seed=int(d["seed"]),
         )
-        if cfg.stride < 1 or cfg.per_match < 1 or cfg.min_diff < 0 or min(cfg.diff_size) < 1:
-            raise ValueError("sampling: stride, per_match and diff_size at least 1, min_diff >= 0")
+        if cfg.stride_s <= 0 or cfg.per_match < 1 or cfg.min_diff < 0 or min(cfg.diff_size) < 1:
+            raise ValueError(
+                "sampling: stride_s over 0, per_match and diff_size at least 1, min_diff >= 0"
+            )
         return cfg
 
 
@@ -120,7 +129,8 @@ class DatasetRunConfig:
 
     Attributes:
         name: config name (file stem).
-        root: directory with one folder per match, relative to ``VIDEO_LOCAL_DIR``.
+        root: directory the match folders are named from, relative to
+            ``VIDEO_LOCAL_DIR``; ``.`` when they lie in several source directories.
         glob: pattern of the files inside a match folder.
         out_dir: the dataset directory, relative to the repo root.
         results_dir: where ``eval`` writes its results table.
@@ -189,8 +199,13 @@ class DatasetRunConfig:
                 f"dataset.matches: a match is in one split only, listed twice: {twice}"
             )
         for m in cfg.matches:
+            folder = Path(m.folder)
+            if folder.is_absolute() or ".." in folder.parts or not folder.parts:
+                raise ValueError(f"{m.folder}: a match folder lies under dataset.root")
             if m.split not in SPLITS:
                 raise ValueError(f"{m.folder}: split must be train, valid or test, got {m.split!r}")
+            if m.frames is not None and m.frames < 1:
+                raise ValueError(f"{m.folder}: frames must be at least 1")
         for split in SPLITS:
             if not any(m.split == split for m in cfg.matches):
                 raise ValueError(f"dataset.matches: no match in {split}")
@@ -239,18 +254,29 @@ class DatasetRunConfig:
         """Every path a run or an eval writes to, relative to the repo root."""
         return [self.out_dir, self.results_dir]
 
+    def cap(self, match: Match) -> int:
+        """Frames kept for a match: its own count, or ``sampling.per_match``."""
+        return self.sampling.per_match if match.frames is None else match.frames
+
     def settings(self) -> dict[str, Any]:
         """What fixes the frame list: a frame list sampled under other settings is
         another dataset."""
         return {
             "root": self.root.as_posix(),
             "glob": self.glob,
-            "matches": [{"folder": m.folder, "split": m.split} for m in self.matches],
+            "matches": [
+                {"folder": m.folder, "split": m.split, "frames": self.cap(m)} for m in self.matches
+            ],
             "cut": asdict(self.shots.cut),
             "main_camera": asdict(self.shots.main_camera),
             "sampling": asdict(self.sampling),
             "jpeg_quality": self.jpeg_quality,
         }
+
+
+def stride_frames(stride_s: float, fps: float) -> int:
+    """Frames between two candidates in a file of ``fps`` frames per second, at least 1."""
+    return max(1, round(stride_s * fps))
 
 
 def candidate_frames(first_frame: int, last_frame: int, stride: int) -> list[int]:
@@ -303,16 +329,17 @@ def scan_candidates(
 ) -> list[tuple[int, int]]:
     """The distinct candidate frames of a file: ``(shot number, frame)``, in order.
 
-    Candidates come from the main-camera shots only; the shot number counts every shot
-    of the file from 1.
+    Candidates come from the main-camera shots only, ``sampling.stride_s`` apart at the
+    frame rate of the file; the shot number counts every shot of the file from 1.
 
     Raises:
         ValueError: if the file cannot be opened.
     """
+    stride = stride_frames(sampling.stride_s, probe(path).fps)
     wanted: dict[int, int] = {}
     for number, shot in enumerate(shots, start=1):
         if shot.main_camera:
-            for frame in candidate_frames(shot.first_frame, shot.last_frame, sampling.stride):
+            for frame in candidate_frames(shot.first_frame, shot.last_frame, stride):
                 wanted[frame] = number
     if not wanted:
         return []

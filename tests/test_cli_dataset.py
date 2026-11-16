@@ -110,6 +110,58 @@ def test_run_dataset_samples_frames_and_writes_prelabels(
     assert "m2: 1 files" in printed and "short by 2" in printed
 
 
+def test_a_match_with_its_own_frame_count_gives_that_many(
+    footage: Path, detectors: list[FakeDetector]
+) -> None:
+    raw = _config()
+    raw["dataset"]["matches"][0]["frames"] = 2
+    assert cli._run_dataset("ds", raw) == 0
+    frames = pd.read_parquet(footage / "out" / "ds" / "frames.parquet")
+    assert frames.groupby("match").size().to_dict() == {"m1": 2, "m2": 2, "m3": 4}
+
+
+def _two_sources(tmp_path: Path) -> dict[str, Any]:
+    """The matches of the fixture under ``wyscout/`` and one more under ``streams/``."""
+    _write(tmp_path / "videos" / "streams" / "s1" / "e.avi", [(GRASS, 30)])
+    (tmp_path / "videos" / "notes").mkdir()  # a directory no match lies in is not looked at
+    raw = _config()
+    raw["dataset"]["root"] = "."
+    for match in raw["dataset"]["matches"]:
+        match["folder"] = f"wyscout/{match['folder']}"
+    raw["dataset"]["matches"].append(
+        {"folder": "streams/s1", "competition": "x", "snow": False, "split": "train", "frames": 2}
+    )
+    return raw
+
+
+def test_matches_from_two_source_directories_make_one_dataset(
+    footage: Path, tmp_path: Path, detectors: list[FakeDetector]
+) -> None:
+    (tmp_path / "videos" / "streams" / "s1").mkdir(parents=True)
+    assert cli._run_dataset("ds", _two_sources(tmp_path)) == 0
+    out = footage / "out" / "ds"
+    frames = pd.read_parquet(out / "frames.parquet")
+    assert frames.groupby("match").size().to_dict() == {
+        "streams/s1": 2,
+        "wyscout/m1": 4,
+        "wyscout/m2": 2,
+        "wyscout/m3": 4,
+    }
+    stream = frames[frames["match"] == "streams/s1"]
+    assert set(stream["split"]) == {"train"}
+    assert all(name.startswith("streams_s1__e__") for name in stream["image"])
+    assert all((out / "train" / name).is_file() for name in stream["image"])
+
+
+def test_an_unlisted_folder_in_a_source_directory_stops_the_run(
+    footage: Path, tmp_path: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "videos" / "streams" / "s1").mkdir(parents=True)
+    (tmp_path / "videos" / "streams" / "s2").mkdir()
+    assert cli._run_dataset("ds", _two_sources(tmp_path)) == 1
+    assert "not listed in dataset.matches: ['streams/s2']" in capsys.readouterr().err
+
+
 def test_a_second_run_keeps_the_frame_list(footage: Path, detectors: list[FakeDetector]) -> None:
     assert cli._run_dataset("ds", _config()) == 0
     out = footage / "out" / "ds"
@@ -129,7 +181,7 @@ def test_other_settings_do_not_resample_a_frozen_frame_list(
     for change in ("stride", "split"):
         raw = _config()
         if change == "stride":
-            raw["dataset"]["sampling"]["stride"] = 5
+            raw["dataset"]["sampling"]["stride_s"] = 0.2
         else:
             raw["dataset"]["matches"][0]["split"] = "test"
             raw["dataset"]["matches"][2]["split"] = "train"
@@ -257,6 +309,6 @@ def test_the_dataset_config_of_the_repo_waits_for_its_matches() -> None:
     # With matches named, the rest of the file is a full config.
     raw["dataset"]["matches"] = _raw()["dataset"]["matches"]
     cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
-    assert cfg.classes == CLASSES and cfg.sampling.per_match == 200 and cfg.sampling.stride == 25
-    assert cfg.out_dir == Path("outputs/a6_dataset") and cfg.root == Path("wyscout")
+    assert cfg.classes == CLASSES and cfg.sampling.per_match == 200 and cfg.sampling.stride_s == 1.0
+    assert cfg.out_dir == Path("outputs/a6_dataset") and cfg.root == Path(".")
     assert set(cfg.class_names.values()) == {"player", "referee", "ball"}

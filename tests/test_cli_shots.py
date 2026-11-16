@@ -148,14 +148,27 @@ def test_run_shots_reports_a_broken_file_and_keeps_the_rest(
     assert "m1/broken.avi" in capsys.readouterr().err
 
 
-def test_the_shots_config_of_the_repo_loads() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_shots.yaml").read_text())
-    cfg = ShotsRunConfig.from_dict("a6_shots", raw)
-    assert cfg.root == Path("wyscout") and cfg.table == Path("outputs/a6_shots/shots.parquet")
+@pytest.mark.parametrize(
+    ("name", "root"), [("a6_shots", "wyscout"), ("a6_shots_streams", "streams")]
+)
+def test_the_shots_configs_of_the_repo_load(name: str, root: str) -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
+    cfg = ShotsRunConfig.from_dict(name, raw)
+    assert cfg.root == Path(root) and cfg.table == Path(f"outputs/{name}/shots.parquet")
+    assert cfg.cache_dir.parts[:2] == cfg.sheets_dir.parts[:2] == ("outputs", name)
     # The table comes first: both signals are measured, no criterion decides yet.
     rule = cfg.shots.main_camera
     assert not rule.needs_boxes and rule.green_share_min is None
     assert cfg.detector is not None and "weights" in raw
+
+
+def test_both_sources_are_cut_into_shots_the_same_way() -> None:
+    wyscout, streams = (
+        yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())["shots"]
+        for name in ("a6_shots", "a6_shots_streams")
+    )
+    for key in ("cut", "main_camera", "detector"):
+        assert wyscout[key] == streams[key]
 
 
 def _video_raw(clips: list[dict[str, Any]]) -> dict[str, Any]:

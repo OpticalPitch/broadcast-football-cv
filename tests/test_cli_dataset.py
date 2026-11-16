@@ -1,0 +1,261 @@
+"""A6: the ``dataset:`` run kind end to end on synthetic files, with a fake detector."""
+
+import hashlib
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+from test_dataset import CLASSES, _raw
+from test_shots import GRASS, STAND, _write
+
+from bfcv import cli
+from bfcv.dataset import ANNOTATIONS_FILE, BOX_COLUMNS, FRAME_COLUMNS, DatasetRunConfig
+from bfcv.eval.results import Revision
+from bfcv.interfaces import Detections
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SHA = "fedcba9876543210fedcba9876543210fedcba98"
+
+
+class FakeDetector:
+    """The same boxes on every frame, and a count of the frames it saw."""
+
+    def __init__(self, boxes: list[tuple[int, float, float, float, float]]) -> None:
+        self._boxes = boxes
+        self.calls = 0
+
+    def detect(self, image: np.ndarray, frame_idx: int) -> Detections:
+        self.calls += 1
+        n = len(self._boxes)
+        return Detections(
+            frame_idx=np.full(n, frame_idx, dtype=np.int64),
+            bbox_xyxy_px=np.array([b[1:] for b in self._boxes], dtype=np.float64).reshape(n, 4),
+            score=np.full(n, 0.9),
+            class_id=np.array([b[0] for b in self._boxes], dtype=np.int64),
+        )
+
+
+def _config() -> dict[str, Any]:
+    raw = _raw()
+    raw["dataset"]["sampling"]["min_diff"] = 0.0  # the synthetic scenes barely move
+    return raw
+
+
+@pytest.fixture
+def footage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Three matches under a video directory, a repo root, and fake pre-label detectors."""
+    videos = tmp_path / "videos" / "wyscout"
+    for match in ("m1", "m2", "m3"):
+        (videos / match).mkdir(parents=True)
+    _write(videos / "m1" / "a.avi", [(GRASS, 40), (STAND, 30), (GRASS, 40)])  # 8 candidates
+    _write(videos / "m1" / "b.avi", [(GRASS, 30)])  # 3
+    _write(videos / "m2" / "c.avi", [(GRASS, 20)])  # 2: fewer than per_match
+    _write(videos / "m3" / "d.avi", [(GRASS, 50)])  # 5
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(cli, "REPO_ROOT", repo)
+    monkeypatch.setenv("VIDEO_LOCAL_DIR", str(tmp_path / "videos"))
+    monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))
+    return repo
+
+
+@pytest.fixture
+def detectors(monkeypatch: pytest.MonkeyPatch) -> list[FakeDetector]:
+    players = FakeDetector([(0, 10, 20, 20, 50), (0, 60, 20, 70, 50), (2, 100, 30, 108, 55)])
+    ball = FakeDetector([(1, 80, 40, 84, 44)])
+    monkeypatch.setattr(cli, "_prelabel_detectors", lambda cfg, weights, device: [players, ball])
+    return [players, ball]
+
+
+def test_run_dataset_samples_frames_and_writes_prelabels(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli._run_dataset("ds", _config()) == 0
+    out = footage / "out" / "ds"
+    frames = pd.read_parquet(out / "frames.parquet")
+    assert list(frames.columns) == FRAME_COLUMNS
+    # The same cap for every match; a match with fewer candidates gives what it has.
+    assert frames.groupby("match").size().to_dict() == {"m1": 4, "m2": 2, "m3": 4}
+    assert frames.groupby("match")["split"].first().to_dict() == {
+        "m1": "train",
+        "m2": "valid",
+        "m3": "test",
+    }
+    # The cut is spread over both files of the match, and no frame comes from the stand.
+    assert set(frames[frames["match"] == "m1"]["file"]) == {"a.avi", "b.avi"}
+    assert not frames[(frames["file"] == "a.avi")]["frame_idx"].between(41, 70).any()
+    for f in frames.itertuples():
+        path = out / f.split / f.image
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == f.sha256
+        assert (f.width_px, f.height_px) == (160, 96)
+
+    assert [d.calls for d in detectors] == [10, 10]
+    boxes = pd.read_parquet(out / "prelabels.parquet")
+    assert list(boxes.columns) == [*BOX_COLUMNS, "score"] and len(boxes) == 4 * 10
+    assert set(boxes["class"]) == {"player", "referee", "ball"}
+    coco = json.loads((out / "prelabels" / "train.json").read_text())
+    assert [c["name"] for c in coco["categories"]] == list(CLASSES)
+    assert [i["file_name"] for i in coco["images"]] == frames[frames["split"] == "train"][
+        "image"
+    ].tolist()
+    assert len(coco["annotations"]) == 4 * 4
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["n_frames"] == {"train": 4, "valid": 2, "test": 4}
+    printed = capsys.readouterr().out
+    assert "m2: 1 files" in printed and "short by 2" in printed
+
+
+def test_a_second_run_keeps_the_frame_list(footage: Path, detectors: list[FakeDetector]) -> None:
+    assert cli._run_dataset("ds", _config()) == 0
+    out = footage / "out" / "ds"
+    frames = pd.read_parquet(out / "frames.parquet")
+    first = out / frames["split"].iloc[0] / frames["image"].iloc[0]
+    stamp = first.stat().st_mtime_ns
+    assert cli._run_dataset("ds", _config()) == 0
+    assert first.stat().st_mtime_ns == stamp
+    assert [d.calls for d in detectors] == [10, 10]
+    pd.testing.assert_frame_equal(pd.read_parquet(out / "frames.parquet"), frames)
+
+
+def test_other_settings_do_not_resample_a_frozen_frame_list(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli._run_dataset("ds", _config()) == 0
+    for change in ("stride", "split"):
+        raw = _config()
+        if change == "stride":
+            raw["dataset"]["sampling"]["stride"] = 5
+        else:
+            raw["dataset"]["matches"][0]["split"] = "test"
+            raw["dataset"]["matches"][2]["split"] = "train"
+        capsys.readouterr()
+        assert cli._run_dataset("ds", raw) == 1
+        assert "frozen" in capsys.readouterr().err
+
+
+def test_a_folder_that_is_not_listed_stops_the_run(
+    footage: Path, tmp_path: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "videos" / "wyscout" / "m4").mkdir()
+    assert cli._run_dataset("ds", _config()) == 1
+    assert "not listed in dataset.matches: ['m4']" in capsys.readouterr().err
+    raw = _config()
+    shutil.rmtree(tmp_path / "videos" / "wyscout" / "m4")
+    raw["dataset"]["matches"].append(
+        {"folder": "m9", "competition": "x", "snow": False, "split": "train"}
+    )
+    assert cli._run_dataset("ds", raw) == 1
+    assert "listed but not found: ['m9']" in capsys.readouterr().err
+
+
+def test_run_dataset_writes_nothing_under_data(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = _config()
+    raw["dataset"]["out_dir"] = "data/ds"
+    assert cli._run_dataset("ds", raw) == 1
+    assert cli._eval_dataset("ds", raw) == 1
+    assert capsys.readouterr().err.count("writes nothing under data/") == 2
+
+
+def _correct(out: Path, split: str) -> None:
+    """Hand back the pre-labels of a split with the first referee box removed."""
+    coco = json.loads((out / "prelabels" / f"{split}.json").read_text())
+    referee = next(c["id"] for c in coco["categories"] if c["name"] == "referee")
+    drop = next(a["id"] for a in coco["annotations"] if a["category_id"] == referee)
+    coco["annotations"] = [a for a in coco["annotations"] if a["id"] != drop]
+    (out / "corrected").mkdir(exist_ok=True)
+    (out / "corrected" / f"{split}.json").write_text(json.dumps(coco))
+
+
+def test_eval_dataset_waits_for_every_split(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli._run_dataset("ds", _config()) == 0
+    out = footage / "out" / "ds"
+    _correct(out, "train")
+    capsys.readouterr()
+    assert cli._eval_dataset("ds", _config()) == 1
+    printed = capsys.readouterr()
+    assert "valid: not corrected yet" in printed.out and "test: not corrected yet" in printed.out
+    assert (out / "train" / ANNOTATIONS_FILE).is_file()
+    assert json.loads((out / "manifest.json").read_text())["dataset_sha256"] is None
+
+
+def test_eval_dataset_checks_the_labels_and_writes_the_training_layout(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli._run_dataset("ds", _config()) == 0
+    out = footage / "out" / "ds"
+    for split in ("train", "valid", "test"):
+        _correct(out, split)
+    assert cli._eval_dataset("ds", _config()) == 0
+
+    labels = pd.read_parquet(out / "labels.parquet")
+    assert list(labels.columns) == BOX_COLUMNS and len(labels) == 4 * 10 - 3
+    for split, n_frames in (("train", 4), ("valid", 2), ("test", 4)):
+        coco = json.loads((out / split / ANNOTATIONS_FILE).read_text())
+        assert len(coco["images"]) == n_frames and len(coco["annotations"]) == 4 * n_frames - 1
+        assert all((out / split / i["file_name"]).is_file() for i in coco["images"])
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert set(manifest["labels_sha256"]) == {"train", "valid", "test"}
+    assert len(manifest["dataset_sha256"]) == 64
+
+    results = pd.read_parquet(footage / "out" / "eval" / f"ds__{SHA[:12]}.parquet")
+    train = results[results["variant"] == "train"].set_index("metric")["value"]
+    assert train["frames"] == 4 and train["boxes_player"] == 8 and train["boxes_referee"] == 3
+    assert train["boxes_ball"] == 4 and train["boxes_goalkeeper"] == 0
+    assert train["prelabel_boxes"] == 16 and train["removed"] == 1 and train["kept"] == 15
+    assert "dataset checksum" in capsys.readouterr().out
+
+    # The same labels give the same checksum; an edit gives another.
+    assert cli._eval_dataset("ds", _config()) == 0
+    again = json.loads((out / "manifest.json").read_text())
+    assert again["dataset_sha256"] == manifest["dataset_sha256"]
+    _correct(out, "train")
+    coco = json.loads((out / "corrected" / "train.json").read_text())
+    coco["annotations"].pop()
+    (out / "corrected" / "train.json").write_text(json.dumps(coco))
+    assert cli._eval_dataset("ds", _config()) == 0
+    changed = json.loads((out / "manifest.json").read_text())
+    assert changed["dataset_sha256"] != manifest["dataset_sha256"]
+
+
+def test_eval_dataset_stops_on_a_changed_image_or_a_bad_file(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli._run_dataset("ds", _config()) == 0
+    out = footage / "out" / "ds"
+    for split in ("train", "valid", "test"):
+        _correct(out, split)
+    coco = json.loads((out / "corrected" / "valid.json").read_text())
+    coco["categories"].append({"id": 99, "name": "coach"})
+    (out / "corrected" / "valid.json").write_text(json.dumps(coco))
+    capsys.readouterr()
+    assert cli._eval_dataset("ds", _config()) == 1
+    assert "unknown category 'coach'" in capsys.readouterr().err
+    assert not (out / "valid" / ANNOTATIONS_FILE).exists()
+
+    frames = pd.read_parquet(out / "frames.parquet")
+    victim = out / frames["split"].iloc[0] / frames["image"].iloc[0]
+    victim.write_bytes(victim.read_bytes() + b"x")
+    assert cli._eval_dataset("ds", _config()) == 1
+    assert "differs from the frame list" in capsys.readouterr().err
+
+
+def test_the_dataset_config_of_the_repo_waits_for_its_matches() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
+    assert raw["dataset"]["matches"] == [] and raw["dataset"]["split_frozen"] is False
+    with pytest.raises(ValueError, match="names no match"):
+        DatasetRunConfig.from_dict("a6_dataset", raw)
+    # With matches named, the rest of the file is a full config.
+    raw["dataset"]["matches"] = _raw()["dataset"]["matches"]
+    cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
+    assert cfg.classes == CLASSES and cfg.sampling.per_match == 200 and cfg.sampling.stride == 25
+    assert cfg.out_dir == Path("outputs/a6_dataset") and cfg.root == Path("wyscout")
+    assert set(cfg.class_names.values()) == {"player", "referee", "ball"}

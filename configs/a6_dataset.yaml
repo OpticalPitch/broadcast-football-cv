@@ -1,0 +1,81 @@
+# A6, PR 3: the detector dataset from the Wyscout event clips. Frames from main-camera
+# shots only, split by MATCH, pre-labelled by the current detector and corrected by hand
+# in CVAT (self-hosted). `bfcv run a6_dataset` samples and pre-labels, `bfcv eval
+# a6_dataset` checks the corrected COCO exports and writes the layout a training run reads.
+#
+# Training and evaluation data for the detector by the owner decision of 2026-11-16
+# (Project 1 plan, L1); licence state UNVERIFIED (docs/licensing.md, Table 3). Everything
+# is written under outputs/, nothing is committed, nothing is shown.
+device: cpu  # the detectors of the pre-labels; mps is fine, nothing here is a golden
+
+weights:  # the current detector: pre-labels, and the box signal of the main-camera rule
+  repo_id: Adit-jain/soccana
+  filename: Model/weights/best.pt
+  revision: 305936007fe7d19ea528d73d08ccd7e70d088adf  # main @ 2025-08-30
+
+dataset:
+  root: wyscout  # under VIDEO_LOCAL_DIR, one folder per match
+  glob: "*.mp4"  # the files inside a match folder
+  out_dir: outputs/a6_dataset  # frames, pre-labels, corrected labels, the training layout
+  results_dir: outputs/eval
+  jpeg_quality: 95
+  classes: [player, goalkeeper, referee, ball]  # category ids 1 to 4 in this order
+
+  # The split, by match. Decided 2026-11-16: 5 train, 1 valid, 3 test; test holds the snow
+  # match, one Eliteserien match without snow and one EFL match. The folders are named
+  # here once the footage is in place, the owner approves the table, and `split_frozen`
+  # is set to true before any training. A run refuses a folder that is not listed.
+  #   - {folder: <name>, competition: Eliteserien, team: <followed team>, snow: false, split: train}
+  split_frozen: false
+  matches: []
+
+  shots:  # as chosen on the shot table (a6_shots); starting values until then
+    cut:
+      width_px: 160
+      bins: [16, 4, 4]
+      threshold: 0.3
+      ratio: 3.0
+      window: 12
+      min_shot_frames: 12
+    main_camera:
+      sample_frames: 5
+      green_lo: [35, 40, 40]
+      green_hi: [85, 255, 255]
+      green_share_min: null
+      box_height_lo: null
+      box_height_hi: null
+      min_boxes: null
+    detector:  # player boxes for the box signal; null if the rule uses none
+      classes: [0]
+      conf: 0.25
+      imgsz: 1280
+      augment: false
+      agnostic_nms: true
+
+  sampling:
+    stride: 25  # one candidate per second at 25 fps; starting value
+    # A candidate is dropped when its mean absolute grey difference to the last kept frame
+    # of the same shot is under this, so a static stretch gives one frame. Starting value.
+    min_diff: 6.0
+    diff_size: [64, 36]  # width, height the frames are scaled to for that difference
+    per_match: 200  # decided 2026-11-16: the same cap for every match, 1800 in total
+    seed: 0
+
+  prelabel:  # the current detector, pipeline settings
+    player:
+      classes: [0, 2]  # player, referee; Soccana has no goalkeeper class
+      conf: 0.25
+      imgsz: 1280
+      augment: true
+      agnostic_nms: true
+    ball:
+      classes: [1]
+      conf: 0.25
+      imgsz: 1280
+      augment: false
+      agnostic_nms: false
+      tiles:  # 8 tiles at 1920x1080, as the corner ball stage of the pipeline
+        tile_px: 640
+        overlap: 0.2
+        nms_iou: 0.5
+    class_names: {0: player, 1: ball, 2: referee}  # goalkeepers are relabelled by hand

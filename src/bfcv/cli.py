@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
+import json
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -25,11 +27,28 @@ from bfcv.calibration import (
     tvcalib_root,
 )
 from bfcv.click import ClickSession, run_click_window
+from bfcv.dataset import (
+    BOX_COLUMNS,
+    FRAME_COLUMNS,
+    SPLITS,
+    DatasetRunConfig,
+    coco_dict,
+    dataset_checksum,
+    even_cut,
+    frames_checksum,
+    image_name,
+    import_corrected,
+    label_changes,
+    prelabel_image,
+    scan_candidates,
+    write_images,
+)
 from bfcv.detection import (
     SoccanaWeights,
     UltralyticsDetector,
     UltralyticsTracker,
     YoloPredictConfig,
+    load_yolo,
     resolve_weights,
 )
 from bfcv.determinism import set_deterministic
@@ -48,7 +67,7 @@ from bfcv.eval.heldout import (
 from bfcv.eval.heldout import result_rows as heldout_result_rows
 from bfcv.eval.results import git_revision, results_table, write_results
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
-from bfcv.interfaces import FrameClassifier, FrameMotion, TeamAssigner
+from bfcv.interfaces import Detector, FrameClassifier, FrameMotion, TeamAssigner
 from bfcv.io import ClipFrames as ClipImages
 from bfcv.io import (
     ClipInfo,
@@ -80,6 +99,7 @@ from bfcv.shots import (
     load_or_detect,
     shot_thumbnails,
 )
+from bfcv.tiling import TileConfig, TiledDetector
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.attribution import (
@@ -341,6 +361,8 @@ def _run(config: str) -> int:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
+    if "dataset" in raw:
+        return _run_dataset(path.stem, raw)
     if "shots" in raw:
         return _run_shots(path.stem, raw)
     if "videos" in raw:
@@ -413,6 +435,276 @@ def _shot_rows(file: str, shots: Sequence[Shot]) -> list[dict[str, Any]]:
         }
         for i, s in enumerate(shots, start=1)
     ]
+
+
+def _prelabel_detectors(
+    cfg: DatasetRunConfig, weights: Mapping[str, Any], device: str
+) -> list[Detector]:
+    """The detectors behind the pre-labels (A6): the current detector for players and
+    referees, and for the ball, on tiles if the config says so. One loaded model."""
+    model = load_yolo(resolve_weights(SoccanaWeights(**weights)))
+    player = UltralyticsDetector(model, YoloPredictConfig.from_dict(cfg.prelabel["player"], device))
+    ball_section = cfg.prelabel["ball"]
+    ball: Detector = UltralyticsDetector(model, YoloPredictConfig.from_dict(ball_section, device))
+    if ball_section.get("tiles") is not None:
+        ball = TiledDetector(ball, TileConfig.from_dict(ball_section["tiles"]))
+    return [player, ball]
+
+
+def _dataset_protected(cfg: DatasetRunConfig) -> bool:
+    """True, with a message, if the config would write under data/."""
+    data = (REPO_ROOT / "data").resolve()
+    protected = [p for p in cfg.written() if (REPO_ROOT / p).resolve().is_relative_to(data)]
+    if protected:
+        print(
+            f"bfcv: a dataset run writes nothing under data/: {', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+    return bool(protected)
+
+
+def _sample_dataset(
+    cfg: DatasetRunConfig, root: Path, heights: PlayerHeights | None
+) -> pd.DataFrame:
+    """Sample the frames of every match and write their images; the frame list.
+
+    Raises:
+        ValueError: if a match has no file, a file cannot be read, or two frames would
+            get the same image name.
+    """
+    out = REPO_ROOT / cfg.out_dir
+    rows: list[dict[str, Any]] = []
+    for match in cfg.matches:
+        files = sorted(p for p in (root / match.folder).glob(cfg.glob) if p.is_file())
+        if not files:
+            raise ValueError(f"{match.folder}: no file matches {cfg.glob}")
+        candidates: list[tuple[Path, int, int]] = []
+        n_shots = n_main = 0
+        for path in files:
+            cache = REPO_ROOT / cfg.shots_cache / match.folder / f"{path.name}.json"
+            shots = load_or_detect(path, cfg.shots, cache, heights)
+            n_shots += len(shots)
+            n_main += sum(s.main_camera for s in shots)
+            candidates += [(path, n, f) for n, f in scan_candidates(path, shots, cfg.sampling)]
+        picked = [
+            candidates[i]
+            for i in even_cut(len(candidates), cfg.sampling.per_match, cfg.sampling.seed)
+        ]
+        for path in files:
+            mine = [(n, f) for p, n, f in picked if p == path]
+            names = [image_name(match.folder, path.name, f) for _, f in mine]
+            info = write_images(
+                path,
+                [f for _, f in mine],
+                [out / match.split / name for name in names],
+                cfg.jpeg_quality,
+            )
+            rows += [
+                {
+                    "split": match.split,
+                    "match": match.folder,
+                    "file": path.name,
+                    "shot": n,
+                    "frame_idx": f,
+                    "image": name,
+                    "width_px": w,
+                    "height_px": h,
+                    "sha256": sha,
+                }
+                for (n, f), name, (w, h, sha) in zip(mine, names, info, strict=True)
+            ]
+        short = cfg.sampling.per_match - len(picked)
+        print(
+            f"  {match.folder}: {len(files)} files, {n_main} of {n_shots} shots main camera, "
+            f"{len(candidates)} candidates, {len(picked)} frames"
+            + (f", short by {short}" if short > 0 else ""),
+            flush=True,
+        )
+    frames = pd.DataFrame(rows, columns=FRAME_COLUMNS)
+    twice = frames["image"][frames["image"].duplicated()]
+    if len(twice) > 0:
+        raise ValueError(f"two frames share the image name {twice.iloc[0]}; rename a file")
+    return frames
+
+
+def _run_dataset(name: str, raw: Mapping[str, Any]) -> int:
+    """A6: sample frames from the main-camera shots of every match, split by match, and
+    pre-label them with the current detector, in COCO format for an annotation tool."""
+    cfg = DatasetRunConfig.from_dict(name, raw)
+    if _dataset_protected(cfg):
+        return 1
+    try:
+        root = video_root(REPO_ROOT / ".env") / cfg.root
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    on_disk = {p.name for p in root.iterdir() if p.is_dir()} if root.is_dir() else set()
+    listed = {m.folder for m in cfg.matches}
+    if on_disk != listed:
+        print(
+            f"bfcv run: the folders under {root} and dataset.matches differ. "
+            f"not listed in dataset.matches: {sorted(on_disk - listed)}; "
+            f"listed but not found: {sorted(listed - on_disk)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    out = REPO_ROOT / cfg.out_dir
+    settings = json.loads(json.dumps(cfg.settings()))
+    device = str(raw["device"])
+    print(f"config {cfg.name}  matches {len(cfg.matches)}", flush=True)
+    if (REPO_ROOT / cfg.frames).is_file():
+        manifest = json.loads((REPO_ROOT / cfg.manifest).read_text())
+        if manifest["settings"] != settings:
+            print(
+                f"bfcv run: the frame list in {cfg.out_dir} was sampled under other settings "
+                "and is frozen. Give the changed config another out_dir.",
+                file=sys.stderr,
+            )
+            return 1
+        frames = pd.read_parquet(REPO_ROOT / cfg.frames)
+        print(f"frame list kept: {len(frames)} frames ({cfg.frames})", flush=True)
+    else:
+        heights = (
+            None
+            if cfg.shots_detector is None
+            else _player_heights(raw["weights"], cfg.shots_detector, device)
+        )
+        try:
+            frames = _sample_dataset(cfg, root, heights)
+        except (OSError, ValueError) as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        out.mkdir(parents=True, exist_ok=True)
+        frames.to_parquet(REPO_ROOT / cfg.frames, engine="pyarrow", index=False)
+        manifest = {
+            "settings": settings,
+            "frames_sha256": frames_checksum(frames),
+            "n_frames": {s: int((frames["split"] == s).sum()) for s in SPLITS},
+            "labels_sha256": {},
+            "dataset_sha256": None,
+        }
+        (REPO_ROOT / cfg.manifest).write_text(json.dumps(manifest, indent=2))
+        print(f"wrote: {REPO_ROOT / cfg.frames} ({len(frames)} frames)", flush=True)
+
+    if (REPO_ROOT / cfg.prelabel_boxes).is_file():
+        print(f"pre-labels kept ({cfg.prelabel_boxes})", flush=True)
+    else:
+        detectors = _prelabel_detectors(cfg, raw["weights"], device)
+        rows = []
+        for f in frames.itertuples(index=False):
+            image = cv2.imread(str(out / f.split / f.image))
+            if image is None:
+                print(f"bfcv run: cannot read {out / f.split / f.image}", file=sys.stderr)
+                return 1
+            rows += [
+                [f.split, f.image, *box]
+                for box in prelabel_image(detectors, cfg.class_names, image)
+            ]
+        boxes = pd.DataFrame(rows, columns=[*BOX_COLUMNS, "score"])
+        boxes.to_parquet(REPO_ROOT / cfg.prelabel_boxes, engine="pyarrow", index=False)
+        for split in SPLITS:
+            path = REPO_ROOT / cfg.prelabels(split)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            coco = coco_dict(frames[frames["split"] == split], boxes, cfg.classes)
+            path.write_text(json.dumps(coco, indent=1))
+            print(f"wrote: {path} ({len(coco['annotations'])} boxes)", flush=True)
+    print(
+        "next: correct each split in the annotation tool and export it as COCO to "
+        + ", ".join(str(cfg.corrected(s)) for s in SPLITS)
+        + f"; then `bfcv eval {cfg.name}`"
+    )
+    return 0
+
+
+def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
+    """A6: check the corrected labels against the frozen frame list, write them in the
+    layout a training run reads, and count what the correction changed."""
+    cfg = DatasetRunConfig.from_dict(name, raw)
+    if _dataset_protected(cfg):
+        return 1
+    out = REPO_ROOT / cfg.out_dir
+    needed = [cfg.frames, cfg.manifest, cfg.prelabel_boxes]
+    if not all((REPO_ROOT / p).is_file() for p in needed):
+        print(
+            f"bfcv eval: no dataset in {cfg.out_dir}; `bfcv run {cfg.name}` first", file=sys.stderr
+        )
+        return 1
+    frames = pd.read_parquet(REPO_ROOT / cfg.frames)
+    prelabels = pd.read_parquet(REPO_ROOT / cfg.prelabel_boxes)
+    manifest = json.loads((REPO_ROOT / cfg.manifest).read_text())
+    for f in frames.itertuples(index=False):
+        path = out / f.split / f.image
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != f.sha256:
+            print(f"bfcv eval: {path} is missing or differs from the frame list", file=sys.stderr)
+            return 1
+    if frames_checksum(frames) != manifest["frames_sha256"]:
+        print(f"bfcv eval: {cfg.frames} differs from its manifest", file=sys.stderr)
+        return 1
+
+    rows_out: list[dict[str, Any]] = []
+    labels: list[pd.DataFrame] = []
+    labels_sha: dict[str, str] = {}
+    problems: list[str] = []
+    waiting: list[str] = []
+    failed = False
+    for split in SPLITS:
+        corrected = REPO_ROOT / cfg.corrected(split)
+        if not corrected.is_file():
+            waiting.append(split)
+            print(f"{split}: not corrected yet ({cfg.corrected(split)} is missing)", flush=True)
+            continue
+        split_frames = frames[frames["split"] == split]
+        try:
+            boxes, notes = import_corrected(
+                json.loads(corrected.read_text()), split_frames, cfg.classes
+            )
+        except (KeyError, ValueError) as e:
+            print(f"bfcv eval: {cfg.corrected(split)}: {e}", file=sys.stderr)
+            failed = True
+            continue
+        text = json.dumps(coco_dict(split_frames, boxes, cfg.classes), indent=1)
+        (REPO_ROOT / cfg.annotations(split)).write_text(text)
+        labels_sha[split] = hashlib.sha256(text.encode()).hexdigest()
+        labels.append(boxes)
+        problems += notes
+        before = prelabels[prelabels["split"] == split]
+        numbers: dict[str, float] = {"frames": len(split_frames)}
+        numbers |= {f"boxes_{c}": int((boxes["class"] == c).sum()) for c in cfg.classes}
+        numbers["prelabel_boxes"] = len(before)
+        numbers |= label_changes(before, boxes, match_iou=0.5, same_iou=0.9)
+        rows_out += [
+            {"check": "dataset", "variant": split, "metric": m, "value": float(v)}
+            for m, v in numbers.items()
+        ]
+
+    complete = not waiting and not failed
+    manifest["labels_sha256"] = labels_sha
+    manifest["dataset_sha256"] = (
+        dataset_checksum(manifest["frames_sha256"], labels_sha) if complete else None
+    )
+    (REPO_ROOT / cfg.manifest).write_text(json.dumps(manifest, indent=2))
+    if labels:
+        pd.concat(labels, ignore_index=True).to_parquet(
+            REPO_ROOT / cfg.labels, engine="pyarrow", index=False
+        )
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows_out, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    if rows_out:
+        wide = df.pivot(index="metric", columns="variant", values="value")
+        print(wide.loc[list(dict.fromkeys(df["metric"]))].to_string())
+    for line in problems[:20]:
+        print(f"  note: {line}")
+    if len(problems) > 20:
+        print(f"  and {len(problems) - 20} more notes")
+    print(f"wrote: {written}")
+    if complete:
+        frozen = "frozen" if cfg.split_frozen else "NOT frozen (dataset.split_frozen)"
+        print(f"dataset checksum {manifest['dataset_sha256']}  split {frozen}")
+    return 0 if complete else 1
 
 
 def _run_shots(name: str, raw: Mapping[str, Any]) -> int:
@@ -3009,6 +3301,8 @@ def _eval(config: str) -> int:
         return _eval_contact(ContactRunConfig.from_dict(path.stem, raw))
     if "heldout" in raw:
         return _eval_heldout(path.stem, raw)
+    if "dataset" in raw:
+        return _eval_dataset(path.stem, raw)
     cfg = load_eval_config(path)
     try:
         rows = run_eval(cfg, REPO_ROOT)

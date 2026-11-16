@@ -39,6 +39,9 @@ from bfcv.detection import (
     load_yolo,
     resolve_weights,
 )
+from bfcv.detection_rfdetr import RFDetrConfig, RFDetrDetector, RFDetrWeights, load_rfdetr
+from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
+from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
 from bfcv.interfaces import (
     BallPosition,
     BallTrack,
@@ -70,7 +73,7 @@ from bfcv.team_embedding import (
     HfImageEmbedder,
 )
 from bfcv.tiling import TileConfig, TiledDetector
-from bfcv.tracking import UntrackedDetector
+from bfcv.tracking import ByteTrackConfig, ByteTrackTracker, UntrackedDetector
 
 # Columns of ``ball_positions.parquet``, also written when no clip has a ball.
 BALL_COLUMNS = [
@@ -127,21 +130,24 @@ class BallDetectorConfig:
     """A2 ball stage: raw ``predict`` without ByteTrack, gated per action class.
 
     Attributes:
-        predict: detector arguments.
+        predict: Ultralytics detector arguments; None when the config names another
+            detector backend, which reads ``classes`` and ``conf`` of the section itself.
         max_frame: the ball detector runs on frames ``1..max_frame`` only.
         pitch_margin_m: candidates up to this far outside the pitch are kept.
         by_action: settings per set-piece action class.
     """
 
-    predict: YoloPredictConfig
+    predict: YoloPredictConfig | None
     max_frame: int
     pitch_margin_m: float
     by_action: Mapping[str, BallActionConfig]
 
     @classmethod
-    def from_dict(cls, d: Mapping[str, Any], device: str) -> BallDetectorConfig:
+    def from_dict(
+        cls, d: Mapping[str, Any], device: str, *, yolo: bool = True
+    ) -> BallDetectorConfig:
         return cls(
-            predict=YoloPredictConfig.from_dict(d, device),
+            predict=YoloPredictConfig.from_dict(d, device) if yolo else None,
             max_frame=int(d["max_frame"]),
             pitch_margin_m=float(d["pitch_margin_m"]),
             by_action={str(a): BallActionConfig.from_dict(v) for a, v in d["by_action"].items()},
@@ -165,6 +171,63 @@ class BallFallbackConfig:
 
 
 @dataclass(frozen=True)
+class DetectorBackendConfig:
+    """The ``detector`` section (L1 option (b)): another detector and tracker than the
+    Ultralytics path, behind the same ``Detector`` and ``Tracker`` protocols.
+
+    The classes and thresholds stay where the pipeline config has them:
+    ``player_tracker.classes`` and ``.conf``, ``ball_detector.classes`` and ``.conf``.
+
+    Attributes:
+        backend: ``rfdetr``, the only one.
+        weights: checkpoint under ``RFDETR_WEIGHTS_DIR``, pinned by checksum.
+        resolution: square input size in pixels, None for the checkpoint's own.
+        player: detector arguments for players and referees.
+        ball: detector arguments for the ball.
+        tracker: standalone ByteTrack arguments for the player tracker.
+        device: torch device.
+    """
+
+    backend: str
+    weights: RFDetrWeights
+    resolution: int | None
+    player: RFDetrConfig
+    ball: RFDetrConfig
+    tracker: ByteTrackConfig
+    device: str
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any], device: str) -> DetectorBackendConfig:
+        """Read ``detector``, and ``classes`` and ``conf`` of ``player_tracker`` and
+        ``ball_detector``, from a whole pipeline config."""
+        s = d["detector"]
+        if s["backend"] != "rfdetr":
+            raise ValueError(
+                f"unknown detector.backend {s['backend']!r}; use rfdetr, or leave the "
+                "section out for the Ultralytics path"
+            )
+        if "ball_detector" not in d:
+            raise ValueError("a detector backend needs ball_detector (A2), not ball_tracker")
+        class_map = {int(k): int(v) for k, v in s["class_map"].items()}
+        nms_iou = s.get("agnostic_nms_iou")
+        resolution = s.get("resolution")
+        sha = s["weights"].get("sha256")
+        return cls(
+            backend=str(s["backend"]),
+            weights=RFDetrWeights(
+                file=str(s["weights"]["file"]), sha256=None if sha is None else str(sha)
+            ),
+            resolution=None if resolution is None else int(resolution),
+            player=RFDetrConfig.from_dict(
+                d["player_tracker"], class_map, None if nms_iou is None else float(nms_iou)
+            ),
+            ball=RFDetrConfig.from_dict(d["ball_detector"], class_map, None),
+            tracker=ByteTrackConfig.from_dict(s["tracker"]),
+            device=device,
+        )
+
+
+@dataclass(frozen=True)
 class PipelineConfig:
     """One experiment, loaded from ``configs/<name>.yaml``.
 
@@ -178,12 +241,13 @@ class PipelineConfig:
             is centred on frame ``frame_window + 1`` (clipped to the clip length).
         fitting_window: frames ``1..fitting_window`` are tracked and used to fit
             team clusters.
-        weights: detector weights.
+        weights: Ultralytics detector weights; None with a ``detector`` backend.
         player_class: detector class id of players.
         referee_class: detector class id of referees.
         player_pitch_margin_m: player rows are kept if their foot point lands at
             most this far outside the pitch (thesis 0). Referee rows stay strict.
-        player_tracker: tracker arguments for players and referees.
+        player_tracker: Ultralytics tracker arguments for players and referees; None
+            with a ``detector`` backend.
         ball_tracker: thesis ball stage, ByteTrack arguments for the ball. Exactly
             one of ``ball_tracker`` and ``ball_detector`` is set.
         ball_detector: A2 ball stage, raw detector and gates per action class.
@@ -198,6 +262,9 @@ class PipelineConfig:
         pitch_control: pitch control model settings.
         max_loss_ndc: the loss guard (H1c, ``calibration_guard.max_loss_ndc``): a frame
             whose TVCalib loss is over it has no usable homography. None for no guard.
+        detector: another detector and tracker backend (L1 option (b), ``detector``
+            section); None for the Ultralytics path, which every config without the
+            section takes.
     """
 
     name: str
@@ -207,11 +274,11 @@ class PipelineConfig:
     actions: tuple[str, ...]
     frame_window: int
     fitting_window: int
-    weights: SoccanaWeights
+    weights: SoccanaWeights | None
     player_class: int
     referee_class: int
     player_pitch_margin_m: float
-    player_tracker: YoloTrackConfig
+    player_tracker: YoloTrackConfig | None
     ball_tracker: YoloTrackConfig | None
     ball_detector: BallDetectorConfig | None
     team: HsvKMeansConfig | EmbeddingTeamConfig
@@ -220,10 +287,12 @@ class PipelineConfig:
     ball_fallback: BallFallbackConfig | None
     pitch_control: PitchControlConfig
     max_loss_ndc: float | None
+    detector: DetectorBackendConfig | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PipelineConfig:
         device = str(d["device"])
+        backend = DetectorBackendConfig.from_dict(d, device) if "detector" in d else None
         cfg = cls(
             name=name,
             seed=int(d["seed"]),
@@ -232,18 +301,22 @@ class PipelineConfig:
             actions=tuple(d["cohort"]["actions"]),
             frame_window=int(d["windows"]["frame_window"]),
             fitting_window=int(d["windows"]["fitting_window"]),
-            weights=SoccanaWeights(**d["weights"]),
+            weights=None if backend is not None else SoccanaWeights(**d["weights"]),
             player_class=int(d["player_class"]),
             referee_class=int(d["referee_class"]),
             player_pitch_margin_m=float(d["player_pitch_margin_m"]),
-            player_tracker=YoloTrackConfig.from_dict(d["player_tracker"], device),
+            player_tracker=(
+                None
+                if backend is not None
+                else YoloTrackConfig.from_dict(d["player_tracker"], device)
+            ),
             ball_tracker=(
                 YoloTrackConfig.from_dict(d["ball_tracker"], device)
                 if "ball_tracker" in d
                 else None
             ),
             ball_detector=(
-                BallDetectorConfig.from_dict(d["ball_detector"], device)
+                BallDetectorConfig.from_dict(d["ball_detector"], device, yolo=backend is None)
                 if "ball_detector" in d
                 else None
             ),
@@ -257,8 +330,10 @@ class PipelineConfig:
             max_loss_ndc=(
                 float(d["calibration_guard"]["max_loss_ndc"]) if "calibration_guard" in d else None
             ),
+            detector=backend,
         )
-        if cfg.player_tracker.classes != (cfg.player_class, cfg.referee_class):
+        tracked = backend.player.classes if backend is not None else cfg.player_tracker.classes
+        if tracked != (cfg.player_class, cfg.referee_class):
             raise ValueError("player_tracker.classes must be [player_class, referee_class]")
         if (cfg.ball_tracker is None) == (cfg.ball_detector is None):
             raise ValueError("set exactly one of ball_tracker (thesis) and ball_detector (A2)")
@@ -340,8 +415,15 @@ def _ball_stages(cfg: PipelineConfig, weights_path: Path, repo_root: Path) -> di
         return dict.fromkeys(cfg.actions, thesis)
 
     bd = cfg.ball_detector
+    assert bd is not None and bd.predict is not None  # checked in PipelineConfig.from_dict
+    return _a2_ball_stages(cfg, UltralyticsDetector(load_yolo(weights_path), bd.predict), repo_root)
+
+
+def _a2_ball_stages(cfg: PipelineConfig, raw: Detector, repo_root: Path) -> dict[str, BallStage]:
+    """The A2 ball stage per action class over a raw ball detector: tiles, the gated
+    locator, the click fallback and the per-frame track, as the config has them."""
+    bd = cfg.ball_detector
     assert bd is not None  # checked in PipelineConfig.from_dict
-    raw = UltralyticsDetector(load_yolo(weights_path), bd.predict)
     clicks = (
         None
         if cfg.ball_fallback is None
@@ -369,13 +451,37 @@ def _ball_stages(cfg: PipelineConfig, weights_path: Path, repo_root: Path) -> di
 
 def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool = False) -> Stages:
     """Instantiate the stages. Loads the player and ball detector copies from the
-    pinned weights."""
+    pinned weights. A config with a ``detector`` section gets that backend's detector
+    and a standalone ByteTrack in their place; everything else is built the same."""
+    if cfg.detector is not None:
+        return _backend_stages(cfg, cfg.detector, repo_root, local_files_only)
+    assert cfg.weights is not None and cfg.player_tracker is not None  # no backend
     weights_path = resolve_weights(cfg.weights, local_files_only=local_files_only)
     return Stages(
         calibrator=TVCalibCache(repo_root / cfg.homographies, cfg.max_loss_ndc),
         player=UltralyticsTracker.from_weights(weights_path, cfg.player_tracker),
         teams=team_assigner(cfg.team, local_files_only=local_files_only),
         ball=_ball_stages(cfg, weights_path, repo_root),
+    )
+
+
+def _backend_stages(
+    cfg: PipelineConfig, backend: DetectorBackendConfig, repo_root: Path, local_files_only: bool
+) -> Stages:
+    """Stages on the RF-DETR backend: one model from a local, checksum-pinned file for
+    players and ball, and a standalone ByteTrack for the players. Nothing is downloaded.
+
+    Raises:
+        RuntimeError, FileNotFoundError, ValueError: if the weights directory, the file
+            or its pinned checksum is missing or wrong.
+    """
+    path = resolve_rfdetr_weights(backend.weights, rfdetr_weights_root(repo_root / ".env"))
+    model = load_rfdetr(path, backend.device, backend.resolution)
+    return Stages(
+        calibrator=TVCalibCache(repo_root / cfg.homographies, cfg.max_loss_ndc),
+        player=ByteTrackTracker(RFDetrDetector(model, backend.player), backend.tracker),
+        teams=team_assigner(cfg.team, local_files_only=local_files_only),
+        ball=_a2_ball_stages(cfg, RFDetrDetector(model, backend.ball), repo_root),
     )
 
 

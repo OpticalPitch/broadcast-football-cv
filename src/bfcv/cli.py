@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import functools
+import hashlib
+import json
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -12,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 import pandas as pd
 import yaml
@@ -24,7 +27,33 @@ from bfcv.calibration import (
     tvcalib_root,
 )
 from bfcv.click import ClickSession, run_click_window
-from bfcv.detection import UltralyticsDetector, UltralyticsTracker, resolve_weights
+from bfcv.dataset import (
+    BOX_COLUMNS,
+    FRAME_COLUMNS,
+    SPLITS,
+    DatasetRunConfig,
+    coco_dict,
+    dataset_checksum,
+    even_cut,
+    frames_checksum,
+    image_name,
+    import_corrected,
+    label_changes,
+    prelabel_image,
+    scan_candidates,
+    write_images,
+)
+from bfcv.detection import (
+    SoccanaWeights,
+    UltralyticsDetector,
+    UltralyticsTracker,
+    YoloPredictConfig,
+    load_yolo,
+    resolve_weights,
+)
+from bfcv.detection_rfdetr import load_rfdetr
+from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
+from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
@@ -41,7 +70,7 @@ from bfcv.eval.heldout import (
 from bfcv.eval.heldout import result_rows as heldout_result_rows
 from bfcv.eval.results import git_revision, results_table, write_results
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
-from bfcv.interfaces import FrameClassifier, FrameMotion, TeamAssigner
+from bfcv.interfaces import Detector, FrameClassifier, FrameMotion, TeamAssigner
 from bfcv.io import ClipFrames as ClipImages
 from bfcv.io import (
     ClipInfo,
@@ -65,6 +94,15 @@ from bfcv.pipeline import (
     write_run,
 )
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
+from bfcv.shots import (
+    PlayerHeights,
+    Shot,
+    ShotsRunConfig,
+    contact_sheet,
+    load_or_detect,
+    shot_thumbnails,
+)
+from bfcv.tiling import TileConfig, TiledDetector
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.attribution import (
@@ -213,12 +251,34 @@ from bfcv.touch.window_teams import (
     to_pipeline_ids,
     touch_teams,
 )
-from bfcv.video import VideoRunConfig, extract_frames, probe, video_root
+from bfcv.training import RUN_CARD, TrainRefused, TrainRunConfig, fine_tune
+from bfcv.video import (
+    VideoRunConfig,
+    extract_frame_range,
+    extract_frames,
+    plan_clips,
+    probe,
+    video_root,
+)
 from bfcv.video import clip_info as video_clip_info
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 # Thesis reference outputs: `run` never writes here.
 GOLDEN_DIR = Path("data") / "golden"
+
+# Columns of the per-shot table of a `shots:` run (A6). Frames are 1-based frames of the
+# file; `box_height` is a share of the frame height.
+SHOT_COLUMNS = [
+    "file",
+    "shot",
+    "first_frame",
+    "last_frame",
+    "n_frames",
+    "green_share",
+    "box_height",
+    "n_boxes",
+    "main_camera",
+]
 
 COMMANDS = {
     "run": "Run the pipeline for an experiment config.",
@@ -305,6 +365,12 @@ def _run(config: str) -> int:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
+    if "train" in raw:
+        return _run_train(path, raw)
+    if "dataset" in raw:
+        return _run_dataset(path.stem, raw)
+    if "shots" in raw:
+        return _run_shots(path.stem, raw)
     if "videos" in raw:
         return _run_video(path.stem, raw)
     if "heldout" in raw:
@@ -327,7 +393,14 @@ def _run(config: str) -> int:
         return 1
 
     set_deterministic(cfg.seed)
-    stages = build_stages(cfg, REPO_ROOT)
+    try:
+        stages = build_stages(cfg, REPO_ROOT)
+    except (RuntimeError, FileNotFoundError, ValueError) as e:
+        if cfg.detector is None:
+            raise
+        # The RF-DETR backend loads only a local, pinned file; say what is missing.
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
     clips = discover_setpiece_clips(root, cfg.splits, cfg.actions)
     print(f"config {cfg.name}  clips {len(clips)}", flush=True)
     if cfg.ball_fallback is not None:
@@ -344,13 +417,422 @@ def _run(config: str) -> int:
     return 0
 
 
+def _player_heights(
+    weights: Mapping[str, Any], detector: Mapping[str, Any], device: str
+) -> PlayerHeights:
+    """The player box heights of a frame, from the current detector without a tracker:
+    the box signal of the main-camera flag (A6)."""
+    model = UltralyticsDetector.from_weights(
+        resolve_weights(SoccanaWeights(**weights)), YoloPredictConfig.from_dict(detector, device)
+    )
+
+    def heights(image: np.ndarray) -> np.ndarray:
+        boxes = model.detect(image, 0).bbox_xyxy_px
+        return boxes[:, 3] - boxes[:, 1]
+
+    return heights
+
+
+def _shot_rows(file: str, shots: Sequence[Shot]) -> list[dict[str, Any]]:
+    return [
+        {
+            "file": file,
+            "shot": i,
+            "first_frame": s.first_frame,
+            "last_frame": s.last_frame,
+            "n_frames": s.n_frames,
+            "green_share": s.green_share,
+            "box_height": s.box_height,
+            "n_boxes": s.n_boxes,
+            "main_camera": s.main_camera,
+        }
+        for i, s in enumerate(shots, start=1)
+    ]
+
+
+def _prelabel_detectors(
+    cfg: DatasetRunConfig, weights: Mapping[str, Any], device: str
+) -> list[Detector]:
+    """The detectors behind the pre-labels (A6): the current detector for players and
+    referees, and for the ball, on tiles if the config says so. One loaded model."""
+    model = load_yolo(resolve_weights(SoccanaWeights(**weights)))
+    player = UltralyticsDetector(model, YoloPredictConfig.from_dict(cfg.prelabel["player"], device))
+    ball_section = cfg.prelabel["ball"]
+    ball: Detector = UltralyticsDetector(model, YoloPredictConfig.from_dict(ball_section, device))
+    if ball_section.get("tiles") is not None:
+        ball = TiledDetector(ball, TileConfig.from_dict(ball_section["tiles"]))
+    return [player, ball]
+
+
+def _dataset_protected(cfg: DatasetRunConfig) -> bool:
+    """True, with a message, if the config would write under data/."""
+    data = (REPO_ROOT / "data").resolve()
+    protected = [p for p in cfg.written() if (REPO_ROOT / p).resolve().is_relative_to(data)]
+    if protected:
+        print(
+            f"bfcv: a dataset run writes nothing under data/: {', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+    return bool(protected)
+
+
+def _sample_dataset(
+    cfg: DatasetRunConfig, root: Path, heights: PlayerHeights | None
+) -> pd.DataFrame:
+    """Sample the frames of every match and write their images; the frame list.
+
+    Raises:
+        ValueError: if a match has no file, a file cannot be read, or two frames would
+            get the same image name.
+    """
+    out = REPO_ROOT / cfg.out_dir
+    rows: list[dict[str, Any]] = []
+    for match in cfg.matches:
+        files = sorted(p for p in (root / match.folder).glob(cfg.glob) if p.is_file())
+        if not files:
+            raise ValueError(f"{match.folder}: no file matches {cfg.glob}")
+        candidates: list[tuple[Path, int, int]] = []
+        n_shots = n_main = 0
+        for path in files:
+            cache = REPO_ROOT / cfg.shots_cache / match.folder / f"{path.name}.json"
+            shots = load_or_detect(path, cfg.shots, cache, heights)
+            n_shots += len(shots)
+            n_main += sum(s.main_camera for s in shots)
+            candidates += [(path, n, f) for n, f in scan_candidates(path, shots, cfg.sampling)]
+        cap = cfg.cap(match)
+        picked = [candidates[i] for i in even_cut(len(candidates), cap, cfg.sampling.seed)]
+        for path in files:
+            mine = [(n, f) for p, n, f in picked if p == path]
+            names = [image_name(match.folder, path.name, f) for _, f in mine]
+            info = write_images(
+                path,
+                [f for _, f in mine],
+                [out / match.split / name for name in names],
+                cfg.jpeg_quality,
+            )
+            rows += [
+                {
+                    "split": match.split,
+                    "match": match.folder,
+                    "file": path.name,
+                    "shot": n,
+                    "frame_idx": f,
+                    "image": name,
+                    "width_px": w,
+                    "height_px": h,
+                    "sha256": sha,
+                }
+                for (n, f), name, (w, h, sha) in zip(mine, names, info, strict=True)
+            ]
+        short = cap - len(picked)
+        print(
+            f"  {match.folder}: {len(files)} files, {n_main} of {n_shots} shots main camera, "
+            f"{len(candidates)} candidates, {len(picked)} frames"
+            + (f", short by {short}" if short > 0 else ""),
+            flush=True,
+        )
+    frames = pd.DataFrame(rows, columns=FRAME_COLUMNS)
+    twice = frames["image"][frames["image"].duplicated()]
+    if len(twice) > 0:
+        raise ValueError(f"two frames share the image name {twice.iloc[0]}; rename a file")
+    return frames
+
+
+def _run_dataset(name: str, raw: Mapping[str, Any]) -> int:
+    """A6: sample frames from the main-camera shots of every match, split by match, and
+    pre-label them with the current detector, in COCO format for an annotation tool."""
+    cfg = DatasetRunConfig.from_dict(name, raw)
+    if _dataset_protected(cfg):
+        return 1
+    try:
+        root = video_root(REPO_ROOT / ".env") / cfg.root
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    # Every directory that holds a listed match holds listed matches only.
+    listed = {Path(m.folder).as_posix() for m in cfg.matches}
+    on_disk = {
+        (parent / p.name).as_posix()
+        for parent in {Path(folder).parent for folder in listed}
+        if (root / parent).is_dir()
+        for p in (root / parent).iterdir()
+        if p.is_dir()
+    }
+    if on_disk != listed:
+        print(
+            f"bfcv run: the folders under {root} and dataset.matches differ. "
+            f"not listed in dataset.matches: {sorted(on_disk - listed)}; "
+            f"listed but not found: {sorted(listed - on_disk)}",
+            file=sys.stderr,
+        )
+        return 1
+
+    out = REPO_ROOT / cfg.out_dir
+    settings = json.loads(json.dumps(cfg.settings()))
+    device = str(raw["device"])
+    print(f"config {cfg.name}  matches {len(cfg.matches)}", flush=True)
+    if (REPO_ROOT / cfg.frames).is_file():
+        manifest = json.loads((REPO_ROOT / cfg.manifest).read_text())
+        if manifest["settings"] != settings:
+            print(
+                f"bfcv run: the frame list in {cfg.out_dir} was sampled under other settings "
+                "and is frozen. Give the changed config another out_dir.",
+                file=sys.stderr,
+            )
+            return 1
+        frames = pd.read_parquet(REPO_ROOT / cfg.frames)
+        print(f"frame list kept: {len(frames)} frames ({cfg.frames})", flush=True)
+    else:
+        heights = (
+            None
+            if cfg.shots_detector is None
+            else _player_heights(raw["weights"], cfg.shots_detector, device)
+        )
+        try:
+            frames = _sample_dataset(cfg, root, heights)
+        except (OSError, ValueError) as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        out.mkdir(parents=True, exist_ok=True)
+        frames.to_parquet(REPO_ROOT / cfg.frames, engine="pyarrow", index=False)
+        manifest = {
+            "settings": settings,
+            "frames_sha256": frames_checksum(frames),
+            "n_frames": {s: int((frames["split"] == s).sum()) for s in SPLITS},
+            "labels_sha256": {},
+            "dataset_sha256": None,
+        }
+        (REPO_ROOT / cfg.manifest).write_text(json.dumps(manifest, indent=2))
+        print(f"wrote: {REPO_ROOT / cfg.frames} ({len(frames)} frames)", flush=True)
+
+    if (REPO_ROOT / cfg.prelabel_boxes).is_file():
+        print(f"pre-labels kept ({cfg.prelabel_boxes})", flush=True)
+    else:
+        detectors = _prelabel_detectors(cfg, raw["weights"], device)
+        rows = []
+        for f in frames.itertuples(index=False):
+            image = cv2.imread(str(out / f.split / f.image))
+            if image is None:
+                print(f"bfcv run: cannot read {out / f.split / f.image}", file=sys.stderr)
+                return 1
+            rows += [
+                [f.split, f.image, *box]
+                for box in prelabel_image(detectors, cfg.class_names, image)
+            ]
+        boxes = pd.DataFrame(rows, columns=[*BOX_COLUMNS, "score"])
+        boxes.to_parquet(REPO_ROOT / cfg.prelabel_boxes, engine="pyarrow", index=False)
+        for split in SPLITS:
+            path = REPO_ROOT / cfg.prelabels(split)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            coco = coco_dict(frames[frames["split"] == split], boxes, cfg.classes)
+            path.write_text(json.dumps(coco, indent=1))
+            print(f"wrote: {path} ({len(coco['annotations'])} boxes)", flush=True)
+    print(
+        "next: correct each split in the annotation tool and export it as COCO to "
+        + ", ".join(str(cfg.corrected(s)) for s in SPLITS)
+        + f"; then `bfcv eval {cfg.name}`"
+    )
+    return 0
+
+
+def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
+    """A6: check the corrected labels against the frozen frame list, write them in the
+    layout a training run reads, and count what the correction changed."""
+    cfg = DatasetRunConfig.from_dict(name, raw)
+    if _dataset_protected(cfg):
+        return 1
+    out = REPO_ROOT / cfg.out_dir
+    needed = [cfg.frames, cfg.manifest, cfg.prelabel_boxes]
+    if not all((REPO_ROOT / p).is_file() for p in needed):
+        print(
+            f"bfcv eval: no dataset in {cfg.out_dir}; `bfcv run {cfg.name}` first", file=sys.stderr
+        )
+        return 1
+    frames = pd.read_parquet(REPO_ROOT / cfg.frames)
+    prelabels = pd.read_parquet(REPO_ROOT / cfg.prelabel_boxes)
+    manifest = json.loads((REPO_ROOT / cfg.manifest).read_text())
+    for f in frames.itertuples(index=False):
+        path = out / f.split / f.image
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != f.sha256:
+            print(f"bfcv eval: {path} is missing or differs from the frame list", file=sys.stderr)
+            return 1
+    if frames_checksum(frames) != manifest["frames_sha256"]:
+        print(f"bfcv eval: {cfg.frames} differs from its manifest", file=sys.stderr)
+        return 1
+
+    rows_out: list[dict[str, Any]] = []
+    labels: list[pd.DataFrame] = []
+    labels_sha: dict[str, str] = {}
+    problems: list[str] = []
+    waiting: list[str] = []
+    failed = False
+    for split in SPLITS:
+        corrected = REPO_ROOT / cfg.corrected(split)
+        if not corrected.is_file():
+            waiting.append(split)
+            print(f"{split}: not corrected yet ({cfg.corrected(split)} is missing)", flush=True)
+            continue
+        split_frames = frames[frames["split"] == split]
+        try:
+            boxes, notes = import_corrected(
+                json.loads(corrected.read_text()), split_frames, cfg.classes
+            )
+        except (KeyError, ValueError) as e:
+            print(f"bfcv eval: {cfg.corrected(split)}: {e}", file=sys.stderr)
+            failed = True
+            continue
+        text = json.dumps(coco_dict(split_frames, boxes, cfg.classes), indent=1)
+        (REPO_ROOT / cfg.annotations(split)).write_text(text)
+        labels_sha[split] = hashlib.sha256(text.encode()).hexdigest()
+        labels.append(boxes)
+        problems += notes
+        before = prelabels[prelabels["split"] == split]
+        numbers: dict[str, float] = {"frames": len(split_frames)}
+        numbers |= {f"boxes_{c}": int((boxes["class"] == c).sum()) for c in cfg.classes}
+        numbers["prelabel_boxes"] = len(before)
+        numbers |= label_changes(before, boxes, match_iou=0.5, same_iou=0.9)
+        rows_out += [
+            {"check": "dataset", "variant": split, "metric": m, "value": float(v)}
+            for m, v in numbers.items()
+        ]
+
+    complete = not waiting and not failed
+    manifest["labels_sha256"] = labels_sha
+    # A training run reads this: it refuses a dataset whose split is not frozen.
+    manifest["split_frozen"] = cfg.split_frozen
+    manifest["dataset_sha256"] = (
+        dataset_checksum(manifest["frames_sha256"], labels_sha) if complete else None
+    )
+    (REPO_ROOT / cfg.manifest).write_text(json.dumps(manifest, indent=2))
+    if labels:
+        pd.concat(labels, ignore_index=True).to_parquet(
+            REPO_ROOT / cfg.labels, engine="pyarrow", index=False
+        )
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows_out, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    if rows_out:
+        wide = df.pivot(index="metric", columns="variant", values="value")
+        print(wide.loc[list(dict.fromkeys(df["metric"]))].to_string())
+    for line in problems[:20]:
+        print(f"  note: {line}")
+    if len(problems) > 20:
+        print(f"  and {len(problems) - 20} more notes")
+    print(f"wrote: {written}")
+    if complete:
+        frozen = "frozen" if cfg.split_frozen else "NOT frozen (dataset.split_frozen)"
+        print(f"dataset checksum {manifest['dataset_sha256']}  split {frozen}")
+    return 0 if complete else 1
+
+
+def _run_train(path: Path, raw: Mapping[str, Any]) -> int:
+    """A6: fine-tune the RF-DETR detector on a checked, frozen dataset. Checkpoints go
+    under weights/, with the config, the commit hash and the dataset checksum."""
+    cfg = TrainRunConfig.from_dict(path.stem, raw)
+    revision = git_revision(REPO_ROOT)
+    if revision.dirty and not cfg.allow_dirty:
+        print(
+            "bfcv run: the working tree has uncommitted changes; commit them, so the run "
+            "card names the code that trained, or set train.allow_dirty",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        weights = resolve_rfdetr_weights(cfg.base_weights, rfdetr_weights_root(REPO_ROOT / ".env"))
+        dirty = " (dirty)" if revision.dirty else ""
+        print(
+            f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  device {cfg.device}  "
+            f"start {cfg.base_weights.file}",
+            flush=True,
+        )
+        out = fine_tune(cfg, REPO_ROOT, weights, revision, path.read_text(), load_rfdetr)
+    except (TrainRefused, RuntimeError, FileNotFoundError, ValueError, ImportError) as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    card = json.loads((out / RUN_CARD).read_text())
+    for name, sha in card["checkpoints"].items():
+        print(f"wrote: {out / name}  sha256 {sha}")
+    print(f"run card: {out / RUN_CARD}  dataset {card['dataset_sha256']}")
+    return 0
+
+
+def _run_shots(name: str, raw: Mapping[str, Any]) -> int:
+    """A6: cut every file under a video directory into shots and write one row per shot,
+    with the signals of the main-camera flag, and a contact sheet per file."""
+    cfg = ShotsRunConfig.from_dict(name, raw)
+    data = (REPO_ROOT / "data").resolve()
+    protected = [p for p in cfg.written() if (REPO_ROOT / p).resolve().is_relative_to(data)]
+    if protected:
+        print(
+            f"bfcv run: a shots run writes nothing under data/: {', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        root = video_root(REPO_ROOT / ".env") / cfg.root
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    files = sorted(p for p in root.glob(cfg.glob) if p.is_file())
+    if not files:
+        print(f"bfcv run: no video file matches {cfg.glob} under {root}", file=sys.stderr)
+        return 1
+
+    heights = (
+        None
+        if cfg.detector is None
+        else _player_heights(raw["weights"], cfg.detector, str(raw["device"]))
+    )
+    print(f"config {cfg.name}  files {len(files)}", flush=True)
+    rows: list[dict[str, Any]] = []
+    failed: list[str] = []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        try:
+            shots = load_or_detect(
+                path, cfg.shots, REPO_ROOT / cfg.cache_dir / f"{rel}.json", heights
+            )
+            if cfg.sheets_dir is not None:
+                labels = [f"{i} {'M' if s.main_camera else '-'}" for i, s in enumerate(shots, 1)]
+                thumbs = shot_thumbnails(path, shots, cfg.thumb_width_px)
+                sheet = REPO_ROOT / cfg.sheets_dir / f"{rel}.jpg"
+                sheet.parent.mkdir(parents=True, exist_ok=True)
+                if not cv2.imwrite(str(sheet), contact_sheet(thumbs, labels, cfg.sheet_columns)):
+                    raise ValueError(f"cannot write {sheet}")
+        except (OSError, ValueError) as e:
+            print(f"bfcv run: {rel}: {e}", file=sys.stderr)
+            failed.append(rel)
+            continue
+        rows.extend(_shot_rows(rel, shots))
+        n_main = sum(s.main_camera for s in shots)
+        print(f"  {rel}: {len(shots)} shots, {n_main} main camera", flush=True)
+
+    table = pd.DataFrame(rows, columns=SHOT_COLUMNS)
+    out = REPO_ROOT / cfg.table
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(out, engine="pyarrow", index=False)
+    print(f"wrote: {out}")
+    main = table[table["main_camera"].astype(bool)]
+    print(
+        f"shots {len(table)}, main camera {len(main)}, "
+        f"frames in main-camera shots {int(main['n_frames'].sum())} "
+        f"of {int(table['n_frames'].sum())}, failed files {len(failed)}"
+    )
+    return 1 if failed else 0
+
+
 def _run_video(name: str, raw: Mapping[str, Any]) -> int:
-    """A5: the pipeline on clips cut from plain video files, calibrated live."""
+    """A5: the pipeline on clips cut from plain video files, calibrated live. With
+    ``videos.shots`` or an ``anchor_frame`` (A6) a file is cut by frames, not seconds."""
     cfg = PipelineConfig.from_dict(name, raw)
     video = VideoRunConfig.from_dict(raw, cfg.actions)
     outputs = OutputPaths.from_dict(raw["outputs"])
     data = (REPO_ROOT / "data").resolve()
     written = [*outputs.all(), cfg.homographies, video.frames_dir, video.work_dir]
+    if video.shots is not None:
+        written.append(video.shots.cache_dir)
     protected = [p for p in written if (REPO_ROOT / p).resolve().is_relative_to(data)]
     if protected:
         print(
@@ -368,43 +850,82 @@ def _run_video(name: str, raw: Mapping[str, Any]) -> int:
     calibrated = cached_clip_ids(cache)
     clips: list[ClipInfo] = []
     print(f"config {cfg.name}  videos {len(video.clips)}", flush=True)
-    for v in video.clips:
-        clip_dir = REPO_ROOT / video.frames_dir / v.clip_id
+    heights = (
+        None
+        if video.shots is None or video.shots.detector is None
+        else _player_heights(raw["weights"], video.shots.detector, str(raw["device"]))
+    )
+    for entry in video.clips:
+        # One clip in seconds, as before, or the clips its shots and anchor frame give.
         try:
-            info = probe(root / v.file)
-            n_frames = extract_frames(
-                root / v.file, clip_dir, v.start_s, v.end_s, video.jpeg_quality
-            )
+            info = probe(root / entry.file)
+            if video.shots is None and entry.anchor_frame is None:
+                cuts = [(entry, None)]
+            else:
+                shots = None
+                if video.shots is not None:
+                    shots = load_or_detect(
+                        root / entry.file,
+                        video.shots.config,
+                        REPO_ROOT / video.shots.cache_dir / f"{entry.clip_id}.json",
+                        heights,
+                    )
+                    n_main = sum(s.main_camera for s in shots)
+                    print(
+                        f"  {entry.clip_id}: {len(shots)} shots, {n_main} main camera", flush=True
+                    )
+                planned, skipped = plan_clips(entry, shots)
+                for line in skipped:
+                    print(f"  {entry.clip_id}: skipped, {line}", flush=True)
+                cuts = [(c.clip, c) for c in planned]
         except (OSError, ValueError) as e:
-            print(f"bfcv run: {v.clip_id}: {e}", file=sys.stderr)
+            print(f"bfcv run: {entry.clip_id}: {e}", file=sys.stderr)
             return 1
-        clip = video_clip_info(v, clip_dir)
-        clips.append(clip)
-        print(
-            f"  {v.clip_id}: {n_frames} frames, {info.width_px}x{info.height_px}, "
-            f"{info.fps:.2f} fps, action {v.action_class}",
-            flush=True,
-        )
-        if cfg.ball_track is not None and abs(info.fps - cfg.ball_track.fps) > 0.01:
+        for v, cut in cuts:
+            clip_dir = REPO_ROOT / video.frames_dir / v.clip_id
+            try:
+                if cut is None:
+                    n_frames = extract_frames(
+                        root / v.file, clip_dir, v.start_s, v.end_s, video.jpeg_quality
+                    )
+                else:
+                    n_frames = extract_frame_range(
+                        root / v.file,
+                        clip_dir,
+                        cut.first_frame,
+                        cut.last_frame,
+                        video.jpeg_quality,
+                    )
+            except (OSError, ValueError) as e:
+                print(f"bfcv run: {v.clip_id}: {e}", file=sys.stderr)
+                return 1
+            clip = video_clip_info(v, clip_dir)
+            clips.append(clip)
             print(
-                f"  {v.clip_id}: note, the ball track is set for {cfg.ball_track.fps} fps",
+                f"  {v.clip_id}: {n_frames} frames, {info.width_px}x{info.height_px}, "
+                f"{info.fps:.2f} fps, action {v.action_class}",
                 flush=True,
             )
-        if v.clip_id in calibrated:
-            continue
-        try:
-            rows = calibrate(
-                clip,
-                (info.width_px, info.height_px),
-                tvcalib_root(REPO_ROOT / ".env"),
-                REPO_ROOT / video.work_dir / v.clip_id,
-                video.calibration,
-            )
-        except (RuntimeError, subprocess.CalledProcessError) as e:
-            print(f"bfcv run: {v.clip_id}: calibration failed: {e}", file=sys.stderr)
-            return 1
-        add_to_cache(cache, rows, [v.clip_id])
-        print(f"  {v.clip_id}: calibrated {len(rows)} frames -> {cfg.homographies}", flush=True)
+            if cfg.ball_track is not None and abs(info.fps - cfg.ball_track.fps) > 0.01:
+                print(
+                    f"  {v.clip_id}: note, the ball track is set for {cfg.ball_track.fps} fps",
+                    flush=True,
+                )
+            if v.clip_id in calibrated:
+                continue
+            try:
+                rows = calibrate(
+                    clip,
+                    (info.width_px, info.height_px),
+                    tvcalib_root(REPO_ROOT / ".env"),
+                    REPO_ROOT / video.work_dir / v.clip_id,
+                    video.calibration,
+                )
+            except (RuntimeError, subprocess.CalledProcessError) as e:
+                print(f"bfcv run: {v.clip_id}: calibration failed: {e}", file=sys.stderr)
+                return 1
+            add_to_cache(cache, rows, [v.clip_id])
+            print(f"  {v.clip_id}: calibrated {len(rows)} frames -> {cfg.homographies}", flush=True)
 
     set_deterministic(cfg.seed)
     stages = build_stages(cfg, REPO_ROOT)
@@ -2831,6 +3352,8 @@ def _eval(config: str) -> int:
         return _eval_contact(ContactRunConfig.from_dict(path.stem, raw))
     if "heldout" in raw:
         return _eval_heldout(path.stem, raw)
+    if "dataset" in raw:
+        return _eval_dataset(path.stem, raw)
     cfg = load_eval_config(path)
     try:
         rows = run_eval(cfg, REPO_ROOT)

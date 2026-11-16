@@ -1,0 +1,50 @@
+# A6: the shots of the free full-match stream windows, one row per shot, with the two
+# signals the main-camera flag can be built on: the same table as `a6_shots`, for the
+# second source. Signal and thresholds for the dataset are chosen from both tables.
+#
+# The files lie under VIDEO_LOCAL_DIR/streams/<match>/. Training data for the detector by
+# the second owner decision of 2026-11-16 (Project 1 plan, L1); licence state UNVERIFIED
+# (docs/licensing.md, Table 3). Everything written here stays under outputs/.
+device: mps  # the detector behind the box signal; nothing here is a golden
+
+weights:  # the current detector, for the player boxes of the sampled frames
+  repo_id: Adit-jain/soccana
+  filename: Model/weights/best.pt
+  revision: 305936007fe7d19ea528d73d08ccd7e70d088adf  # main @ 2025-08-30
+
+shots:
+  root: streams  # under VIDEO_LOCAL_DIR
+  glob: "*/*.mp4"  # one folder per match
+  table: outputs/a6_shots_streams/shots.parquet  # one row per shot and file
+  cache_dir: outputs/a6_shots_streams/cache  # per file; a rerun rescans nothing
+  sheets_dir: outputs/a6_shots_streams/sheets  # per file: the middle frame of each shot
+  thumb_width_px: 320
+  sheet_columns: 6
+
+  # Starting values, not measured on the footage yet. To be confirmed on the table.
+  cut:
+    width_px: 160  # frames are scaled to this width before the histogram
+    bins: [16, 4, 4]  # HSV histogram: hue, saturation, value
+    threshold: 0.3  # Bhattacharyya distance of neighbouring frames, 0 equal, 1 disjoint
+    ratio: 3.0  # and this many times the median of the pairs before: a pan is no cut
+    window: 12  # pairs the ratio looks back on
+    min_shot_frames: 12  # 0.4 s at 30 fps, 0.2 s at 60 fps; shorter is a wipe or a flash
+
+  main_camera:
+    sample_frames: 5  # frames per shot the signals are measured on
+    green_lo: [35, 40, 40]  # OpenCV HSV, hue 0 to 179
+    green_hi: [85, 255, 255]
+    # The criteria. null: not used. All null until the owner has chosen from the table.
+    # Starting values to look at there: box_height 0.03 to 0.14 (32 to 150 px at 1080p),
+    # min_boxes 6.
+    green_share_min: null
+    box_height_lo: null
+    box_height_hi: null
+    min_boxes: null
+
+  detector:  # player boxes only, raw predict without a tracker; null leaves the boxes out
+    classes: [0]
+    conf: 0.25
+    imgsz: 1280  # Soccana training resolution
+    augment: false  # no test-time augmentation: 5 frames per shot over every file
+    agnostic_nms: true

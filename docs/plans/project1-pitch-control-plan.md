@@ -166,7 +166,7 @@ Goal: run on any football video, not only SoccerNet clips. Most of the pipeline 
 
 ### Part 1: a plain video file in, and the round trip (2026-10-10)
 
-Built without foreign footage; there is none yet. It will be clips or whole matches from clubs or from the web. No downloader is built: the input is a local file under `VIDEO_LOCAL_DIR`. Footage from a club with written permission is the clean source; footage taken from video platforms is for private research only and goes into no screenshot, repo or training set of a product (see L1).
+Built without foreign footage; there is none yet. It will be clips or whole matches from clubs or from the web. No downloader is built: the input is a local file under `VIDEO_LOCAL_DIR`. Footage from a club with written permission is the clean source; footage taken from video platforms is for private research only and goes into no screenshot, repo or training set of a product (see L1). Exception by owner decision of 2026-11-16: the free full-match streams named in L1 are training data for the detector; the rest of the sentence holds for them too.
 
 What kept a video out, and what changed:
 
@@ -220,6 +220,103 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 - **The calibration is wrong.** The pitch lines projected back with the homography of frame 1 do not lie on the painted lines; the opening view shows a corner area with few lines and a spare goal behind it. TVCalib returns a matrix anyway (its loss median 0.15), as H1 found.
 - **The detector is not the limit here.** On frame 1 Soccana finds 4 players, the ball and the referee; on frames 100 and 200, 14 and 10 players. The pipeline keeps 1 to 5 players per frame (53 rows over 31 frames) and no ball, since everything that projects off the pitch through the wrong homography is dropped. So no Pitch Control.
 - What it says for A5: the first thing that breaks on amateur footage from a single zooming camera is the calibration of a narrow opening view, before detection. Matches recorded with a wide fixed or panoramic camera (Veo, Pixellot) would be the fairer test of the product; this clip is the hard case.
+
+## A6: detector fine-tune on event clips (2026-11-16)
+
+Goal: a player, goalkeeper, referee and ball detector under Apache 2.0, fine-tuned on the Wyscout event clips of the owner decision of 2026-11-16 (L1), behind the existing `Detector` protocol, and measured against the current Soccana chain in one disclosed round (R2). Nothing changes for existing configs or goldens. This is option (b) of "Detection" in L1; `docs/plans/l1-detector-tracker-task.md` holds tasks T1 to T4 of the adapter.
+
+Not in scope: line segmenter, pose, touch models, changes to the behaviour of `pipeline.run_clip`, goldens, pinned core dependencies.
+
+Footage: event-aligned broadcast clips exported from Wyscout, 1920 by 1080, 25 fps, 4 players, 9 matches (Eliteserien, EFL Championship, League One), one folder per match under `$VIDEO_LOCAL_DIR/wyscout/<match>/`, placed by the owner. Each file mixes camera shots (main camera, close-ups, replays, behind-goal), the dead ball is not at frame 1, and one match has snow on the lines. Handling as in L1: nothing from it is committed or shown.
+
+A second source was allowed on the same day: free full-match streams (L1, second owner decision of 2026-11-16), as training data. It is part of A6 since the third set of decisions of that day (below): train only. The files are six windows of 60 s per match, 1920 by 1080, video only, at 30, 29.97, 58 or 60 fps, one folder per match under `$VIDEO_LOCAL_DIR/streams/<match>/`. They were fetched by the assistant with a tool outside the repo; the script, the list of matches and the source URLs lie next to the files (`streams/fetch.sh`, `picks.txt`, `sources.csv`), not in the repo.
+
+Decided by the owner on 2026-11-16, with the plan:
+
+- Annotation tool: CVAT, self-hosted ([cvat-ai/cvat](https://github.com/cvat-ai/cvat), MIT). Its licence row comes with PR 3.
+- Frames: 200 per match, 1800 in total, the same cap for every match.
+- Split by match, never by frame or clip: 5 train, 1 val, 3 test. Test holds the snow match, one Eliteserien match without snow and one EFL match, so both countries are tested under normal conditions and snow is reported on its own. The matches are named in PR 3 and frozen in the config before any training.
+- Main-camera flag: green share and player box heights are computed per shot on the footage first; signal and thresholds are chosen from that table. The TVCalib loss is left out as a candidate (about 3 s per frame on CPU, the SoccerNet-trained segmenter, and a poor flag in H1b to H1d).
+
+Decided by the owner on 2026-11-16, later that day, on three proposals ("do what you would recommend"):
+
+- The stream matches go into **train only**, 50 frames each. Valid and test stay Wyscout matches, as the decision on the streams names training and not evaluation. One match per channel, 19 channels, so 950 frames on top of the 1800, about 16 more hours of correction at a minute per frame; train then holds 1000 Wyscout frames and 950 stream frames.
+- The stride between two candidate frames is a time, not a frame count: the Wyscout clips run at 25 fps, the streams at 30 to 60. 1 s is the starting value, which is the 25 frames of before on the Wyscout clips.
+- No more matches for now: one per channel, YouTube rows of the sheet only. The disk of the machine is the limit (13 GB free on 2026-11-16), which is also why windows were fetched and not whole matches. The DAZN rows are behind DRM and are not fetched; the other sites of the sheet were not tried.
+
+Known before any of it is built:
+
+- **The licence state of the footage is UNVERIFIED** (`docs/licensing.md`, Table 3), and so is the training data of the fine-tuned weights. Code and base weights are Apache 2.0; that does not clear the data.
+- **Pre-labels come from Soccana**, which has no licence and SoccerNet in its training data. The corrected boxes are the owner's work, seeded by its output. The pre-label detector sits behind `Detector`, so RF-DETR with COCO weights can take its place by config once PR 4 is in. Soccana has no goalkeeper class (0 player, 1 ball, 2 referee): goalkeepers arrive as players and are relabelled by hand.
+- **Pre-label bias in R2:** test labels corrected from Soccana boxes sit close to Soccana's box edges, which favours Soccana at strict IoU. R2 is judged at IoU 0.5; AP50:95 is reported, not judged.
+- **Input size is the main technical risk.** RF-DETR's default input sizes are far below Soccana's 1280, and the ball is 8 to 30 px wide at 1920 px. Training resolution, and whether the ball runs through `TiledDetector`, are fixed in the configs of PR 5 and PR 6 before any run.
+- **Licences read on 2026-11-16:** the `rfdetr` package is Apache 2.0, and so are the detection sizes Nano, Small, Medium and Large; Atto, Femto, Pico, XL and 2XL are under Roboflow's PML 1.0 and are not used ([roboflow/rf-detr](https://github.com/roboflow/rf-detr)). ByteTrack comes from [roboflow/trackers](https://github.com/roboflow/trackers) (Apache 2.0, installable and pinnable); [ifzhang/ByteTrack](https://github.com/ifzhang/ByteTrack) is MIT but source only. What the COCO checkpoints were pretrained on is checked in PR 4; the rows go into `docs/licensing.md` there.
+- **A split by match still shares teams.** With 4 followed players over 9 matches, kits and home stadiums recur between train and test. The split table shows the overlap per match; where the country and snow constraints allow, test takes matches whose followed team is not in train.
+- **No snow in train:** the one snow match is in test.
+- **The streams are in no test set.** R2 measures on Wyscout matches and on the SoccerNet cohort; what the stream frames add shows only through those. Whether the detector holds on the stream leagues themselves is not measured.
+- **The stream windows are not chosen by content.** They sit at fixed fractions of the stream length (0.20, 0.29, 0.38, 0.62, 0.71, 0.80), so a window can fall into the build-up before kick-off or into the break. The main-camera rule has to drop those shots; a frame that slips through is corrected to a frame without boxes.
+- **Shot settings count frames, not time.** `min_shot_frames` 12 and the window of 12 pairs are 0.48 s at 25 fps and 0.2 s at 60 fps. Left as it is until the shot tables of both sources show a problem.
+- **A rented GPU means copying frames to a third-party machine.** The owner does that; the code uploads nothing.
+- **R1** (T5 of the L1 task file) is contained in R2: RF-DETR with COCO weights against the current chain on the 33 clips.
+- The numbers of set 2 of R2 are measured on SoccerNet frames and describe the research pipeline, not a product.
+
+Tasks, one PR each, a feature branch per PR into `main`. After each: tests without `slow`, both golden commands, ruff check and format check, then the checkbox with the result. A golden command that skips for lack of `data/golden/` is written down as skipped, not as passed.
+
+- [ ] **PR 2: shot segmentation.** `src/bfcv/shots.py`, own code on OpenCV and NumPy. Code and tests built 2026-11-16; open until the thresholds are chosen on the footage
+  - [x] Cut detection on frame differences; shots as 1-based inclusive frame ranges of the file; a main-camera flag per shot; every threshold in the config (2026-11-16). A cut is a pair of neighbouring frames whose HSV histograms (frame scaled to `cut.width_px`) lie at least `cut.threshold` apart in Bhattacharyya distance and at least `cut.ratio` times the median of the `cut.window` pairs before, so a pan is no cut. A shot under `cut.min_shot_frames` stays its own shot and is never main camera. Per shot, on `main_camera.sample_frames` frames: the share of pitch-green pixels, and from the current detector the median player box height as a share of the frame height and the number of boxes. Main camera = long enough and every criterion that is set; the detector is passed in as a callback, `shots.py` imports none. Shots and signals are cached per file, so new thresholds need no new scan
+  - [x] `videos:` entries can yield several shots (`videos.shots`), and a clip can name a dead-ball anchor frame (`anchor_frame`) in place of the fixed frame 1 (2026-11-16). With `videos.shots` an entry gives one clip per main-camera shot, named `<clip_id>-s<number of the shot in the file>`. `anchor_frame` is a 1-based frame of the file and becomes `img1/000001.jpg`; the clip runs to the end of the anchor's shot, or of the file without `videos.shots`, and an anchor in a shot that is not main camera is reported and skipped. `run_clip` is untouched: it still sees a clip that starts on frame 1. Without the new keys every config reads as before (`a5_pixabay` and `a5_roundtrip` checked in the tests)
+  - [x] Tests on synthetic clips with known cuts (2026-11-16): hard cuts at the exact frame, a moving camera as one shot, a 5-frame flash as a short shot that is not main camera, the rule on given signals, the cache, the anchor on frame 1, and the two run commands with stand-ins for calibration and the pipeline
+  - [ ] Per-shot table and contact sheet on the footage (under `outputs/`); the owner chooses signal and thresholds, which are then frozen in the config. Built as its own run kind, a config with a top-level `shots:` section: `bfcv run a6_shots` walks `$VIDEO_LOCAL_DIR/wyscout/*/*.mp4` and writes `outputs/a6_shots/shots.parquet` (one row per shot: frames, green share, box height, boxes, flag) and one contact sheet per file. Not run yet: the footage is not on the machine this was built on. In `configs/a6_shots.yaml` every criterion is null and the cut values are starting values (threshold 0.3, ratio 3, 12 frames), none of them measured on real footage
+- [ ] **PR 3: dataset builder.** Run kind `dataset:` (`src/bfcv/dataset.py`), config `a6_dataset`. Code and tests built 2026-11-16; open until the split is named and the labels are corrected
+  - [x] Frames from main-camera shots only: a fixed stride (a time since PR 7) plus a near-duplicate filter, then an even, seeded cut to 200 per match (2026-11-16). Candidates sit a stride apart and start half a stride into the shot; a candidate is dropped when its mean absolute grey difference to the last kept frame of the same shot is under `sampling.min_diff`; the cut is evenly spaced over the match's candidates in file order, so every file contributes by its share. A match with fewer candidates gives what it has and the shortfall is printed. Starting values stride 25 frames and a grey difference of 6 levels at 64 by 36 px, not yet confirmed on the footage. The frame list (`frames.parquet`, a sha256 per image) is frozen once written: a run under other sampling settings or another split is refused and needs another `out_dir`
+  - [ ] The split table by match name, approved by the owner and frozen in the config before any training. `configs/a6_dataset.yaml` ships with `matches: []` and `split_frozen: false` and does not run until the 9 folders are named; a run also refuses a folder under `wyscout/` that the config does not list
+  - [x] Pre-labels from the current detector in COCO format (player, goalkeeper, referee, ball); an importer for the corrected file that checks it against the frozen frame list (2026-11-16). `bfcv run a6_dataset` writes `prelabels/<split>.json` (players and referees at the pipeline settings, the ball on tiles; no goalkeeper class in Soccana). `bfcv eval a6_dataset` reads `corrected/<split>.json`, matches categories by name and images by file name, refuses an image outside the frame list, a missing image, an unknown category or another image size, clips boxes to the image, flags frames with more than one ball, and checks every image file against its sha256. It writes `<split>/_annotations.coco.json` next to the images (the layout a training run reads), `labels.parquet`, a results table (boxes per class; kept, moved, reclassified, added and removed against the pre-labels, paired at IoU 0.5, kept from 0.9) and one dataset checksum over the frame list and the three label files, which the training config pins
+  - [ ] Label rules, proposed 2026-11-16; the owner confirms or changes them before the first frame is corrected:
+    - `player`: every outfield player taking part in the match, on the pitch or just off it for a throw-in or a corner. Partly hidden players are boxed on what is visible
+    - `goalkeeper`: both goalkeepers, told by the kit
+    - `referee`: the referee and the assistant referees. The fourth official is not labelled
+    - `ball`: the match ball only, also in the air or partly hidden. No box when it is fully hidden. Spare balls are not labelled
+    - Not labelled: coaches and staff, substitutes warming up, ball kids, stewards, spectators, anyone in a replay inset or on a screen
+    - Boxes are tight around the visible body, limbs included; a hidden part is not guessed
+  - [x] CVAT row in `docs/licensing.md` (2026-11-16, MIT, external tool, imported by no code). Everything is written under `outputs/`, never under `data/`; a config that points there is refused
+- [ ] **PR 4: RF-DETR adapter and standalone ByteTrack.** T1 to T4 of `docs/plans/l1-detector-tracker-task.md` as written. Built 2026-11-16 with a fake model; open until the real checkpoint is downloaded, pinned and run once, and the goldens have run on the machine that has them
+  - [x] T1 `RFDetrDetector` in `src/bfcv/detection_rfdetr.py`, dependency group `rfdetr`, weights from a local path with a checksum, no network call in code (2026-11-16). `rfdetr` 1.12.1 is imported only there and only when a model is loaded. The checkpoint lies under `RFDETR_WEIGHTS_DIR` and is pinned by sha256 in the config; a missing file, a file with another checksum and a config without a checksum all stop the run, the last one with the checksum of the file found, to pin. Read in the source of 1.12.1: given an existing local file, `rfdetr` downloads neither weights nor the DINOv2 backbone. The model's class ids go through a config map to the pipeline's (COCO: 1 person to the player class, 37 sports ball to the ball class; the COCO weights give no referee). The model takes RGB; the adapter turns the BGR frame
+  - [x] T2 `ByteTrackTracker` in `src/bfcv/tracking.py` over any `Detector` (2026-11-16), on `trackers` 2.7.0 (Apache 2.0, the pinnable one of the two sources). Two differences to the Ultralytics path, both by the package: the boxes that come back are the detector's, not the Kalman states, and a new track has no id on its first frame. The second would leave frame 1 of every clip, the rest frame, without ids and so without teams; the adapter therefore runs the first frame of a clip through the tracker twice (`prime_first_frame`, a config value). A box under `track_activation_threshold` never starts a track, so that value is set to the detector threshold, not the package default 0.7. `reset()` gives a fresh tracker, ids restart
+  - [x] T3 optional backend selection in `PipelineConfig`; the default is the current Ultralytics path (2026-11-16). A top-level `detector:` section (`backend: rfdetr`, weights, class map, tracker); classes and thresholds stay in `player_tracker` and `ball_detector`, whose Ultralytics-only keys go. `build_stages` picks the backend; `run_clip` is untouched. `configs/l1_rfdetr_medium.yaml` is `a2_team_colour` with the detector sections replaced, value for value otherwise (a test holds that). Medium is a proposal; the size or sizes of R2 are the owner's choice
+  - [x] T4 tests with a fake model, contract tests for both adapters (2026-11-16): `tests/fake_rfdetr.py`; both adapters against `Detector` and `Tracker`; class map, RGB, checksum cases; a clip through the backend end to end with the real ByteTrack; the adapter modules import without the optional packages (run in a fresh interpreter); and the suite passes without the group, as in CI (23 passed, 5 skipped there). One slow test loads the real checkpoint with sockets blocked; it skips until the checkpoint is pinned
+  - [x] Licence rows in the same PR; `uv.lock` only gains packages, no core version moves (2026-11-16). 12 packages added, none removed or moved. The Medium COCO checkpoint is Apache 2.0 by Roboflow's statement, verdict UNVERIFIED on its training data: whether Objects365 is in the pretraining of the released checkpoints is not stated where it was looked for
+  - [ ] By the owner: download `rf-detr-medium.pth` once by hand (URL in the config), set `RFDETR_WEIGHTS_DIR`, pin the sha256 the first run prints, run the slow test. Nothing was measured with the real model yet: the thresholds in `l1_rfdetr_medium` are starting values, and the input size (576, with the ball 8 to 30 px wide at 1920) is the open risk named above
+- [ ] **PR 5: training entry point.** Run kind `train:` in the `rfdetr` group. Built 2026-11-16 and dry-run; open until the real run, which needs the corrected dataset
+  - [x] Config-driven, fixed seeds, device selectable (`mps` locally, `cuda` on a rented GPU) (2026-11-16). `bfcv run a6_train_rfdetr_medium` (`src/bfcv/training.py`). The run is refused unless every split of the dataset is checked, `dataset.split_frozen` is set, and the dataset checksum and the start weights are pinned in the config; a config that pins none is told the checksum to pin. A dirty working tree is refused unless `train.allow_dirty`. Every logger that reports to a service is off. The group carries `rfdetr[train]`; by owner decision of 2026-11-16 a uv override keeps `opencv-python-headless` out, which that extra would bring through the `roboflow` package, so the pinned cv2 stays the only one. `uv.lock` gained 25 packages against PR 4, none removed or moved
+  - [x] Checkpoints under `weights/`, with the config, the commit hash and the checksum of the dataset manifest next to them (2026-11-16). An `out_dir` outside `weights/` is refused. `config.yaml` is the config as read; `run.json` holds commit and dirty flag, dataset checksum, start weights with their checksum, seed, device, package versions, the training arguments, and after the run the sha256 of every checkpoint. It is written before training starts and marked finished after, so a failed run leaves a card that says so; a finished run is not trained over. The card states that training on `mps` or `cuda` is not bit-reproducible
+  - [x] A dry run on a 20-frame synthetic set as a slow test; no real training in CI (2026-11-16). Run here with the real stack and the Nano COCO checkpoint (md5 as rfdetr lists it), one epoch on CPU at 192 px, sockets blocked: passed in 15 s. The dataset of that test is written by `bfcv.dataset.coco_dict`, so the layout of PR 3 is what the training stack reads. The fine-tuned checkpoint loads from its file through `RFDetrDetector` and answers in the dataset's category ids (1 player, 2 goalkeeper, 3 referee, 4 ball), so the class map of the fine-tuned system is `{1: 0, 2: 0, 3: 2, 4: 1}`. The same toy run on `mps` trains too (33 s). The test skips without the group or a checkpoint under `RFDETR_WEIGHTS_DIR`, and CI has neither. A toy run says the path works, nothing about quality
+  - [x] Licence row for the fine-tuned weights (2026-11-16): UNVERIFIED on its training data, as the footage row. Rows for the training packages too; two of them (`faster-coco-eval`, `torch-hungarian`) carry no licence in their metadata and are UNVERIFIED, training time only
+  - [ ] By the owner: resolution, epochs and where it trains; then pin the two checksums in `configs/a6_train_rfdetr_medium.yaml` and run it. The config holds the package defaults (100 epochs, batch 4, 576 px) until then
+- [ ] **PR 7: the streams in the dataset.** Added 2026-11-16 after the third set of decisions. Code and tests built that day; open until the matches are listed in `configs/a6_dataset.yaml` with the Wyscout ones
+  - [x] Stride as a time (2026-11-16): `sampling.stride_s`, turned into frames at the frame rate of each file (`dataset.stride_frames`, at least 1 frame). 1.0 s in `a6_dataset`
+  - [x] A frame count per match (2026-11-16): a match entry can carry `frames`; without it `sampling.per_match` holds. The count is part of the settings that fix the frame list
+  - [x] Matches from several source directories in one dataset (2026-11-16): `dataset.root` is `VIDEO_LOCAL_DIR` itself and a match folder is `wyscout/<match>` or `streams/<match>`. Every folder of a source directory that holds a listed match has to be listed; other directories under `VIDEO_LOCAL_DIR` are not looked at
+  - [x] Shot table for the stream windows (2026-11-16): `bfcv run a6_shots_streams`, the settings of `a6_shots` on `streams/`
+  - [ ] The stream matches listed in `configs/a6_dataset.yaml` (`split: train`, `frames: 50`), together with the 9 Wyscout folders. The frame list is frozen once written, so the dataset is sampled when both sources are in place
+- [ ] **PR 6: disclosed round R2.** Soccana (current), RF-DETR with COCO weights, RF-DETR fine-tuned
+  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's
+  - [ ] Set 1, the held-out matches of this footage with the corrected labels: AP per class, player recall, ball recall by ball size in pixels
+  - [ ] Set 2, the 33-clip SoccerNet cohort through the existing six checks
+  - [ ] Results, "not met" included, written back here, the two sets apart; then the L1 detector decision (T6)
+
+Decisions that are the owner's, and when they fall due:
+
+| When | Decision |
+|---|---|
+| PR 2, after the per-shot table | main-camera signal and thresholds, cut thresholds, stride and near-duplicate threshold |
+| PR 3, after the folder list | the split table by match name |
+| PR 4 | RF-DETR size or sizes for R2 |
+| PR 5 | resolution, epochs, where it trains |
+| PR 6, before the run | definitions, margins, the ball match rule, whether test frames get `ignore` regions for people off the pitch |
+
+### R2: definitions and pass rule
+
+Not written yet. They are fixed here and in the configs in PR 6, before the run, and not changed after it without a written decision.
 
 ## H1: Held-out test on the labelled GSR clips (2026-10-12)
 
@@ -663,7 +760,7 @@ Pitch control result, 31 clips with GT, both evals on commit `0d14b96` (`outputs
 
 ## L1: Commercial licensing (gate before any customer work)
 
-Licensing homework, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts. Not legal advice: a lawyer reads the final picture before the first contract.
+Licensing homework, not a build phase. Nothing here is decided or collected yet, with two exceptions, both owner decisions of 2026-11-16 (below): the Wyscout event clips and the free full-match streams. The rest has to be resolved before any customer work starts. Not legal advice: a lawyer reads the final picture before the first contract.
 
 ### Inventory of the product path (2026-10-16)
 
@@ -742,7 +839,28 @@ What follows for this plan:
 - [ ] Touch models retrained on owned footage
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
-- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet.
+- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet. (Lifted for the Wyscout event clips and for the free full-match streams, owner decisions of 2026-11-16, below. It stands for every other source.)
+
+### Owner decision, 2026-11-16: Wyscout event clips as detector training and evaluation data
+
+Decided by the repo owner on 2026-11-16. Recorded here, not reopened.
+
+- **Source:** event-aligned broadcast clips exported from Wyscout, 1920 by 1080, 25 fps: 4 players, 9 matches (Eliteserien, EFL Championship, League One), one folder per match under `$VIDEO_LOCAL_DIR/wyscout/<match>/`. The owner places the files; the code downloads, moves and copies no footage.
+- **Use:** training and evaluation data for the detector of option (b) above (players, goalkeepers, referees, ball). The work is A6.
+- **What it lifts:** the line "Do not start collecting for this yet", for this source only. Any other source needs its own dated decision here and its own row in `docs/licensing.md` first.
+- **What it does not settle:** Wyscout's terms and the competitions' rights in the footage were not read in this repo. The row in `docs/licensing.md` (Table 3) therefore carries the decision and the verdict UNVERIFIED, and weights fine-tuned on the clips inherit that row for their training data. A licence basis, once there is one to cite, changes the row.
+- **Handling:** the clips, the frames cut from them, the labels made on them and every table derived from them stay under `VIDEO_LOCAL_DIR`, `outputs/` and `weights/`. They are never committed and never go into the README, a landing page, a deck, sales material or a customer demo.
+
+### Owner decision, 2026-11-16: free full-match streams as detector training data
+
+Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips. Recorded here, not reopened.
+
+- **Source:** the competitions of the sheet "Free streaming for ALL GAMES in football leagues" ([Google Sheet](https://docs.google.com/spreadsheets/d/18QxXLSGo_gqU0lKApfkQOkW9Z-O0sj0AfFNECAbCUOk)), 72 rows when read on 2026-11-16: league and federation YouTube channels (most rows), free competitions on DAZN, and league or broadcaster sites (K League TV, vidio.com, SAFF+, MediaKlikk, TVP Sport, VK Video, streamer.com.au, NWSL+). The owner's words: "you can use all those for training. you have my permission."
+- **Use:** training data for the detector of option (b) above (A6). Evaluation was not named: the held-out matches of A6 stay the Wyscout ones unless that is decided.
+- **Fetching:** the owner allowed the assistant working in this repo to download the files ("you can download by yourself", 2026-11-16). That is done by hand with a tool outside the repo. The code of this repo still downloads nothing and reads local files, one folder per match under `$VIDEO_LOCAL_DIR/streams/<match>/`. A source behind a login, a paywall or DRM is not fetched.
+- **What it lifts:** the line "Do not start collecting for this yet", for these sources only, and for them the part of the A5 sentence that keeps footage from video platforms out of a product's training set. No screenshot and nothing in the repo still holds.
+- **What it does not settle:** the terms of YouTube, DAZN and the other platforms, and the rights of the leagues, federations and broadcasters in the footage, were not read in this repo. The row in `docs/licensing.md` (Table 3) carries the decision and the verdict UNVERIFIED, and weights trained on this footage inherit that row for their training data. Not settled either: which matches are taken, how many frames each gives, and how they enter the split by match of A6. Those are decisions for A6, proposed there and taken by the owner.
+- **Handling:** as for the Wyscout clips above.
 
 ## Milestones
 

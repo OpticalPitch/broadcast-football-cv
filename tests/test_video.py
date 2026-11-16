@@ -25,14 +25,18 @@ from bfcv.calibration import (
 )
 from bfcv.io import ClipInfo, frame_path
 from bfcv.pipeline import PipelineConfig, load_config, run_clip
+from bfcv.shots import Shot
 from bfcv.video import (
     NO_ACTION,
     VIDEO_SPLIT,
+    ClipCut,
     VideoClip,
     VideoRunConfig,
     clip_info,
+    extract_frame_range,
     extract_frames,
     frame_range,
+    plan_clips,
     probe,
     video_root,
 )
@@ -337,3 +341,122 @@ def test_run_video_refuses_to_write_under_data(
     monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
     assert cli._run_video("x", raw) == 1
     assert "writes nothing under data/" in capsys.readouterr().err
+
+
+SHOTS = {
+    "cache_dir": "out/shots",
+    "cut": {
+        "width_px": 160,
+        "bins": [16, 4, 4],
+        "threshold": 0.3,
+        "ratio": 3.0,
+        "window": 12,
+        "min_shot_frames": 12,
+    },
+    "main_camera": {
+        "sample_frames": 5,
+        "green_lo": [35, 40, 40],
+        "green_hi": [85, 255, 255],
+        "green_share_min": None,
+        "box_height_lo": 0.03,
+        "box_height_hi": 0.14,
+        "min_boxes": 6,
+    },
+    "detector": {
+        "classes": [0],
+        "conf": 0.25,
+        "imgsz": 1280,
+        "augment": False,
+        "agnostic_nms": True,
+    },
+}
+
+
+def test_a_video_config_without_the_new_keys_reads_as_before() -> None:
+    cfg = VideoRunConfig.from_dict(_video_sections([{"clip_id": "a", "file": "a.mp4"}]), ["Corner"])
+    assert cfg.shots is None
+    assert cfg.clips[0].anchor_frame is None
+    for name in ("a5_pixabay", "a5_roundtrip"):
+        raw = yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
+        video = VideoRunConfig.from_dict(raw, raw["cohort"]["actions"])
+        assert video.shots is None and all(c.anchor_frame is None for c in video.clips)
+
+
+def test_shots_and_anchor_frame_are_read_and_checked() -> None:
+    sections = _video_sections([{"clip_id": "a", "file": "a.mp4", "anchor_frame": 137}])
+    sections["videos"]["shots"] = SHOTS
+    cfg = VideoRunConfig.from_dict(sections, ["Corner"])
+    assert cfg.clips[0].anchor_frame == 137
+    assert cfg.shots is not None
+    assert cfg.shots.cache_dir == Path("out/shots")
+    assert cfg.shots.config.main_camera.min_boxes == 6
+    assert cfg.shots.detector == SHOTS["detector"]
+
+    bad = [
+        ({"anchor_frame": 0}, False, "anchor_frame must be at least 1"),
+        ({"anchor_frame": 5, "start_s": 1.0}, False, "anchor_frame or start_s"),
+        ({"anchor_frame": 5, "end_s": 9.0}, False, "anchor_frame or start_s"),
+        ({"start_s": 1.0}, True, "videos.shots"),
+    ]
+    for extra, with_shots, message in bad:
+        sections = _video_sections([{"clip_id": "a", "file": "a.mp4", **extra}])
+        if with_shots:
+            sections["videos"]["shots"] = SHOTS
+        with pytest.raises(ValueError, match=message):
+            VideoRunConfig.from_dict(sections, ["Corner"])
+
+
+def test_extract_frame_range_puts_the_anchor_on_frame_one(tmp_path: Path) -> None:
+    video = tmp_path / "a.avi"
+    _write_video(video, 12)
+    clip_dir = tmp_path / "clip"
+    # Frames 4 to 9 of the file (1-based): brightness 40 to 90.
+    assert extract_frame_range(video, clip_dir, 4, 9, 95) == 6
+    assert len(list((clip_dir / "img1").glob("*.jpg"))) == 6
+    assert abs(int(cv2.imread(str(frame_path(clip_dir, 1))).mean()) - 40) <= 2
+    assert abs(int(cv2.imread(str(frame_path(clip_dir, 6))).mean()) - 90) <= 2
+    # Idempotent for the same range, rewritten for another; None runs to the end.
+    stamp = frame_path(clip_dir, 1).stat().st_mtime_ns
+    assert extract_frame_range(video, clip_dir, 4, 9, 95) == 6
+    assert frame_path(clip_dir, 1).stat().st_mtime_ns == stamp
+    assert extract_frame_range(video, clip_dir, 10, None, 95) == 3
+    assert len(list((clip_dir / "img1").glob("*.jpg"))) == 3
+    with pytest.raises(ValueError, match="no frame"):
+        extract_frame_range(video, tmp_path / "empty", 13, None, 95)
+    with pytest.raises(ValueError, match="first_frame"):
+        extract_frame_range(video, tmp_path / "empty", 0, None, 95)
+
+
+def _shot(first: int, last: int, main: bool) -> Shot:
+    return Shot(first, last, green_share=0.7, box_height=0.08, n_boxes=14.0, main_camera=main)
+
+
+def test_plan_clips_gives_one_clip_per_main_camera_shot() -> None:
+    clip = VideoClip("WY-1", Path("m/a.mp4"), 0.0, None, NO_ACTION)
+    shots = [_shot(1, 100, True), _shot(101, 140, False), _shot(141, 400, True)]
+    cuts, skipped = plan_clips(clip, shots)
+    assert skipped == []
+    # The id carries the number of the shot in the file, not a count of the kept ones.
+    assert [(c.clip.clip_id, c.first_frame, c.last_frame) for c in cuts] == [
+        ("WY-1-s01", 1, 100),
+        ("WY-1-s03", 141, 400),
+    ]
+    assert all(c.clip.file == clip.file and c.clip.action_class == NO_ACTION for c in cuts)
+
+
+def test_plan_clips_starts_an_anchored_clip_on_its_anchor() -> None:
+    shots = [_shot(1, 100, True), _shot(101, 140, False), _shot(141, 400, True)]
+    clip = VideoClip("WY-1", Path("m/a.mp4"), 0.0, None, "Corner", anchor_frame=180)
+    # With shots: from the anchor to the end of its shot, under the clip's own id.
+    assert plan_clips(clip, shots) == ([ClipCut(clip, 180, 400)], [])
+    # Without shots: from the anchor to the end of the file.
+    assert plan_clips(clip, None) == ([ClipCut(clip, 180, None)], [])
+    # An anchor outside the main camera, or past the file, is reported and gives no clip.
+    cuts, skipped = plan_clips(
+        VideoClip("x", Path("a.mp4"), 0.0, None, "Corner", "video", 120), shots
+    )
+    assert cuts == [] and "not main camera" in skipped[0]
+    cuts, skipped = plan_clips(
+        VideoClip("x", Path("a.mp4"), 0.0, None, "Corner", "video", 999), shots
+    )
+    assert cuts == [] and "past the last frame" in skipped[0]

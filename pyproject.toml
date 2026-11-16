@@ -93,6 +93,14 @@ dev = [
 demo = [
     "streamlit>=1.50",
 ]
+# L1 option (b), A6: an Apache 2.0 detector and a standalone ByteTrack, behind `Detector`
+# and `Tracker`. Their own group, so the pinned pipeline environment, the goldens and CI
+# stay as they are: `uv sync --group rfdetr`. `rfdetr` is imported only in
+# `bfcv.detection_rfdetr`, `trackers` only in `bfcv.tracking`. Licences: docs/licensing.md.
+rfdetr = [
+    "rfdetr==1.12.1",
+    "trackers==2.7.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

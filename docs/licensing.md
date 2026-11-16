@@ -85,6 +85,7 @@ Versions are the installed ones (bfcv / thesis / TVCalib, a dash where absent). 
 | streamlit | 1.65.0 / - / - | Apache-2.0 | **No** | **No** | demo only; the demo shows SoccerNet frames, so it stays internal (Table 3) |
 | jupyter stack (jupyterlab, notebook, ipykernel, ...) | thesis | BSD-3 | **No** | **No** | notebooks only |
 | supervision | not installed | n/a | n/a | n/a | not present in any environment |
+| CVAT Community (external annotation tool, self-hosted in Docker; added 2026-11-16 for A6) | not installed in any environment, imported by no code | MIT (`LICENSE`: Copyright 2018-2022 Intel Corporation, 2022-2025 CVAT.ai Corporation) | **No** | **No** | used by hand to correct the detector pre-labels (COCO in, COCO out). Its `/serverless` model integrations carry their own licences, some non-commercial, and are not used; its containers ship FFmpeg under LGPL/GPL. [cvat-ai/cvat](https://github.com/cvat-ai/cvat), [LICENSE](https://github.com/cvat-ai/cvat/blob/develop/LICENSE) |
 
 ## Table 3: data
 

@@ -309,8 +309,9 @@ Goldens, run 2026-11-16 on `main` at `ba8bbc2`, after PRs 2 to 7 were merged wit
   - [x] Shot table for the stream windows (2026-11-16): `bfcv run a6_shots_streams`, the settings of `a6_shots` on `streams/`
   - [ ] The stream matches listed in `configs/a6_dataset.yaml` (`split: train`, `frames: 50`), together with the 9 Wyscout folders. The frame list is frozen once written, so the dataset is sampled when both sources are in place
 - [ ] **PR 6: disclosed round R2.** Soccana (current), RF-DETR with COCO weights, RF-DETR fine-tuned
-  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's. Fixed below on 2026-11-16 by the owner's answers to the five open points. Open: the configs of the round, which come with its run kind
+  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's. Fixed below on 2026-11-16 by the owner's answers to the five open points, and written into `configs/a6_r2.yaml`. Open: the values set while building (end of the R2 section), the pinned checksums, and the S2 pipeline config of set 2
   - [x] Metric functions for set 1 (2026-11-16, `src/bfcv/eval/detection.py`, own code on NumPy): COCO average precision, counts at an operating threshold, ball recall by size with the centre rule, merged classes. The AP agrees with pycocotools on random boxes at all ten IoU levels
+  - [x] Run kind of the round (2026-11-16): a config with a top-level `detector_round:` section, `src/bfcv/eval/detector_round.py`, config `a6_r2`. `bfcv run a6_r2` writes the boxes of each system on the val and the test split to `outputs/a6_r2/predictions/<system>.parquet`, three lines per system (its person classes, the ball on the full frame, the ball on tiles), every box from the score floor up, with a card of what they were made with; a system that has its table is not run again, and boxes made on another dataset or under other settings are refused. `bfcv eval a6_r2` chooses the thresholds on the val match, scores the test matches pooled and per match, writes the results table and prints the pass rule line by line. It refuses to score while a system has no boxes, so the test split is scored with all three at once. Both refuse a dataset that is not checked, frozen and the one pinned in the config, and a frame or label file that differs from the manifest. Tests on a synthetic dataset with scripted detectors (21); nothing was run on real frames
   - [ ] Set 1, the held-out matches of this footage with the corrected labels: AP per class, player recall, ball recall by ball size in pixels
   - [ ] Set 2, the 33-clip SoccerNet cohort through the existing six checks
   - [ ] Results, "not met" included, written back here, the two sets apart; then the L1 detector decision (T6)
@@ -385,7 +386,20 @@ Decided by the owner on 2026-11-16, the five points that were open:
 4. The ball is judged on the full frame; the tile line is reported. Read from the same answer as point 2.
 5. The operating thresholds of S1 and S2: best F1 on the val match.
 
-Built so far (2026-11-16): the metric functions in `src/bfcv/eval/detection.py` with tests, among them the ignore rule (`Ignore`, in `average_precision`, `count_matches` and `ball_counts`) and the counts of the ball by the centre rule, which the F1 of the ball threshold needs. Not built: the run kind that takes the three systems over the val and test splits, its configs and the met or not met printout.
+Built so far (2026-11-16): the metric functions in `src/bfcv/eval/detection.py` with tests, among them the ignore rule (`Ignore`, in `average_precision`, `count_matches` and `ball_counts`) and the counts of the ball by the centre rule, which the F1 of the ball threshold needs. The run kind, its config `a6_r2` and the met or not met printout are built (PR 6 above).
+
+Set while building the run kind, on 2026-11-16. None of it was among the five points; each is in `configs/a6_r2.yaml` and the owner confirms or changes it before the run:
+
+- `ignore_min_share` 0.5: the share of a box inside one region from which the box is left out.
+- `score_floor` 0.01: no system keeps a box under it, so every AP misses the part of the curve below. The same for all three.
+- The grid of thresholds tried on the val match: 0.05 to 0.95 in steps of 0.01; of several with the same F1 the lowest. The F1 of the person threshold is on `person` at IoU 0.5, the F1 of the ball threshold by the centre rule; both with the ignore rule.
+- The tile line of the ball gets its own threshold by the same rule (0.25 for S0).
+- Val and test are predicted in one run. The thresholds are a function of the val boxes alone and no value is set by hand, so nothing of the test split can reach them; "fixed before the test matches are run" is kept by the rule, not by the order of two runs.
+- S0's boxes are made with the pipeline's predict settings (1280 px, test-time augmentation and class-agnostic NMS for the person line) from the score floor up, then cut at 0.25.
+- Per class: S2 has an AP50 for player, goalkeeper and referee. Every system with a player class also has one for its player and goalkeeper boxes against players and goalkeepers together, which is the line S0 and S2 share. S1 has none.
+- Set 2 is judged from the results tables of the three pipeline evals, named in `set2.results` once they exist. Until then the eval prints set 1 and "round: open".
+
+Not set, and needed before the run: the three checksums (dataset, both checkpoints), the training resolution, `agnostic_nms_iou` of S2 (one person can come back as a player and as a goalkeeper; the value belongs to the S2 pipeline config as well), and that pipeline config itself.
 
 ## H1: Held-out test on the labelled GSR clips (2026-10-12)
 

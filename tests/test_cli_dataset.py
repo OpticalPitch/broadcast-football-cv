@@ -205,6 +205,7 @@ def test_eval_dataset_checks_the_labels_and_writes_the_training_layout(
     manifest = json.loads((out / "manifest.json").read_text())
     assert set(manifest["labels_sha256"]) == {"train", "valid", "test"}
     assert len(manifest["dataset_sha256"]) == 64
+    assert manifest["split_frozen"] is False  # as the config says; training reads this
 
     results = pd.read_parquet(footage / "out" / "eval" / f"ds__{SHA[:12]}.parquet")
     train = results[results["variant"] == "train"].set_index("metric")["value"]

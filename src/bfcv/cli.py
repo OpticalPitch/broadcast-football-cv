@@ -51,6 +51,9 @@ from bfcv.detection import (
     load_yolo,
     resolve_weights,
 )
+from bfcv.detection_rfdetr import load_rfdetr
+from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
+from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
@@ -248,6 +251,7 @@ from bfcv.touch.window_teams import (
     to_pipeline_ids,
     touch_teams,
 )
+from bfcv.training import RUN_CARD, TrainRefused, TrainRunConfig, fine_tune
 from bfcv.video import (
     VideoRunConfig,
     extract_frame_range,
@@ -361,6 +365,8 @@ def _run(config: str) -> int:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
+    if "train" in raw:
+        return _run_train(path, raw)
     if "dataset" in raw:
         return _run_dataset(path.stem, raw)
     if "shots" in raw:
@@ -687,6 +693,8 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
 
     complete = not waiting and not failed
     manifest["labels_sha256"] = labels_sha
+    # A training run reads this: it refuses a dataset whose split is not frozen.
+    manifest["split_frozen"] = cfg.split_frozen
     manifest["dataset_sha256"] = (
         dataset_checksum(manifest["frames_sha256"], labels_sha) if complete else None
     )
@@ -712,6 +720,37 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
         frozen = "frozen" if cfg.split_frozen else "NOT frozen (dataset.split_frozen)"
         print(f"dataset checksum {manifest['dataset_sha256']}  split {frozen}")
     return 0 if complete else 1
+
+
+def _run_train(path: Path, raw: Mapping[str, Any]) -> int:
+    """A6: fine-tune the RF-DETR detector on a checked, frozen dataset. Checkpoints go
+    under weights/, with the config, the commit hash and the dataset checksum."""
+    cfg = TrainRunConfig.from_dict(path.stem, raw)
+    revision = git_revision(REPO_ROOT)
+    if revision.dirty and not cfg.allow_dirty:
+        print(
+            "bfcv run: the working tree has uncommitted changes; commit them, so the run "
+            "card names the code that trained, or set train.allow_dirty",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        weights = resolve_rfdetr_weights(cfg.base_weights, rfdetr_weights_root(REPO_ROOT / ".env"))
+        dirty = " (dirty)" if revision.dirty else ""
+        print(
+            f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  device {cfg.device}  "
+            f"start {cfg.base_weights.file}",
+            flush=True,
+        )
+        out = fine_tune(cfg, REPO_ROOT, weights, revision, path.read_text(), load_rfdetr)
+    except (TrainRefused, RuntimeError, FileNotFoundError, ValueError, ImportError) as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    card = json.loads((out / RUN_CARD).read_text())
+    for name, sha in card["checkpoints"].items():
+        print(f"wrote: {out / name}  sha256 {sha}")
+    print(f"run card: {out / RUN_CARD}  dataset {card['dataset_sha256']}")
+    return 0
 
 
 def _run_shots(name: str, raw: Mapping[str, Any]) -> int:

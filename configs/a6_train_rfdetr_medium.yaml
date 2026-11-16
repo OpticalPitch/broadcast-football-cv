@@ -1,0 +1,37 @@
+# A6, PR 5: fine-tune RF-DETR Medium (COCO start weights, Apache 2.0) on the dataset of
+# a6_dataset: player, goalkeeper, referee, ball. `bfcv run a6_train_rfdetr_medium`, with
+# the dependency group: `uv sync --group rfdetr`.
+#
+# The run is refused until the dataset is complete (all three splits corrected and
+# checked by `bfcv eval a6_dataset`), its split is frozen, and the two checksums below
+# are pinned. Checkpoints go under weights/, with this file, the commit hash and the
+# dataset checksum next to them. Training data: Wyscout event clips, owner decision of
+# 2026-11-16 (Project 1 plan, L1); licence state UNVERIFIED (docs/licensing.md).
+seed: 10  # random, numpy, torch and the training stack
+device: mps  # mps locally, cuda on a rented GPU; neither is bit-reproducible
+
+train:
+  dataset: outputs/a6_dataset  # <split>/_annotations.coco.json next to the images
+  # Printed by `bfcv eval a6_dataset` once every split is checked. Pinned here before the
+  # run, so the weights say which frames and labels they saw.
+  dataset_sha256: null
+  base_weights:  # under RFDETR_WEIGHTS_DIR, as in l1_rfdetr_medium; downloaded by hand
+    file: rf-detr-medium.pth
+    sha256: null
+  out_dir: weights/a6/a6_train_rfdetr_medium
+
+  # Owner decisions of PR 5, not taken yet. The values are the defaults of rfdetr 1.12.1.
+  # resolution: null trains at the checkpoint's 576. The ball is 8 to 30 px wide at 1920,
+  # so a larger size (divisible by 32, e.g. 1280) is the open question of A6; it costs
+  # memory and time with the square of the size.
+  resolution: null
+  epochs: 100
+  batch_size: 4
+  grad_accum_steps: 1
+  lr: 1.0e-4
+  lr_encoder: 1.5e-4
+  num_workers: 2
+  checkpoint_interval: 10
+  early_stopping: false  # on the validation mAP of the one val match
+  early_stopping_patience: 10
+  allow_dirty: false  # a run with uncommitted changes cannot name its code

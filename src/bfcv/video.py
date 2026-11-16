@@ -2,8 +2,10 @@
 
 A video is cut into the frame layout the stages already read: ``<clip dir>/img1/000001.jpg``
 and onwards, 1-based. Nothing downstream knows whether a clip came from SoccerNet GSR or
-from a file. One config entry is one continuous camera shot; cuts, replays and camera
-changes are not detected.
+from a file. By default one config entry is one continuous camera shot. With a
+``videos.shots`` section (A6) the file is cut into shots first (``bfcv.shots``) and an
+entry gives one clip per main-camera shot; ``anchor_frame`` names the dead-ball frame
+that becomes frame 1 of the clip.
 
 Video files stay outside the repo; their directory comes from ``VIDEO_LOCAL_DIR`` in
 ``.env``.
@@ -14,7 +16,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from dotenv import load_dotenv
 
 from bfcv.calibration import TVCalibRunConfig
 from bfcv.io import FRAMES_DIR, ClipInfo, frame_path
+from bfcv.shots import Shot, ShotConfig
 
 ENV_VAR = "VIDEO_LOCAL_DIR"
 SOURCE_FILE = "source.json"
@@ -61,6 +64,9 @@ class VideoClip:
         end_s: where it ends; None for the end of the file.
         action_class: ``Corner``, ``Direct free-kick`` or ``none``. It picks the ball
             stage; ``none`` runs no ball stage, and so no pitch control.
+        anchor_frame: 1-based frame of the file that becomes frame 1 of the clip, the
+            dead ball of a set piece; None for ``start_s``. Not together with
+            ``start_s`` or ``end_s``.
     """
 
     clip_id: str
@@ -69,10 +75,12 @@ class VideoClip:
     end_s: float | None
     action_class: str
     split: str = VIDEO_SPLIT
+    anchor_frame: int | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> VideoClip:
         end = d.get("end_s")
+        anchor = d.get("anchor_frame")
         clip = cls(
             clip_id=str(d["clip_id"]),
             file=Path(d["file"]),
@@ -80,10 +88,61 @@ class VideoClip:
             end_s=None if end is None else float(end),
             action_class=str(d.get("action_class", NO_ACTION)),
             split=str(d.get("split", VIDEO_SPLIT)),
+            anchor_frame=None if anchor is None else int(anchor),
         )
         if clip.start_s < 0 or (clip.end_s is not None and clip.end_s <= clip.start_s):
             raise ValueError(f"{clip.clip_id}: start_s must be >= 0 and end_s after it")
+        if clip.anchor_frame is not None:
+            if clip.anchor_frame < 1:
+                raise ValueError(f"{clip.clip_id}: anchor_frame must be at least 1")
+            if clip.has_range:
+                raise ValueError(f"{clip.clip_id}: anchor_frame or start_s and end_s, not both")
         return clip
+
+    @property
+    def has_range(self) -> bool:
+        """True if the clip names a range in seconds."""
+        return self.start_s != 0.0 or self.end_s is not None
+
+
+@dataclass(frozen=True)
+class VideoShots:
+    """The ``videos.shots`` section: cut every file into shots before it is run.
+
+    Attributes:
+        config: cut detection and the main-camera rule.
+        cache_dir: where the shots of each file are kept, relative to the repo root.
+        detector: arguments of the player detector behind the box signals, None when
+            the rule uses no boxes. Read by the caller, which owns the detector.
+    """
+
+    config: ShotConfig
+    cache_dir: Path
+    detector: Mapping[str, Any] | None
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> VideoShots:
+        return cls(
+            config=ShotConfig.from_dict(d),
+            cache_dir=Path(d["cache_dir"]),
+            detector=d.get("detector"),
+        )
+
+
+@dataclass(frozen=True)
+class ClipCut:
+    """A clip as it is cut from its file by frames.
+
+    Attributes:
+        clip: the clip, under the id its tables carry.
+        first_frame: 1-based frame of the file that becomes frame 1 of the clip.
+        last_frame: last frame of the file in the clip, inclusive; None for the end of
+            the file.
+    """
+
+    clip: VideoClip
+    first_frame: int
+    last_frame: int | None
 
 
 @dataclass(frozen=True)
@@ -97,6 +156,7 @@ class VideoRunConfig:
         work_dir: scratch directory of the TVCalib runs, relative to the repo root.
         jpeg_quality: quality of the written frames, 1 to 100.
         calibration: settings of the live TVCalib run.
+        shots: shot segmentation of every file, None for one shot per entry.
     """
 
     clips: tuple[VideoClip, ...]
@@ -104,6 +164,7 @@ class VideoRunConfig:
     work_dir: Path
     jpeg_quality: int
     calibration: TVCalibRunConfig
+    shots: VideoShots | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any], actions: Sequence[str]) -> VideoRunConfig:
@@ -115,6 +176,7 @@ class VideoRunConfig:
             work_dir=Path(v["work_dir"]),
             jpeg_quality=int(v["jpeg_quality"]),
             calibration=TVCalibRunConfig.from_dict(d["calibration"]),
+            shots=VideoShots.from_dict(v["shots"]) if "shots" in v else None,
         )
         if not cfg.clips:
             raise ValueError("videos.clips must name at least one clip")
@@ -130,6 +192,13 @@ class VideoRunConfig:
                 )
         if not 1 <= cfg.jpeg_quality <= 100:
             raise ValueError("videos.jpeg_quality must be between 1 and 100")
+        if cfg.shots is not None:
+            ranged = [c.clip_id for c in cfg.clips if c.has_range]
+            if ranged:
+                raise ValueError(
+                    f"with videos.shots a clip takes no start_s or end_s, the shots cut "
+                    f"the file: {ranged}"
+                )
         return cfg
 
 
@@ -179,6 +248,56 @@ def frame_range(info: VideoInfo, start_s: float, end_s: float | None) -> tuple[i
     return first, last
 
 
+def _write_frames(
+    path: Path,
+    clip_dir: Path,
+    first: int,
+    last: int,
+    source: dict[str, Any],
+    jpeg_quality: int,
+    empty: str,
+) -> int:
+    """Write the 0-based frames ``first .. last - 1`` of a file as ``img1/000001.jpg``
+    and onwards, unless ``source`` says the directory already holds them.
+
+    Frames are decoded in order from the start of the file, not by seeking, so the same
+    file always gives the same frames.
+
+    Raises:
+        ValueError: with the message ``empty`` if the range holds no frame.
+    """
+    marker = clip_dir / SOURCE_FILE
+    if marker.is_file():
+        done = json.loads(marker.read_text())
+        if {k: done.get(k) for k in source} == source:
+            return int(done["n_written"])
+
+    frames_dir = clip_dir / FRAMES_DIR
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    for old in frames_dir.glob("*.jpg"):
+        old.unlink()
+    marker.unlink(missing_ok=True)
+    capture = cv2.VideoCapture(str(path))
+    n_written = 0
+    try:
+        for index in range(last):
+            ok, image = capture.read()
+            if not ok:
+                break
+            if index < first:
+                continue
+            n_written += 1
+            target = frame_path(clip_dir, n_written)
+            if not cv2.imwrite(str(target), image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality]):
+                raise ValueError(f"cannot write {target}")
+    finally:
+        capture.release()
+    if n_written == 0:
+        raise ValueError(empty)
+    marker.write_text(json.dumps({**source, "n_written": n_written}, indent=2))
+    return n_written
+
+
 def extract_frames(
     path: Path, clip_dir: Path, start_s: float, end_s: float | None, jpeg_quality: int
 ) -> int:
@@ -210,36 +329,84 @@ def extract_frames(
         "jpeg_quality": jpeg_quality,
         **asdict(info),
     }
-    marker = clip_dir / SOURCE_FILE
-    if marker.is_file():
-        done = json.loads(marker.read_text())
-        if {k: done.get(k) for k in source} == source:
-            return int(done["n_written"])
+    empty = f"no frame between {start_s} s and {end_s} s in {path}"
+    return _write_frames(path, clip_dir, first, last, source, jpeg_quality, empty)
 
-    frames_dir = clip_dir / FRAMES_DIR
-    frames_dir.mkdir(parents=True, exist_ok=True)
-    for old in frames_dir.glob("*.jpg"):
-        old.unlink()
-    marker.unlink(missing_ok=True)
-    capture = cv2.VideoCapture(str(path))
-    n_written = 0
-    try:
-        for index in range(last):
-            ok, image = capture.read()
-            if not ok:
-                break
-            if index < first:
-                continue
-            n_written += 1
-            target = frame_path(clip_dir, n_written)
-            if not cv2.imwrite(str(target), image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality]):
-                raise ValueError(f"cannot write {target}")
-    finally:
-        capture.release()
-    if n_written == 0:
-        raise ValueError(f"no frame between {start_s} s and {end_s} s in {path}")
-    marker.write_text(json.dumps({**source, "n_written": n_written}, indent=2))
-    return n_written
+
+def extract_frame_range(
+    path: Path, clip_dir: Path, first_frame: int, last_frame: int | None, jpeg_quality: int
+) -> int:
+    """Write the frames ``first_frame .. last_frame`` of a file as ``img1/000001.jpg``
+    and onwards, so ``first_frame`` becomes frame 1 of the clip.
+
+    As ``extract_frames``, with the range in 1-based frames of the file in place of
+    seconds: the range a shot or an anchor frame names.
+
+    Args:
+        path: video file.
+        clip_dir: directory of the clip; gets ``img1/`` and ``source.json``.
+        first_frame: 1-based first frame.
+        last_frame: 1-based last frame, inclusive; None for the end of the file.
+        jpeg_quality: 1 to 100.
+
+    Returns:
+        Number of frames in the clip directory.
+
+    Raises:
+        ValueError: if the file cannot be opened or the range holds no frame.
+    """
+    if first_frame < 1 or (last_frame is not None and last_frame < first_frame):
+        raise ValueError("first_frame must be at least 1 and last_frame not before it")
+    info = probe(path)
+    last = info.n_frames if last_frame is None else min(info.n_frames, last_frame)
+    source = {
+        "file": str(path),
+        "bytes": path.stat().st_size,
+        "first_frame": first_frame,
+        "last_frame": last_frame,
+        "jpeg_quality": jpeg_quality,
+        **asdict(info),
+    }
+    empty = f"no frame between frame {first_frame} and frame {last_frame} in {path}"
+    return _write_frames(path, clip_dir, first_frame - 1, last, source, jpeg_quality, empty)
+
+
+def plan_clips(clip: VideoClip, shots: Sequence[Shot] | None) -> tuple[list[ClipCut], list[str]]:
+    """The clips one config entry gives, as frame ranges of its file.
+
+    - With shots and no anchor: one clip per main-camera shot, named
+      ``<clip_id>-s<number of the shot in the file>``.
+    - With an anchor: one clip under the entry's own id, from the anchor frame to the
+      end of its shot, or to the end of the file without shots.
+
+    Args:
+        clip: the entry; it has an anchor frame or ``shots`` is given.
+        shots: the shots of the file in order, None when the file is not cut.
+
+    Returns:
+        The clips, and a line for each one that cannot be cut (an anchor outside the
+        main camera or past the file).
+    """
+    anchor = clip.anchor_frame
+    if shots is None:
+        if anchor is None:
+            raise ValueError(f"{clip.clip_id}: no shots and no anchor_frame to cut by")
+        return [ClipCut(clip, anchor, None)], []
+    if anchor is None:
+        width = max(2, len(str(len(shots))))
+        return [
+            ClipCut(
+                replace(clip, clip_id=f"{clip.clip_id}-s{i:0{width}d}"), s.first_frame, s.last_frame
+            )
+            for i, s in enumerate(shots, start=1)
+            if s.main_camera
+        ], []
+    for i, s in enumerate(shots, start=1):
+        if s.first_frame <= anchor <= s.last_frame:
+            if not s.main_camera:
+                return [], [f"anchor_frame {anchor} lies in shot {i}, which is not main camera"]
+            return [ClipCut(clip, anchor, s.last_frame)], []
+    return [], [f"anchor_frame {anchor} is past the last frame of the file"]
 
 
 def clip_info(clip: VideoClip, clip_dir: Path) -> ClipInfo:

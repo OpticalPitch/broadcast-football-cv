@@ -356,7 +356,8 @@ def _pipeline_config_paths() -> list[Path]:
     """Every experiment config; ``b1_*`` to ``b5_*``, ``nb_*``, ``nc_*``, ``app_*`` and ``demo``
     are touch configs without a pipeline, ``a5_*`` run on video files (``test_video.py``), and
     ``h1_*``, ``h1c_*`` and ``h1g_*`` are ``a2_attack_fallback`` on every labelled clip
-    (``test_heldout.py``)."""
+    (``test_heldout.py``), and ``a6_shots`` cuts video files into shots without a pipeline
+    (``test_cli_shots.py``)."""
     paths = sorted((REPO_ROOT / "configs").glob("*.yaml"))
     return [
         p
@@ -376,6 +377,7 @@ def _pipeline_config_paths() -> list[Path]:
                 "h1_",
                 "h1c_",
                 "h1g_",
+                "a6_shots",
             )
         )
     ]

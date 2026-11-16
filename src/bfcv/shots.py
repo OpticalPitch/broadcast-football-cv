@@ -148,6 +148,66 @@ class ShotConfig:
 
 
 @dataclass(frozen=True)
+class ShotsRunConfig:
+    """A ``shots:`` run: the shots of every file under a directory, as one table.
+
+    The table is what the main-camera signal and its thresholds are chosen from, so the
+    run measures both signals and may leave every criterion unset.
+
+    Attributes:
+        name: config name (file stem).
+        root: directory of the files, relative to ``VIDEO_LOCAL_DIR``.
+        glob: pattern of the files under ``root``, e.g. ``*/*.mp4`` for one folder per
+            match.
+        table: the per-shot table, relative to the repo root.
+        cache_dir: where the shots of each file are kept, relative to the repo root.
+        sheets_dir: where one contact sheet per file is written, None for none.
+        thumb_width_px: width of a thumbnail on the contact sheet.
+        sheet_columns: thumbnails per row of the contact sheet.
+        shots: cut detection and the main-camera rule.
+        detector: arguments of the player detector behind the box signals, None to
+            leave them out. Read by the caller, which owns the detector.
+    """
+
+    name: str
+    root: Path
+    glob: str
+    table: Path
+    cache_dir: Path
+    sheets_dir: Path | None
+    thumb_width_px: int
+    sheet_columns: int
+    shots: ShotConfig
+    detector: Mapping[str, Any] | None
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> ShotsRunConfig:
+        s = d["shots"]
+        cfg = cls(
+            name=name,
+            root=Path(s["root"]),
+            glob=str(s["glob"]),
+            table=Path(s["table"]),
+            cache_dir=Path(s["cache_dir"]),
+            sheets_dir=None if s["sheets_dir"] is None else Path(s["sheets_dir"]),
+            thumb_width_px=int(s["thumb_width_px"]),
+            sheet_columns=int(s["sheet_columns"]),
+            shots=ShotConfig.from_dict(s),
+            detector=s["detector"],
+        )
+        if cfg.thumb_width_px < 1 or cfg.sheet_columns < 1:
+            raise ValueError("shots.thumb_width_px and shots.sheet_columns must be at least 1")
+        if cfg.root.is_absolute() or ".." in cfg.root.parts:
+            raise ValueError("shots.root is a directory under VIDEO_LOCAL_DIR")
+        return cfg
+
+    def written(self) -> list[Path]:
+        """Every path the run writes to, relative to the repo root."""
+        paths = [self.table, self.cache_dir]
+        return paths if self.sheets_dir is None else [*paths, self.sheets_dir]
+
+
+@dataclass(frozen=True)
 class Shot:
     """One camera shot of a file.
 

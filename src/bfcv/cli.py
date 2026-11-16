@@ -387,7 +387,14 @@ def _run(config: str) -> int:
         return 1
 
     set_deterministic(cfg.seed)
-    stages = build_stages(cfg, REPO_ROOT)
+    try:
+        stages = build_stages(cfg, REPO_ROOT)
+    except (RuntimeError, FileNotFoundError, ValueError) as e:
+        if cfg.detector is None:
+            raise
+        # The RF-DETR backend loads only a local, pinned file; say what is missing.
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
     clips = discover_setpiece_clips(root, cfg.splits, cfg.actions)
     print(f"config {cfg.name}  clips {len(clips)}", flush=True)
     if cfg.ball_fallback is not None:

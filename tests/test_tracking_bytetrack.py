@@ -18,6 +18,7 @@ CONFIG = ByteTrackConfig(
     minimum_consecutive_frames=1,
     minimum_iou_threshold=0.1,
     high_conf_det_threshold=0.5,
+    prime_first_frame=True,
 )
 
 
@@ -81,10 +82,15 @@ def test_update_hands_the_detections_over_and_returns_the_ids() -> None:
 
 def test_reset_starts_a_fresh_tracker() -> None:
     _InnerStub.made = 0
-    tracker = _stubbed(_Scripted([[], []]))
-    assert _InnerStub.made == 1
+    tracker = _stubbed(_Scripted([[], [], []]))
+    assert _InnerStub.made == 0  # built on the first frame, not before
     tracker.update(IMAGE, 1)
+    tracker.update(IMAGE, 2)
+    assert _InnerStub.made == 1
+    # The first frame went through the inner tracker twice, the second once.
+    assert len(tracker._tracker.seen) == 3
     tracker.reset()
+    tracker.update(IMAGE, 1)
     assert _InnerStub.made == 2
 
 
@@ -104,6 +110,7 @@ def test_config_reads_its_section() -> None:
         "minimum_consecutive_frames": 1,
         "minimum_iou_threshold": 0.1,
         "high_conf_det_threshold": 0.5,
+        "prime_first_frame": True,
     }
     assert ByteTrackConfig.from_dict(raw) == CONFIG
 
@@ -134,8 +141,9 @@ def test_real_bytetrack_keeps_ids_and_restarts_them_on_reset() -> None:
         )
         return int(tracks.track_id[pick])
 
-    left = [ids(t, True) for t in first[1:]]
-    right = [ids(t, False) for t in first[1:]]
+    # Primed: both walkers have their id on the first frame already.
+    left = [ids(t, True) for t in first]
+    right = [ids(t, False) for t in first]
     assert len(set(left)) == 1 and len(set(right)) == 1 and left[0] != right[0]
     assert left[0] >= 0 and right[0] >= 0
     # The faint box is returned, without an id.
@@ -148,6 +156,15 @@ def test_real_bytetrack_keeps_ids_and_restarts_them_on_reset() -> None:
     for a, b in zip(first, second, strict=True):
         assert np.array_equal(a.track_id, b.track_id)
         assert np.array_equal(a.detections.bbox_xyxy_px, b.detections.bbox_xyxy_px)
+
+
+def test_without_priming_the_first_frame_of_a_clip_has_no_ids() -> None:
+    pytest.importorskip("trackers")
+    plain = ByteTrackConfig(**{**CONFIG.__dict__, "prime_first_frame": False})
+    tracker = ByteTrackTracker(_Scripted(_walk(3)), plain)
+    first, second = tracker.update(IMAGE, 1), tracker.update(IMAGE, 2)
+    assert first.track_id.tolist() == [-1, -1, -1]
+    assert sorted(second.track_id.tolist())[1:] != [-1, -1]
 
 
 def test_real_bytetrack_takes_an_empty_frame() -> None:

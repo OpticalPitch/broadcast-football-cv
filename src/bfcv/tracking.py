@@ -13,7 +13,7 @@ tracker is built, so this module imports in the core environment.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -53,6 +53,11 @@ class ByteTrackConfig:
         minimum_iou_threshold: least IoU for a box to continue a track.
         high_conf_det_threshold: boxes from this score on are matched first, the rest
             in the second pass.
+        prime_first_frame: run the first frame of a clip through the tracker twice.
+            The package gives a new track its id only when it is matched again, so
+            without this the first frame of every clip, the rest frame of a set piece,
+            comes back without ids and its players get no team. Not an argument of the
+            package.
     """
 
     lost_track_buffer: int
@@ -61,6 +66,7 @@ class ByteTrackConfig:
     minimum_consecutive_frames: int
     minimum_iou_threshold: float
     high_conf_det_threshold: float
+    prime_first_frame: bool
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> ByteTrackConfig:
@@ -71,6 +77,7 @@ class ByteTrackConfig:
             minimum_consecutive_frames=int(d["minimum_consecutive_frames"]),
             minimum_iou_threshold=float(d["minimum_iou_threshold"]),
             high_conf_det_threshold=float(d["high_conf_det_threshold"]),
+            prime_first_frame=bool(d["prime_first_frame"]),
         )
 
 
@@ -103,12 +110,21 @@ class ByteTrackTracker:
         self._config = config
         self._new_tracker = new_tracker or self._bytetrack
         self._new_detections = new_detections or self._supervision
-        self._tracker = self._new_tracker()
+        # Built on the first frame, so stages can be put together without the package.
+        self._tracker: Any | None = None
 
     def _bytetrack(self) -> Any:
         from trackers import ByteTrackTracker as ByteTrack  # optional group `rfdetr`
 
-        return ByteTrack(**asdict(self._config))
+        cfg = self._config
+        return ByteTrack(
+            lost_track_buffer=cfg.lost_track_buffer,
+            frame_rate=cfg.frame_rate,
+            track_activation_threshold=cfg.track_activation_threshold,
+            minimum_consecutive_frames=cfg.minimum_consecutive_frames,
+            minimum_iou_threshold=cfg.minimum_iou_threshold,
+            high_conf_det_threshold=cfg.high_conf_det_threshold,
+        )
 
     @staticmethod
     def _supervision(**fields: Any) -> Any:
@@ -117,16 +133,25 @@ class ByteTrackTracker:
         return supervision.Detections(**fields)
 
     def reset(self) -> None:
-        """Forget all tracks and restart the ids: a fresh inner tracker."""
-        self._tracker = self._new_tracker()
+        """Forget all tracks and restart the ids: the next frame gets a fresh inner
+        tracker."""
+        self._tracker = None
 
     def update(self, image: Image, frame_idx: int) -> Tracks:
         found = self._detector.detect(image, frame_idx)
-        tracked = self._tracker.update(
-            self._new_detections(
-                xyxy=found.bbox_xyxy_px, confidence=found.score, class_id=found.class_id
+
+        def boxes() -> Any:
+            return self._new_detections(
+                xyxy=found.bbox_xyxy_px.copy(),
+                confidence=found.score.copy(),
+                class_id=found.class_id.copy(),
             )
-        )
+
+        if self._tracker is None:
+            self._tracker = self._new_tracker()
+            if self._config.prime_first_frame:
+                self._tracker.update(boxes())
+        tracked = self._tracker.update(boxes())
         n = len(tracked.xyxy)
         ids = tracked.tracker_id
         return Tracks(

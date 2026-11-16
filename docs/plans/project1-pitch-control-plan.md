@@ -166,7 +166,7 @@ Goal: run on any football video, not only SoccerNet clips. Most of the pipeline 
 
 ### Part 1: a plain video file in, and the round trip (2026-10-10)
 
-Built without foreign footage; there is none yet. It will be clips or whole matches from clubs or from the web. No downloader is built: the input is a local file under `VIDEO_LOCAL_DIR`. Footage from a club with written permission is the clean source; footage taken from video platforms is for private research only and goes into no screenshot, repo or training set of a product (see L1).
+Built without foreign footage; there is none yet. It will be clips or whole matches from clubs or from the web. No downloader is built: the input is a local file under `VIDEO_LOCAL_DIR`. Footage from a club with written permission is the clean source; footage taken from video platforms is for private research only and goes into no screenshot, repo or training set of a product (see L1). Exception by owner decision of 2026-11-16: the free full-match streams named in L1 are training data for the detector; the rest of the sentence holds for them too.
 
 What kept a video out, and what changed:
 
@@ -228,6 +228,8 @@ Goal: a player, goalkeeper, referee and ball detector under Apache 2.0, fine-tun
 Not in scope: line segmenter, pose, touch models, changes to the behaviour of `pipeline.run_clip`, goldens, pinned core dependencies.
 
 Footage: event-aligned broadcast clips exported from Wyscout, 1920 by 1080, 25 fps, 4 players, 9 matches (Eliteserien, EFL Championship, League One), one folder per match under `$VIDEO_LOCAL_DIR/wyscout/<match>/`, placed by the owner. Each file mixes camera shots (main camera, close-ups, replays, behind-goal), the dead ball is not at frame 1, and one match has snow on the lines. Handling as in L1: nothing from it is committed or shown.
+
+A second source was allowed on the same day: free full-match streams (L1, second owner decision of 2026-11-16), as training data. It is not part of A6 yet. Which matches enter, how many frames each gives, and what that does to the split of 5, 1 and 3 below is an open owner decision; until it is taken, the tasks and the frozen split of A6 are those of the Wyscout clips.
 
 Decided by the owner on 2026-11-16, with the plan:
 
@@ -735,7 +737,7 @@ Pitch control result, 31 clips with GT, both evals on commit `0d14b96` (`outputs
 
 ## L1: Commercial licensing (gate before any customer work)
 
-Licensing homework, not a build phase. Nothing here is decided or collected yet, with one exception: the owner decision of 2026-11-16 on the Wyscout event clips (below). The rest has to be resolved before any customer work starts. Not legal advice: a lawyer reads the final picture before the first contract.
+Licensing homework, not a build phase. Nothing here is decided or collected yet, with two exceptions, both owner decisions of 2026-11-16 (below): the Wyscout event clips and the free full-match streams. The rest has to be resolved before any customer work starts. Not legal advice: a lawyer reads the final picture before the first contract.
 
 ### Inventory of the product path (2026-10-16)
 
@@ -814,7 +816,7 @@ What follows for this plan:
 - [ ] Touch models retrained on owned footage
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
-- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet. (Lifted for the Wyscout event clips, owner decision 2026-11-16, below. It stands for every other source.)
+- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet. (Lifted for the Wyscout event clips and for the free full-match streams, owner decisions of 2026-11-16, below. It stands for every other source.)
 
 ### Owner decision, 2026-11-16: Wyscout event clips as detector training and evaluation data
 
@@ -825,6 +827,17 @@ Decided by the repo owner on 2026-11-16. Recorded here, not reopened.
 - **What it lifts:** the line "Do not start collecting for this yet", for this source only. Any other source needs its own dated decision here and its own row in `docs/licensing.md` first.
 - **What it does not settle:** Wyscout's terms and the competitions' rights in the footage were not read in this repo. The row in `docs/licensing.md` (Table 3) therefore carries the decision and the verdict UNVERIFIED, and weights fine-tuned on the clips inherit that row for their training data. A licence basis, once there is one to cite, changes the row.
 - **Handling:** the clips, the frames cut from them, the labels made on them and every table derived from them stay under `VIDEO_LOCAL_DIR`, `outputs/` and `weights/`. They are never committed and never go into the README, a landing page, a deck, sales material or a customer demo.
+
+### Owner decision, 2026-11-16: free full-match streams as detector training data
+
+Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips. Recorded here, not reopened.
+
+- **Source:** the competitions of the sheet "Free streaming for ALL GAMES in football leagues" ([Google Sheet](https://docs.google.com/spreadsheets/d/18QxXLSGo_gqU0lKApfkQOkW9Z-O0sj0AfFNECAbCUOk)), 72 rows when read on 2026-11-16: league and federation YouTube channels (most rows), free competitions on DAZN, and league or broadcaster sites (K League TV, vidio.com, SAFF+, MediaKlikk, TVP Sport, VK Video, streamer.com.au, NWSL+). The owner's words: "you can use all those for training. you have my permission."
+- **Use:** training data for the detector of option (b) above (A6). Evaluation was not named: the held-out matches of A6 stay the Wyscout ones unless that is decided.
+- **Fetching:** the owner allowed the assistant working in this repo to download the files ("you can download by yourself", 2026-11-16). That is done by hand with a tool outside the repo. The code of this repo still downloads nothing and reads local files, one folder per match under `$VIDEO_LOCAL_DIR/streams/<match>/`. A source behind a login, a paywall or DRM is not fetched.
+- **What it lifts:** the line "Do not start collecting for this yet", for these sources only, and for them the part of the A5 sentence that keeps footage from video platforms out of a product's training set. No screenshot and nothing in the repo still holds.
+- **What it does not settle:** the terms of YouTube, DAZN and the other platforms, and the rights of the leagues, federations and broadcasters in the footage, were not read in this repo. The row in `docs/licensing.md` (Table 3) carries the decision and the verdict UNVERIFIED, and weights trained on this footage inherit that row for their training data. Not settled either: which matches are taken, how many frames each gives, and how they enter the split by match of A6. Those are decisions for A6, proposed there and taken by the owner.
+- **Handling:** as for the Wyscout clips above.
 
 ## Milestones
 

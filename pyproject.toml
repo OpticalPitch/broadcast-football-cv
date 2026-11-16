@@ -43,8 +43,13 @@ build-backend = "uv_build"
 [tool.uv]
 # rtmlib lists opencv-contrib-python next to opencv-python. Both ship the cv2 module,
 # and the goldens depend on the pinned opencv-python build, so the contrib wheel is
-# never installed.
-override-dependencies = ["opencv-contrib-python ; sys_platform == 'never'"]
+# never installed. The same holds for opencv-python-headless, which `roboflow` (a
+# dependency of the training extra of rfdetr, group `rfdetr`) lists: a second cv2 would
+# overwrite the pinned one. Owner decision 2026-11-16.
+override-dependencies = [
+    "opencv-contrib-python ; sys_platform == 'never'",
+    "opencv-python-headless ; sys_platform == 'never'",
+]
 # Transitive packages held at the thesis uv.lock versions, so the golden runs use
 # the same environment as the thesis runs and a package drift is never a suspect.
 constraint-dependencies = [
@@ -98,7 +103,7 @@ demo = [
 # stay as they are: `uv sync --group rfdetr`. `rfdetr` is imported only in
 # `bfcv.detection_rfdetr`, `trackers` only in `bfcv.tracking`. Licences: docs/licensing.md.
 rfdetr = [
-    "rfdetr==1.12.1",
+    "rfdetr[train]==1.12.1",
     "trackers==2.7.0",
 ]
 

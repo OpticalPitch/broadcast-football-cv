@@ -299,7 +299,8 @@ Tasks, one PR each, a feature branch per PR into `main`. After each: tests witho
   - [x] Shot table for the stream windows (2026-11-16): `bfcv run a6_shots_streams`, the settings of `a6_shots` on `streams/`
   - [ ] The stream matches listed in `configs/a6_dataset.yaml` (`split: train`, `frames: 50`), together with the 9 Wyscout folders. The frame list is frozen once written, so the dataset is sampled when both sources are in place
 - [ ] **PR 6: disclosed round R2.** Soccana (current), RF-DETR with COCO weights, RF-DETR fine-tuned
-  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's
+  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's. Proposed below on 2026-11-16, with five open points; not fixed
+  - [x] Metric functions for set 1 (2026-11-16, `src/bfcv/eval/detection.py`, own code on NumPy): COCO average precision, counts at an operating threshold, ball recall by size with the centre rule, merged classes. The AP agrees with pycocotools on random boxes at all ten IoU levels
   - [ ] Set 1, the held-out matches of this footage with the corrected labels: AP per class, player recall, ball recall by ball size in pixels
   - [ ] Set 2, the 33-clip SoccerNet cohort through the existing six checks
   - [ ] Results, "not met" included, written back here, the two sets apart; then the L1 detector decision (T6)
@@ -316,7 +317,64 @@ Decisions that are the owner's, and when they fall due:
 
 ### R2: definitions and pass rule
 
-Not written yet. They are fixed here and in the configs in PR 6, before the run, and not changed after it without a written decision.
+**Proposed 2026-11-16. Not fixed, nothing has run.** The owner sets the bounds and decides the open points at the end of this section; then this heading says "fixed", the values go into the configs, and only then the round runs. After that nothing is changed without a written decision.
+
+Systems, the same size, input resolution and tracker settings for S1 and S2:
+
+- **S0:** Soccana with the Ultralytics ByteTrack, the chain of `a2_team_colour`.
+- **S1:** RF-DETR Medium with the COCO weights and the standalone ByteTrack (`l1_rfdetr_medium`). It knows a person and a sports ball, no goalkeeper and no referee.
+- **S2:** the same with the weights fine-tuned in PR 5.
+
+Set 1, the three test matches of the footage with the corrected labels. Detector only, frame by frame, no tracker:
+
+| Question | Metric |
+|---|---|
+| Does it find people? | AP50 on `person` (player, goalkeeper and referee merged), all three systems. **Judged.** AP50:95 next to it, reported only: the test labels are corrections of Soccana boxes and sit near its box edges |
+| Does it tell them apart? | AP50 per class: player, goalkeeper, referee. S2 has all three; S0 has player and referee, its player boxes scored against player and goalkeeper together; S1 has none of them, "n/a". Reported |
+| Are the players found at the threshold the pipeline runs on? | Player recall: ground-truth player and goalkeeper boxes taken by a person-type box of the system at IoU 0.5, at the operating threshold. **Judged.** Precision on `person` at the same threshold, reported |
+| Is the ball found, and at which size? | Ball recall at the operating threshold by the longer side of the ground-truth box: under 8, 8 to 11, 12 to 19, 20 px and over. A ball counts as found when a ball box has its centre within one ball diameter of its centre. Over all sizes: **judged.** Per bin, and by IoU 0.5 in place of the centre rule, reported. AP50 of the ball, reported |
+
+- AP as COCO defines it (101 recall levels), from own code (`bfcv/eval/detection.py`), which agrees with pycocotools on random boxes at all ten IoU levels to 1e-9.
+- Operating thresholds: S0 runs at the pipeline's 0.25 for players and for the ball. For S1 and S2 the two thresholds are the ones with the best F1 on the val match, fixed before the test matches are run.
+- The ball is detected on the full frame, the same for all three. On tiles (640 px, the corner stage of the pipeline) as a second line, reported.
+- Pooled over the three matches, and per match; the snow match stands on its own line in every table.
+
+Set 2, the 33-clip SoccerNet cohort: `bfcv run` and `bfcv eval` for `a2_team_colour` (S0), `l1_rfdetr_medium` (S1) and the same config on the fine-tuned weights (S2, class map `{1: 0, 2: 0, 3: 2, 4: 1}`). The existing six checks, nothing new.
+
+Pass rule, S2 against S0. Met only if every line is met; S1 is reported and not judged. The values are a proposal:
+
+| Set | Line | Proposed bound |
+|---|---|---|
+| 1 | Player recall, pooled | not more than 1.0 point under S0 |
+| 1 | AP50 on `person`, pooled | not more than 1.0 point under S0 |
+| 1 | Ball recall over all sizes, pooled | not more than 3.0 points under S0 |
+| 2 | Clip MAE, each pitch control metric | not more than 0.02 over S0 |
+| 2 | `pc_in_box` bias, absolute | not more than 0.02 over S0 |
+| 2 | Clips with an autonomous ball | not more than 2 fewer than S0 |
+
+Reported and not judged in set 2: Spearman, the ranking sets and the GT substitution (31 clips; H1g found differences of that size within chance).
+
+Fixed before the test matches are run, in this order: the training resolution, the checkpoint (best validation mAP of the run), the two operating thresholds (val match). The test matches run once.
+
+Stated before the run:
+
+- Set 1 is home ground for S2 (same competitions and broadcast style, other matches) and foreign for S0; set 2 is the reverse, since Soccana has SoccerNet among its training sources. Neither set alone says which detector is better.
+- The pre-label bias, towards S0, on anything stricter than IoU 0.5.
+- No snow in train; the snow match is a shift test for S2 as much as for S0.
+- Teams recur between train and test (4 followed players); the split table shows where.
+- People off the pitch are unlabelled. A detector that finds coaches and substitutes loses precision for it, S1 most.
+- Set 2 is measured on SoccerNet frames and describes the research pipeline, not a product.
+- Three test matches: a difference of a point or two between systems is inside what three matches can give. The per-match lines are there to show it.
+
+Open, for the owner, before this can be fixed:
+
+1. The six bounds above.
+2. The ball match rule: one diameter, or wider.
+3. Whether test frames get `ignore` regions (bench, crowd) so that S1 is not charged for people the labels leave out. It costs one or two coarse boxes per test frame.
+4. Whether the tile line of the ball is judged in place of the full frame.
+5. The operating thresholds of S1 and S2: best F1 on the val match, as proposed, or the pipeline's 0.25 for all.
+
+Built so far (2026-11-16): the metric functions in `src/bfcv/eval/detection.py` with tests. Not built: the run kind that takes the three systems over the test split, its configs and the met or not met printout. They follow once the points above are decided, since they depend on them.
 
 ## H1: Held-out test on the labelled GSR clips (2026-10-12)
 

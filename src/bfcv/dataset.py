@@ -28,6 +28,7 @@ import pandas as pd
 from numpy.typing import NDArray
 from scipy.optimize import linear_sum_assignment
 
+from bfcv.eval.detection import box_iou
 from bfcv.interfaces import Detector, Image
 from bfcv.shots import Shot, ShotConfig, _frames
 from bfcv.video import probe
@@ -534,17 +535,6 @@ def import_corrected(
     return boxes, problems
 
 
-def _iou(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
-    """(len(a), len(b)) IoU of two sets of ``(x1, y1, x2, y2)`` boxes."""
-    w = np.minimum(a[:, None, 2], b[None, :, 2]) - np.maximum(a[:, None, 0], b[None, :, 0])
-    h = np.minimum(a[:, None, 3], b[None, :, 3]) - np.maximum(a[:, None, 1], b[None, :, 1])
-    inter = np.clip(w, 0, None) * np.clip(h, 0, None)
-    area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
-    area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
-    union = area_a[:, None] + area_b[None, :] - inter
-    return np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
-
-
 def label_changes(
     prelabels: pd.DataFrame, corrected: pd.DataFrame, match_iou: float, same_iou: float
 ) -> dict[str, int]:
@@ -567,7 +557,7 @@ def label_changes(
         n_old, n_new = (0 if old is None else len(old)), (0 if new is None else len(new))
         paired = 0
         if old is not None and new is not None:
-            iou = _iou(old[coords].to_numpy(float), new[coords].to_numpy(float))
+            iou = box_iou(old[coords].to_numpy(float), new[coords].to_numpy(float))
             for i, j in zip(*linear_sum_assignment(-iou), strict=True):
                 if iou[i, j] < match_iou:
                     continue

@@ -624,7 +624,8 @@ def _run_dataset(name: str, raw: Mapping[str, Any]) -> int:
         for split in SPLITS:
             path = REPO_ROOT / cfg.prelabels(split)
             path.parent.mkdir(parents=True, exist_ok=True)
-            coco = coco_dict(frames[frames["split"] == split], boxes, cfg.classes)
+            # With the ignore label among the categories, so the annotation tool knows it.
+            coco = coco_dict(frames[frames["split"] == split], boxes, cfg.label_names)
             path.write_text(json.dumps(coco, indent=1))
             print(f"wrote: {path} ({len(coco['annotations'])} boxes)", flush=True)
     print(
@@ -663,6 +664,7 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
     rows_out: list[dict[str, Any]] = []
     labels: list[pd.DataFrame] = []
     labels_sha: dict[str, str] = {}
+    ignore_sha: dict[str, str] = {}
     problems: list[str] = []
     waiting: list[str] = []
     failed = False
@@ -674,21 +676,38 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
             continue
         split_frames = frames[frames["split"] == split]
         try:
-            boxes, notes = import_corrected(
-                json.loads(corrected.read_text()), split_frames, cfg.classes
+            found, notes = import_corrected(
+                json.loads(corrected.read_text()), split_frames, cfg.classes, cfg.ignore_class
             )
+            is_region = found["class"] == cfg.ignore_class
+            if is_region.any() and split not in cfg.ignore_splits:
+                raise ValueError(
+                    f"{split}: {int(is_region.sum())} {cfg.ignore_class} boxes, which only "
+                    f"{', '.join(cfg.ignore_splits)} may carry"
+                )
         except (KeyError, ValueError) as e:
             print(f"bfcv eval: {cfg.corrected(split)}: {e}", file=sys.stderr)
             failed = True
             continue
+        # The ignore regions are no class: the training layout never holds them.
+        boxes, regions = found[~is_region], found[is_region]
         text = json.dumps(coco_dict(split_frames, boxes, cfg.classes), indent=1)
         (REPO_ROOT / cfg.annotations(split)).write_text(text)
         labels_sha[split] = hashlib.sha256(text.encode()).hexdigest()
-        labels.append(boxes)
+        labels.append(found)
         problems += notes
         before = prelabels[prelabels["split"] == split]
         numbers: dict[str, float] = {"frames": len(split_frames)}
         numbers |= {f"boxes_{c}": int((boxes["class"] == c).sum()) for c in cfg.classes}
+        if cfg.ignore_class is not None and split in cfg.ignore_splits:
+            text = json.dumps(coco_dict(split_frames, regions, [cfg.ignore_class]), indent=1)
+            path = REPO_ROOT / cfg.ignore_regions(split)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            ignore_sha[split] = hashlib.sha256(text.encode()).hexdigest()
+            numbers[f"boxes_{cfg.ignore_class}"] = len(regions)
+            if len(regions) == 0:
+                problems.append(f"{split}: no {cfg.ignore_class} region in the file")
         numbers["prelabel_boxes"] = len(before)
         numbers |= label_changes(before, boxes, match_iou=0.5, same_iou=0.9)
         rows_out += [
@@ -698,10 +717,11 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
 
     complete = not waiting and not failed
     manifest["labels_sha256"] = labels_sha
+    manifest["ignore_sha256"] = ignore_sha
     # A training run reads this: it refuses a dataset whose split is not frozen.
     manifest["split_frozen"] = cfg.split_frozen
     manifest["dataset_sha256"] = (
-        dataset_checksum(manifest["frames_sha256"], labels_sha) if complete else None
+        dataset_checksum(manifest["frames_sha256"], labels_sha, ignore_sha) if complete else None
     )
     (REPO_ROOT / cfg.manifest).write_text(json.dumps(manifest, indent=2))
     if labels:

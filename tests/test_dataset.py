@@ -25,6 +25,7 @@ from bfcv.dataset import (
     import_corrected,
     keep_distinct,
     label_changes,
+    read_boxes,
     scan_candidates,
     stride_frames,
     write_images,
@@ -397,3 +398,59 @@ def test_checksums_follow_the_content_not_the_row_order() -> None:
         first, dict(reversed(labels.items()))
     )
     assert dataset_checksum(first, {**labels, "train": "33"}) != dataset_checksum(first, labels)
+
+
+def _raw_with_ignore(splits: list[str]) -> dict[str, Any]:
+    raw = _raw()
+    raw["dataset"]["ignore"] = {"name": "ignore", "splits": splits}
+    return raw
+
+
+def test_a_config_can_name_an_ignore_label_for_the_evaluation_splits() -> None:
+    plain = DatasetRunConfig.from_dict("ds", _raw())
+    assert plain.ignore_class is None and plain.label_names == CLASSES
+    cfg = DatasetRunConfig.from_dict("ds", _raw_with_ignore(["valid", "test"]))
+    assert cfg.ignore_class == "ignore" and cfg.ignore_splits == ("valid", "test")
+    assert cfg.label_names == (*CLASSES, "ignore") and cfg.classes == CLASSES
+    assert cfg.ignore_regions("test") == Path("out/ds/ignore/test.json")
+    # The ignore label does not change which frames are sampled.
+    assert cfg.settings() == plain.settings()
+    with pytest.raises(ValueError, match="ignore.splits"):
+        DatasetRunConfig.from_dict("ds", _raw_with_ignore([]))
+    with pytest.raises(ValueError, match="ignore.splits"):
+        DatasetRunConfig.from_dict("ds", _raw_with_ignore(["holdout"]))
+    clash = _raw_with_ignore(["test"])
+    clash["dataset"]["ignore"]["name"] = "referee"
+    with pytest.raises(ValueError, match="one of the classes"):
+        DatasetRunConfig.from_dict("ds", clash)
+
+
+def test_the_importer_takes_ignore_boxes_only_when_the_label_is_named() -> None:
+    frames = _frames()
+    train = frames[frames["split"] == "train"]
+    coco = _corrected()
+    coco["categories"].append({"id": 11, "name": "ignore"})
+    region = {"id": 10, "image_id": 2, "category_id": 11, "bbox": [0.0, 0.0, 160.0, 20.0]}
+    coco["annotations"].append(region)
+    with pytest.raises(ValueError, match="unknown category 'ignore'"):
+        import_corrected(coco, train, CLASSES)
+    boxes, problems = import_corrected(coco, train, CLASSES, "ignore")
+    assert problems == []
+    assert boxes.values.tolist()[-1] == ["train", "m1__a__000076.jpg", "ignore", 0, 0, 160, 20]
+    assert (boxes["class"] == "ignore").sum() == 1 and len(boxes) == 5
+
+
+def test_boxes_written_as_coco_read_back_as_the_same_table() -> None:
+    frames = _frames()
+    coco = coco_dict(frames[frames["split"] == "train"], _boxes(), CLASSES)
+    pd.testing.assert_frame_equal(read_boxes(coco, "train"), _boxes())
+
+
+def test_ignore_regions_enter_the_dataset_checksum() -> None:
+    labels = {"train": "11", "valid": "22", "test": "33"}
+    plain = dataset_checksum("ff", labels)
+    assert dataset_checksum("ff", labels, {}) == plain  # as before without regions
+    with_regions = dataset_checksum("ff", labels, {"valid": "aa", "test": "bb"})
+    assert with_regions != plain
+    assert with_regions == dataset_checksum("ff", labels, {"test": "bb", "valid": "aa"})
+    assert with_regions != dataset_checksum("ff", labels, {"valid": "aa", "test": "cc"})

@@ -301,6 +301,81 @@ def test_eval_dataset_stops_on_a_changed_image_or_a_bad_file(
     assert "differs from the frame list" in capsys.readouterr().err
 
 
+def _config_with_ignore() -> dict[str, Any]:
+    raw = _config()
+    raw["dataset"]["ignore"] = {"name": "ignore", "splits": ["valid", "test"]}
+    return raw
+
+
+def _add_region(out: Path, split: str) -> None:
+    """Draw one ignore region on the first frame of a corrected split."""
+    path = out / "corrected" / f"{split}.json"
+    coco = json.loads(path.read_text())
+    category = next(c["id"] for c in coco["categories"] if c["name"] == "ignore")
+    coco["annotations"].append(
+        {"id": 999, "image_id": 1, "category_id": category, "bbox": [0.0, 0.0, 160.0, 10.0]}
+    )
+    path.write_text(json.dumps(coco))
+
+
+def test_ignore_regions_stay_out_of_the_training_layout(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli._run_dataset("ds", _config_with_ignore()) == 0
+    out = footage / "out" / "ds"
+    for split in ("train", "valid", "test"):
+        # The annotation tool is told about the label, in every split.
+        prelabels = json.loads((out / "prelabels" / f"{split}.json").read_text())
+        assert [c["name"] for c in prelabels["categories"]] == [*CLASSES, "ignore"]
+        _correct(out, split)
+    _add_region(out, "valid")
+    plain = json.loads((out / "manifest.json").read_text())
+    capsys.readouterr()
+    assert cli._eval_dataset("ds", _config_with_ignore()) == 0
+    assert "test: no ignore region in the file" in capsys.readouterr().out
+
+    for split, n_frames in (("train", 4), ("valid", 2), ("test", 4)):
+        coco = json.loads((out / split / ANNOTATIONS_FILE).read_text())
+        assert [c["name"] for c in coco["categories"]] == list(CLASSES)
+        assert len(coco["annotations"]) == 4 * n_frames - 1
+    regions = json.loads((out / "ignore" / "valid.json").read_text())
+    assert [c["name"] for c in regions["categories"]] == ["ignore"]
+    assert [a["bbox"] for a in regions["annotations"]] == [[0.0, 0.0, 160.0, 10.0]]
+    assert json.loads((out / "ignore" / "test.json").read_text())["annotations"] == []
+    assert not (out / "ignore" / "train.json").exists()
+
+    labels = pd.read_parquet(out / "labels.parquet")
+    assert (labels["class"] == "ignore").sum() == 1 and len(labels) == 4 * 10 - 3 + 1
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert set(manifest["ignore_sha256"]) == {"valid", "test"}
+    assert plain["dataset_sha256"] is None and len(manifest["dataset_sha256"]) == 64
+    results = pd.read_parquet(footage / "out" / "eval" / f"ds__{SHA[:12]}.parquet")
+    valid = results[results["variant"] == "valid"].set_index("metric")["value"]
+    # A region is no added box: the correction is counted on the classes alone.
+    assert valid["boxes_ignore"] == 1 and valid["added"] == 0 and valid["removed"] == 1
+
+    # Another region is another dataset.
+    _add_region(out, "test")
+    assert cli._eval_dataset("ds", _config_with_ignore()) == 0
+    changed = json.loads((out / "manifest.json").read_text())
+    assert changed["dataset_sha256"] != manifest["dataset_sha256"]
+    assert changed["labels_sha256"] == manifest["labels_sha256"]
+
+
+def test_an_ignore_region_in_train_stops_the_eval(
+    footage: Path, detectors: list[FakeDetector], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli._run_dataset("ds", _config_with_ignore()) == 0
+    out = footage / "out" / "ds"
+    for split in ("train", "valid", "test"):
+        _correct(out, split)
+    _add_region(out, "train")
+    capsys.readouterr()
+    assert cli._eval_dataset("ds", _config_with_ignore()) == 1
+    assert "1 ignore boxes, which only valid, test may carry" in capsys.readouterr().err
+    assert json.loads((out / "manifest.json").read_text())["dataset_sha256"] is None
+
+
 def test_the_dataset_config_of_the_repo_waits_for_its_matches() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
     assert raw["dataset"]["matches"] == [] and raw["dataset"]["split_frozen"] is False
@@ -312,3 +387,4 @@ def test_the_dataset_config_of_the_repo_waits_for_its_matches() -> None:
     assert cfg.classes == CLASSES and cfg.sampling.per_match == 200 and cfg.sampling.stride_s == 1.0
     assert cfg.out_dir == Path("outputs/a6_dataset") and cfg.root == Path(".")
     assert set(cfg.class_names.values()) == {"player", "referee", "ball"}
+    assert cfg.ignore_class == "ignore" and cfg.ignore_splits == ("valid", "test")

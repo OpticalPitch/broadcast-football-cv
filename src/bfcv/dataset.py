@@ -9,6 +9,11 @@ external annotation tool and read back from its COCO export.
 Everything is written under the config's ``out_dir``, which is also the directory a
 training run reads: ``<split>/<image>.jpg`` and ``<split>/_annotations.coco.json``.
 
+A config can name an ``ignore`` label (round R2 of A6): coarse boxes over the bench and
+the crowd, drawn in the evaluation splits only. They are no class: the training layout
+never holds them, they go to ``ignore/<split>.json``, and an evaluation leaves out a
+prediction that lies in one and matches no labelled box.
+
 Frames are 1-based indices into the file. Boxes are ``(x1, y1, x2, y2)`` in pixels, origin
 top-left. COCO files carry ``[x, y, width, height]``.
 """
@@ -147,6 +152,9 @@ class DatasetRunConfig:
         prelabel: the ``prelabel`` section: detector arguments for players and for the
             ball. Read by the caller, which owns the detectors.
         class_names: detector class id to class name, for the pre-labels.
+        ignore_class: name of the label for regions an evaluation leaves out, None for
+            a dataset without such regions.
+        ignore_splits: the splits whose frames may carry that label.
     """
 
     name: str
@@ -163,10 +171,13 @@ class DatasetRunConfig:
     sampling: SamplingConfig
     prelabel: Mapping[str, Any]
     class_names: Mapping[int, str]
+    ignore_class: str | None = None
+    ignore_splits: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> DatasetRunConfig:
         s = d["dataset"]
+        ignore = s.get("ignore")
         cfg = cls(
             name=name,
             root=Path(s["root"]),
@@ -182,6 +193,8 @@ class DatasetRunConfig:
             sampling=SamplingConfig.from_dict(s["sampling"]),
             prelabel=s["prelabel"],
             class_names={int(k): str(v) for k, v in s["prelabel"]["class_names"].items()},
+            ignore_class=None if ignore is None else str(ignore["name"]),
+            ignore_splits=() if ignore is None else tuple(str(x) for x in ignore["splits"]),
         )
         if cfg.root.is_absolute() or ".." in cfg.root.parts:
             raise ValueError("dataset.root is a directory under VIDEO_LOCAL_DIR")
@@ -213,6 +226,11 @@ class DatasetRunConfig:
         unknown = sorted(set(cfg.class_names.values()) - set(cfg.classes))
         if unknown:
             raise ValueError(f"prelabel.class_names: {unknown} is not one of the classes")
+        if cfg.ignore_class is not None:
+            if cfg.ignore_class in cfg.classes:
+                raise ValueError(f"ignore.name: {cfg.ignore_class!r} is one of the classes")
+            if not cfg.ignore_splits or set(cfg.ignore_splits) - set(SPLITS):
+                raise ValueError("ignore.splits names at least one of train, valid, test")
         return cfg
 
     @property
@@ -250,6 +268,15 @@ class DatasetRunConfig:
     def annotations(self, split: str) -> Path:
         """The checked labels of a split in the layout a training run reads."""
         return self.out_dir / split / ANNOTATIONS_FILE
+
+    def ignore_regions(self, split: str) -> Path:
+        """The checked ignore regions of a split, apart from the training layout."""
+        return self.out_dir / "ignore" / f"{split}.json"
+
+    @property
+    def label_names(self) -> tuple[str, ...]:
+        """The labels of the annotation tool: the classes, then the ignore label."""
+        return self.classes if self.ignore_class is None else (*self.classes, self.ignore_class)
 
     def written(self) -> list[Path]:
         """Every path a run or an eval writes to, relative to the repo root."""
@@ -463,7 +490,10 @@ def coco_dict(
 
 
 def import_corrected(
-    coco: Mapping[str, Any], frames: pd.DataFrame, classes: Sequence[str]
+    coco: Mapping[str, Any],
+    frames: pd.DataFrame,
+    classes: Sequence[str],
+    ignore_class: str | None = None,
 ) -> tuple[pd.DataFrame, list[str]]:
     """Read the corrected COCO file of one split and check it against the frame list.
 
@@ -474,6 +504,8 @@ def import_corrected(
         coco: the parsed file.
         frames: rows of the frame list (``FRAME_COLUMNS``) of the split.
         classes: the class names.
+        ignore_class: a further category the file may hold, for ignore regions; its
+            boxes come back under that name, for the caller to take apart.
 
     Returns:
         The boxes (``BOX_COLUMNS``), in frame list order and then file order, and notes
@@ -502,8 +534,9 @@ def import_corrected(
             f"{split}: {len(missing)} images missing from the file, first {missing[0]}"
         )
     class_of: dict[Any, str] = {}
+    known_names = classes if ignore_class is None else [*classes, ignore_class]
     for category in coco["categories"]:
-        if category["name"] not in classes:
+        if category["name"] not in known_names:
             raise ValueError(f"{split}: unknown category {category['name']!r}")
         class_of[category["id"]] = str(category["name"])
 
@@ -581,8 +614,27 @@ def frames_checksum(frames: pd.DataFrame) -> str:
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
-def dataset_checksum(frames_sha256: str, labels_sha256: Mapping[str, str]) -> str:
-    """One checksum of the dataset a training run pins: the frame list and the checked
-    label file of every split."""
+def dataset_checksum(
+    frames_sha256: str,
+    labels_sha256: Mapping[str, str],
+    ignore_sha256: Mapping[str, str] | None = None,
+) -> str:
+    """One checksum of the dataset a training run and a detector round pin: the frame
+    list, the checked label file of every split, and the ignore regions of the splits
+    that have them. Without ignore regions it is the checksum of before."""
     lines = [f"frames {frames_sha256}", *(f"{s} {labels_sha256[s]}" for s in sorted(labels_sha256))]
+    regions = ignore_sha256 or {}
+    lines += [f"ignore {s} {regions[s]}" for s in sorted(regions)]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
+
+def read_boxes(coco: Mapping[str, Any], split: str) -> pd.DataFrame:
+    """The boxes of a COCO file written by ``coco_dict``, as a table (``BOX_COLUMNS``)."""
+    image_of = {image["id"]: str(image["file_name"]) for image in coco["images"]}
+    class_of = {category["id"]: str(category["name"]) for category in coco["categories"]}
+    rows = []
+    for annotation in coco["annotations"]:
+        x, y, w, h = (float(v) for v in annotation["bbox"])
+        name = image_of[annotation["image_id"]]
+        rows.append([split, name, class_of[annotation["category_id"]], x, y, x + w, y + h])
+    return pd.DataFrame(rows, columns=BOX_COLUMNS)

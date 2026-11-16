@@ -802,14 +802,15 @@ def _round_detectors(
 
 
 def _round_card(cfg: DetectorRoundConfig, system: SystemConfig, device: str) -> dict[str, Any]:
-    """What fixes the boxes of a system: boxes made under another card are other boxes."""
+    """What fixes the boxes of a system: boxes made under another card are other boxes.
+    The operating thresholds are not in it; they cut the boxes after they are made."""
     card = {
         "dataset_sha256": cfg.dataset_sha256,
         "splits": [cfg.val_split, cfg.test_split],
         "score_floor": cfg.score_floor,
         "tiles": dict(cfg.tiles),
         "device": device,
-        "system": dict(system.settings),
+        "system": {k: v for k, v in system.settings.items() if k != "thresholds"},
     }
     return json.loads(json.dumps(card))
 

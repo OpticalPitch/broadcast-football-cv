@@ -492,6 +492,7 @@ def test_boxes_made_under_other_settings_are_not_scored(
     # The thresholds and the pass rule are no setting of the boxes.
     eased = copy.deepcopy(raw)
     eased["detector_round"]["pass_rule"]["player_recall_max_drop"] = 50.0
+    eased["detector_round"]["systems"]["S0"]["thresholds"]["person"] = 0.5
     assert cli._eval_detector_round("r2", eased) == 0
 
 

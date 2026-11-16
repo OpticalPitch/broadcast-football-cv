@@ -1,5 +1,7 @@
 # L1 task: commercially clean detector and tracker (DRAFT, not yet in the repo)
 
+Status, 2026-11-16: taken up by A6 in `docs/plans/project1-pitch-control-plan.md`. T1 to T4 are PR 4 of A6 and are built as written here. T5 (round R1) is contained in round R2 of A6, which runs RF-DETR with COCO weights against the current chain on the 33 clips, next to the fine-tuned weights. T6 is written from R2. Decision 4 below is answered for one source by the owner decision of 2026-11-16 (L1). The checkboxes are ticked in A6, not here.
+
 Proposed as a sub-section of `## L1: Commercial licensing` in `docs/plans/project1-pitch-control-plan.md`, under "Options per blocker, Detection, option (b)". It adds no new folder and no feature outside L1. Nothing below is built until approved.
 
 ## Goal

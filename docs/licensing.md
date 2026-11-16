@@ -96,6 +96,7 @@ Versions are the installed ones (bfcv / thesis / TVCalib, a dash where absent). 
 | Touch labels `data/labels/touches.csv`, `touch_windows.csv`, clicks `data/clicks/` | this repo | own work made on SoccerNet frames; whether derived content is open | **UNVERIFIED**, treat as Blocks | **UNVERIFIED**, treat as Blocks | L1 section |
 | `data/reference/setpieces.parquet` (StatsBomb Euro 2024 open data) | this repo, thesis | StatsBomb user agreement (`LICENSE.pdf`, not read); stated purpose "research projects and genuine interest in football analytics", attribution required | **UNVERIFIED** | **UNVERIFIED** | [statsbomb/open-data](https://github.com/statsbomb/open-data) |
 | Pixabay corner clip (`a5_pixabay`) | `VIDEO_LOCAL_DIR` | Pixabay Content License; machine learning use left unclear by its terms | **UNVERIFIED** (smoke test only, no training or evaluation) | **UNVERIFIED** | A5 section of the Project 1 plan |
+| Wyscout event clips (9 matches: Eliteserien, EFL Championship, League One; 4 players) | `VIDEO_LOCAL_DIR/wyscout/` | owner decision 2026-11-16, see L1: training and evaluation data for the detector (A6). Wyscout's terms and the competitions' rights in the footage were not read in this audit | **UNVERIFIED** | **UNVERIFIED** | L1 section, "Owner decision, 2026-11-16"; A6 section of the Project 1 plan |
 
 ## Artifacts trained or tuned on SoccerNet data
 

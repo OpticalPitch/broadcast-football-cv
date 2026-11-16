@@ -244,6 +244,12 @@ Decided by the owner on 2026-11-16, later that day, on three proposals ("do what
 - The stride between two candidate frames is a time, not a frame count: the Wyscout clips run at 25 fps, the streams at 30 to 60. 1 s is the starting value, which is the 25 frames of before on the Wyscout clips.
 - No more matches for now: one per channel, YouTube rows of the sheet only. The disk of the machine is the limit (13 GB free on 2026-11-16), which is also why windows were fetched and not whole matches. The DAZN rows are behind DRM and are not fetched; the other sites of the sheet were not tried.
 
+Decided by the owner on 2026-11-16, in the evening, after the stack was merged:
+
+- The label rules of PR 3, as proposed ("1 passt").
+- Round R2 as proposed ("3 passt auch so"), with two answers of its own: the operating thresholds of S1 and S2 are the best F1 on the val match, and the frames of **valid and test get `ignore` regions** for the bench and the crowd. The section "R2: definitions and pass rule" holds what that fixes.
+- Training runs locally on `mps`. Resolution and epochs are still open.
+
 Known before any of it is built:
 
 - **The licence state of the footage is UNVERIFIED** (`docs/licensing.md`, Table 3), and so is the training data of the fine-tuned weights. Code and base weights are Apache 2.0; that does not clear the data.
@@ -262,6 +268,8 @@ Known before any of it is built:
 
 Tasks, one PR each, a feature branch per PR into `main`. After each: tests without `slow`, both golden commands, ruff check and format check, then the checkbox with the result. A golden command that skips for lack of `data/golden/` is written down as skipped, not as passed.
 
+Goldens, run 2026-11-16 on `main` at `ba8bbc2`, after PRs 2 to 7 were merged without them: `-m "golden and not slow"` 55 passed; the slow one on SNGS-066 and SNGS-067 2 passed (3 min 54 s on CPU). `data/` on that machine is a copy of the backup on the external disk, all eleven files with the checksums of `tests/golden/MANIFEST.sha256`. The run covers every PR of A6 up to here; the merge came first, which is not the order this plan asks for.
+
 - [ ] **PR 2: shot segmentation.** `src/bfcv/shots.py`, own code on OpenCV and NumPy. Code and tests built 2026-11-16; open until the thresholds are chosen on the footage
   - [x] Cut detection on frame differences; shots as 1-based inclusive frame ranges of the file; a main-camera flag per shot; every threshold in the config (2026-11-16). A cut is a pair of neighbouring frames whose HSV histograms (frame scaled to `cut.width_px`) lie at least `cut.threshold` apart in Bhattacharyya distance and at least `cut.ratio` times the median of the `cut.window` pairs before, so a pan is no cut. A shot under `cut.min_shot_frames` stays its own shot and is never main camera. Per shot, on `main_camera.sample_frames` frames: the share of pitch-green pixels, and from the current detector the median player box height as a share of the frame height and the number of boxes. Main camera = long enough and every criterion that is set; the detector is passed in as a callback, `shots.py` imports none. Shots and signals are cached per file, so new thresholds need no new scan
   - [x] `videos:` entries can yield several shots (`videos.shots`), and a clip can name a dead-ball anchor frame (`anchor_frame`) in place of the fixed frame 1 (2026-11-16). With `videos.shots` an entry gives one clip per main-camera shot, named `<clip_id>-s<number of the shot in the file>`. `anchor_frame` is a 1-based frame of the file and becomes `img1/000001.jpg`; the clip runs to the end of the anchor's shot, or of the file without `videos.shots`, and an anchor in a shot that is not main camera is reported and skipped. `run_clip` is untouched: it still sees a clip that starts on frame 1. Without the new keys every config reads as before (`a5_pixabay` and `a5_roundtrip` checked in the tests)
@@ -271,15 +279,17 @@ Tasks, one PR each, a feature branch per PR into `main`. After each: tests witho
   - [x] Frames from main-camera shots only: a fixed stride (a time since PR 7) plus a near-duplicate filter, then an even, seeded cut to 200 per match (2026-11-16). Candidates sit a stride apart and start half a stride into the shot; a candidate is dropped when its mean absolute grey difference to the last kept frame of the same shot is under `sampling.min_diff`; the cut is evenly spaced over the match's candidates in file order, so every file contributes by its share. A match with fewer candidates gives what it has and the shortfall is printed. Starting values stride 25 frames and a grey difference of 6 levels at 64 by 36 px, not yet confirmed on the footage. The frame list (`frames.parquet`, a sha256 per image) is frozen once written: a run under other sampling settings or another split is refused and needs another `out_dir`
   - [ ] The split table by match name, approved by the owner and frozen in the config before any training. `configs/a6_dataset.yaml` ships with `matches: []` and `split_frozen: false` and does not run until the 9 folders are named; a run also refuses a folder under `wyscout/` that the config does not list
   - [x] Pre-labels from the current detector in COCO format (player, goalkeeper, referee, ball); an importer for the corrected file that checks it against the frozen frame list (2026-11-16). `bfcv run a6_dataset` writes `prelabels/<split>.json` (players and referees at the pipeline settings, the ball on tiles; no goalkeeper class in Soccana). `bfcv eval a6_dataset` reads `corrected/<split>.json`, matches categories by name and images by file name, refuses an image outside the frame list, a missing image, an unknown category or another image size, clips boxes to the image, flags frames with more than one ball, and checks every image file against its sha256. It writes `<split>/_annotations.coco.json` next to the images (the layout a training run reads), `labels.parquet`, a results table (boxes per class; kept, moved, reclassified, added and removed against the pre-labels, paired at IoU 0.5, kept from 0.9) and one dataset checksum over the frame list and the three label files, which the training config pins
-  - [ ] Label rules, proposed 2026-11-16; the owner confirms or changes them before the first frame is corrected:
+  - [x] Label rules, proposed 2026-11-16 and confirmed by the owner the same day, unchanged:
     - `player`: every outfield player taking part in the match, on the pitch or just off it for a throw-in or a corner. Partly hidden players are boxed on what is visible
     - `goalkeeper`: both goalkeepers, told by the kit
     - `referee`: the referee and the assistant referees. The fourth official is not labelled
     - `ball`: the match ball only, also in the air or partly hidden. No box when it is fully hidden. Spare balls are not labelled
     - Not labelled: coaches and staff, substitutes warming up, ball kids, stewards, spectators, anyone in a replay inset or on a screen
     - Boxes are tight around the visible body, limbs included; a hidden part is not guessed
+    - `ignore`, in valid and test only (R2, owner decision of 2026-11-16): one or two coarse boxes per frame over the bench, the technical area and the crowd, wherever people stand that the rules above leave out. It may cover a labelled player; a labelled box always counts. No `ignore` box in train
+  - [x] The `ignore` label in the dataset (2026-11-16). `dataset.ignore` names the label and its splits (`ignore`, valid and test in `a6_dataset`). The label is among the categories of every pre-label file, so one set of five labels serves all splits in CVAT. `bfcv eval a6_dataset` takes its boxes out of the labels: `<split>/_annotations.coco.json` keeps the four classes and is what it was, the regions go to `ignore/<split>.json`, `labels.parquet` holds both. An `ignore` box in train stops the eval; a valid or test file without any is a note. The dataset checksum now covers the region files too, so a training config and R2 pin the same value; without `dataset.ignore` the checksum is the one of before. A config without the key reads as before
   - [x] CVAT row in `docs/licensing.md` (2026-11-16, MIT, external tool, imported by no code). Everything is written under `outputs/`, never under `data/`; a config that points there is refused
-- [ ] **PR 4: RF-DETR adapter and standalone ByteTrack.** T1 to T4 of `docs/plans/l1-detector-tracker-task.md` as written. Built 2026-11-16 with a fake model; open until the real checkpoint is downloaded, pinned and run once, and the goldens have run on the machine that has them
+- [ ] **PR 4: RF-DETR adapter and standalone ByteTrack.** T1 to T4 of `docs/plans/l1-detector-tracker-task.md` as written. Built 2026-11-16 with a fake model; open until the real checkpoint is downloaded, pinned and run once (the goldens ran on 2026-11-16, above)
   - [x] T1 `RFDetrDetector` in `src/bfcv/detection_rfdetr.py`, dependency group `rfdetr`, weights from a local path with a checksum, no network call in code (2026-11-16). `rfdetr` 1.12.1 is imported only there and only when a model is loaded. The checkpoint lies under `RFDETR_WEIGHTS_DIR` and is pinned by sha256 in the config; a missing file, a file with another checksum and a config without a checksum all stop the run, the last one with the checksum of the file found, to pin. Read in the source of 1.12.1: given an existing local file, `rfdetr` downloads neither weights nor the DINOv2 backbone. The model's class ids go through a config map to the pipeline's (COCO: 1 person to the player class, 37 sports ball to the ball class; the COCO weights give no referee). The model takes RGB; the adapter turns the BGR frame
   - [x] T2 `ByteTrackTracker` in `src/bfcv/tracking.py` over any `Detector` (2026-11-16), on `trackers` 2.7.0 (Apache 2.0, the pinnable one of the two sources). Two differences to the Ultralytics path, both by the package: the boxes that come back are the detector's, not the Kalman states, and a new track has no id on its first frame. The second would leave frame 1 of every clip, the rest frame, without ids and so without teams; the adapter therefore runs the first frame of a clip through the tracker twice (`prime_first_frame`, a config value). A box under `track_activation_threshold` never starts a track, so that value is set to the detector threshold, not the package default 0.7. `reset()` gives a fresh tracker, ids restart
   - [x] T3 optional backend selection in `PipelineConfig`; the default is the current Ultralytics path (2026-11-16). A top-level `detector:` section (`backend: rfdetr`, weights, class map, tracker); classes and thresholds stay in `player_tracker` and `ball_detector`, whose Ultralytics-only keys go. `build_stages` picks the backend; `run_clip` is untouched. `configs/l1_rfdetr_medium.yaml` is `a2_team_colour` with the detector sections replaced, value for value otherwise (a test holds that). Medium is a proposal; the size or sizes of R2 are the owner's choice
@@ -291,7 +301,7 @@ Tasks, one PR each, a feature branch per PR into `main`. After each: tests witho
   - [x] Checkpoints under `weights/`, with the config, the commit hash and the checksum of the dataset manifest next to them (2026-11-16). An `out_dir` outside `weights/` is refused. `config.yaml` is the config as read; `run.json` holds commit and dirty flag, dataset checksum, start weights with their checksum, seed, device, package versions, the training arguments, and after the run the sha256 of every checkpoint. It is written before training starts and marked finished after, so a failed run leaves a card that says so; a finished run is not trained over. The card states that training on `mps` or `cuda` is not bit-reproducible
   - [x] A dry run on a 20-frame synthetic set as a slow test; no real training in CI (2026-11-16). Run here with the real stack and the Nano COCO checkpoint (md5 as rfdetr lists it), one epoch on CPU at 192 px, sockets blocked: passed in 15 s. The dataset of that test is written by `bfcv.dataset.coco_dict`, so the layout of PR 3 is what the training stack reads. The fine-tuned checkpoint loads from its file through `RFDetrDetector` and answers in the dataset's category ids (1 player, 2 goalkeeper, 3 referee, 4 ball), so the class map of the fine-tuned system is `{1: 0, 2: 0, 3: 2, 4: 1}`. The same toy run on `mps` trains too (33 s). The test skips without the group or a checkpoint under `RFDETR_WEIGHTS_DIR`, and CI has neither. A toy run says the path works, nothing about quality
   - [x] Licence row for the fine-tuned weights (2026-11-16): UNVERIFIED on its training data, as the footage row. Rows for the training packages too; two of them (`faster-coco-eval`, `torch-hungarian`) carry no licence in their metadata and are UNVERIFIED, training time only
-  - [ ] By the owner: resolution, epochs and where it trains; then pin the two checksums in `configs/a6_train_rfdetr_medium.yaml` and run it. The config holds the package defaults (100 epochs, batch 4, 576 px) until then
+  - [ ] By the owner: resolution and epochs; then pin the two checksums in `configs/a6_train_rfdetr_medium.yaml` and run it. Where it trains is decided (2026-11-16): locally on `mps`, which the config already names. The config holds the package defaults (100 epochs, batch 4, 576 px) until then. A local run makes the resolution a question of time and memory as much as of the ball: nothing above 576 px was timed on `mps` yet
 - [ ] **PR 7: the streams in the dataset.** Added 2026-11-16 after the third set of decisions. Code and tests built that day; open until the matches are listed in `configs/a6_dataset.yaml` with the Wyscout ones
   - [x] Stride as a time (2026-11-16): `sampling.stride_s`, turned into frames at the frame rate of each file (`dataset.stride_frames`, at least 1 frame). 1.0 s in `a6_dataset`
   - [x] A frame count per match (2026-11-16): a match entry can carry `frames`; without it `sampling.per_match` holds. The count is part of the settings that fix the frame list
@@ -299,7 +309,7 @@ Tasks, one PR each, a feature branch per PR into `main`. After each: tests witho
   - [x] Shot table for the stream windows (2026-11-16): `bfcv run a6_shots_streams`, the settings of `a6_shots` on `streams/`
   - [ ] The stream matches listed in `configs/a6_dataset.yaml` (`split: train`, `frames: 50`), together with the 9 Wyscout folders. The frame list is frozen once written, so the dataset is sampled when both sources are in place
 - [ ] **PR 6: disclosed round R2.** Soccana (current), RF-DETR with COCO weights, RF-DETR fine-tuned
-  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's. Proposed below on 2026-11-16, with five open points; not fixed
+  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's. Fixed below on 2026-11-16 by the owner's answers to the five open points. Open: the configs of the round, which come with its run kind
   - [x] Metric functions for set 1 (2026-11-16, `src/bfcv/eval/detection.py`, own code on NumPy): COCO average precision, counts at an operating threshold, ball recall by size with the centre rule, merged classes. The AP agrees with pycocotools on random boxes at all ten IoU levels
   - [ ] Set 1, the held-out matches of this footage with the corrected labels: AP per class, player recall, ball recall by ball size in pixels
   - [ ] Set 2, the 33-clip SoccerNet cohort through the existing six checks
@@ -312,12 +322,12 @@ Decisions that are the owner's, and when they fall due:
 | PR 2, after the per-shot table | main-camera signal and thresholds, cut thresholds, stride and near-duplicate threshold |
 | PR 3, after the folder list | the split table by match name |
 | PR 4 | RF-DETR size or sizes for R2 |
-| PR 5 | resolution, epochs, where it trains |
-| PR 6, before the run | definitions, margins, the ball match rule, whether test frames get `ignore` regions for people off the pitch |
+| PR 5 | resolution, epochs (open); where it trains: `mps` locally (2026-11-16) |
+| PR 6, before the run | definitions, margins, the ball match rule, `ignore` regions: all decided 2026-11-16, see R2. Left to confirm: the share of a box that puts it in a region (0.5, set while building) |
 
 ### R2: definitions and pass rule
 
-**Proposed 2026-11-16. Not fixed, nothing has run.** The owner sets the bounds and decides the open points at the end of this section; then this heading says "fixed", the values go into the configs, and only then the round runs. After that nothing is changed without a written decision.
+**Fixed 2026-11-16 by the owner. Nothing has run.** The bounds and the five open points are decided (end of this section). The values go into the configs of the round with its run kind, and only then the round runs. From here on nothing is changed without a written decision.
 
 Systems, the same size, input resolution and tracker settings for S1 and S2:
 
@@ -335,15 +345,16 @@ Set 1, the three test matches of the footage with the corrected labels. Detector
 | Is the ball found, and at which size? | Ball recall at the operating threshold by the longer side of the ground-truth box: under 8, 8 to 11, 12 to 19, 20 px and over. A ball counts as found when a ball box has its centre within one ball diameter of its centre. Over all sizes: **judged.** Per bin, and by IoU 0.5 in place of the centre rule, reported. AP50 of the ball, reported |
 
 - AP as COCO defines it (101 recall levels), from own code (`bfcv/eval/detection.py`), which agrees with pycocotools on random boxes at all ten IoU levels to 1e-9.
-- Operating thresholds: S0 runs at the pipeline's 0.25 for players and for the ball. For S1 and S2 the two thresholds are the ones with the best F1 on the val match, fixed before the test matches are run.
+- Operating thresholds: S0 runs at the pipeline's 0.25 for players and for the ball. For S1 and S2 the two thresholds are the ones with the best F1 on the val match, fixed before the test matches are run (owner, 2026-11-16).
+- Ignore regions (owner, 2026-11-16): the frames of valid and test carry coarse `ignore` boxes over the bench and the crowd. A box of a system that matches no labelled box and lies in such a region is left out, neither true nor false; this holds for every class and every line of set 1, and for the F1 the thresholds are chosen by. A box that matches a labelled box counts wherever it lies, and a labelled box nobody finds stays a miss. "Lies in" means at least half of the box's own area inside one region (`Ignore.min_share` 0.5: set while building, the owner confirms it before the run). Train has no regions, so the validation mAP the training run reports, and the checkpoint is chosen by, does not know them.
 - The ball is detected on the full frame, the same for all three. On tiles (640 px, the corner stage of the pipeline) as a second line, reported.
 - Pooled over the three matches, and per match; the snow match stands on its own line in every table.
 
 Set 2, the 33-clip SoccerNet cohort: `bfcv run` and `bfcv eval` for `a2_team_colour` (S0), `l1_rfdetr_medium` (S1) and the same config on the fine-tuned weights (S2, class map `{1: 0, 2: 0, 3: 2, 4: 1}`). The existing six checks, nothing new.
 
-Pass rule, S2 against S0. Met only if every line is met; S1 is reported and not judged. The values are a proposal:
+Pass rule, S2 against S0. Met only if every line is met; S1 is reported and not judged. The bounds are the proposed ones, confirmed by the owner on 2026-11-16:
 
-| Set | Line | Proposed bound |
+| Set | Line | Bound |
 |---|---|---|
 | 1 | Player recall, pooled | not more than 1.0 point under S0 |
 | 1 | AP50 on `person`, pooled | not more than 1.0 point under S0 |
@@ -362,19 +373,19 @@ Stated before the run:
 - The pre-label bias, towards S0, on anything stricter than IoU 0.5.
 - No snow in train; the snow match is a shift test for S2 as much as for S0.
 - Teams recur between train and test (4 followed players); the split table shows where.
-- People off the pitch are unlabelled. A detector that finds coaches and substitutes loses precision for it, S1 most.
+- People off the pitch are unlabelled. The ignore regions keep a detector that finds coaches and substitutes from losing precision for it, as far as the regions reach: they are coarse, one or two per frame, and a person outside them still counts as a false box. Without them S0 and S1 would have paid for those people and S2, trained on labels that leave them out, would not.
 - Set 2 is measured on SoccerNet frames and describes the research pipeline, not a product.
 - Three test matches: a difference of a point or two between systems is inside what three matches can give. The per-match lines are there to show it.
 
-Open, for the owner, before this can be fixed:
+Decided by the owner on 2026-11-16, the five points that were open:
 
-1. The six bounds above.
-2. The ball match rule: one diameter, or wider.
-3. Whether test frames get `ignore` regions (bench, crowd) so that S1 is not charged for people the labels leave out. It costs one or two coarse boxes per test frame.
-4. Whether the tile line of the ball is judged in place of the full frame.
-5. The operating thresholds of S1 and S2: best F1 on the val match, as proposed, or the pipeline's 0.25 for all.
+1. The six bounds: as proposed ("3 passt auch so").
+2. The ball match rule: one diameter. The owner's answer was to the proposal as a whole; one diameter is what it said.
+3. `ignore` regions: yes, on valid and on test (asked on its own, since the proposal held only the question). It adds one or two boxes on 800 frames to the correction.
+4. The ball is judged on the full frame; the tile line is reported. Read from the same answer as point 2.
+5. The operating thresholds of S1 and S2: best F1 on the val match.
 
-Built so far (2026-11-16): the metric functions in `src/bfcv/eval/detection.py` with tests. Not built: the run kind that takes the three systems over the test split, its configs and the met or not met printout. They follow once the points above are decided, since they depend on them.
+Built so far (2026-11-16): the metric functions in `src/bfcv/eval/detection.py` with tests, among them the ignore rule (`Ignore`, in `average_precision`, `count_matches` and `ball_counts`) and the counts of the ball by the centre rule, which the F1 of the ball threshold needs. Not built: the run kind that takes the three systems over the val and test splits, its configs and the met or not met printout.
 
 ## H1: Held-out test on the labelled GSR clips (2026-10-12)
 

@@ -24,6 +24,15 @@ dataset:
   results_dir: outputs/eval
   jpeg_quality: 95
   classes: [player, goalkeeper, referee, ball]  # category ids 1 to 4 in this order
+  # Round R2, owner decision of 2026-11-16: the frames of valid and test also get coarse
+  # `ignore` boxes over the bench and the crowd, one or two per frame. They are no class:
+  # the training layout never holds them (they go to ignore/<split>.json), and R2 leaves
+  # out a prediction that lies in one and matches no labelled box. A box of it in train
+  # is refused. The label is among the categories of every pre-label file, so one set of
+  # five labels serves all three splits in the annotation tool.
+  ignore:
+    name: ignore
+    splits: [valid, test]
 
   # The split, by match. Decided 2026-11-16: 5 train, 1 valid, 3 test; test holds the snow
   # match, one Eliteserien match without snow and one EFL match. The folders are named

@@ -11,6 +11,10 @@ class, or classes merged under one name (``merge_classes``).
 - The ball is too small for IoU to be a fair match at a few pixels of offset: its recall
   takes a prediction whose centre lies within a multiple of the ball's diameter, per bin
   of the ball's size in pixels.
+- Ignore regions (``Ignore``) are coarse boxes over what the labels leave out, the bench
+  and the crowd. A prediction that matches no ground-truth box and lies in one is left
+  out: it is neither true nor false. A prediction that matches a labelled box counts,
+  wherever it lies, so a player in front of the bench is still found.
 """
 
 from __future__ import annotations
@@ -48,10 +52,48 @@ def merge_classes(boxes: pd.DataFrame, merged: Mapping[str, Sequence[str]]) -> p
     return boxes.assign(**{"class": boxes["class"].map(lambda c: rename.get(c, c))})
 
 
+@dataclass(frozen=True)
+class Ignore:
+    """Regions whose unmatched predictions are left out.
+
+    Attributes:
+        regions: boxes with ``image`` and the box columns.
+        min_share: a prediction lies in a region if at least this share of its own area
+            does, in (0, 1].
+    """
+
+    regions: pd.DataFrame
+    min_share: float
+
+    def covers(self, pred: pd.DataFrame) -> NDArray[np.bool_]:
+        """Per prediction, in row order: True if it lies in a region of its image."""
+        inside = np.zeros(len(pred), dtype=bool)
+        images = pred["image"].to_numpy()
+        boxes = pred[COORDS].to_numpy(float).reshape(-1, 4)
+        area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+        for name, rows in self.regions.groupby("image", sort=False):
+            mine = np.flatnonzero(images == name)
+            if len(mine) == 0:
+                continue
+            r = rows[COORDS].to_numpy(float)
+            b = boxes[mine]
+            w = np.minimum(b[:, None, 2], r[None, :, 2]) - np.maximum(b[:, None, 0], r[None, :, 0])
+            h = np.minimum(b[:, None, 3], r[None, :, 3]) - np.maximum(b[:, None, 1], r[None, :, 1])
+            inter = (np.clip(w, 0, None) * np.clip(h, 0, None)).max(axis=1)
+            share = np.divide(inter, area[mine], out=np.zeros(len(mine)), where=area[mine] > 0)
+            inside[mine] = share >= self.min_share
+        return inside
+
+
+def _score_order(pred: pd.DataFrame) -> NDArray[np.intp]:
+    """Row positions of the predictions by falling score, ties in row order."""
+    return np.argsort(-pred["score"].to_numpy(float), kind="stable")
+
+
 def _true_positives(gt: pd.DataFrame, pred: pd.DataFrame, iou: float) -> NDArray[np.bool_]:
     """Per prediction, by falling score: True if it takes a free ground-truth box of its
     image at an IoU of ``iou`` or more (the one it overlaps most)."""
-    order = np.argsort(-pred["score"].to_numpy(float), kind="stable")
+    order = _score_order(pred)
     images = pred["image"].to_numpy()
     boxes = pred[COORDS].to_numpy(float)
     gt_boxes = {
@@ -78,22 +120,37 @@ def _true_positives(gt: pd.DataFrame, pred: pd.DataFrame, iou: float) -> NDArray
     return hits
 
 
-def average_precision(gt: pd.DataFrame, pred: pd.DataFrame, iou: float) -> float:
+def _judged(
+    gt: pd.DataFrame, pred: pd.DataFrame, iou: float, ignore: Ignore | None
+) -> NDArray[np.bool_]:
+    """The predictions that count, by falling score: True for one that takes a
+    ground-truth box, False for a false one. Unmatched predictions in an ignore region
+    are not in the result."""
+    hits = _true_positives(gt, pred, iou) if len(gt) else np.zeros(len(pred), dtype=bool)
+    if ignore is None or len(pred) == 0:
+        return hits
+    return hits[hits | ~ignore.covers(pred)[_score_order(pred)]]
+
+
+def average_precision(
+    gt: pd.DataFrame, pred: pd.DataFrame, iou: float, ignore: Ignore | None = None
+) -> float:
     """COCO average precision of one class at one IoU threshold.
 
     Args:
         gt: ground-truth boxes (``image`` and the box columns).
         pred: predicted boxes with ``score``.
         iou: least IoU for a match.
+        ignore: regions whose unmatched predictions are left out, None for none.
 
     Returns:
         AP in [0, 1]; NaN without ground truth, 0 without predictions.
     """
     if len(gt) == 0:
         return math.nan
-    if len(pred) == 0:
+    hits = _judged(gt, pred, iou, ignore)
+    if len(hits) == 0:
         return 0.0
-    hits = _true_positives(gt, pred, iou)
     tp = np.cumsum(hits)
     fp = np.cumsum(~hits)
     recall = tp / len(gt)
@@ -128,12 +185,18 @@ class Counts:
         return self.tp / (self.tp + self.fp) if self.tp + self.fp else math.nan
 
 
-def count_matches(gt: pd.DataFrame, pred: pd.DataFrame, iou: float, min_score: float) -> Counts:
+def count_matches(
+    gt: pd.DataFrame,
+    pred: pd.DataFrame,
+    iou: float,
+    min_score: float,
+    ignore: Ignore | None = None,
+) -> Counts:
     """True and false boxes among the predictions of at least ``min_score``, and the
     ground-truth boxes they leave, matched as in ``average_precision``."""
-    kept = pred[pred["score"] >= min_score]
-    tp = int(_true_positives(gt, kept, iou).sum()) if len(kept) and len(gt) else 0
-    return Counts(tp=tp, fp=len(kept) - tp, fn=len(gt) - tp)
+    hits = _judged(gt, pred[pred["score"] >= min_score], iou, ignore)
+    tp = int(hits.sum())
+    return Counts(tp=tp, fp=len(hits) - tp, fn=len(gt) - tp)
 
 
 def size_bin_labels(bins_px: Sequence[int]) -> list[str]:
@@ -141,6 +204,57 @@ def size_bin_labels(bins_px: Sequence[int]) -> list[str]:
     edges = list(bins_px)
     middle = [f"{lo}-{hi - 1}" for lo, hi in zip(edges, edges[1:], strict=False)]
     return [f"<{edges[0]}", *middle, f">={edges[-1]}"]
+
+
+def _ball_matches(
+    gt: pd.DataFrame, kept: pd.DataFrame, radius_diameters: float
+) -> tuple[NDArray[np.bool_], NDArray[np.bool_], NDArray[np.float64]]:
+    """The centre rule. Predictions are handed out by falling score, each to the nearest
+    free ball of its image, which it finds if its centre lies within ``radius_diameters``
+    times the ball's diameter of the ball's centre. The diameter is the longer side of
+    the ground-truth box.
+
+    Returns:
+        ``found`` per ground-truth ball in row order, ``hit`` per prediction by falling
+        score, and the diameters in pixels.
+    """
+    gt_boxes = gt[COORDS].to_numpy(float).reshape(-1, 4)
+    diameter = np.maximum(gt_boxes[:, 2] - gt_boxes[:, 0], gt_boxes[:, 3] - gt_boxes[:, 1])
+    centre = (gt_boxes[:, :2] + gt_boxes[:, 2:]) / 2
+    gt_image = gt["image"].to_numpy()
+    found = np.zeros(len(gt), dtype=bool)
+
+    kept = kept.iloc[_score_order(kept)]
+    p_boxes = kept[COORDS].to_numpy(float).reshape(-1, 4)
+    p_centre = (p_boxes[:, :2] + p_boxes[:, 2:]) / 2
+    hit = np.zeros(len(kept), dtype=bool)
+    for n, (image, c) in enumerate(zip(kept["image"].to_numpy(), p_centre, strict=True)):
+        free = np.flatnonzero((gt_image == image) & ~found)
+        if len(free) == 0:
+            continue
+        distance = np.linalg.norm(centre[free] - c, axis=1)
+        nearest = int(np.argmin(distance))
+        if distance[nearest] <= radius_diameters * diameter[free[nearest]]:
+            found[free[nearest]] = True
+            hit[n] = True
+    return found, hit, diameter
+
+
+def ball_counts(
+    gt: pd.DataFrame,
+    pred: pd.DataFrame,
+    min_score: float,
+    radius_diameters: float,
+    ignore: Ignore | None = None,
+) -> Counts:
+    """True and false ball boxes at an operating threshold by the centre rule, and the
+    balls they leave. Unmatched boxes in an ignore region are left out."""
+    kept = pred[pred["score"] >= min_score]
+    _, hit, _ = _ball_matches(gt, kept, radius_diameters)
+    if ignore is not None and len(kept):
+        hit = hit[hit | ~ignore.covers(kept)[_score_order(kept)]]
+    tp = int(hit.sum())
+    return Counts(tp=tp, fp=len(hit) - tp, fn=len(gt) - tp)
 
 
 def ball_recall_by_size(
@@ -170,24 +284,7 @@ def ball_recall_by_size(
         a bin without balls).
     """
     labels = size_bin_labels(bins_px)
-    gt_boxes = gt[COORDS].to_numpy(float).reshape(-1, 4)
-    diameter = np.maximum(gt_boxes[:, 2] - gt_boxes[:, 0], gt_boxes[:, 3] - gt_boxes[:, 1])
-    centre = (gt_boxes[:, :2] + gt_boxes[:, 2:]) / 2
-    gt_image = gt["image"].to_numpy()
-    found = np.zeros(len(gt), dtype=bool)
-
-    kept = pred[pred["score"] >= min_score]
-    kept = kept.iloc[np.argsort(-kept["score"].to_numpy(float), kind="stable")]
-    p_boxes = kept[COORDS].to_numpy(float).reshape(-1, 4)
-    p_centre = (p_boxes[:, :2] + p_boxes[:, 2:]) / 2
-    for image, c in zip(kept["image"].to_numpy(), p_centre, strict=True):
-        free = np.flatnonzero((gt_image == image) & ~found)
-        if len(free) == 0:
-            continue
-        distance = np.linalg.norm(centre[free] - c, axis=1)
-        nearest = int(np.argmin(distance))
-        if distance[nearest] <= radius_diameters * diameter[free[nearest]]:
-            found[free[nearest]] = True
+    found, _, diameter = _ball_matches(gt, pred[pred["score"] >= min_score], radius_diameters)
 
     which = np.searchsorted(np.asarray(bins_px, dtype=float), diameter, side="right")
     rows = []

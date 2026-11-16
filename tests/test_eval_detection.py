@@ -8,7 +8,9 @@ import pytest
 
 from bfcv.eval.detection import (
     COCO_IOUS,
+    Ignore,
     average_precision,
+    ball_counts,
     ball_recall_by_size,
     box_iou,
     count_matches,
@@ -141,6 +143,65 @@ def test_a_bin_without_balls_has_no_recall() -> None:
     assert table["n_gt"].tolist() == [0, 1, 0]
     assert math.isnan(table["recall"].iloc[0]) and table["recall"].iloc[1] == 0.0
     assert size_bin_labels((8, 12)) == ["<8", "8-11", ">=12"]
+
+
+def _regions(rows: list[tuple]) -> Ignore:
+    columns = ["image", "x1_px", "y1_px", "x2_px", "y2_px"]
+    return Ignore(pd.DataFrame(rows, columns=columns), min_share=0.5)
+
+
+def test_an_unmatched_box_in_an_ignore_region_is_neither_true_nor_false() -> None:
+    bench = _regions([("a", 190.0, 90.0, 300.0, 200.0)])  # FAR lies in it
+    pred = _pred([(*FAR, 0.9), (*A, 0.8)])
+    assert average_precision(_gt([A]), pred, 0.5) == pytest.approx(0.5)
+    assert average_precision(_gt([A]), pred, 0.5, bench) == pytest.approx(1.0)
+    plain = count_matches(_gt([A]), pred, iou=0.5, min_score=0.5)
+    counts = count_matches(_gt([A]), pred, iou=0.5, min_score=0.5, ignore=bench)
+    assert (plain.tp, plain.fp, plain.fn) == (1, 1, 0)
+    assert (counts.tp, counts.fp, counts.fn) == (1, 0, 0)
+
+
+def test_a_matched_box_counts_wherever_it_lies() -> None:
+    everything = _regions([("a", 0.0, 0.0, 300.0, 200.0)])
+    counts = count_matches(_gt([A]), _pred([(*A, 0.9)]), 0.5, 0.5, everything)
+    assert (counts.tp, counts.fp, counts.fn) == (1, 0, 0)
+    # A labelled box nobody finds stays a miss, region or not.
+    missed = count_matches(_gt([A, FAR]), _pred([(*A, 0.9)]), 0.5, 0.5, everything)
+    assert (missed.tp, missed.fp, missed.fn) == (1, 0, 1)
+
+
+def test_a_region_holds_a_box_from_half_of_its_area_and_only_in_its_image() -> None:
+    half = _regions([("a", 205.0, 0.0, 400.0, 400.0)])  # the right half of FAR
+    less = _regions([("a", 206.0, 0.0, 400.0, 400.0)])
+    other = _regions([("b", 0.0, 0.0, 400.0, 400.0)])
+    pred = _pred([(*FAR, 0.9)])
+    assert half.covers(pred).tolist() == [True]
+    assert less.covers(pred).tolist() == [False]
+    assert other.covers(pred).tolist() == [False]
+    assert count_matches(_gt([A]), pred, 0.5, 0.5, other).fp == 1
+    # Without a box that counts there is no precision to average.
+    assert average_precision(_gt([A]), pred, 0.5, half) == 0.0
+
+
+def test_ball_counts_follow_the_centre_rule() -> None:
+    gt = _gt([_ball("a", 100.0, 100.0, 10.0), _ball("b", 100.0, 100.0, 10.0)])
+    pred = _pred(
+        [
+            (*_ball("a", 108.0, 100.0, 10.0), 0.9),  # 8 px off: inside one diameter
+            (*_ball("a", 300.0, 300.0, 10.0), 0.8),  # a spare ball by the bench
+            (*_ball("b", 111.0, 100.0, 10.0), 0.7),  # 11 px off: outside
+            (*_ball("b", 100.0, 100.0, 10.0), 0.2),  # under the threshold
+        ]
+    )
+    counts = ball_counts(gt, pred, min_score=0.5, radius_diameters=1.0)
+    assert (counts.tp, counts.fp, counts.fn) == (1, 2, 1)
+    bench = _regions([("a", 290.0, 290.0, 400.0, 400.0)])
+    ignored = ball_counts(gt, pred, min_score=0.5, radius_diameters=1.0, ignore=bench)
+    assert (ignored.tp, ignored.fp, ignored.fn) == (1, 1, 1)
+    low = ball_counts(gt, pred, min_score=0.1, radius_diameters=1.0)
+    assert (low.tp, low.fp, low.fn) == (2, 2, 0)
+    by_size = ball_recall_by_size(gt, pred, 0.5, 1.0, [8, 12])
+    assert int(by_size["n_found"].sum()) == counts.tp
 
 
 def test_ap_agrees_with_pycocotools_on_random_boxes() -> None:

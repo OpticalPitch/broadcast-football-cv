@@ -124,7 +124,10 @@ def test_weights_that_are_not_pinned_are_refused(tmp_path: Path, rfdetr_stages: 
         build_stages(_config(tmp_path, cache_dir, pinned=False), tmp_path)
     assert rfdetr_stages == []
     cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium.yaml")
-    assert cfg.detector is not None and cfg.detector.weights.sha256 is None
+    # The config of the repo is pinned since 2026-11-16.
+    assert cfg.detector is not None and cfg.detector.weights.sha256 == (
+        "749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8"
+    )
 
 
 def test_bfcv_run_says_what_the_backend_lacks(
@@ -145,11 +148,19 @@ def test_bfcv_run_says_what_the_backend_lacks(
     monkeypatch.setenv("RFDETR_WEIGHTS_DIR", str(weights))
     assert cli.main(["run", "l1"]) == 1
     assert "download the file once by hand" in capsys.readouterr().err
-    # The file is there, the config does not pin it yet: the run prints its checksum.
+    # A file that is not the pinned one: the run names both checksums.
     (weights / "rf-detr-medium.pth").write_bytes(b"not a model")
+    found = hashlib.sha256(b"not a model").hexdigest()
     assert cli.main(["run", "l1"]) == 1
     err = capsys.readouterr().err
-    assert "not pinned" in err and hashlib.sha256(b"not a model").hexdigest() in err
+    assert "another checksum than the config pins" in err and found in err
+    # A config that pins none: the run prints the checksum of the file, to pin.
+    raw = yaml.safe_load((tmp_path / "configs" / "l1.yaml").read_text())
+    raw["detector"]["weights"]["sha256"] = None
+    (tmp_path / "configs" / "l1.yaml").write_text(yaml.safe_dump(raw))
+    assert cli.main(["run", "l1"]) == 1
+    err = capsys.readouterr().err
+    assert "not pinned" in err and found in err
 
 
 def test_a_clip_runs_through_the_backend(tmp_path: Path, rfdetr_stages: list[Any]) -> None:

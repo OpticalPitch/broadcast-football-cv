@@ -51,12 +51,29 @@ from bfcv.detection import (
     load_yolo,
     resolve_weights,
 )
-from bfcv.detection_rfdetr import load_rfdetr
+from bfcv.detection_rfdetr import RFDetrConfig, RFDetrDetector, RFDetrWeights, load_rfdetr
 from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
 from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
 from bfcv.determinism import set_deterministic
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
+from bfcv.eval.detector_round import (
+    BALL,
+    BALL_TILES,
+    LINES,
+    PERSON,
+    POOLED,
+    DetectorRoundConfig,
+    RoundRefused,
+    SystemConfig,
+    choose_thresholds,
+    load_truth,
+    pass_rows_set1,
+    pass_rows_set2,
+    predict_frames,
+    set1_rows,
+)
+from bfcv.eval.detector_round import check_dataset as check_round_dataset
 from bfcv.eval.heldout import (
     GT_COLUMNS,
     calibration_frames,
@@ -365,6 +382,8 @@ def _run(config: str) -> int:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
+    if "detector_round" in raw:
+        return _run_detector_round(path.stem, raw)
     if "train" in raw:
         return _run_train(path, raw)
     if "dataset" in raw:
@@ -745,6 +764,219 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
         frozen = "frozen" if cfg.split_frozen else "NOT frozen (dataset.split_frozen)"
         print(f"dataset checksum {manifest['dataset_sha256']}  split {frozen}")
     return 0 if complete else 1
+
+
+def _round_detectors(
+    system: SystemConfig, cfg: DetectorRoundConfig, device: str
+) -> dict[str, Detector]:
+    """The three lines of one system of a detector round (A6, R2): its person classes,
+    the ball on the full frame, the ball on tiles. One loaded model, every box from the
+    score floor up; the operating thresholds come after, in ``eval``."""
+    settings = system.settings
+    people, balls = system.ids(PERSON, cfg.ball_class), system.ids(BALL, cfg.ball_class)
+    person: Detector
+    ball: Detector
+    if system.backend == "ultralytics":
+        yolo = load_yolo(resolve_weights(SoccanaWeights(**settings["weights"])))
+
+        def predict(section: str, ids: tuple[int, ...]) -> Detector:
+            args = {**settings[section], "classes": ids, "conf": cfg.score_floor}
+            return UltralyticsDetector(yolo, YoloPredictConfig.from_dict(args, device))
+
+        person, ball = predict("person", people), predict("ball", balls)
+    else:
+        weights = RFDetrWeights(
+            file=str(settings["weights"]["file"]), sha256=settings["weights"]["sha256"]
+        )
+        path = resolve_rfdetr_weights(weights, rfdetr_weights_root(REPO_ROOT / ".env"))
+        model = load_rfdetr(path, device, settings.get("resolution"))
+        same = {i: i for i in system.class_names}
+        merge = settings.get("agnostic_nms_iou")
+        person = RFDetrDetector(model, RFDetrConfig(people, cfg.score_floor, same, merge))
+        ball = RFDetrDetector(model, RFDetrConfig(balls, cfg.score_floor, same, None))
+    return {
+        PERSON: person,
+        BALL: ball,
+        BALL_TILES: TiledDetector(ball, TileConfig.from_dict(cfg.tiles)),
+    }
+
+
+def _round_card(cfg: DetectorRoundConfig, system: SystemConfig, device: str) -> dict[str, Any]:
+    """What fixes the boxes of a system: boxes made under another card are other boxes.
+    The operating thresholds are not in it; they cut the boxes after they are made."""
+    card = {
+        "dataset_sha256": cfg.dataset_sha256,
+        "splits": [cfg.val_split, cfg.test_split],
+        "score_floor": cfg.score_floor,
+        "tiles": dict(cfg.tiles),
+        "device": device,
+        "system": {k: v for k, v in system.settings.items() if k != "thresholds"},
+    }
+    return json.loads(json.dumps(card))
+
+
+def _round_setup(
+    kind: str, name: str, raw: Mapping[str, Any]
+) -> tuple[DetectorRoundConfig, dict[str, Any]] | None:
+    """Config and dataset manifest of a detector round; None, with a message, if the
+    round would write under data/ or the dataset is not the pinned, checked one."""
+    cfg = DetectorRoundConfig.from_dict(name, raw)
+    data = (REPO_ROOT / "data").resolve()
+    protected = [p for p in cfg.written() if (REPO_ROOT / p).resolve().is_relative_to(data)]
+    if protected:
+        print(
+            f"bfcv {kind}: a detector round writes nothing under data/: "
+            f"{', '.join(map(str, protected))}",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        return cfg, check_round_dataset(cfg, REPO_ROOT)
+    except RoundRefused as e:
+        print(f"bfcv {kind}: {e}", file=sys.stderr)
+        return None
+
+
+def _run_detector_round(name: str, raw: Mapping[str, Any]) -> int:
+    """A6, R2: the boxes of every system on the val and the test split of the dataset,
+    from the score floor up. One table per system; a system that has its table is not
+    run again."""
+    setup = _round_setup("run", name, raw)
+    if setup is None:
+        return 1
+    cfg, manifest = setup
+    device = str(raw["device"])
+    truth = load_truth(cfg, REPO_ROOT, manifest)
+    revision = git_revision(REPO_ROOT)
+    print(f"config {cfg.name}  frames {len(truth.frames)}  dataset {cfg.dataset_sha256}")
+    for system in cfg.systems:
+        out = REPO_ROOT / cfg.predictions(system.name)
+        card = _round_card(cfg, system, device)
+        if out.is_file():
+            made = json.loads((REPO_ROOT / cfg.card(system.name)).read_text())
+            if {k: made.get(k) for k in card} != card:
+                print(
+                    f"bfcv run: the boxes of {system.name} in {cfg.out_dir} were made on another "
+                    "dataset or under other settings. Give the changed config another out_dir.",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"{system.name}: boxes kept ({cfg.predictions(system.name)})", flush=True)
+            continue
+        try:
+            detectors = _round_detectors(system, cfg, device)
+            boxes = predict_frames(
+                truth.frames, REPO_ROOT / cfg.dataset, detectors, system.class_names
+            )
+        except (RoundRefused, RuntimeError, FileNotFoundError, ValueError, ImportError) as e:
+            print(f"bfcv run: {system.name}: {e}", file=sys.stderr)
+            return 1
+        out.parent.mkdir(parents=True, exist_ok=True)
+        boxes.to_parquet(out, engine="pyarrow", index=False)
+        made = card | {"commit": revision.commit, "dirty": revision.dirty}
+        (REPO_ROOT / cfg.card(system.name)).write_text(json.dumps(made, indent=2))
+        print(f"{system.name}: wrote {out} ({len(boxes)} boxes)", flush=True)
+    print(f"next: `bfcv eval {cfg.name}`")
+    return 0
+
+
+def _eval_detector_round(name: str, raw: Mapping[str, Any]) -> int:
+    """A6, R2: fix the operating thresholds on the val split, score every system on the
+    test split, pooled and per match, and print the pass rule."""
+    setup = _round_setup("eval", name, raw)
+    if setup is None:
+        return 1
+    cfg, manifest = setup
+    device = str(raw["device"])
+    # The test split is scored once, with every system: no numbers for a part of them.
+    predictions: dict[str, pd.DataFrame] = {}
+    for system in cfg.systems:
+        path = REPO_ROOT / cfg.predictions(system.name)
+        if not path.is_file():
+            print(
+                f"bfcv eval: no boxes of {system.name}; `bfcv run {cfg.name}` first. The test "
+                "split is scored with every system at once.",
+                file=sys.stderr,
+            )
+            return 1
+        card = _round_card(cfg, system, device)
+        made = json.loads((REPO_ROOT / cfg.card(system.name)).read_text())
+        if {k: made.get(k) for k in card} != card:
+            print(
+                f"bfcv eval: the boxes of {system.name} were made on another dataset or under "
+                "other settings than the config names",
+                file=sys.stderr,
+            )
+            return 1
+        predictions[system.name] = pd.read_parquet(path)
+
+    truth = load_truth(cfg, REPO_ROOT, manifest)
+    val = truth.of(list(truth.frames["image"][truth.frames["split"] == cfg.val_split]))
+    chosen = {s.name: choose_thresholds(cfg, s, val, predictions[s.name]) for s in cfg.systems}
+    (REPO_ROOT / cfg.thresholds_file).write_text(json.dumps(chosen, indent=2))
+    thresholds = {s: {line: v["threshold"] for line, v in c.items()} for s, c in chosen.items()}
+
+    rows: list[dict[str, Any]] = [
+        {"check": "thresholds", "variant": s, "metric": f"{line}_{k}", "value": v}
+        for s, c in chosen.items()
+        for line, numbers in c.items()
+        for k, v in numbers.items()
+    ]
+    set1 = set1_rows(cfg, truth, predictions, thresholds)
+    rule1 = pass_rows_set1(cfg, set1)
+    try:
+        rule2 = pass_rows_set2(cfg, REPO_ROOT)
+    except RoundRefused as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    rows += set1 + rule1 + (rule2 or [])
+    if rule2 is not None:
+        met = float(rule1[-1]["value"] and rule2[-1]["value"])
+        rows.append({"check": "pass_rule", "variant": "round", "metric": "met", "value": met})
+
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  dataset {cfg.dataset_sha256}")
+    print(f"== operating thresholds, chosen on {cfg.val_split} unless fixed in the config")
+    for s, c in chosen.items():
+        parts = [
+            f"{line} {c[line]['threshold']:.2f} (F1 {c[line]['f1_val']:.3f})" for line in LINES
+        ]
+        print(f"  {s}: {', '.join(parts)}{'  fixed' if c[PERSON]['fixed'] else ''}")
+    table = pd.DataFrame(set1)
+    table[["system", "scope"]] = table["variant"].str.split("/", n=1, expand=True)
+    names = [s.name for s in cfg.systems]
+    print(f"== set 1, {cfg.test_split} split, pooled")
+    pooled = table[table["scope"] == POOLED].pivot(index="metric", columns="system", values="value")
+    print(pooled.loc[list(dict.fromkeys(table["metric"])), names].to_string(na_rep="n/a"))
+    print("== set 1, the judged lines per match")
+    judged = table[table["metric"].isin(["player_recall", "ap50_person", f"{BALL}_recall"])]
+    per_match = judged[judged["scope"] != POOLED].pivot(
+        index=["scope", "metric"], columns="system", values="value"
+    )
+    print(per_match[names].to_string(na_rep="n/a"))
+    print(f"== pass rule, {cfg.judged} against {cfg.baseline}")
+    for label, rule in (("set 1", rule1), ("set 2", rule2)):
+        if rule is None:
+            print(f"  {label}: not run (set2.results names no table yet)")
+            continue
+        by_metric = {r["metric"]: r["value"] for r in rule}
+        for metric in [m[: -len("_met")] for m in by_metric if m.endswith("_met")]:
+            verdict = "met" if by_metric[f"{metric}_met"] else "NOT met"
+            print(
+                f"  {label}: {metric} worse by {by_metric[f'{metric}_worse_by']:.3f}, "
+                f"bound {by_metric[f'{metric}_bound']:g}: {verdict}"
+            )
+        print(f"  {label}: {'met' if by_metric['met'] else 'NOT met'}")
+    if rule2 is None:
+        print("  round: open until set 2 has run")
+    else:
+        print(f"  round: {'met' if rows[-1]['value'] else 'NOT met'}")
+    print(f"ball line on tiles ({BALL_TILES}) and every other number: reported, not judged")
+    print(f"wrote: {written}")
+    return 0
 
 
 def _run_train(path: Path, raw: Mapping[str, Any]) -> int:
@@ -3372,6 +3604,8 @@ def _eval(config: str) -> int:
         return _eval_contact(ContactRunConfig.from_dict(path.stem, raw))
     if "heldout" in raw:
         return _eval_heldout(path.stem, raw)
+    if "detector_round" in raw:
+        return _eval_detector_round(path.stem, raw)
     if "dataset" in raw:
         return _eval_dataset(path.stem, raw)
     cfg = load_eval_config(path)

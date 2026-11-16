@@ -229,11 +229,15 @@ def test_bfcv_run_says_why_training_cannot_start(
     assert not (train_repo / "weights").exists()
 
 
-def test_the_train_config_of_the_repo_loads_and_is_not_pinned_yet() -> None:
+def test_the_train_config_of_the_repo_loads_and_waits_for_its_dataset() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_train_rfdetr_medium.yaml").read_text())
     cfg = TrainRunConfig.from_dict("a6_train_rfdetr_medium", raw)
     assert cfg.dataset == Path("outputs/a6_dataset") and cfg.dataset_sha256 is None
-    assert cfg.base_weights.file == "rf-detr-medium.pth" and cfg.base_weights.sha256 is None
+    assert cfg.base_weights.file == "rf-detr-medium.pth"
+    # The start weights are pinned since 2026-11-16; the dataset does not exist yet.
+    assert cfg.base_weights.sha256 == (
+        "749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8"
+    )
     assert cfg.out_dir == Path("weights/a6/a6_train_rfdetr_medium") and not cfg.allow_dirty
 
 

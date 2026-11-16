@@ -51,7 +51,8 @@ detector:  # L1 option (b): RF-DETR behind `Detector`, standalone ByteTrack behi
     # rf-detr-medium.pth (rfdetr 1.12.1 lists it with md5 7223f764a87b863f02eb8d52bf0ce2ee).
     # Apache 2.0, COCO; licence row in docs/licensing.md.
     file: rf-detr-medium.pth
-    sha256: null  # pin after the download; a run prints the checksum of the file and stops
+    # Pinned 2026-11-16 from the file downloaded that day; its md5 is the one above.
+    sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
   resolution: null  # the checkpoint's own, 576; must be divisible by 32
   # Model class id to pipeline class id. COCO category ids: 1 person, 37 sports ball.
   class_map: {1: 0, 37: 1}

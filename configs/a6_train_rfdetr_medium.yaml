@@ -17,7 +17,7 @@ train:
   dataset_sha256: null
   base_weights:  # under RFDETR_WEIGHTS_DIR, as in l1_rfdetr_medium; downloaded by hand
     file: rf-detr-medium.pth
-    sha256: null
+    sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16
   out_dir: weights/a6/a6_train_rfdetr_medium
 
   # Owner decisions of PR 5, not taken yet. The values are the defaults of rfdetr 1.12.1.

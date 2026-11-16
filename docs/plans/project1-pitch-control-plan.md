@@ -221,6 +221,78 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 - **The detector is not the limit here.** On frame 1 Soccana finds 4 players, the ball and the referee; on frames 100 and 200, 14 and 10 players. The pipeline keeps 1 to 5 players per frame (53 rows over 31 frames) and no ball, since everything that projects off the pitch through the wrong homography is dropped. So no Pitch Control.
 - What it says for A5: the first thing that breaks on amateur footage from a single zooming camera is the calibration of a narrow opening view, before detection. Matches recorded with a wide fixed or panoramic camera (Veo, Pixellot) would be the fairer test of the product; this clip is the hard case.
 
+## A6: detector fine-tune on event clips (2026-11-16)
+
+Goal: a player, goalkeeper, referee and ball detector under Apache 2.0, fine-tuned on the Wyscout event clips of the owner decision of 2026-11-16 (L1), behind the existing `Detector` protocol, and measured against the current Soccana chain in one disclosed round (R2). Nothing changes for existing configs or goldens. This is option (b) of "Detection" in L1; `docs/plans/l1-detector-tracker-task.md` holds tasks T1 to T4 of the adapter.
+
+Not in scope: line segmenter, pose, touch models, changes to the behaviour of `pipeline.run_clip`, goldens, pinned core dependencies.
+
+Footage: event-aligned broadcast clips exported from Wyscout, 1920 by 1080, 25 fps, 4 players, 9 matches (Eliteserien, EFL Championship, League One), one folder per match under `$VIDEO_LOCAL_DIR/wyscout/<match>/`, placed by the owner. Each file mixes camera shots (main camera, close-ups, replays, behind-goal), the dead ball is not at frame 1, and one match has snow on the lines. Handling as in L1: nothing from it is committed or shown.
+
+Decided by the owner on 2026-11-16, with the plan:
+
+- Annotation tool: CVAT, self-hosted ([cvat-ai/cvat](https://github.com/cvat-ai/cvat), MIT). Its licence row comes with PR 3.
+- Frames: 200 per match, 1800 in total, the same cap for every match.
+- Split by match, never by frame or clip: 5 train, 1 val, 3 test. Test holds the snow match, one Eliteserien match without snow and one EFL match, so both countries are tested under normal conditions and snow is reported on its own. The matches are named in PR 3 and frozen in the config before any training.
+- Main-camera flag: green share and player box heights are computed per shot on the footage first; signal and thresholds are chosen from that table. The TVCalib loss is left out as a candidate (about 3 s per frame on CPU, the SoccerNet-trained segmenter, and a poor flag in H1b to H1d).
+
+Known before any of it is built:
+
+- **The licence state of the footage is UNVERIFIED** (`docs/licensing.md`, Table 3), and so is the training data of the fine-tuned weights. Code and base weights are Apache 2.0; that does not clear the data.
+- **Pre-labels come from Soccana**, which has no licence and SoccerNet in its training data. The corrected boxes are the owner's work, seeded by its output. The pre-label detector sits behind `Detector`, so RF-DETR with COCO weights can take its place by config once PR 4 is in. Soccana has no goalkeeper class (0 player, 1 ball, 2 referee): goalkeepers arrive as players and are relabelled by hand.
+- **Pre-label bias in R2:** test labels corrected from Soccana boxes sit close to Soccana's box edges, which favours Soccana at strict IoU. R2 is judged at IoU 0.5; AP50:95 is reported, not judged.
+- **Input size is the main technical risk.** RF-DETR's default input sizes are far below Soccana's 1280, and the ball is 8 to 30 px wide at 1920 px. Training resolution, and whether the ball runs through `TiledDetector`, are fixed in the configs of PR 5 and PR 6 before any run.
+- **Licences read on 2026-11-16:** the `rfdetr` package is Apache 2.0, and so are the detection sizes Nano, Small, Medium and Large; Atto, Femto, Pico, XL and 2XL are under Roboflow's PML 1.0 and are not used ([roboflow/rf-detr](https://github.com/roboflow/rf-detr)). ByteTrack comes from [roboflow/trackers](https://github.com/roboflow/trackers) (Apache 2.0, installable and pinnable); [ifzhang/ByteTrack](https://github.com/ifzhang/ByteTrack) is MIT but source only. What the COCO checkpoints were pretrained on is checked in PR 4; the rows go into `docs/licensing.md` there.
+- **A split by match still shares teams.** With 4 followed players over 9 matches, kits and home stadiums recur between train and test. The split table shows the overlap per match; where the country and snow constraints allow, test takes matches whose followed team is not in train.
+- **No snow in train:** the one snow match is in test.
+- **A rented GPU means copying frames to a third-party machine.** The owner does that; the code uploads nothing.
+- **R1** (T5 of the L1 task file) is contained in R2: RF-DETR with COCO weights against the current chain on the 33 clips.
+- The numbers of set 2 of R2 are measured on SoccerNet frames and describe the research pipeline, not a product.
+
+Tasks, one PR each, a feature branch per PR into `main`. After each: tests without `slow`, both golden commands, ruff check and format check, then the checkbox with the result. A golden command that skips for lack of `data/golden/` is written down as skipped, not as passed.
+
+- [ ] **PR 2: shot segmentation.** `src/bfcv/shots.py`, own code on OpenCV and NumPy
+  - [ ] Cut detection on frame differences; shots as 1-based inclusive frame ranges of the file; a main-camera flag per shot; every threshold in the config
+  - [ ] `videos:` entries can yield several shots (`videos.shots`), and a clip can name a dead-ball anchor frame (`anchor_frame`) in place of the fixed frame 1. Without the new keys every config reads as before
+  - [ ] Tests on synthetic clips with known cuts
+  - [ ] Per-shot table and contact sheet on the footage (under `outputs/`); the owner chooses signal and thresholds, which are then frozen in the config
+- [ ] **PR 3: dataset builder.** Run kind `dataset:` (`src/bfcv/dataset.py`), config `a6_dataset`
+  - [ ] Frames from main-camera shots only: a fixed stride plus a near-duplicate filter, then an even, seeded cut to 200 per match. Starting values stride 25 frames and a grey difference of 6 levels at 64 by 36 px, confirmed on the footage. The frame list is frozen once written
+  - [ ] The split table by match name, approved by the owner and frozen in the config before any training
+  - [ ] Pre-labels from the current detector in COCO format (player, goalkeeper, referee, ball); an importer for the corrected file that checks it against the frozen frame list
+  - [ ] Label rules written here before the first frame is corrected: who is a player, a goalkeeper, a referee (assistants included), the match ball only, people off the pitch unlabelled
+  - [ ] CVAT row in `docs/licensing.md`. Everything is written under `outputs/`, never under `data/`
+- [ ] **PR 4: RF-DETR adapter and standalone ByteTrack.** T1 to T4 of `docs/plans/l1-detector-tracker-task.md` as written
+  - [ ] T1 `RFDetrDetector` in `src/bfcv/detection_rfdetr.py`, dependency group `rfdetr`, weights from a local path with a checksum, no network call in code
+  - [ ] T2 `ByteTrackTracker` in `src/bfcv/tracking.py` over any `Detector`
+  - [ ] T3 optional backend selection in `PipelineConfig`; the default is the current Ultralytics path
+  - [ ] T4 tests with a fake model, contract tests for both adapters
+  - [ ] Licence rows in the same PR; `uv.lock` only gains packages, no core version moves
+- [ ] **PR 5: training entry point.** Run kind `train:` in the `rfdetr` group
+  - [ ] Config-driven, fixed seeds, device selectable (`mps` locally, `cuda` on a rented GPU)
+  - [ ] Checkpoints under `weights/`, with the config, the commit hash and the checksum of the dataset manifest next to them
+  - [ ] A dry run on a 20-frame synthetic set as a slow test; no real training in CI
+  - [ ] Licence row for the fine-tuned weights
+- [ ] **PR 6: disclosed round R2.** Soccana (current), RF-DETR with COCO weights, RF-DETR fine-tuned
+  - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's
+  - [ ] Set 1, the held-out matches of this footage with the corrected labels: AP per class, player recall, ball recall by ball size in pixels
+  - [ ] Set 2, the 33-clip SoccerNet cohort through the existing six checks
+  - [ ] Results, "not met" included, written back here, the two sets apart; then the L1 detector decision (T6)
+
+Decisions that are the owner's, and when they fall due:
+
+| When | Decision |
+|---|---|
+| PR 2, after the per-shot table | main-camera signal and thresholds, cut thresholds, stride and near-duplicate threshold |
+| PR 3, after the folder list | the split table by match name |
+| PR 4 | RF-DETR size or sizes for R2 |
+| PR 5 | resolution, epochs, where it trains |
+| PR 6, before the run | definitions, margins, the ball match rule, whether test frames get `ignore` regions for people off the pitch |
+
+### R2: definitions and pass rule
+
+Not written yet. They are fixed here and in the configs in PR 6, before the run, and not changed after it without a written decision.
+
 ## H1: Held-out test on the labelled GSR clips (2026-10-12)
 
 Goal: every number so far comes from the 33 set-piece clips the pipeline was developed on. The dataset has 164 labelled clips. Measure detection, position error, calibration and team assignment on all 164 and report the 33 and the other 131 apart. Definitions, expectation and limits below were written before any run on the 131.
@@ -663,7 +735,7 @@ Pitch control result, 31 clips with GT, both evals on commit `0d14b96` (`outputs
 
 ## L1: Commercial licensing (gate before any customer work)
 
-Licensing homework, not a build phase. Nothing here is decided or collected yet; it has to be resolved before any customer work starts. Not legal advice: a lawyer reads the final picture before the first contract.
+Licensing homework, not a build phase. Nothing here is decided or collected yet, with one exception: the owner decision of 2026-11-16 on the Wyscout event clips (below). The rest has to be resolved before any customer work starts. Not legal advice: a lawyer reads the final picture before the first contract.
 
 ### Inventory of the product path (2026-10-16)
 
@@ -742,7 +814,17 @@ What follows for this plan:
 - [ ] Touch models retrained on owned footage
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
-- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet.
+- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet. (Lifted for the Wyscout event clips, owner decision 2026-11-16, below. It stands for every other source.)
+
+### Owner decision, 2026-11-16: Wyscout event clips as detector training and evaluation data
+
+Decided by the repo owner on 2026-11-16. Recorded here, not reopened.
+
+- **Source:** event-aligned broadcast clips exported from Wyscout, 1920 by 1080, 25 fps: 4 players, 9 matches (Eliteserien, EFL Championship, League One), one folder per match under `$VIDEO_LOCAL_DIR/wyscout/<match>/`. The owner places the files; the code downloads, moves and copies no footage.
+- **Use:** training and evaluation data for the detector of option (b) above (players, goalkeepers, referees, ball). The work is A6.
+- **What it lifts:** the line "Do not start collecting for this yet", for this source only. Any other source needs its own dated decision here and its own row in `docs/licensing.md` first.
+- **What it does not settle:** Wyscout's terms and the competitions' rights in the footage were not read in this repo. The row in `docs/licensing.md` (Table 3) therefore carries the decision and the verdict UNVERIFIED, and weights fine-tuned on the clips inherit that row for their training data. A licence basis, once there is one to cite, changes the row.
+- **Handling:** the clips, the frames cut from them, the labels made on them and every table derived from them stay under `VIDEO_LOCAL_DIR`, `outputs/` and `weights/`. They are never committed and never go into the README, a landing page, a deck, sales material or a customer demo.
 
 ## Milestones
 

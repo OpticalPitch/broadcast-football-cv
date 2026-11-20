@@ -2,7 +2,7 @@
 
 Pitch control and ball-touch detection from a single broadcast camera, measured on set pieces of the SoccerNet Game State Reconstruction dataset (https://github.com/SoccerNet/sn-gamestate).
 
-The package `bfcv` continues the MSc thesis repo `soccernet-setpiece-vision` (frozen at `v1.0-thesis`). It ports the thesis pipeline bit for bit, then improves it one measured step at a time, and adds a second project on top: who touches the ball, when, and what follows from it.
+The package `bfcv` continues the MSc thesis repo `soccernet-setpiece-vision` (frozen at `v1.0-thesis`). It ports the thesis pipeline (bit for bit on the machine the thesis outputs were made on, within stated float tolerances elsewhere), then improves it one measured step at a time, and adds a second project on top: who touches the ball, when, and what follows from it.
 
 Every number below comes from a config in `configs/` and is written up, with its definition and its limits, in the two plan documents:
 
@@ -64,7 +64,7 @@ The applications are sound where their input is: pitch control and pressure valu
 uv sync
 ```
 
-Python 3.11 or later. The core dependencies are pinned: the thesis outputs are reproduced bit for bit on CPU, and other builds of NumPy, PyTorch or OpenCV change the last bits.
+Python 3.11 or later. The core dependencies are pinned, since other builds of NumPy, PyTorch or OpenCV change the last bits. The thesis outputs are reproduced bit for bit on CPU on the machine they were written on (Apple M3). On other hardware, and at another thread count, the detector and the projection drift in the last digits. The regression test therefore compares those float columns within stated absolute tolerances (box pixels 1e-3 px, scores 1e-5, pitch positions 1e-4 m, pitch control 1e-6), and every discrete column (frames, track ids, teams, referee flag, ball and pitch-control presence) stays exact. The thread count is a config value (`num_threads`).
 
 Nothing runs without data that is not in this repo:
 

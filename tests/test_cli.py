@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +11,7 @@ from bfcv.cli import main
 from bfcv.click import ClickSession
 from bfcv.eval.clip_level import METRICS
 from bfcv.eval.gt_homography import GT_H_COLUMNS
-from bfcv.eval.results import RESULT_COLUMNS, Revision
+from bfcv.eval.results import RESULT_COLUMNS, Revision, machine_id, write_run_card
 from bfcv.io import BallClick, ClipInfo
 from bfcv.pipeline import BALL_TRACK_COLUMNS, ClipRun
 
@@ -218,6 +219,7 @@ def run_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(cli, "build_stages", lambda cfg, root: None)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     monkeypatch.setattr(pipeline, "run_clip", _fake_clip_run)
+    monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))
     return tmp_path
 
 
@@ -230,6 +232,9 @@ def test_run_writes_the_three_outputs(run_repo: Path, capsys: pytest.CaptureFixt
     printed = capsys.readouterr().out
     assert "SNGS-2: skipped: labels: broken" in printed
     assert "skipped 1 clips" in printed
+    # The run card: what the tables were made on (owner decision 2026-11-21).
+    card = json.loads((out / "run.json").read_text())
+    assert card["commit"] == SHA and card["num_threads"] == 8 and card["machine"]
 
 
 def test_run_writes_the_ball_track_when_configured(
@@ -355,3 +360,18 @@ def test_eval_scores_fallback_balls(fake_repo: Path) -> None:
     assert values["ball_coverage", "pipeline", "fallback_n_paired"] == 1
     assert values["ball_coverage", "pipeline", "fallback_median_error_m"] == pytest.approx(2.0)
     assert values["ball_coverage", "pipeline", "fallback_n_off_5m"] == 0
+
+
+def test_eval_takes_machine_and_threads_from_the_run_card(
+    fake_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = fake_repo / "out" / f"tiny__{SHA[:12]}.parquet"
+    assert main(["eval", "tiny"]) == 0
+    df = pd.read_parquet(path)
+    assert df["machine"].isna().all() and df["num_threads"].isna().all()  # no card
+
+    write_run_card(fake_repo / "in", Revision(SHA, dirty=False), 8)
+    assert main(["eval", "tiny"]) == 0
+    df = pd.read_parquet(path)
+    assert set(df["machine"]) == {machine_id()} and set(df["num_threads"]) == {8}
+    assert "num_threads 8" in capsys.readouterr().out

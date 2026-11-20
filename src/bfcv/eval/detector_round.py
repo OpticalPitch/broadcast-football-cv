@@ -148,6 +148,9 @@ class DetectorRoundConfig:
         baseline, judged: the two systems of the pass rule.
         pass_rule: bounds of set 1.
         set2: bounds and tables of set 2.
+        num_threads: torch threads every system runs at (top-level ``num_threads``);
+            None for the library default. Every system of a round runs on one machine,
+            at one thread count, from one commit (owner decision of 2026-11-21).
     """
 
     name: str
@@ -172,6 +175,7 @@ class DetectorRoundConfig:
     judged: str
     pass_rule: PassRule
     set2: Set2Rule
+    num_threads: int | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> DetectorRoundConfig:
@@ -226,6 +230,7 @@ class DetectorRoundConfig:
                 pc_in_box_bias_max_rise=float(set2["pc_in_box_bias_max_rise"]),
                 autonomous_max_drop=int(set2["autonomous_max_drop"]),
             ),
+            num_threads=None if d.get("num_threads") is None else int(d["num_threads"]),
         )
         cfg._check()
         return cfg
@@ -614,15 +619,25 @@ def pass_rows_set1(cfg: DetectorRoundConfig, rows: Sequence[Mapping[str, Any]]) 
     return [{"check": "pass_rule", "variant": "set1", **r} for r in out]
 
 
-def pass_rows_set2(cfg: DetectorRoundConfig, repo_root: Path) -> list[dict] | None:
+def pass_rows_set2(
+    cfg: DetectorRoundConfig, repo_root: Path, made: Mapping[str, Any] | None = None
+) -> list[dict] | None:
     """The pass rule of set 2 from the results tables of the pipeline runs.
+
+    Args:
+        cfg: the round.
+        repo_root: repository root the table paths are relative to.
+        made: ``commit``, ``machine`` and ``num_threads`` of the set-1 boxes. When
+            given, every set-2 table must carry the same three, so the whole round runs
+            on one machine, at one thread count, from one commit.
 
     Returns:
         Rows with check ``pass_rule`` and variant ``set2``, ``met`` last; None while the
         table of the baseline or of the judged system is not named in the config.
 
     Raises:
-        RoundRefused: if a named table does not exist or lacks a number.
+        RoundRefused: if a named table does not exist, lacks a number, or was made
+            elsewhere than ``made`` says.
     """
     paths = [cfg.set2.results.get(name) for name in (cfg.baseline, cfg.judged)]
     if any(p is None for p in paths):
@@ -632,6 +647,21 @@ def pass_rows_set2(cfg: DetectorRoundConfig, repo_root: Path) -> list[dict] | No
         if not (repo_root / path).is_file():
             raise RoundRefused(f"set2.results: {path} does not exist")
         table = pd.read_parquet(repo_root / path)
+        if made is not None:
+            for key in ("commit", "machine", "num_threads"):
+                # A table from before 2026-11-21 has no such column and is refused; a
+                # null thread count means the library default and matches None.
+                found = (
+                    {None if pd.isna(v) else v for v in table[key].unique()}
+                    if key in table
+                    else {"not recorded"}
+                )
+                if found != {made[key]}:
+                    raise RoundRefused(
+                        f"set2.results: {path} has {key} {sorted(map(str, found))}, "
+                        f"the boxes of set 1 {made[key]!r}: one machine, one thread count "
+                        "and one commit for the whole round"
+                    )
         tables.append(table[table["variant"] == "pipeline"].set_index(["check", "metric"])["value"])
     base, judged = tables
     out: list[dict[str, Any]] = []

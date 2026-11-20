@@ -13,6 +13,10 @@
 # The frames are Wyscout event clips, licence state UNVERIFIED (docs/licensing.md,
 # Table 3). Everything written stays under outputs/; nothing is committed or shown.
 device: cpu  # mps is fine; the device is part of what fixes the boxes of a system
+# torch threads of the detector. Floats differ with the thread count and the machine
+# (owner decision 2026-11-21, Project 1 plan, Step 0); 8 is the M5 Pro's Ultralytics default.
+# Every system of the round runs on one machine, at this count, from one commit.
+num_threads: 8
 
 detector_round:
   dataset: outputs/a6_dataset

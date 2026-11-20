@@ -5,6 +5,9 @@
 # Needs the dependency group: `uv sync --group rfdetr`.
 seed: 10  # random, numpy, torch; same as the TVCalib seed
 device: cpu  # mps/cuda float reductions are not bit-deterministic
+# torch threads of the detector. Floats differ with the thread count and the machine
+# (owner decision 2026-11-21, Project 1 plan, Step 0); 8 is the M5 Pro's Ultralytics default.
+num_threads: 8
 
 paths:
   homographies: data/golden/homographies_tvcalib.parquet  # cached TVCalib, never recomputed

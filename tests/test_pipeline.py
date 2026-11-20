@@ -221,7 +221,8 @@ def test_a1_config_differs_from_thesis_only_in_team_and_outputs(name: str) -> No
     with open(REPO_ROOT / "configs" / f"{name}.yaml") as f:
         a1 = yaml.safe_load(f)
     changed = {k for k in thesis.keys() | a1.keys() if thesis.get(k) != a1.get(k)}
-    assert changed == {"team", "outputs"}
+    # num_threads (2026-11-21) is set in the thesis config, not in the A1 configs.
+    assert changed - {"num_threads"} == {"team", "outputs"}
 
 
 class _RecordingBallDetector:
@@ -512,7 +513,8 @@ def test_a2_fit31_differs_from_attack_fallback_only_in_the_fitting_window() -> N
 def test_a2_team_colour_differs_from_fit31_only_in_the_colour_feature() -> None:
     base, colour = _raw_config("a2_fit31"), _raw_config("a2_team_colour")
     changed = {k for k in base.keys() | colour.keys() if base.get(k) != colour.get(k)}
-    assert changed == {"team", "outputs"}
+    # num_threads (2026-11-21) is set in a2_team_colour for R2, not in a2_fit31.
+    assert changed - {"num_threads"} == {"team", "outputs"}
     team = dict(colour["team"])
     assert team.pop("colour") == _raw_config("h1g_team_colour")["team"]["colour"]
     assert team == base["team"]

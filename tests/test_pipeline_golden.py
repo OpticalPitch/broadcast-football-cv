@@ -1,10 +1,24 @@
 """Cut points 2 to 4 regression: detections, the ball position and pitch control must
-equal the thesis goldens, column by column. One pipeline run per clip checks all three.
+match the thesis goldens, column by column. One pipeline run per clip checks all three.
 
 Needs raw SoccerNet GSR frames (``SOCCERNET_LOCAL_DIR`` in ``.env``) and the Soccana
 weights in the Hugging Face cache; skips otherwise. Never downloads anything.
 Runs YOLO with TTA at 1280 plus the ball pass on CPU, 250 frames per clip, so it
 is slow: start with two clips via ``-k``.
+
+Tolerances (owner decision of 2026-11-21, Project 1 plan, Step 0). The goldens were
+written on an Apple M3, where this test passed with exact equality up to 2026-11-16.
+On an M5 Pro exact parity cannot be reached: the YOLO forward pass changes in the last
+bits with the thread count and the hardware (7 threads on the M5 does not give the
+M3's numbers either), and the projection differs by about 4e-13 m at any thread count.
+So float columns that carry detector or projection output are compared within the
+absolute tolerances below. Each one is set well above the drift measured on SNGS-066
+and SNGS-067 at 8 threads, and far below anything that matters on a pitch.
+Everything else is exact: row counts per frame, column names and dtypes, frame, track
+id, team, referee flag, the raw-detection and interpolation counts, the attacker and
+defender counts, ball presence and pitch-control presence. A float column without a
+tolerance (the HSV features) is exact too. Never loosen a tolerance without another
+written decision in the plan.
 """
 
 import os
@@ -14,8 +28,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 from dotenv import load_dotenv
-from golden_diff import first_divergence
+from golden_diff import first_divergence, max_abs_drift
 
 from bfcv.determinism import set_deterministic
 from bfcv.io import ClipInfo, discover_setpiece_clips, gsr_root
@@ -28,6 +43,33 @@ GOLDEN_PC_PARQUET = REPO_ROOT / "data" / "golden" / "pitch_control_soccana_tvcal
 CONFIG = REPO_ROOT / "configs" / "thesis_baseline.yaml"
 ENV_FILE = REPO_ROOT / ".env"
 COHORT_SIZE = 33
+
+# Box corners in pixels. Measured drift up to 1.83e-4 px (5.5x headroom); a thousandth
+# of a pixel at 1920 px wide.
+BOX_PX_ATOL = 1e-3
+# Detector score. Measured up to 1.01e-6 (10x headroom); float32 resolution near 0.8
+# is 6e-8.
+CONF_ATOL = 1e-5
+# Pitch positions in metres: players, the resting ball, the ball in the pitch-control
+# table. Measured up to 1.71e-5 m for players (5.8x headroom) and 4.3e-13 m for the
+# ball at 8 threads (6.6e-6 m at 7); 0.1 mm.
+PITCH_M_ATOL = 1e-4
+# Pitch-control metrics, shares in [0, 1]. Measured up to 1.56e-7 (``pc_in_box``, 6.4x
+# headroom).
+PC_ATOL = 1e-6
+
+DETECTION_ATOL = {
+    **dict.fromkeys(["x1_px", "y1_px", "x2_px", "y2_px"], BOX_PX_ATOL),
+    "conf": CONF_ATOL,
+    **dict.fromkeys(["x_m", "y_m"], PITCH_M_ATOL),
+}
+BALL_ATOL = dict.fromkeys(["x_pitch", "y_pitch"], PITCH_M_ATOL)
+PC_TABLE_ATOL = {
+    **dict.fromkeys(["ball_x_m", "ball_y_m"], PITCH_M_ATOL),
+    **dict.fromkeys(
+        ["pc_mean", "pc_at_ball", "pc_in_box", "pc_in_third", "pc_area_gt_0p5"], PC_ATOL
+    ),
+}
 
 pytestmark = [pytest.mark.golden, pytest.mark.slow]
 
@@ -99,9 +141,11 @@ def test_clip_matches_golden(
     elapsed = time.perf_counter() - start
     print(
         f"\n{clip_id}: {len(run.detections)} rows, {len(run.ball)} ball, "
-        f"{len(run.pitch_control)} pc in {elapsed:.0f} s"
+        f"{len(run.pitch_control)} pc in {elapsed:.0f} s at {torch.get_num_threads()} threads"
     )
     assert run.skip_reason is None, f"{clip_id} skipped: {run.skip_reason}"
+    # build_stages pins the config's count; Ultralytics must not have reset it.
+    assert torch.get_num_threads() == cfg.num_threads
 
     # Ball first: its diff is small and readable. Round trip through parquet, as
     # the thesis wrote the goldens and they were read back.
@@ -109,25 +153,37 @@ def test_clip_matches_golden(
     if expected_ball.empty:
         assert run.ball.empty, f"{clip_id}: ball found, thesis found none: {run.ball}"
     else:
-        path = tmp_path / "ball_positions.parquet"
-        run.ball.to_parquet(path, engine="pyarrow", index=False)
-        pd.testing.assert_frame_equal(pd.read_parquet(path), expected_ball, check_exact=True)
+        actual_ball = _round_trip(run.ball, tmp_path / "ball_positions.parquet")
+        diff = first_divergence(clip_id, expected_ball, actual_ball, BALL_ATOL)
+        assert diff is None, f"ball: {diff}"
+        _print_drift("ball", expected_ball, actual_ball)
 
-    path = tmp_path / "detections.parquet"
-    run.detections.to_parquet(path, engine="pyarrow", index=False)
-    actual = pd.read_parquet(path)
+    actual = _round_trip(run.detections, tmp_path / "detections.parquet")
     expected = golden[golden["clip_id"] == clip_id].reset_index(drop=True)
-
-    diff = first_divergence(clip_id, expected, actual)
-    assert diff is None, diff
+    diff = first_divergence(clip_id, expected, actual, DETECTION_ATOL)
+    assert diff is None, f"detections: {diff}"
     assert len(actual) == len(expected) and np.array_equal(
         actual.columns.to_numpy(), expected.columns.to_numpy()
     )
+    _print_drift("detections", expected, actual)
 
     expected_pc = golden_pc[golden_pc["clip_id"] == clip_id].reset_index(drop=True)
     if expected_pc.empty:
         assert run.pitch_control.empty, f"{clip_id}: pitch control rows, thesis has none"
     else:
-        path = tmp_path / "pitch_control.parquet"
-        run.pitch_control.to_parquet(path, engine="pyarrow", index=False)
-        pd.testing.assert_frame_equal(pd.read_parquet(path), expected_pc, check_exact=True)
+        actual_pc = _round_trip(run.pitch_control, tmp_path / "pitch_control.parquet")
+        diff = first_divergence(clip_id, expected_pc, actual_pc, PC_TABLE_ATOL)
+        assert diff is None, f"pitch control: {diff}"
+        _print_drift("pitch control", expected_pc, actual_pc)
+
+
+def _round_trip(table: pd.DataFrame, path: Path) -> pd.DataFrame:
+    table.to_parquet(path, engine="pyarrow", index=False)
+    return pd.read_parquet(path)
+
+
+def _print_drift(name: str, expected: pd.DataFrame, actual: pd.DataFrame) -> None:
+    """Largest absolute drift per float column, so a creeping drift is seen early."""
+    drift = {k: v for k, v in max_abs_drift(expected, actual).items() if v > 0}
+    text = ", ".join(f"{k} {v:.3g}" for k, v in drift.items()) or "none"
+    print(f"  drift {name}: {text}")

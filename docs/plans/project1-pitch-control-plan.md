@@ -251,6 +251,18 @@ Decided by the owner on 2026-11-16, in the evening, after the stack was merged:
 - Training runs locally on `mps`, and since the measurement below on **the owner's new machine** (MacBook Pro, M5 Pro, 64 GB, expected 2026-11-27), not on the current one. Resolution and epochs are left to the assistant ("mache was am besten funktioniert"); how they are chosen is written at PR 5.
 - **All 12 matches** of the export are used ("alle 12"), not 9: it holds three matches for each of the four players. The three more go to train, as proposed with the question: **8 train, 1 val, 3 test**, 2400 Wyscout frames. Test and val are as decided before (test: the snow match, one Eliteserien match without snow, one EFL match). Train then holds 1600 Wyscout frames and 950 stream frames, 3350 frames in all to correct, 600 more than before.
 
+Decided by the owner on 2026-11-20, on the new machine, before any dataset was sampled. It replaces the full manual correction of 2026-11-16 for the train split; the earlier entries above stay as the record:
+
+- **Train is not corrected by hand.** Its labels are pseudo-labels from teachers (PR 8): Soccana for player and referee at the pipeline's predict settings, Soccana on tiles for the ball (the corner stage, 640 px), RF-DETR Medium with the COCO weights as a second opinion on people. No manual pass over train. Reason: the pass rule of R2 asks S2 not to fall behind S0 by more than its margins, not to beat it; a distillation of the current chain into the Apache 2.0 model on the new footage is what that rule needs, and the 2550 train frames were about 42 of the about 56 hours of correction.
+- **Valid and test stay fully hand-corrected in CVAT**, with `ignore` regions, as decided on 2026-11-16. They are what R2 measures; labels from a model there would measure agreement with that model, not quality.
+- **100 frames per match in valid and test**, not 200: 100 in valid, 300 in test, 400 to correct, about 7 hours at a minute per frame. Frames within a match are strongly correlated; the limit of the test is its three matches, as stated in R2. The Wyscout train matches keep 200 frames each, the streams 50, since train frames now cost no correction.
+- **Proposed, for the owner to confirm before PR 8 runs** (starting values, none measured on the footage):
+  - A person box of Soccana is kept from score 0.5. A frame is dropped from train when it holds a Soccana person box between 0.25 and 0.5, or a box of either teacher from 0.5 up that the other does not match at IoU 0.5. The values are set from the score distributions on the train frames, reported per match with the share of frames kept, before any training.
+  - The ball: at most one, the best tiled Soccana box from 0.5; a frame with its best ball between 0.25 and 0.5 is dropped.
+  - Goalkeepers: Soccana has no goalkeeper class, so train labels merge them into `player` for the first run. S2 then has player, referee and ball; its goalkeeper line in R2 is "n/a" (reported, not judged, so the pass rule is unchanged). Valid and test keep the `goalkeeper` label, scored with `player` in the merged line as for S0.
+- **What it changes in the stated limits:** S2 learns Soccana's misses with its boxes, the ball most of all; S2 is expected to reach S0 rather than clearly pass it. Dropping uncertain frames biases train towards easy balls. The pre-label bias towards S0 grows, since train and test both start from Soccana; R2 stays judged at IoU 0.5. A better ball than Soccana's needs hand-labelled ball frames, a later and targeted round, not a full correction.
+- **Licence record:** the train labels are now Soccana's output, not corrections of it. The row of the fine-tuned weights in `docs/licensing.md` records that. The owner treats licences as no blocker for now and evaluates them thoroughly at the end (2026-11-20).
+
 Known before any of it is built:
 
 - **The licence state of the footage is UNVERIFIED** (`docs/licensing.md`, Table 3), and so is the training data of the fine-tuned weights. Code and base weights are Apache 2.0; that does not clear the data.
@@ -315,6 +327,13 @@ Goldens, run 2026-11-16 on `main` at `ba8bbc2`, after PRs 2 to 7 were merged wit
   - [x] Matches from several source directories in one dataset (2026-11-16): `dataset.root` is `VIDEO_LOCAL_DIR` itself and a match folder is `wyscout/<match>` or `streams/<match>`. Every folder of a source directory that holds a listed match has to be listed; other directories under `VIDEO_LOCAL_DIR` are not looked at
   - [x] Shot table for the stream windows (2026-11-16): `bfcv run a6_shots_streams`, the settings of `a6_shots` on `streams/`
   - [ ] The stream matches listed in `configs/a6_dataset.yaml` (`split: train`, `frames: 50`), together with the 12 Wyscout folders. The frame list is frozen once written, so the dataset is sampled when both sources are in place
+- [ ] **PR 8: pseudo-labels for train.** Added 2026-11-20 by the owner decision of that day. Not built
+  - [ ] Teacher run on the frozen train frames: Soccana persons, Soccana ball on tiles, RF-DETR Medium COCO persons, every box from a score floor up, cached per system like the predictions of R2
+  - [ ] Score distributions and the share of frames kept per match at the proposed values, written here; the owner confirms or changes the values, then they are frozen in `configs/a6_dataset.yaml`
+  - [ ] The kept frames and boxes written as `corrected/train.json` in the five-label layout (goalkeepers as `player`, no `ignore`), so `bfcv eval a6_dataset`, the dataset checksum and the training refusals work unchanged; dropped frames are listed and taken out of the train layout, the frame list itself is not resampled
+  - [ ] `a6_dataset.yaml`: valid and test matches with `frames: 100`, Wyscout train matches 200, streams 50, before the first sample
+  - [ ] Tests on a synthetic dataset with scripted teachers: keep, drop and merge rules, the one-ball rule, the written file passing the existing importer
+  - [ ] Licence row of the fine-tuned weights updated in `docs/licensing.md` in the same PR (labels: Soccana pseudo-labels)
 - [ ] **PR 6: disclosed round R2.** Soccana (current), RF-DETR with COCO weights, RF-DETR fine-tuned
   - [ ] Definitions and pass rule written below and into the configs before the run; the bound values are the owner's. Fixed below on 2026-11-16 by the owner's answers to the five open points, and written into `configs/a6_r2.yaml`. Open: the values set while building (end of the R2 section), the pinned checksums, and the S2 pipeline config of set 2
   - [x] Metric functions for set 1 (2026-11-16, `src/bfcv/eval/detection.py`, own code on NumPy): COCO average precision, counts at an operating threshold, ball recall by size with the centre rule, merged classes. The AP agrees with pycocotools on random boxes at all ten IoU levels
@@ -331,6 +350,7 @@ Decisions that are the owner's, and when they fall due:
 | PR 3, after the folder list | the split table by match name |
 | PR 4 | RF-DETR size or sizes for R2 |
 | PR 5 | resolution, epochs (open); where it trains: `mps` locally (2026-11-16) |
+| PR 8, after the score distributions | pseudo-label thresholds and the goalkeeper merge (proposed 2026-11-20) |
 | PR 6, before the run | definitions, margins, the ball match rule, `ignore` regions: all decided 2026-11-16, see R2. Left to confirm: the share of a box that puts it in a region (0.5, set while building) |
 
 ### R2: definitions and pass rule

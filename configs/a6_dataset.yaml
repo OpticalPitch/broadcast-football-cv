@@ -103,11 +103,11 @@ dataset:
       agnostic_nms: true
 
   sampling:
-    # Seconds between two candidates of a shot; starting value. A time since 2026-11-16:
+    # Seconds between two candidates of a shot; decided 2026-11-21 on the sample. A time since 2026-11-16:
     # the Wyscout clips run at 25 fps (25 frames), the streams at 30 to 60 fps.
     stride_s: 1.0
     # A candidate is dropped when its mean absolute grey difference to the last kept frame
-    # of the same shot is under this, so a static stretch gives one frame. Starting value.
+    # of the same shot is under this, so a static stretch gives one frame. Decided 2026-11-21.
     min_diff: 6.0
     diff_size: [64, 36]  # width, height the frames are scaled to for that difference
     per_match: 200  # decided 2026-11-16: the same cap for every Wyscout match, 2400 in total

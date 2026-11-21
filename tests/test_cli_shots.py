@@ -158,9 +158,10 @@ def test_the_shots_configs_of_the_repo_load(name: str, root: str) -> None:
     cfg = ShotsRunConfig.from_dict(name, raw)
     assert cfg.root == Path(root) and cfg.table == Path(f"outputs/{name}/shots.parquet")
     assert cfg.cache_dir.parts[:2] == cfg.sheets_dir.parts[:2] == ("outputs", name)
-    # The table comes first: both signals are measured, no criterion decides yet.
+    # The rule chosen on the shot tables (2026-11-21): box height and count, no green share.
     rule = cfg.shots.main_camera
-    assert not rule.needs_boxes and rule.green_share_min is None
+    assert rule.needs_boxes and rule.green_share_min is None
+    assert (rule.box_height_lo, rule.box_height_hi, rule.min_boxes) == (0.04, 0.20, 6)
     assert cfg.detector is not None and "weights" in raw
 
 
@@ -171,6 +172,13 @@ def test_both_sources_are_cut_into_shots_the_same_way() -> None:
     )
     for key in ("cut", "main_camera", "detector"):
         assert wyscout[key] == streams[key]
+
+
+def test_the_dataset_samples_with_the_rule_of_the_shot_tables() -> None:
+    shots = yaml.safe_load((REPO_ROOT / "configs" / "a6_shots.yaml").read_text())["shots"]
+    dataset = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
+    for key in ("cut", "main_camera", "detector"):
+        assert dataset["dataset"]["shots"][key] == shots[key]
 
 
 def _video_raw(clips: list[dict[str, Any]]) -> dict[str, Any]:

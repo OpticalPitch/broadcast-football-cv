@@ -46,7 +46,7 @@ dataset:
   split_frozen: false
   matches: []
 
-  shots:  # as chosen on the shot table (a6_shots); starting values until then
+  shots:  # as chosen on the shot tables (a6_shots, a6_shots_streams), frozen 2026-11-21
     cut:
       width_px: 160
       bins: [16, 4, 4]
@@ -59,9 +59,9 @@ dataset:
       green_lo: [35, 40, 40]
       green_hi: [85, 255, 255]
       green_share_min: null
-      box_height_lo: null
-      box_height_hi: null
-      min_boxes: null
+      box_height_lo: 0.04
+      box_height_hi: 0.20
+      min_boxes: 6
     detector:  # player boxes for the box signal; null if the rule uses none
       classes: [0]
       conf: 0.25

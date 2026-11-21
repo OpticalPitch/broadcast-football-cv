@@ -23,6 +23,7 @@ The repo has two roles. The research core (thesis parity, goldens, measured roun
 - Lint/format: `uv run ruff check . --fix && uv run ruff format .` (line length 100)
 - Pipeline: `uv run bfcv run <config>` / `uv run bfcv eval <config>`; `<config>` is the stem of `configs/<config>.yaml`. `bfcv click <config> <clip_id>` and `bfcv annotate <config> <clip_id>` open OpenCV windows for the analyst. `bfcv render` is not implemented.
 - Demo: `uv run --group demo streamlit run src/bfcv/demo/app.py` (Streamlit is its own dependency group; bound to localhost by `.streamlit/config.toml`).
+- A6 runbook (dataset, pseudo-labels, audit, CVAT setup and start, training, R2): `docs/a6-detector-dataset.md`. CVAT runs from its own checkout outside the repo (`~/Dev/cvat` here), never from this one.
 - RF-DETR backend (L1 option (b)): `uv sync --group rfdetr`, then `uv run --group rfdetr bfcv run l1_rfdetr_medium`. The group is optional; the core environment, CI and the goldens do not have it.
 - `.env` holds `SOCCERNET_LOCAL_DIR` (raw GSR data, on an external disk that must be mounted), for A5 `VIDEO_LOCAL_DIR` and `TVCALIB_DIR`, and for the RF-DETR backend `RFDETR_WEIGHTS_DIR` (checkpoints downloaded by hand, pinned by sha256 in the config; the code downloads none). Variables set in the environment win over `.env`.
 

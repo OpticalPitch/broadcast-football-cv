@@ -20,18 +20,20 @@ train:
     sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16
   out_dir: weights/a6/a6_train_rfdetr_medium
 
-  # Owner decisions of PR 5, not taken yet. The values are the defaults of rfdetr 1.12.1.
-  # resolution: null trains at the checkpoint's 576. The ball is 8 to 30 px wide at 1920,
-  # so a larger size (divisible by 32, e.g. 1280) is the open question of A6; it costs
-  # memory and time with the square of the size.
-  resolution: null
-  epochs: 100
+  # Owner decision of PR 5, 2026-11-21 (Project 1 plan, A6, PR 5; timing on the M5 Pro):
+  # two runs, this one at 576 px and a6_train_rfdetr_medium_1120 at 1120 px; the val match
+  # decides between them. rfdetr trains multi-scale per batch, so 576 trains at 416 to 736
+  # px and is evaluated at 576. Timed at 0.15 h per epoch over the 1510 kept train frames.
+  resolution: 576
+  epochs: 50  # a cap; early stopping ends the run before it when the val mAP stops rising
   batch_size: 4
   grad_accum_steps: 1
   lr: 1.0e-4
   lr_encoder: 1.5e-4
   num_workers: 2
   checkpoint_interval: 10
-  early_stopping: false  # on the validation mAP of the one val match
+  # On the validation mAP 50:95 of the one val match (the package's best_model_metric map,
+  # minimum gain 0.001); the checkpoint taken is checkpoint_best_total.pth.
+  early_stopping: true
   early_stopping_patience: 10
   allow_dirty: false  # a run with uncommitted changes cannot name its code

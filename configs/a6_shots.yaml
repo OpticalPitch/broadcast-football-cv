@@ -1,7 +1,7 @@
 # A6, PR 2: the shots of every Wyscout event clip, one row per shot, with the two signals
 # the main-camera flag can be built on. The table and the contact sheets are what the
-# signal and its thresholds are chosen from (Project 1 plan, A6), so no criterion is set
-# here yet: `main_camera` in the table is "long enough" only until they are.
+# signal and its thresholds were chosen from (Project 1 plan, A6). The rule is frozen
+# since 2026-11-21 and is the same in `a6_shots_streams` and `a6_dataset`.
 #
 # The files lie under VIDEO_LOCAL_DIR/wyscout/<match>/. Training and evaluation data for
 # the detector by the owner decision of 2026-11-16 (Project 1 plan, L1); licence state
@@ -22,7 +22,7 @@ shots:
   thumb_width_px: 320
   sheet_columns: 6
 
-  # Starting values, not measured on the footage yet. To be confirmed on the table.
+  # Confirmed on the shot tables of both sources by the owner on 2026-11-21 (unchanged).
   cut:
     width_px: 160  # frames are scaled to this width before the histogram
     bins: [16, 4, 4]  # HSV histogram: hue, saturation, value
@@ -35,13 +35,13 @@ shots:
     sample_frames: 5  # frames per shot the signals are measured on
     green_lo: [35, 40, 40]  # OpenCV HSV, hue 0 to 179
     green_hi: [85, 255, 255]
-    # The criteria. null: not used. All null until the owner has chosen from the table.
-    # Starting values to look at there: box_height 0.03 to 0.14 (32 to 150 px at 1080p),
-    # min_boxes 6.
+    # The criteria, chosen by the owner on 2026-11-21 from the shot tables of both
+    # sources (Project 1 plan, A6, PR 2). null: not used. Green share does not separate
+    # main camera on this footage (floodlit olive pitches score 0.03 to 0.3).
     green_share_min: null
-    box_height_lo: null
-    box_height_hi: null
-    min_boxes: null
+    box_height_lo: 0.04  # median player box height, share of the frame height (43 px)
+    box_height_hi: 0.20  # Wyscout main camera up to 0.172, close-ups from 0.223
+    min_boxes: 6  # fewest boxes of a clear main-camera shot on both sources
 
   detector:  # player boxes only, raw predict without a tracker; null leaves the boxes out
     classes: [0]

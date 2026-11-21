@@ -138,11 +138,13 @@ dataset:
   # kept per match, and writes corrected/train.json only once `frozen` is true.
   # The box rule replaced the frame rule of 2026-11-20 by owner decision of 2026-11-21,
   # after the first teacher run kept 296 of 2550 frames (plan, PR 8). The values are the
-  # proposal of that day, read off the teacher run, not yet audited; the owner confirms
-  # them on the audit, then sets `frozen`.
+  # proposal of that day, read off the teacher run. Audited on 54 hand-corrected train
+  # frames: person precision 0.949 against the bound 0.95, NOT met; recall and ball
+  # precision met. Frozen by owner decision of 2026-11-21 ("Option 1") with the "not met"
+  # recorded in the plan; the values are unchanged.
   pseudo_labels:
     split: train
-    frozen: false
+    frozen: true
     score_floor: 0.01  # every box from here up is cached, as the boxes of R2
     merge: {goalkeeper: player}  # Soccana has no goalkeeper class
     person:  # Soccana, the `prelabel.player` settings at the score floor

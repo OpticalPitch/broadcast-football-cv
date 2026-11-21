@@ -407,11 +407,12 @@ def test_the_dataset_config_of_the_repo_holds_the_frozen_split() -> None:
     assert cfg.ignore_class == "ignore" and cfg.ignore_splits == ("valid", "test")
 
 
-def test_the_pseudo_labels_of_the_repo_config_wait_for_the_owner() -> None:
+def test_the_pseudo_labels_of_the_repo_config_are_frozen_as_audited() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
     cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
     pseudo = cli._pseudo_config(cfg, raw)
-    assert pseudo is not None and pseudo.split == "train" and pseudo.frozen is False
+    # Frozen by the owner on 2026-11-21 after the audit, values unchanged.
+    assert pseudo is not None and pseudo.split == "train" and pseudo.frozen is True
     # The box rule as proposed on 2026-11-21.
     assert pseudo.settings() == {
         "split": "train",

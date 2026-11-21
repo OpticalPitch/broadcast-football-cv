@@ -376,14 +376,31 @@ def test_an_ignore_region_in_train_stops_the_eval(
     assert json.loads((out / "manifest.json").read_text())["dataset_sha256"] is None
 
 
-def test_the_dataset_config_of_the_repo_waits_for_its_matches() -> None:
+def test_the_dataset_config_of_the_repo_holds_the_frozen_split() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
-    assert raw["dataset"]["matches"] == [] and raw["dataset"]["split_frozen"] is False
-    with pytest.raises(ValueError, match="names no match"):
-        DatasetRunConfig.from_dict("a6_dataset", raw)
-    # With matches named, the rest of the file is a full config.
-    raw["dataset"]["matches"] = _raw()["dataset"]["matches"]
     cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
+    assert cfg.split_frozen is True
+    # Option A of 2026-11-21: Rosenborg in valid and test, an EFL match in test.
+    wyscout = {m.folder.removeprefix("wyscout/"): m for m in cfg.matches if "wyscout/" in m.folder}
+    held_out = {name: (m.split, cfg.cap(m)) for name, m in wyscout.items() if m.split != "train"}
+    assert held_out == {
+        "Sverre Nypan vs HamKam 10_11_2024": ("valid", 100),
+        "Sverre Nypan vs Kristiansund 01_12_2024": ("test", 100),
+        "Sverre Nypan vs Sarpsborg 23_11_2024": ("test", 100),
+        "Richard Kone vs Northampton Town 25_01_2025": ("test", 100),
+    }
+    assert len(wyscout) == 12 and {cfg.cap(m) for m in wyscout.values() if m.split == "train"} == {
+        200
+    }
+    assert [name for name, m in wyscout.items() if m.snow] == [
+        "Sverre Nypan vs Sarpsborg 23_11_2024"
+    ]
+    assert "Rosenborg" not in {m.team for m in wyscout.values() if m.split == "train"}
+    # The 19 stream channels: train only, 50 frames each.
+    streams = [m for m in cfg.matches if m.folder.startswith("streams/")]
+    assert len(streams) == 19 and len(cfg.matches) == 31
+    assert {(m.split, cfg.cap(m)) for m in streams} == {("train", 50)}
+    assert sum(cfg.cap(m) for m in cfg.matches) == 2950
     assert cfg.classes == CLASSES and cfg.sampling.per_match == 200 and cfg.sampling.stride_s == 1.0
     assert cfg.out_dir == Path("outputs/a6_dataset") and cfg.root == Path(".")
     assert set(cfg.class_names.values()) == {"player", "referee", "ball"}

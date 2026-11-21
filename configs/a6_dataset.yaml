@@ -35,16 +35,48 @@ dataset:
     splits: [valid, test]
 
   # The split, by match. Decided 2026-11-16: 8 train, 1 valid, 3 test over the 12 Wyscout
-  # matches (5 train while 9 matches were counted); test holds the snow
-  # match, one Eliteserien match without snow and one EFL match. The folders are named
-  # here once the footage is in place, the owner approves the table, and `split_frozen`
-  # is set to true before any training. A run refuses a folder that is not listed.
-  #   - {folder: wyscout/<name>, competition: Eliteserien, team: <followed team>, snow: false, split: train}
-  # Decided 2026-11-16 as well: the stream matches go into train only, 50 frames each
-  # (`frames`), so valid and test stay Wyscout matches.
-  #   - {folder: streams/<name>, competition: <league>, snow: false, split: train, frames: 50}
-  split_frozen: false
-  matches: []
+  # matches; test holds the snow match, one Eliteserien match without snow and one EFL
+  # match. The table is option A of the proposal of 2026-11-21, chosen by the owner the
+  # same day ("A6 split: option A"), and frozen: Rosenborg is in valid and test, not in
+  # train. Followed teams from the kits and the 2024-25 season, to be confirmed. A run
+  # refuses a folder that is not listed.
+  # Frames per match, decided 2026-11-16 and 2026-11-20: Wyscout train 200
+  # (`sampling.per_match`), valid and test 100, the streams 50. The stream matches go into
+  # train only, so valid and test stay Wyscout matches. Their competition is taken from
+  # the title of the source video (streams/sources.csv); the streams follow no team.
+  split_frozen: true
+  matches:
+    - {folder: "wyscout/Ben Doak vs Portsmouth 18_01_2025", competition: Championship, team: Middlesbrough, snow: false, split: train}
+    - {folder: "wyscout/Ben Doak vs Preston North End 25_01_2025", competition: Championship, team: Middlesbrough, snow: false, split: train}
+    - {folder: "wyscout/Ben Doak vs West Brom 21_01_2025", competition: Championship, team: Middlesbrough, snow: false, split: train}
+    - {folder: "wyscout/Jay Stansfield vs Huddersfield 28_01_2025", competition: League One, team: Birmingham City, snow: false, split: train}
+    - {folder: "wyscout/Jay Stansfield vs Rotherham United 01_02_2025", competition: League One, team: Birmingham City, snow: false, split: train}
+    - {folder: "wyscout/Jay Stansfield vs Wrexham 23_01_2025", competition: League One, team: Birmingham City, snow: false, split: train}
+    - {folder: "wyscout/Richard Kone vs Barnsley 28_01_2025", competition: League One, team: Wycombe Wanderers, snow: false, split: train}
+    - {folder: "wyscout/Richard Kone vs Mansfield Town 18_01_2025", competition: League One, team: Wycombe Wanderers, snow: false, split: train}
+    - {folder: "wyscout/Richard Kone vs Northampton Town 25_01_2025", competition: League One, team: Wycombe Wanderers, snow: false, split: test, frames: 100}
+    - {folder: "wyscout/Sverre Nypan vs HamKam 10_11_2024", competition: Eliteserien, team: Rosenborg, snow: false, split: valid, frames: 100}
+    - {folder: "wyscout/Sverre Nypan vs Kristiansund 01_12_2024", competition: Eliteserien, team: Rosenborg, snow: false, split: test, frames: 100}
+    - {folder: "wyscout/Sverre Nypan vs Sarpsborg 23_11_2024", competition: Eliteserien, team: Rosenborg, snow: true, split: test, frames: 100}
+    - {folder: streams/afc__LINY07ZsgJc, competition: AFC Women's Champions League, snow: false, split: train, frames: 50}
+    - {folder: streams/aleagues__ZJ5GTHTLAOY, competition: A-League Men, snow: false, split: train, frames: 50}
+    - {folder: streams/armenia__CmRoM4Otw_0, competition: Armenian Premier League, snow: false, split: train, frames: 50}
+    - {folder: streams/azerbaijan__4Bovze2KgYI, competition: Azerbaijan Premier League, snow: false, split: train, frames: 50}
+    - {folder: streams/belarus__z7fLsLa-coM, competition: Belarus (league not named), snow: false, split: train, frames: 50}
+    - {folder: streams/canada_w__InMtKeF_QVg, competition: Northern Super League, snow: false, split: train, frames: 50}
+    - {folder: streams/estonia__qb_Ji_ala7Y, competition: Meistriliiga, snow: false, split: train, frames: 50}
+    - {folder: streams/georgia__sXxDW9UV7rI, competition: Erovnuli Liga, snow: false, split: train, frames: 50}
+    - {folder: streams/japan_jfl__NWOF4pGhyUo, competition: Japan Football League, snow: false, split: train, frames: 50}
+    - {folder: streams/kazakhstan__5pNlFTLv2aA, competition: Kazakhstan Premier League, snow: false, split: train, frames: 50}
+    - {folder: streams/lithuania__p1iFq0OPXHI, competition: A Lyga, snow: false, split: train, frames: 50}
+    - {folder: streams/morocco__VHBvoVenE_g, competition: Botola Pro, snow: false, split: train, frames: 50}
+    - {folder: streams/nmacedonia__euWiLRUUcjs, competition: Macedonian Football Cup, snow: false, split: train, frames: 50}
+    - {folder: streams/npl_vic__HbeU2pQQuas, competition: NPL Victoria, snow: false, split: train, frames: 50}
+    - {folder: streams/serbia2__CYXJ0G86eXU, competition: Serbian First League, snow: false, split: train, frames: 50}
+    - {folder: streams/usl__H_CJ-BxxdHQ, competition: USL Championship, snow: false, split: train, frames: 50}
+    - {folder: streams/uzbekistan__Hcd9t3St7Dw, competition: Uzbekistan Super League, snow: false, split: train, frames: 50}
+    - {folder: streams/venezuela__SKFKw65sr-k, competition: Liga FUTVE, snow: false, split: train, frames: 50}
+    - {folder: streams/wales__9REqLY1qQ60, competition: Cymru Premier, snow: false, split: train, frames: 50}
 
   shots:  # as chosen on the shot tables (a6_shots, a6_shots_streams), frozen 2026-11-21
     cut:

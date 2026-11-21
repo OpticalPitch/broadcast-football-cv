@@ -105,3 +105,18 @@ def max_abs_drift(expected: pd.DataFrame, actual: pd.DataFrame) -> dict[str, flo
         d = d[~np.isnan(d)]
         drift[col] = float(d.max()) if len(d) else 0.0
     return drift
+
+
+def rows_over(
+    expected: pd.DataFrame, actual: pd.DataFrame, atol: Mapping[str, float]
+) -> np.ndarray:
+    """Rows where some column named in ``atol`` differs by more than its tolerance.
+
+    Only meaningful once ``first_divergence`` has passed (same columns and rows).
+    """
+    over = np.zeros(len(expected), dtype=bool)
+    for col, tol in atol.items():
+        over |= ~_equal(
+            actual[col].reset_index(drop=True), expected[col].reset_index(drop=True), tol
+        )
+    return over

@@ -1,6 +1,6 @@
 import numpy as np
 import pandas as pd
-from golden_diff import first_divergence, max_abs_drift
+from golden_diff import first_divergence, max_abs_drift, rows_over
 
 
 def _table() -> pd.DataFrame:
@@ -89,3 +89,10 @@ def test_max_abs_drift_per_float_column() -> None:
     actual.loc[2, "x_m"] += 0.5
     drift = max_abs_drift(_table(), actual)
     assert drift == {"x_m": 0.5, "hsv_h": 0.0}
+
+
+def test_rows_over_marks_rows_past_any_tolerance() -> None:
+    actual = _table()
+    actual.loc[1, "x_m"] += 2e-4
+    actual.loc[3, "x_m"] += 5e-5
+    assert list(rows_over(_table(), actual, ATOL)) == [False, True, False, False]

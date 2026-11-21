@@ -16,9 +16,20 @@ absolute tolerances below. Each one is set well above the drift measured on SNGS
 and SNGS-067 at 8 threads, and far below anything that matters on a pitch.
 Everything else is exact: row counts per frame, column names and dtypes, frame, track
 id, team, referee flag, the raw-detection and interpolation counts, the attacker and
-defender counts, ball presence and pitch-control presence. A float column without a
-tolerance (the HSV features) is exact too. Never loosen a tolerance without another
-written decision in the plan.
+defender counts, ball presence and pitch-control presence. The HSV features are exact
+in the strict stage.
+
+Second stage (owner decision of 2026-11-22, after the full cohort on the M5). A near-tie
+in the detector can go the other way, and ByteTrack's Kalman filter then carries the
+shifted box while it decays: on SNGS-100, track 12 moved by up to 0.93 px and 7.6 cm
+in frame 8, over 1e-4 m until frame 16 and over 1e-3 px until frame 31 (24 detection
+rows, two of them with jersey HSV means up to 1.34 off). That moved ``pc_in_box`` by
+1.4e-4 (10 pitch control rows). On SNGS-040, ``pc_at_ball`` drifted by 1.4e-6 in 2
+rows. So per clip, a bounded number of rows may lie over the strict tolerances, each
+within a loose bound;
+the structure and every discrete column stay exact, and the rows are printed. The ball
+table (one row per clip) gets no budget. Never loosen a tolerance or a budget without
+another written decision in the plan.
 """
 
 import os
@@ -30,7 +41,7 @@ import pandas as pd
 import pytest
 import torch
 from dotenv import load_dotenv
-from golden_diff import first_divergence, max_abs_drift
+from golden_diff import first_divergence, max_abs_drift, rows_over
 
 from bfcv.determinism import set_deterministic
 from bfcv.io import ClipInfo, discover_setpiece_clips, gsr_root
@@ -58,10 +69,16 @@ PITCH_M_ATOL = 1e-4
 # headroom).
 PC_ATOL = 1e-6
 
+# Jersey HSV means (OpenCV units, H 0 to 180, S and V 0 to 255): exact in the strict
+# stage, since they did not drift on any clip that passed; listed so that a row whose
+# box tipped counts towards the budget below.
+HSV_ATOL = 0.0
+
 DETECTION_ATOL = {
     **dict.fromkeys(["x1_px", "y1_px", "x2_px", "y2_px"], BOX_PX_ATOL),
     "conf": CONF_ATOL,
     **dict.fromkeys(["x_m", "y_m"], PITCH_M_ATOL),
+    **dict.fromkeys(["hsv_h", "hsv_s", "hsv_v"], HSV_ATOL),
 }
 BALL_ATOL = dict.fromkeys(["x_pitch", "y_pitch"], PITCH_M_ATOL)
 PC_TABLE_ATOL = {
@@ -70,6 +87,21 @@ PC_TABLE_ATOL = {
         ["pc_mean", "pc_at_ball", "pc_in_box", "pc_in_third", "pc_area_gt_0p5"], PC_ATOL
     ),
 }
+
+# Second stage: loose bounds and the most rows per clip that may use them.
+DETECTION_LOOSE = {
+    **dict.fromkeys(["x1_px", "y1_px", "x2_px", "y2_px"], 2.0),
+    "conf": 1e-4,
+    **dict.fromkeys(["x_m", "y_m"], 0.2),
+    # SNGS-100: 2 rows, up to 1.34, where the crop band moved with the box.
+    **dict.fromkeys(["hsv_h", "hsv_s", "hsv_v"], 3.0),
+}
+DETECTION_MAX_LOOSE_ROWS = 30
+PC_TABLE_LOOSE = {
+    **dict.fromkeys(["ball_x_m", "ball_y_m"], 0.2),
+    **dict.fromkeys(["pc_mean", "pc_at_ball", "pc_in_box", "pc_in_third", "pc_area_gt_0p5"], 1e-3),
+}
+PC_TABLE_MAX_LOOSE_ROWS = 15
 
 pytestmark = [pytest.mark.golden, pytest.mark.slow]
 
@@ -160,8 +192,15 @@ def test_clip_matches_golden(
 
     actual = _round_trip(run.detections, tmp_path / "detections.parquet")
     expected = golden[golden["clip_id"] == clip_id].reset_index(drop=True)
-    diff = first_divergence(clip_id, expected, actual, DETECTION_ATOL)
-    assert diff is None, f"detections: {diff}"
+    _check_two_stage(
+        "detections",
+        clip_id,
+        expected,
+        actual,
+        DETECTION_ATOL,
+        DETECTION_LOOSE,
+        DETECTION_MAX_LOOSE_ROWS,
+    )
     assert len(actual) == len(expected) and np.array_equal(
         actual.columns.to_numpy(), expected.columns.to_numpy()
     )
@@ -172,9 +211,46 @@ def test_clip_matches_golden(
         assert run.pitch_control.empty, f"{clip_id}: pitch control rows, thesis has none"
     else:
         actual_pc = _round_trip(run.pitch_control, tmp_path / "pitch_control.parquet")
-        diff = first_divergence(clip_id, expected_pc, actual_pc, PC_TABLE_ATOL)
-        assert diff is None, f"pitch control: {diff}"
+        _check_two_stage(
+            "pitch control",
+            clip_id,
+            expected_pc,
+            actual_pc,
+            PC_TABLE_ATOL,
+            PC_TABLE_LOOSE,
+            PC_TABLE_MAX_LOOSE_ROWS,
+        )
         _print_drift("pitch control", expected_pc, actual_pc)
+
+
+def _check_two_stage(
+    name: str,
+    clip_id: str,
+    expected: pd.DataFrame,
+    actual: pd.DataFrame,
+    strict: dict[str, float],
+    loose: dict[str, float],
+    max_loose_rows: int,
+) -> None:
+    """Every row within ``loose`` (structure and discrete columns exact), and at most
+    ``max_loose_rows`` rows over ``strict``; those rows are printed."""
+    diff = first_divergence(clip_id, expected, actual, loose)
+    assert diff is None, f"{name}, loose bound: {diff}"
+    over = rows_over(expected, actual, strict)
+    if not over.any():
+        return
+    where = expected.loc[over]
+    keys = [c for c in ("frame_idx", "track_id") if c in where.columns]
+    spots = ", ".join(
+        "/".join(f"{k} {v}" for k, v in zip(keys, row, strict=True))
+        for row in where[keys].itertuples(index=False)
+    )
+    print(f"  over strict, {name}: {int(over.sum())} rows ({spots})")
+    first = first_divergence(clip_id, expected, actual, strict)
+    assert over.sum() <= max_loose_rows, (
+        f"{name}: {clip_id} has {int(over.sum())} rows over the strict tolerances, "
+        f"at most {max_loose_rows} allowed; first: {first}"
+    )
 
 
 def _round_trip(table: pd.DataFrame, path: Path) -> pd.DataFrame:

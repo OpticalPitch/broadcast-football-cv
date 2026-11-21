@@ -388,9 +388,29 @@ Goldens, run 2026-11-16 on `main` at `ba8bbc2`, after PRs 2 to 7 were merged wit
   - [x] Timed on the machine at hand (2026-11-16): an Apple M3 with 8 GB cannot train this model. RF-DETR Medium from the pinned checkpoint, synthetic 1920 by 1080 frames with 24 boxes, one epoch, through `TrainRunConfig.train_kwargs` as the real run calls it. At 576 px, batch 2, two loader workers, 24 frames: no epoch after 16 minutes, swap at 9.5 of 10 GB, stopped by hand. At 576 px, batch 1, no workers, 8 frames: 43 s for the 8 training steps (about 5 s a frame, the first steps included), 6.3 GB allocated by the MPS driver, and the package trains at 736 px in that setting (its multi-scale default). At that rate one epoch over the 2550 training frames is three to four hours. A timing, not a measurement of quality; nothing above 576 px was tried
   - [ ] Resolution and epochs, left to the assistant by the owner on 2026-11-16, chosen on the new machine and written into the config before the real run:
     - First the same timing there, at 576 px and at the largest sizes divisible by 32 that fit (the package asks for `patch_size * num_windows`, 16 by 2 for Medium), so the choice is made on measured hours per epoch and memory, not on a guess
+      - **Timed 2026-11-21 on the M5 Pro (64 GB)**, with CVAT running and 8 to 22 GB of the system in use before each run. RF-DETR Medium from the pinned checkpoint, one epoch on 160 synthetic 1920 by 1080 frames with 24 boxes (20 player, 1 goalkeeper, 2 referee, 1 ball of 16 px) and 20 val frames, through `TrainRunConfig.train_kwargs` and `load_rfdetr` as the real run calls them, two loader workers, sockets blocked. Time per frame from the training steps after the first three; validation and the checkpoint save timed apart. A timing, not a measurement of quality
+      - The package trains multi-scale per batch by default (rfdetr 1.12.1, `compute_multi_scale_scales` with `expanded_scales`): a nominal size R draws one size from R minus 160 to R plus 160 in steps of 32 for each optimizer step and is evaluated at R. So `resolution: 576` trains at 416 to 736 px (the "736 px" of the timing of 2026-11-16 is the top of that range), and the memory of a size is set by R plus 160
+      - Without a memory cap, 576 px at batch 4 fitted (27.6 GB allocated by the MPS driver, no swap); 768 px at batch 4 reached 63.5 GB and grew swap by 14 GB, and the series stopped there. Then capped at `PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.6` (31.1 GB), so a size that does not fit fails instead of swapping:
+
+        | Nominal size | Batch × accumulation | s per training frame | Peak MPS driver GB | Result |
+        |---|---|---|---|---|
+        | 576 | 4 × 1 | 0.33 | 27.0 | fits |
+        | 768 | 2 × 2 | 0.49 | 26.5 | fits |
+        | 960 | 2 × 2 | | 30.3 | out of memory at step 38 |
+        | 960 | 1 × 4 | 0.71 | 26.4 | fits |
+        | 1120 | 1 × 4 | 0.88 | 30.1 | fits, 1 GB under the cap |
+        | 1280 | 1 × 4 | | 29.9 | out of memory at step 40 |
+
+      - Hours per epoch over the 1510 kept train frames, with validation on the 100 valid frames and the checkpoint save (about 21 s): 576 px 0.15 h, 768 px 0.22 h, 960 px 0.32 h, 1120 px 0.39 h. No run grew swap under the cap
     - Epochs: not a fixed number. Early stopping on the validation mAP of the val match (`early_stopping`, already in the config), with a cap; the checkpoint is the one with the best validation mAP, as R2 says
     - Resolution: 576 px and one larger size, both trained, the one with the better validation mAP on the val match taken; if the larger one does not fit the time the timing gives, 576 px alone. The val match decides, the test matches are not looked at
     - The values are proposed in this plan with the timing, and go into `configs/a6_train_rfdetr_medium.yaml` only then
+    - **Proposed 2026-11-21 by the assistant, for the owner (not in the config):**
+      - Two runs. 576 px at batch 4, and 1120 px at batch 1 with gradient accumulation 4, the largest size that fitted, so both take optimizer steps over 4 frames. At 1120 px the ball of 8 to 30 px at 1920 is 5 to 18 px at the input, against 2 to 9 px at 576. 1280 px does not fit
+      - The 1120 px run has 1 GB to spare under the cap of the timing, so it runs with CVAT stopped and the cap at 0.7 (36 GB), set in the environment of the run (the run card does not record it). If it still runs out of memory, 960 px at batch 1 takes its place (4.7 GB to spare at 0.6)
+      - Epochs: cap 50, `early_stopping: true`, patience 10 as in the config, the package's minimum gain of 0.001, on the validation mAP 50:95 (the package's `best_model_metric: map`); the checkpoint taken is `checkpoint_best_total.pth`, the best validation mAP. At the cap, 576 px takes 7.4 h and 1120 px 19.4 h, about 27 h for both, likely less with early stopping
+      - Learning rates and everything else stay the values of the config (the package defaults). The larger run gets its own config and `out_dir`, the val match decides between them as written above
+      - Follows from R2 ("the same size, input resolution and tracker settings for S1 and S2"): if 1120 px is taken, S1 runs at 1120 px too, not at the 576 px of `l1_rfdetr_medium`. That is set in `a6_r2` at PR 6
   - [ ] By the owner, on the new machine: the checkout, `data/`, `.env`, `weights/rfdetr/` and the dataset directory `outputs/a6_dataset/` with the corrected labels have to be there (the dataset checksum must come out the same); then pin the dataset checksum and run it
 - [x] **PR 7: the streams in the dataset.** Added 2026-11-16 after the third set of decisions. Code and tests built that day; the matches listed in `configs/a6_dataset.yaml` with the Wyscout ones on 2026-11-21
   - [x] Stride as a time (2026-11-16): `sampling.stride_s`, turned into frames at the frame rate of each file (`dataset.stride_frames`, at least 1 frame). 1.0 s in `a6_dataset`

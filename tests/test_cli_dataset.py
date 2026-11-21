@@ -426,13 +426,13 @@ def test_the_pseudo_labels_of_the_repo_config_wait_for_the_owner() -> None:
         "ball": {"keep_from": 0.5, "uncertain_from": 0.25},
         "merge": {"goalkeeper": "player"},
     }
-    # The audit: two frames of each of the 27 train matches; the pass rule waits for the
-    # owner, so nothing is scored yet.
+    # The audit: two frames of each of the 27 train matches; the pass rule as the owner
+    # set it on 2026-11-21, before any audit frame was corrected.
     assert pseudo.audit is not None and pseudo.audit.per_match == 2
     assert pseudo.audit.pass_rule == {
-        "person_precision": None,
-        "person_recall": None,
-        "ball_precision": None,
+        "person_precision": 0.95,
+        "person_recall": 0.90,
+        "ball_precision": 0.90,
     }
     # The second opinion is S1 of the round, on the same checkpoint.
     r2 = yaml.safe_load((REPO_ROOT / "configs" / "a6_r2.yaml").read_text())

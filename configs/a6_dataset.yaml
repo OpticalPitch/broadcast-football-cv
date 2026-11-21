@@ -38,7 +38,8 @@ dataset:
   # matches; test holds the snow match, one Eliteserien match without snow and one EFL
   # match. The table is option A of the proposal of 2026-11-21, chosen by the owner the
   # same day ("A6 split: option A"), and frozen: Rosenborg is in valid and test, not in
-  # train. Followed teams from the kits and the 2024-25 season, to be confirmed. A run
+  # train. Followed teams from the kits and the 2024-25 season, confirmed by the owner
+  # on 2026-11-21. A run
   # refuses a folder that is not listed.
   # Frames per match, decided 2026-11-16 and 2026-11-20: Wyscout train 200
   # (`sampling.per_match`), valid and test 100, the streams 50. The stream matches go into

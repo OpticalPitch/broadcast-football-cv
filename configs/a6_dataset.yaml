@@ -171,9 +171,9 @@ dataset:
       seed: 20261121
       iou: 0.5  # a person label finds a hand-labelled person, one to one, as in R2
       ball_radius_diameters: 1.0  # the ball's centre rule of R2
-      # On the kept audit frames, both sources pooled. Proposed 2026-11-21, the owner sets
-      # the values before the corrected audit is scored; the run scores nothing until then.
+      # On the kept audit frames, both sources pooled. Set by the owner on 2026-11-21
+      # ("pass rule passt so"), before any audit frame was corrected.
       pass_rule:
-        person_precision: null  # proposed 0.95
-        person_recall: null  # proposed 0.90
-        ball_precision: null  # proposed 0.90
+        person_precision: 0.95
+        person_recall: 0.90
+        ball_precision: 0.90

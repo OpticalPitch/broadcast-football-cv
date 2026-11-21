@@ -176,3 +176,14 @@ def test_a_clip_runs_through_the_backend(tmp_path: Path, rfdetr_stages: list[Any
     # The same boxes give the same tables: no random part in detector adapter or tracker.
     second = run_clip(clip, build_stages(cfg, tmp_path), cfg)
     assert first.detections.equals(second.detections)
+
+
+def test_build_stages_sets_the_thread_count_of_the_backend(
+    tmp_path: Path, rfdetr_stages: list[Any]
+) -> None:
+    import torch
+
+    clip, cache_dir = _make_clip(tmp_path, 20, seed=4)
+    cfg = dataclasses.replace(_config(tmp_path, cache_dir), num_threads=2)
+    build_stages(cfg, tmp_path)
+    assert torch.get_num_threads() == 2

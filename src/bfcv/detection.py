@@ -31,11 +31,13 @@ from typing import Any  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
+import ultralytics.utils.torch_utils as _yolo_torch_utils  # noqa: E402
 from huggingface_hub import hf_hub_download  # noqa: E402
 from numpy.typing import NDArray  # noqa: E402
 from ultralytics import YOLO  # noqa: E402
 from ultralytics.trackers.byte_tracker import BYTETracker  # noqa: E402
 
+from bfcv.determinism import set_num_threads  # noqa: E402
 from bfcv.interfaces import Detections, Image, Tracks  # noqa: E402
 
 
@@ -59,7 +61,7 @@ class YoloTrackConfig:
         augment: test-time augmentation.
         agnostic_nms: class-agnostic NMS.
         tracker: ultralytics tracker config file, e.g. ``bytetrack.yaml``.
-        device: torch device; ``cpu`` for bit-reproducible runs.
+        device: torch device; ``cpu`` for bit-reproducible runs (one machine, fixed thread count).
     """
 
     classes: tuple[int, ...]
@@ -93,7 +95,7 @@ class YoloPredictConfig:
         imgsz: inference size in pixels; a 640 px tile at 1280 is upscaled 2x.
         augment: test-time augmentation.
         agnostic_nms: class-agnostic NMS.
-        device: torch device; ``cpu`` for bit-reproducible runs.
+        device: torch device; ``cpu`` for bit-reproducible runs (one machine, fixed thread count).
     """
 
     classes: tuple[int, ...]
@@ -150,6 +152,21 @@ def _full_pickle_torch_load() -> Iterator[None]:
         yield
     finally:
         torch.load = original
+
+
+def pin_ultralytics_threads(n: int) -> None:
+    """Run YOLO at ``n`` torch threads.
+
+    Ultralytics' ``select_device`` calls ``torch.set_num_threads(NUM_THREADS)`` whenever
+    a predictor is set up, with ``NUM_THREADS = min(8, cpu_count - 1)``: 7 on the M3
+    the goldens were written on, 8 on an M5 Pro. Setting the torch count alone is
+    undone on the first frame, so the module global it reads is replaced too.
+
+    Args:
+        n: threads, at least 1.
+    """
+    set_num_threads(n)
+    _yolo_torch_utils.NUM_THREADS = n
 
 
 def load_yolo(weights_path: Path) -> YOLO:

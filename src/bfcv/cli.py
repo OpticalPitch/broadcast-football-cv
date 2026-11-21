@@ -10,7 +10,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -49,12 +49,13 @@ from bfcv.detection import (
     UltralyticsTracker,
     YoloPredictConfig,
     load_yolo,
+    pin_ultralytics_threads,
     resolve_weights,
 )
 from bfcv.detection_rfdetr import RFDetrConfig, RFDetrDetector, RFDetrWeights, load_rfdetr
 from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
 from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
-from bfcv.determinism import set_deterministic
+from bfcv.determinism import set_deterministic, set_num_threads
 from bfcv.eval import run_eval
 from bfcv.eval.config import load_eval_config
 from bfcv.eval.detector_round import (
@@ -85,7 +86,15 @@ from bfcv.eval.heldout import (
     team_rows,
 )
 from bfcv.eval.heldout import result_rows as heldout_result_rows
-from bfcv.eval.results import git_revision, results_table, write_results
+from bfcv.eval.results import (
+    RunInfo,
+    git_revision,
+    machine_id,
+    read_run_card,
+    results_table,
+    write_results,
+    write_run_card,
+)
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
 from bfcv.interfaces import Detector, FrameClassifier, FrameMotion, TeamAssigner
 from bfcv.io import ClipFrames as ClipImages
@@ -428,6 +437,10 @@ def _run(config: str) -> int:
     run = run_pipeline(clips, stages, cfg, on_clip=_print_clip)
     for out in write_run(run, outputs, REPO_ROOT):
         print(f"wrote: {out}")
+    card = write_run_card(
+        REPO_ROOT / outputs.detections.parent, git_revision(REPO_ROOT), cfg.num_threads
+    )
+    print(f"wrote: {card}")
     track = "" if outputs.ball_track is None else f"ball track {len(run.ball_track)} rows, "
     print(
         f"detections {len(run.detections)} rows, ball {len(run.ball)} clips, "
@@ -771,12 +784,15 @@ def _round_detectors(
 ) -> dict[str, Detector]:
     """The three lines of one system of a detector round (A6, R2): its person classes,
     the ball on the full frame, the ball on tiles. One loaded model, every box from the
-    score floor up; the operating thresholds come after, in ``eval``."""
+    score floor up; the operating thresholds come after, in ``eval``. The round's
+    ``num_threads``, when set, is applied before the model loads."""
     settings = system.settings
     people, balls = system.ids(PERSON, cfg.ball_class), system.ids(BALL, cfg.ball_class)
     person: Detector
     ball: Detector
     if system.backend == "ultralytics":
+        if cfg.num_threads is not None:
+            pin_ultralytics_threads(cfg.num_threads)
         yolo = load_yolo(resolve_weights(SoccanaWeights(**settings["weights"])))
 
         def predict(section: str, ids: tuple[int, ...]) -> Detector:
@@ -789,6 +805,8 @@ def _round_detectors(
             file=str(settings["weights"]["file"]), sha256=settings["weights"]["sha256"]
         )
         path = resolve_rfdetr_weights(weights, rfdetr_weights_root(REPO_ROOT / ".env"))
+        if cfg.num_threads is not None:
+            set_num_threads(cfg.num_threads)
         model = load_rfdetr(path, device, settings.get("resolution"))
         same = {i: i for i in system.class_names}
         merge = settings.get("agnostic_nms_iou")
@@ -810,6 +828,8 @@ def _round_card(cfg: DetectorRoundConfig, system: SystemConfig, device: str) -> 
         "score_floor": cfg.score_floor,
         "tiles": dict(cfg.tiles),
         "device": device,
+        "machine": machine_id(),
+        "num_threads": cfg.num_threads,
         "system": {k: v for k, v in system.settings.items() if k != "thresholds"},
     }
     return json.loads(json.dumps(card))
@@ -890,6 +910,7 @@ def _eval_detector_round(name: str, raw: Mapping[str, Any]) -> int:
     device = str(raw["device"])
     # The test split is scored once, with every system: no numbers for a part of them.
     predictions: dict[str, pd.DataFrame] = {}
+    commits: set[str] = set()
     for system in cfg.systems:
         path = REPO_ROOT / cfg.predictions(system.name)
         if not path.is_file():
@@ -909,6 +930,16 @@ def _eval_detector_round(name: str, raw: Mapping[str, Any]) -> int:
             )
             return 1
         predictions[system.name] = pd.read_parquet(path)
+        commits.add(str(made.get("commit")))
+    if len(commits) != 1:
+        print(
+            f"bfcv eval: the boxes of the systems were made from more than one commit "
+            f"({', '.join(sorted(commits))}); a round runs every system from one commit",
+            file=sys.stderr,
+        )
+        return 1
+    run_info = RunInfo(machine=machine_id(), num_threads=cfg.num_threads)
+    made_by = {"commit": commits.pop(), **asdict(run_info)}
 
     truth = load_truth(cfg, REPO_ROOT, manifest)
     val = truth.of(list(truth.frames["image"][truth.frames["split"] == cfg.val_split]))
@@ -925,7 +956,7 @@ def _eval_detector_round(name: str, raw: Mapping[str, Any]) -> int:
     set1 = set1_rows(cfg, truth, predictions, thresholds)
     rule1 = pass_rows_set1(cfg, set1)
     try:
-        rule2 = pass_rows_set2(cfg, REPO_ROOT)
+        rule2 = pass_rows_set2(cfg, REPO_ROOT, made_by)
     except RoundRefused as e:
         print(f"bfcv eval: {e}", file=sys.stderr)
         return 1
@@ -935,10 +966,11 @@ def _eval_detector_round(name: str, raw: Mapping[str, Any]) -> int:
         rows.append({"check": "pass_rule", "variant": "round", "metric": "met", "value": met})
 
     revision = git_revision(REPO_ROOT)
-    df = results_table(rows, cfg.name, revision)
+    df = results_table(rows, cfg.name, revision, run_info)
     written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
     dirty = " (dirty)" if revision.dirty else ""
     print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}  dataset {cfg.dataset_sha256}")
+    print(f"machine {run_info.machine}  num_threads {run_info.num_threads}")
     print(f"== operating thresholds, chosen on {cfg.val_split} unless fixed in the config")
     for s, c in chosen.items():
         parts = [
@@ -1184,6 +1216,10 @@ def _run_video(name: str, raw: Mapping[str, Any]) -> int:
     run = run_pipeline(clips, stages, cfg, on_clip=_print_clip)
     for out in write_run(run, outputs, REPO_ROOT):
         print(f"wrote: {out}")
+    card = write_run_card(
+        REPO_ROOT / outputs.detections.parent, git_revision(REPO_ROOT), cfg.num_threads
+    )
+    print(f"wrote: {card}")
     track = "" if outputs.ball_track is None else f"ball track {len(run.ball_track)} rows, "
     print(
         f"detections {len(run.detections)} rows, ball {len(run.ball)} clips, "
@@ -3615,10 +3651,14 @@ def _eval(config: str) -> int:
         print(f"bfcv eval: missing input: {e.filename or e}", file=sys.stderr)
         return 1
     revision = git_revision(REPO_ROOT)
-    df = results_table(rows, cfg.name, revision)
+    # Machine and thread count of the run that wrote the scored tables, if it left a card.
+    run_info = read_run_card(REPO_ROOT / cfg.detections.parent)
+    df = results_table(rows, cfg.name, revision, run_info)
     out = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
     dirty = " (dirty)" if revision.dirty else ""
     print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    if run_info is not None:
+        print(f"made on {run_info.machine}  num_threads {run_info.num_threads}")
     print(df[["check", "variant", "metric", "value"]].to_string(index=False))
     print(f"results: {out}")
     return 0

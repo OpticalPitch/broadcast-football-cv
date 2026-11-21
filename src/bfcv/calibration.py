@@ -193,7 +193,7 @@ class TVCalibRunConfig:
         optim_steps: optimiser steps per batch.
         batch_size_seg, batch_size_calib: batch sizes of the line segmentation and of
             the camera optimisation.
-        device: ``cpu`` is the only bit-reproducible one.
+        device: ``cpu`` is the only bit-reproducible one (on one machine).
     """
 
     max_frame: int

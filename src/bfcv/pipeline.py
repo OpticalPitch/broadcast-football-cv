@@ -37,11 +37,13 @@ from bfcv.detection import (
     YoloPredictConfig,
     YoloTrackConfig,
     load_yolo,
+    pin_ultralytics_threads,
     resolve_weights,
 )
 from bfcv.detection_rfdetr import RFDetrConfig, RFDetrDetector, RFDetrWeights, load_rfdetr
 from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
 from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
+from bfcv.determinism import set_num_threads
 from bfcv.interfaces import (
     BallPosition,
     BallTrack,
@@ -265,6 +267,9 @@ class PipelineConfig:
         detector: another detector and tracker backend (L1 option (b), ``detector``
             section); None for the Ultralytics path, which every config without the
             section takes.
+        num_threads: torch threads for the detector (``num_threads``); None leaves the
+            library default (Ultralytics: ``min(8, cpu_count - 1)``). Outputs are
+            bit-reproducible only on one machine at one thread count.
     """
 
     name: str
@@ -288,6 +293,7 @@ class PipelineConfig:
     pitch_control: PitchControlConfig
     max_loss_ndc: float | None
     detector: DetectorBackendConfig | None = None
+    num_threads: int | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PipelineConfig:
@@ -331,6 +337,7 @@ class PipelineConfig:
                 float(d["calibration_guard"]["max_loss_ndc"]) if "calibration_guard" in d else None
             ),
             detector=backend,
+            num_threads=None if d.get("num_threads") is None else int(d["num_threads"]),
         )
         tracked = backend.player.classes if backend is not None else cfg.player_tracker.classes
         if tracked != (cfg.player_class, cfg.referee_class):
@@ -452,10 +459,15 @@ def _a2_ball_stages(cfg: PipelineConfig, raw: Detector, repo_root: Path) -> dict
 def build_stages(cfg: PipelineConfig, repo_root: Path, *, local_files_only: bool = False) -> Stages:
     """Instantiate the stages. Loads the player and ball detector copies from the
     pinned weights. A config with a ``detector`` section gets that backend's detector
-    and a standalone ByteTrack in their place; everything else is built the same."""
+    and a standalone ByteTrack in their place; everything else is built the same.
+    ``num_threads``, when set, is applied here, before any model runs."""
     if cfg.detector is not None:
+        if cfg.num_threads is not None:
+            set_num_threads(cfg.num_threads)
         return _backend_stages(cfg, cfg.detector, repo_root, local_files_only)
     assert cfg.weights is not None and cfg.player_tracker is not None  # no backend
+    if cfg.num_threads is not None:
+        pin_ultralytics_threads(cfg.num_threads)
     weights_path = resolve_weights(cfg.weights, local_files_only=local_files_only)
     return Stages(
         calibrator=TVCalibCache(repo_root / cfg.homographies, cfg.max_loss_ndc),

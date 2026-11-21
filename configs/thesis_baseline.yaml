@@ -1,7 +1,13 @@
-# Thesis baseline: reproduces soccernet-setpiece-vision @ v1.0-thesis bit for bit on CPU.
-# Every value here is a thesis value; change none of them in this file.
+# Thesis baseline: reproduces soccernet-setpiece-vision @ v1.0-thesis bit for bit on CPU on
+# the machine the goldens were written on (Apple M3). On other machines the float columns
+# drift in the last digits; the slow golden test allows stated tolerances (2026-11-21).
+# Every value here is a thesis value, except num_threads; change none of them in this file.
 seed: 10  # random, numpy, torch; same as the TVCalib seed
 device: cpu  # mps/cuda float reductions are not bit-deterministic
+# Not a thesis value: the thesis ran at Ultralytics' default, min(8, cpu_count - 1), which
+# was 7 on the M3 the goldens were written on. Added 2026-11-21 by owner decision
+# (Project 1 plan, Step 0): floats differ with the thread count and the machine.
+num_threads: 8
 
 paths:
   homographies: data/golden/homographies_tvcalib.parquet  # cached TVCalib, never recomputed

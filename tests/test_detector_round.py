@@ -169,6 +169,7 @@ def _raw(dataset_sha256: str | None = None) -> dict[str, Any]:
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))
+    monkeypatch.setattr(cli, "machine_id", lambda: "M")
 
     def detectors(system: Any, cfg: Any, device: str) -> dict[str, Scripted]:
         script = SCRIPTS[system.name]
@@ -356,7 +357,14 @@ def test_the_pass_rule_of_set_1_is_in_points_and_needs_every_line() -> None:
     assert {r["metric"]: r["value"] for r in missing}["met"] == 0.0
 
 
-def _pipeline_results(path: Path, mae: float, bias: float, autonomous: int) -> None:
+def _pipeline_results(
+    path: Path,
+    mae: float,
+    bias: float,
+    autonomous: int,
+    machine: str | None = "M",
+    num_threads: int | None = 8,
+) -> None:
     rows = [
         ("clip_mae", "pipeline", "pc_mean", mae),
         ("clip_mae", "pipeline", "pc_in_box", mae + 0.05),
@@ -368,6 +376,8 @@ def _pipeline_results(path: Path, mae: float, bias: float, autonomous: int) -> N
     table.insert(0, "config", "c")
     table.insert(1, "commit", SHA)
     table.insert(2, "dirty", False)
+    table.insert(3, "machine", machine)
+    table.insert(4, "num_threads", num_threads)
     path.parent.mkdir(parents=True, exist_ok=True)
     table[RESULT_COLUMNS].to_parquet(path, index=False)
 
@@ -514,3 +524,50 @@ def test_a_round_stops_on_a_changed_frame_or_an_unpinned_dataset(
     data["detector_round"]["out_dir"] = "data/r2"
     assert cli._run_detector_round("r2", data) == 1
     assert "writes nothing under data/" in capsys.readouterr().err
+
+
+def test_set_2_must_come_from_the_machine_threads_and_commit_of_set_1(tmp_path: Path) -> None:
+    raw = _raw()
+    raw["detector_round"]["set2"]["results"] |= {"S0": "e/s0.parquet", "S2": "e/s2.parquet"}
+    cfg = DetectorRoundConfig.from_dict("r2", raw)
+    assert cfg.num_threads == 8  # a6_r2 pins it
+    made = {"commit": SHA, "machine": "M", "num_threads": 8}
+    _pipeline_results(tmp_path / "e/s0.parquet", mae=0.1, bias=0.1, autonomous=28)
+    _pipeline_results(tmp_path / "e/s2.parquet", mae=0.1, bias=0.1, autonomous=28)
+    assert pass_rows_set2(cfg, tmp_path, made) is not None
+
+    _pipeline_results(tmp_path / "e/s2.parquet", mae=0.1, bias=0.1, autonomous=28, num_threads=7)
+    with pytest.raises(RoundRefused, match="s2.parquet has num_threads"):
+        pass_rows_set2(cfg, tmp_path, made)
+    _pipeline_results(tmp_path / "e/s2.parquet", mae=0.1, bias=0.1, autonomous=28, machine="X")
+    with pytest.raises(RoundRefused, match="s2.parquet has machine"):
+        pass_rows_set2(cfg, tmp_path, made)
+    with pytest.raises(RoundRefused, match="has commit"):
+        pass_rows_set2(cfg, tmp_path, made | {"commit": "f" * 40})
+    # A library-default run matches a null thread count.
+    _pipeline_results(tmp_path / "e/s0.parquet", mae=0.1, bias=0.1, autonomous=28, num_threads=None)
+    _pipeline_results(tmp_path / "e/s2.parquet", mae=0.1, bias=0.1, autonomous=28, num_threads=None)
+    assert pass_rows_set2(cfg, tmp_path, made | {"num_threads": None}) is not None
+    # A table from before the columns existed is refused.
+    table = pd.read_parquet(tmp_path / "e/s2.parquet").drop(columns=["machine", "num_threads"])
+    table.to_parquet(tmp_path / "e/s2.parquet", index=False)
+    with pytest.raises(RoundRefused, match="not recorded"):
+        pass_rows_set2(cfg, tmp_path, made | {"num_threads": None})
+
+
+def test_eval_refuses_boxes_from_two_commits_or_another_thread_count(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = _raw(_dataset(repo))
+    assert cli._run_detector_round("r2", raw) == 0
+    card_path = repo / "out" / "r2" / "predictions" / "S1.json"
+    card = json.loads(card_path.read_text())
+    assert card["machine"] == "M" and card["num_threads"] == 8
+    card_path.write_text(json.dumps(card | {"commit": "f" * 40}))
+    capsys.readouterr()
+    assert cli._eval_detector_round("r2", raw) == 1
+    assert "more than one commit" in capsys.readouterr().err
+
+    card_path.write_text(json.dumps(card | {"num_threads": 7}))
+    assert cli._eval_detector_round("r2", raw) == 1
+    assert "under other settings" in capsys.readouterr().err

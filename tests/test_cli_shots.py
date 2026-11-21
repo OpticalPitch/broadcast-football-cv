@@ -12,6 +12,7 @@ from test_shots import GRASS, KIT, STAND, _write
 
 from bfcv import cli
 from bfcv.cli import SHOT_COLUMNS
+from bfcv.eval.results import Revision
 from bfcv.io import ClipInfo, frame_path
 from bfcv.pipeline import PipelineRun
 from bfcv.shots import ShotsRunConfig, green_share
@@ -65,6 +66,7 @@ def footage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.setattr(cli, "REPO_ROOT", repo)
+    monkeypatch.setattr(cli, "git_revision", lambda _: Revision("0" * 40, dirty=False))
     monkeypatch.setenv("VIDEO_LOCAL_DIR", str(videos))
     return repo
 

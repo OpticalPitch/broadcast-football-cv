@@ -7,6 +7,7 @@ import argparse
 import functools
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -126,9 +127,13 @@ from bfcv.pseudo_labels import (
     SOCCANA,
     TEACHERS,
     PseudoLabelConfig,
+    audit_frames,
+    audit_scores,
+    audit_verdict,
     band_counts,
     kept_per_match,
     pseudo_label,
+    rule_labels,
     score_bins,
 )
 from bfcv.shots import (
@@ -828,20 +833,22 @@ def _pseudo_labels(
         [score_bins(boxes[t], t, sources, edges) for t in TEACHERS], ignore_index=True
     )
     scores.to_parquet(pdir / "scores.parquet", engine="pyarrow", index=False)
-    assert pseudo.person.uncertain_from is not None and pseudo.ball.uncertain_from is not None
     cuts = sorted(
         {
             pseudo.person.uncertain_from,
             pseudo.person.keep_from,
             pseudo.ball.uncertain_from,
             pseudo.ball.keep_from,
-            pseudo.second_band.keep_from,
+            pseudo.background_under,
+            pseudo.promote_from,
         }
     )
     print("boxes per score band (teacher, line, class, source):")
     print(band_counts(scores, cuts).to_string())
     print(f"frames per match at the values of the config ({pseudo.split}):")
     print(kept_per_match(decisions).to_string())
+    if _pseudo_audit(cfg, pseudo, split_frames, boxes) != 0:
+        return 1
 
     target = REPO_ROOT / cfg.corrected(pseudo.split)
     if not pseudo.frozen:
@@ -895,6 +902,84 @@ def _pseudo_labels(
         f"{len(dropped)} frames left out, listed in {cfg.dropped(pseudo.split)}",
         flush=True,
     )
+    return 0
+
+
+def _pseudo_audit(
+    cfg: DatasetRunConfig,
+    pseudo: PseudoLabelConfig,
+    split_frames: pd.DataFrame,
+    boxes: Mapping[str, pd.DataFrame],
+) -> int:
+    """A6, PR 8: the audit of the pseudo-labels. Draws the audit sample once (frozen like
+    the frame list) and writes its images and pre-labels for the annotation tool; once
+    the corrected export is there and the pass rule is set, scores the rule's labels
+    against it and prints the pass rule."""
+    audit = pseudo.audit
+    if audit is None:
+        return 0
+    adir = REPO_ROOT / cfg.audit_dir
+    drawn = audit_frames(split_frames, audit)
+    card = {
+        "split": pseudo.split,
+        "per_match": audit.per_match,
+        "seed": audit.seed,
+        "frames_sha256": frames_checksum(split_frames),
+        "images": drawn["image"].tolist(),
+    }
+    card_path = adir / "frames.json"
+    if card_path.is_file():
+        if json.loads(card_path.read_text()) != card:
+            print(
+                f"bfcv run: the audit sample in {cfg.audit_dir} was drawn under other settings "
+                "and is frozen; move the directory away to draw another",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        (adir / "images").mkdir(parents=True, exist_ok=True)
+        for f in drawn.itertuples(index=False):
+            shutil.copy2(REPO_ROOT / cfg.out_dir / f.split / f.image, adir / "images" / f.image)
+        pre = pd.read_parquet(REPO_ROOT / cfg.prelabel_boxes)
+        coco = coco_dict(drawn, pre[BOX_COLUMNS], cfg.classes)
+        (adir / "prelabels.json").write_text(json.dumps(coco, indent=1))
+        card_path.write_text(json.dumps(card, indent=1))
+        print(f"audit: wrote {len(drawn)} frames and their pre-labels to {adir}", flush=True)
+    corrected = adir / "corrected.json"
+    if not corrected.is_file():
+        print(
+            f"audit: {len(drawn)} frames to correct by hand: the images in "
+            f"{cfg.audit_dir / 'images'}, the pre-labels in {cfg.audit_dir / 'prelabels.json'}; "
+            f"export the corrected COCO to {cfg.audit_dir / 'corrected.json'} and run again",
+            flush=True,
+        )
+        return 0
+    if all(v is None for v in audit.pass_rule.values()):
+        print(
+            "audit not scored: the pass rule is not set (dataset.pseudo_labels.audit.pass_rule); "
+            "it is fixed before the audit is read",
+            flush=True,
+        )
+        return 0
+    try:
+        found, notes = import_corrected(
+            json.loads(corrected.read_text()), drawn, cfg.classes, cfg.ignore_class
+        )
+        if (found["class"] == cfg.ignore_class).any():
+            raise ValueError("the audit frames carry no ignore regions")
+    except (KeyError, ValueError) as e:
+        print(f"bfcv run: {cfg.audit_dir / 'corrected.json'}: {e}", file=sys.stderr)
+        return 1
+    for note in notes:
+        print(f"audit: {note}")
+    labels, decisions = rule_labels(drawn, boxes[SOCCANA], boxes[SECOND], pseudo)
+    scores = audit_scores(found, labels, decisions, pseudo)
+    scores.to_parquet(REPO_ROOT / cfg.pseudo_dir / "audit.parquet", engine="pyarrow", index=False)
+    print("audit, the rule's labels against the hand labels:")
+    print(scores.round(3).to_string(index=False))
+    print("audit pass rule (kept audit frames, both sources):")
+    for metric, value, least, met in audit_verdict(scores, audit):
+        print(f"  {metric}: {value:.3f} (at least {least:g}) {'met' if met else 'NOT met'}")
     return 0
 
 

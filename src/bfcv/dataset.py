@@ -275,6 +275,12 @@ class DatasetRunConfig:
         """The teachers' boxes, the decision per frame and the score distributions."""
         return self.out_dir / "pseudo"
 
+    @property
+    def audit_dir(self) -> Path:
+        """The audit sample of the pseudo-labels: its images, pre-labels and the hand
+        correction."""
+        return self.out_dir / "audit"
+
     def annotations(self, split: str) -> Path:
         """The checked labels of a split in the layout a training run reads."""
         return self.out_dir / split / ANNOTATIONS_FILE

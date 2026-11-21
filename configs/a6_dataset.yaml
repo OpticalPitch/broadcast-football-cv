@@ -135,18 +135,23 @@ dataset:
   # PR 8, owner decision of 2026-11-20: train is not corrected by hand. Teachers label its
   # frames; `bfcv run a6_dataset` (with `--group rfdetr`, for the second opinion) caches
   # their boxes under pseudo/, prints the score distributions and the share of frames
-  # kept per match, and writes corrected/train.json only once `frozen` is true. The
-  # values below are the proposal of 2026-11-20, starting values, none measured on the
-  # footage; the owner confirms or changes them on the distributions, then sets `frozen`.
+  # kept per match, and writes corrected/train.json only once `frozen` is true.
+  # The box rule replaced the frame rule of 2026-11-20 by owner decision of 2026-11-21,
+  # after the first teacher run kept 296 of 2550 frames (plan, PR 8). The values are the
+  # proposal of that day, read off the teacher run, not yet audited; the owner confirms
+  # them on the audit, then sets `frozen`.
   pseudo_labels:
     split: train
     frozen: false
     score_floor: 0.01  # every box from here up is cached, as the boxes of R2
     merge: {goalkeeper: player}  # Soccana has no goalkeeper class
     person:  # Soccana, the `prelabel.player` settings at the score floor
-      keep_from: 0.5  # the labels
-      uncertain_from: 0.25  # a box from here up but under keep_from drops the frame
-      agree_iou: 0.5  # a match between the two teachers, one to one
+      keep_from: 0.5  # a label, whatever the second opinion says
+      uncertain_from: 0.25  # from here to keep_from: settled by the second opinion
+      agree_iou: 0.5  # a second-opinion box speaks for the Soccana box it overlaps most
+      promote_from: 0.5  # an uncertain box with a second opinion from here up is a label
+      background_under: 0.1  # one with a second opinion under this gets no box
+      # In between the frame is dropped (person_ambiguous).
     ball:  # the best Soccana ball box, as `prelabel.ball` runs it (on tiles)
       keep_from: 0.5  # the one ball label
       uncertain_from: 0.25  # a best ball from here up but under keep_from drops the frame
@@ -158,6 +163,17 @@ dataset:
           sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16
         resolution: null  # the checkpoint's own, 576
         class_names: {1: person}  # COCO person
-        # Its boxes from here up must match a kept Soccana box and the other way round;
-        # it drops a frame through that match only, never by its score.
-        keep_from: 0.5
+    # Owner decision of 2026-11-21: a hand-corrected sample of train scores the rule.
+    # Drawn once from all train frames, kept or dropped, and frozen under audit/; corrected
+    # in CVAT under the label rules of valid and test, without ignore regions.
+    audit:
+      per_match: 2  # 27 train matches, 54 frames
+      seed: 20261121
+      iou: 0.5  # a person label finds a hand-labelled person, one to one, as in R2
+      ball_radius_diameters: 1.0  # the ball's centre rule of R2
+      # On the kept audit frames, both sources pooled. Proposed 2026-11-21, the owner sets
+      # the values before the corrected audit is scored; the run scores nothing until then.
+      pass_rule:
+        person_precision: null  # proposed 0.95
+        person_recall: null  # proposed 0.90
+        ball_precision: null  # proposed 0.90

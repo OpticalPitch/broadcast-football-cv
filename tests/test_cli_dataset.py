@@ -412,14 +412,27 @@ def test_the_pseudo_labels_of_the_repo_config_wait_for_the_owner() -> None:
     cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
     pseudo = cli._pseudo_config(cfg, raw)
     assert pseudo is not None and pseudo.split == "train" and pseudo.frozen is False
-    # The proposal of 2026-11-20.
+    # The box rule as proposed on 2026-11-21.
     assert pseudo.settings() == {
         "split": "train",
         "score_floor": 0.01,
-        "person": {"keep_from": 0.5, "uncertain_from": 0.25, "agree_iou": 0.5},
+        "person": {
+            "keep_from": 0.5,
+            "uncertain_from": 0.25,
+            "agree_iou": 0.5,
+            "promote_from": 0.5,
+            "background_under": 0.1,
+        },
         "ball": {"keep_from": 0.5, "uncertain_from": 0.25},
-        "second_opinion_keep_from": 0.5,
         "merge": {"goalkeeper": "player"},
+    }
+    # The audit: two frames of each of the 27 train matches; the pass rule waits for the
+    # owner, so nothing is scored yet.
+    assert pseudo.audit is not None and pseudo.audit.per_match == 2
+    assert pseudo.audit.pass_rule == {
+        "person_precision": None,
+        "person_recall": None,
+        "ball_precision": None,
     }
     # The second opinion is S1 of the round, on the same checkpoint.
     r2 = yaml.safe_load((REPO_ROOT / "configs" / "a6_r2.yaml").read_text())
@@ -459,7 +472,7 @@ def _pseudo_config(frozen: bool = False) -> dict[str, Any]:
 
 @pytest.fixture
 def teachers(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, ScriptedDetector]]:
-    """The 4 train frames of the fixture: 1 clean, 2 an uncertain player, 3 an uncertain
+    """The 4 train frames of the fixture: 1 clean, 2 an ambiguous player, 3 an uncertain
     ball, 4 clean without a ball."""
     scripted = {
         "soccana": {
@@ -475,7 +488,12 @@ def teachers(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, ScriptedDet
         },
         "second_opinion": {
             "person": ScriptedDetector(
-                [[(1, 0.9, 0), (1, 0.7, 50)], [(1, 0.9, 0)], [(1, 0.9, 0)], [(1, 0.9, 0)]]
+                [
+                    [(1, 0.9, 0), (1, 0.7, 50)],
+                    [(1, 0.9, 0), (1, 0.3, 80)],
+                    [(1, 0.9, 0)],
+                    [(1, 0.9, 0)],
+                ]
             )
         },
     }
@@ -499,11 +517,11 @@ def test_the_teachers_report_without_writing_labels_until_the_values_are_frozen(
     )
     decisions = pd.read_parquet(out / "pseudo" / "decisions.parquet")
     assert decisions["kept"].tolist() == [True, False, False, True]
-    assert decisions["person_uncertain"].tolist() == [False, True, False, False]
+    assert decisions["person_ambiguous"].tolist() == [False, True, False, False]
     assert decisions["ball_uncertain"].tolist() == [False, False, True, False]
     scores = pd.read_parquet(out / "pseudo" / "scores.parquet")
     assert scores.groupby("teacher")["n_boxes"].sum().to_dict() == {
-        "second_opinion": 5,
+        "second_opinion": 6,
         "soccana": 9,
     }
     printed = capsys.readouterr().out
@@ -547,7 +565,7 @@ def test_frozen_pseudo_labels_pass_the_importer_and_leave_dropped_frames_out(
     ]
     dropped = json.loads((out / "corrected" / "train.dropped.json").read_text())
     assert dropped["images"] == [train[1], train[2]]
-    assert dropped["reasons"] == {train[1]: ["person_uncertain"], train[2]: ["ball_uncertain"]}
+    assert dropped["reasons"] == {train[1]: ["person_ambiguous"], train[2]: ["ball_uncertain"]}
 
     # Rerun: the file is kept; a file the teachers did not write is not overwritten.
     assert cli._run_dataset("ds", raw) == 0
@@ -608,3 +626,54 @@ def _correct_with_regions(out: Path, split: str) -> None:
     """Correct an evaluation split by hand and draw its ignore region."""
     _correct(out, split)
     _add_region(out, split)
+
+
+def _audit_config(**pass_rule: float | None) -> dict[str, Any]:
+    from test_pseudo_labels import audit_section
+
+    raw = _pseudo_config()
+    raw["dataset"]["pseudo_labels"]["audit"] = audit_section(**pass_rule)
+    return raw
+
+
+def test_the_audit_sample_is_drawn_once_and_scored_only_under_a_pass_rule(
+    footage: Path,
+    detectors: list[FakeDetector],
+    teachers: dict[str, dict[str, ScriptedDetector]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert cli._run_dataset("ds", _audit_config()) == 0
+    out = footage / "out" / "ds"
+    audit = out / "audit"
+    card = json.loads((audit / "frames.json").read_text())
+    assert len(card["images"]) == 2 and card["split"] == "train"
+    assert sorted(p.name for p in (audit / "images").iterdir()) == sorted(card["images"])
+    pre = json.loads((audit / "prelabels.json").read_text())
+    assert [i["file_name"] for i in pre["images"]] == card["images"]
+    assert [c["name"] for c in pre["categories"]] == list(CLASSES)
+    assert "frames to correct by hand" in capsys.readouterr().out
+
+    # The hand correction is there, the pass rule is not: nothing is scored.
+    (audit / "corrected.json").write_text(json.dumps(pre))
+    assert cli._run_dataset("ds", _audit_config()) == 0
+    assert "audit not scored" in capsys.readouterr().out
+    assert not (out / "pseudo" / "audit.parquet").exists()
+
+    # With the pass rule set, the run scores the rule's labels and prints the verdict.
+    raw = _audit_config(person_precision=0.9, person_recall=0.9)
+    assert cli._run_dataset("ds", raw) == 0
+    printed = capsys.readouterr().out
+    assert "person_precision" in printed and "person_recall" in printed
+    scores = pd.read_parquet(out / "pseudo" / "audit.parquet")
+    assert set(scores["frames"]) == {"kept", "all"}
+
+    # The sample is frozen: another seed is refused, an ignore region too.
+    other = _audit_config(person_precision=0.9)
+    other["dataset"]["pseudo_labels"]["audit"]["seed"] = 8
+    assert cli._run_dataset("ds", other) == 1
+    assert "frozen" in capsys.readouterr().err
+    pre["categories"].append({"id": 9, "name": "ignore"})
+    pre["annotations"].append({"id": 999, "image_id": 1, "category_id": 9, "bbox": [0, 0, 9, 9]})
+    (audit / "corrected.json").write_text(json.dumps(pre))
+    assert cli._run_dataset("ds", raw) == 1
+    assert "no ignore regions" in capsys.readouterr().err

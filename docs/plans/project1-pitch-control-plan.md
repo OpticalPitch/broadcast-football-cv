@@ -51,6 +51,46 @@ Continuation of the MSc thesis pipeline as a lean, practical tool. The thesis re
 - [x] Regression check per ported stage: new output matches thesis output on the 33 clips
 - [x] Keep uv, lockfile, fixed seeds, pytest
 
+### Owner decision 2026-11-21: golden drift on the M5
+
+The goldens were written on an Apple M3 (8 cores), and the slow golden test passed there with exact equality up to 2026-11-16 (`ba8bbc2`). On the owner's new machine, an M5 Pro (18 cores), it fails on SNGS-066 and SNGS-067 by float differences in the last digits. The owner chose option 1: exact bit parity is not reachable on the M5, so the slow test compares float columns within explicit tolerances, and the thread count becomes a config value.
+
+Diagnostics, run 2026-11-21 on the M5 with the unchanged code and goldens:
+
+- Ultralytics 8.3.107 sets `NUM_THREADS = min(8, cpu_count - 1)`: 7 on the M3, 8 on the M5 Pro. `select_device` calls `torch.set_num_threads(NUM_THREADS)` whenever a predictor is set up, so pinning `OMP_NUM_THREADS` or `torch.set_num_threads` beforehand has no effect: runs at 1, 4 and 8 gave identical tables.
+- With `ultralytics.utils.torch_utils.NUM_THREADS` overridden, and the count checked inside all 1000 forward passes, 1 thread gave the same tables as the default 8, and 7 threads gave other ones. 7 threads on the M5 does not give the M3's numbers either. The detector drift therefore depends on the thread count and on the hardware.
+- The projection drift does not depend on the thread count: the first `x_m` difference of SNGS-066 is the same at 1 and at 7 threads (1.7868230274969223 against 1.7868230274964867, 4e-13 m).
+- Largest drift at 8 threads over both clips. Row counts were equal everywhere, and no integer, bool or string column differed. Box pixels 1.83e-4 px, `conf` 1.01e-6, player metres 1.71e-5 m, resting ball 4.3e-13 m (6.6e-6 m at 7 threads, where the ball box moves), pitch control 1.56e-7 (`pc_in_box`). The HSV features did not differ.
+
+Decided:
+
+- Absolute tolerances in `tests/test_pipeline_golden.py`, stated and justified there: box pixels 1e-3 px, `conf` 1e-5, pitch metres (players, the resting ball, the ball of the pitch-control table) 1e-4 m, pitch-control metrics 1e-6. That is 5.5x to 10x the drift measured on the two clips.
+- Exact: row counts per frame, column names and dtypes, frame, track id, team, referee flag, the other count columns, ball presence and pitch-control presence. A float column without a tolerance (the HSV features) is exact too.
+- The fast golden tests on stored tables stay exact. `data/golden/` and its manifest are untouched.
+- `num_threads` is a top-level config value (8 here). It is applied in the Ultralytics adapter (`bfcv.detection.pin_ultralytics_threads`, which overrides `NUM_THREADS`) and for RF-DETR (`torch.set_num_threads`, `bfcv.determinism.set_num_threads`; neither `rfdetr` 1.12.1 nor `trackers` resets the count). It is set in `thesis_baseline`, `a2_team_colour`, `l1_rfdetr_medium` and `a6_r2`. In `thesis_baseline` it is the one value that is not the thesis's: the thesis ran at Ultralytics' default. Without the key, a config runs at the library default as before.
+- A pipeline `bfcv run` leaves `run.json` (commit, dirty flag, machine, thread count) next to its detections, and every results table has the columns `machine` and `num_threads`, null where no card says.
+- A tolerance is never loosened without another written decision here.
+
+Result, 2026-11-22, full cohort on the M5 at 8 threads, commit `706a12c`, data local and all eleven files matching `tests/golden/MANIFEST.sha256`: **not met. 31 of 33 clips pass, 2 fail.** Two runs gave identical numbers, so the run is reproducible on the M5 at 8 threads.
+
+- SNGS-040: `pc_at_ball` is 1.4e-6 off in frames 10 and 12, over the tolerance of 1e-6. Detections and the ball are within their tolerances. Over the other clips `pc_at_ball` drifts up to 8.65e-7.
+- SNGS-100: one track tips over. Track 12: in frame 8 its box moves by up to 0.93 px while its score stays identical, and the foot point moves by 7.6 cm. The position is over 1e-4 m until frame 16, the box over 1e-3 px until frame 31: 24 of 709 detection rows. Two of them have jersey HSV means up to 1.34 off (OpenCV units), since the crop band moved with the box. The returned boxes are ByteTrack Kalman states, so the cause is most likely a near-tie in frame 8 (NMS or the merge of the TTA boxes) going the other way, which the filter then carries for eight frames (7.6, 2.8, 1.0, 0.35, 0.1 cm). Every discrete column is exact (rows, frames, track ids, teams, referee flag). In the pitch control of the clip, 10 of 31 rows move: `pc_in_box` by up to 1.4e-4, `pc_mean` by 1.4e-5.
+- Largest drift on the 31 clips that pass: box pixels 3.66e-4 px, `conf` 2.29e-6, player metres 1.79e-5 m, ball 9.3e-6 m (where the ball box moves), pitch control 8.65e-7 (`pc_at_ball`).
+
+Owner decision, 2026-11-22: **a second stage**, with the values proposed (option A). The strict tolerances above stay for every row. Per clip, a bounded number of rows may lie over them, each within a loose bound. The structure and every discrete column stay exact, and those rows are printed.
+
+| Table | Most rows per clip over strict | Loose bound per row |
+|---|---|---|
+| Detections | 30 (SNGS-100: 24 of 709) | box 2 px, `conf` 1e-4, position 0.2 m, jersey HSV 3.0 (OpenCV units) |
+| Pitch control | 15 (SNGS-100: 10 of 31, SNGS-040: 2) | metrics 1e-3, ball 0.2 m |
+| Ball | no budget | strict only |
+
+Jersey HSV is exact in the strict stage. It joined the second stage in the same decision, after the check of the rule on the stored tables of SNGS-100 showed that the two tipped rows fail on it as well. A tolerance or a budget is never loosened without another written decision here.
+
+Result of the second stage, 2026-11-22, full cohort on the M5 at 8 threads: **met, 34 passed** (33 clips and the cohort test, 23 min 45 s). Only the two clips above use the budget: SNGS-100 with 24 detection rows and 10 pitch-control rows, SNGS-040 with 2 pitch-control rows. The fast golden tests pass, exact (55).
+
+Check at 7 threads, reported and not judged (SNGS-066 and SNGS-067): both pass with no row over the strict tolerances. The ball drifts by 9.7e-6 m there, since the ball box moves, against 4e-13 m at 8 threads. Players drift by 2.1e-5 m and pitch control by 3.7e-7.
+
 ## Eval (build right after Step 0)
 
 One command, `cli eval <config-name>`, writes one results table per run.
@@ -70,6 +110,7 @@ One command, `cli eval <config-name>`, writes one results table per run.
   - [x] Start in plan mode; one PR per substitution, same as the Step 0 cut points
 - [x] Wire `bfcv run <config>` to write the stage outputs to the config's `outputs:` paths; needed before A1 so a changed config can be run and then evaluated. Verified end to end: all three tables equal the goldens exactly (33 clips, 44 min CPU). `run` refuses outputs under `data/golden/`, so `thesis_baseline` keeps reading the goldens and new configs write to `outputs/<name>/`
 - [x] Store run results with config name and commit hash for comparison
+- [x] Machine and thread count in every results table (`machine`, `num_threads`), from the run card the pipeline run leaves next to its tables (2026-11-21, Step 0 decision). Since that decision, the slow golden test compares float columns within stated tolerances. The exact-equality results recorded above were measured on the M3 and stay as written
 - [ ] Thesis-grade statistics (ICC, Bland-Altman, bootstrap) only when publishing a result, not per run
 
 ## A1: Team assignment in the box
@@ -394,6 +435,8 @@ Pass rule, S2 against S0. Met only if every line is met; S1 is reported and not 
 Reported and not judged in set 2: Spearman, the ranking sets and the GT substitution (31 clips; H1g found differences of that size within chance).
 
 Fixed before the test matches are run, in this order: the training resolution, the checkpoint (best validation mAP of the run), the two operating thresholds (val match). The test matches run once.
+
+One machine, one thread count, one commit (owner decision of 2026-11-21, Step 0): every system of the round, in both sets, runs on the same machine, at the fixed `num_threads` of `a6_r2` (8), from one commit. Machine and thread count are on the card of each system's boxes and in the results table. `bfcv eval a6_r2` refuses boxes made under another card (machine and thread count are part of it), cards from more than one commit, and a set-2 results table whose commit, machine or thread count differs from the boxes of set 1. A table from before the columns existed is refused too. The set-2 configs `a2_team_colour` and `l1_rfdetr_medium` pin the same 8.
 
 Stated before the run:
 

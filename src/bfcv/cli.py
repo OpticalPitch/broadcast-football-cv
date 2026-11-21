@@ -120,6 +120,17 @@ from bfcv.pipeline import (
     write_run,
 )
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
+from bfcv.pseudo_labels import (
+    REASONS,
+    SECOND,
+    SOCCANA,
+    TEACHERS,
+    PseudoLabelConfig,
+    band_counts,
+    kept_per_match,
+    pseudo_label,
+    score_bins,
+)
 from bfcv.shots import (
     PlayerHeights,
     Shot,
@@ -572,8 +583,10 @@ def _sample_dataset(
 
 def _run_dataset(name: str, raw: Mapping[str, Any]) -> int:
     """A6: sample frames from the main-camera shots of every match, split by match, and
-    pre-label them with the current detector, in COCO format for an annotation tool."""
+    pre-label them with the current detector, in COCO format for an annotation tool. A
+    config with a ``pseudo_labels`` section then labels one split by teachers (PR 8)."""
     cfg = DatasetRunConfig.from_dict(name, raw)
+    pseudo = _pseudo_config(cfg, raw)
     if _dataset_protected(cfg):
         return 1
     try:
@@ -660,10 +673,227 @@ def _run_dataset(name: str, raw: Mapping[str, Any]) -> int:
             coco = coco_dict(frames[frames["split"] == split], boxes, cfg.label_names)
             path.write_text(json.dumps(coco, indent=1))
             print(f"wrote: {path} ({len(coco['annotations'])} boxes)", flush=True)
+    by_hand = list(SPLITS)
+    if pseudo is not None:
+        if _pseudo_labels(cfg, pseudo, raw, frames, device) != 0:
+            return 1
+        by_hand.remove(pseudo.split)
     print(
-        "next: correct each split in the annotation tool and export it as COCO to "
-        + ", ".join(str(cfg.corrected(s)) for s in SPLITS)
+        "next: correct "
+        + ", ".join(by_hand)
+        + " in the annotation tool and export each as COCO to "
+        + ", ".join(str(cfg.corrected(s)) for s in by_hand)
         + f"; then `bfcv eval {cfg.name}`"
+    )
+    return 0
+
+
+def _pseudo_config(cfg: DatasetRunConfig, raw: Mapping[str, Any]) -> PseudoLabelConfig | None:
+    """The ``pseudo_labels`` section of a dataset config (A6, PR 8), None without one.
+
+    Raises:
+        ValueError: if the section is malformed or names a split that is corrected by
+            hand with ignore regions.
+    """
+    section = raw["dataset"].get("pseudo_labels")
+    if section is None:
+        return None
+    pseudo = PseudoLabelConfig.from_dict(section, cfg.classes)
+    if pseudo.split in cfg.ignore_splits:
+        raise ValueError(
+            f"pseudo_labels.split: {pseudo.split} carries ignore regions and is corrected by hand"
+        )
+    return pseudo
+
+
+def _teacher_detectors(
+    teacher: str,
+    cfg: DatasetRunConfig,
+    pseudo: PseudoLabelConfig,
+    weights: Mapping[str, Any],
+    device: str,
+) -> dict[str, Detector]:
+    """The lines of one teacher of the pseudo-labels (A6, PR 8), every box from the score
+    floor up. Soccana: ``person`` at the pre-label settings for players and ``ball`` as
+    the pre-labels run it (on tiles if they do). The second opinion: ``person``."""
+    floor = pseudo.score_floor
+    if teacher == SOCCANA:
+        model = load_yolo(resolve_weights(SoccanaWeights(**weights)))
+        person_args = {**cfg.prelabel["player"], "conf": floor}
+        person = UltralyticsDetector(model, YoloPredictConfig.from_dict(person_args, device))
+        section = {**cfg.prelabel["ball"], "conf": floor}
+        ball: Detector = UltralyticsDetector(model, YoloPredictConfig.from_dict(section, device))
+        if section.get("tiles") is not None:
+            ball = TiledDetector(ball, TileConfig.from_dict(section["tiles"]))
+        return {PERSON: person, BALL: ball}
+    second = pseudo.second_opinion
+    found = RFDetrWeights(file=str(second["weights"]["file"]), sha256=second["weights"]["sha256"])
+    path = resolve_rfdetr_weights(found, rfdetr_weights_root(REPO_ROOT / ".env"))
+    model = load_rfdetr(path, device, second.get("resolution"))
+    ids = tuple(pseudo.second_class_names)
+    return {PERSON: RFDetrDetector(model, RFDetrConfig(ids, floor, {i: i for i in ids}, None))}
+
+
+def _teacher_card(
+    teacher: str,
+    cfg: DatasetRunConfig,
+    pseudo: PseudoLabelConfig,
+    raw: Mapping[str, Any],
+    frames: pd.DataFrame,
+    device: str,
+) -> dict[str, Any]:
+    """What a teacher's cached boxes depend on: the frames, the floor, the detector and
+    its settings. The values of the rule are not part of it."""
+    if teacher == SOCCANA:
+        settings: dict[str, Any] = {
+            "weights": raw["weights"],
+            "player": cfg.prelabel["player"],
+            "ball": cfg.prelabel["ball"],
+            "class_names": cfg.class_names,
+        }
+    else:
+        settings = {k: v for k, v in pseudo.second_opinion.items() if k != "keep_from"}
+    card = {
+        "teacher": teacher,
+        "frames_sha256": frames_checksum(frames),
+        "score_floor": pseudo.score_floor,
+        "device": device,
+        "settings": settings,
+    }
+    return json.loads(json.dumps(card))
+
+
+def _pseudo_labels(
+    cfg: DatasetRunConfig,
+    pseudo: PseudoLabelConfig,
+    raw: Mapping[str, Any],
+    frames: pd.DataFrame,
+    device: str,
+) -> int:
+    """A6, PR 8: the teachers on the frames of the pseudo-labelled split (cached per
+    teacher), the rule on every frame, the score distributions and the share kept per
+    match. Once the values are frozen, the label file of the split and the list of the
+    frames it leaves out."""
+    out = REPO_ROOT / cfg.out_dir
+    pdir = REPO_ROOT / cfg.pseudo_dir
+    pdir.mkdir(parents=True, exist_ok=True)
+    split_frames = frames[frames["split"] == pseudo.split].reset_index(drop=True)
+    revision = git_revision(REPO_ROOT)
+    boxes: dict[str, pd.DataFrame] = {}
+    cards: dict[str, dict[str, Any]] = {}
+    for teacher in TEACHERS:
+        path, card_path = pdir / f"{teacher}.parquet", pdir / f"{teacher}.json"
+        card = _teacher_card(teacher, cfg, pseudo, raw, split_frames, device)
+        cards[teacher] = card
+        if path.is_file():
+            made = json.loads(card_path.read_text()) if card_path.is_file() else {}
+            if {k: made.get(k) for k in card} != card:
+                print(
+                    f"bfcv run: the boxes of {teacher} in {cfg.pseudo_dir} were made on other "
+                    f"frames or under other settings; remove {path.name} and {card_path.name} "
+                    "there to run the teacher again",
+                    file=sys.stderr,
+                )
+                return 1
+            boxes[teacher] = pd.read_parquet(path)
+            print(f"{teacher}: boxes kept ({cfg.pseudo_dir / path.name})", flush=True)
+            continue
+        print(f"{teacher}: {len(split_frames)} {pseudo.split} frames", flush=True)
+        try:
+            detectors = _teacher_detectors(teacher, cfg, pseudo, raw["weights"], device)
+            names = cfg.class_names if teacher == SOCCANA else pseudo.second_class_names
+            found = predict_frames(split_frames, out, detectors, names)
+        except ImportError as e:
+            print(
+                f"bfcv run: {teacher}: {e}; the second opinion needs the rfdetr group "
+                f"(`uv run --group rfdetr bfcv run {cfg.name}`)",
+                file=sys.stderr,
+            )
+            return 1
+        except (RoundRefused, RuntimeError, FileNotFoundError, ValueError) as e:
+            print(f"bfcv run: {teacher}: {e}", file=sys.stderr)
+            return 1
+        found.to_parquet(path, engine="pyarrow", index=False)
+        card_path.write_text(
+            json.dumps(card | {"commit": revision.commit, "dirty": revision.dirty}, indent=2)
+        )
+        boxes[teacher] = found
+        print(f"{teacher}: wrote {path} ({len(found)} boxes)", flush=True)
+
+    labels, decisions = pseudo_label(split_frames, boxes[SOCCANA], boxes[SECOND], pseudo)
+    decisions.to_parquet(pdir / "decisions.parquet", engine="pyarrow", index=False)
+    sources = {f.image: Path(f.match).parts[0] for f in split_frames.itertuples(index=False)}
+    edges = [round(i / 100, 2) for i in range(101)]
+    scores = pd.concat(
+        [score_bins(boxes[t], t, sources, edges) for t in TEACHERS], ignore_index=True
+    )
+    scores.to_parquet(pdir / "scores.parquet", engine="pyarrow", index=False)
+    assert pseudo.person.uncertain_from is not None and pseudo.ball.uncertain_from is not None
+    cuts = sorted(
+        {
+            pseudo.person.uncertain_from,
+            pseudo.person.keep_from,
+            pseudo.ball.uncertain_from,
+            pseudo.ball.keep_from,
+            pseudo.second_band.keep_from,
+        }
+    )
+    print("boxes per score band (teacher, line, class, source):")
+    print(band_counts(scores, cuts).to_string())
+    print(f"frames per match at the values of the config ({pseudo.split}):")
+    print(kept_per_match(decisions).to_string())
+
+    target = REPO_ROOT / cfg.corrected(pseudo.split)
+    if not pseudo.frozen:
+        print(
+            "pseudo-labels not written: the values are not frozen "
+            "(dataset.pseudo_labels.frozen). Score distributions in "
+            f"{cfg.pseudo_dir / 'scores.parquet'}, the decision per frame in "
+            f"{cfg.pseudo_dir / 'decisions.parquet'}"
+        )
+        return 0
+    written = {
+        "rule": pseudo.settings(),
+        "teachers": cards,
+        "frames": int(len(split_frames)),
+        "kept": int(decisions["kept"].sum()),
+    }
+    written = json.loads(json.dumps(written))
+    written_path = pdir / "written.json"
+    if target.is_file():
+        if written_path.is_file() and json.loads(written_path.read_text()) == written:
+            print(f"pseudo-labels kept ({cfg.corrected(pseudo.split)})", flush=True)
+            return 0
+        print(
+            f"bfcv run: {cfg.corrected(pseudo.split)} exists and was not written by these "
+            "teachers under these values; move it away to write the pseudo-labels",
+            file=sys.stderr,
+        )
+        return 1
+    kept = decisions[decisions["kept"]]
+    dropped = decisions[~decisions["kept"]]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    (REPO_ROOT / cfg.dropped(pseudo.split)).write_text(
+        json.dumps(
+            {
+                "split": pseudo.split,
+                "images": dropped["image"].tolist(),
+                "reasons": {
+                    str(row["image"]): [r for r in REASONS if bool(row[r])]
+                    for row in dropped.to_dict("records")
+                },
+            },
+            indent=1,
+        )
+    )
+    written_path.write_text(json.dumps(written, indent=2))
+    in_layout = split_frames[split_frames["image"].isin(set(kept["image"]))]
+    coco = coco_dict(in_layout, labels, cfg.label_names)
+    target.write_text(json.dumps(coco, indent=1))
+    print(
+        f"wrote: {target} ({len(coco['images'])} frames, {len(coco['annotations'])} boxes); "
+        f"{len(dropped)} frames left out, listed in {cfg.dropped(pseudo.split)}",
+        flush=True,
     )
     return 0
 
@@ -672,6 +902,7 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
     """A6: check the corrected labels against the frozen frame list, write them in the
     layout a training run reads, and count what the correction changed."""
     cfg = DatasetRunConfig.from_dict(name, raw)
+    pseudo = _pseudo_config(cfg, raw)
     if _dataset_protected(cfg):
         return 1
     out = REPO_ROOT / cfg.out_dir
@@ -707,7 +938,23 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
             print(f"{split}: not corrected yet ({cfg.corrected(split)} is missing)", flush=True)
             continue
         split_frames = frames[frames["split"] == split]
+        # A pseudo-labelled split leaves out the frames its rule dropped (PR 8): they stay
+        # in the frame list and out of the layout. Every other split is corrected in full.
+        dropped: list[str] = []
+        dropped_path = REPO_ROOT / cfg.dropped(split)
         try:
+            if dropped_path.is_file():
+                if pseudo is None or split != pseudo.split:
+                    raise ValueError(
+                        f"{cfg.dropped(split)}: only the pseudo-labelled split leaves out frames"
+                    )
+                dropped = list(json.loads(dropped_path.read_text())["images"])
+                unknown = sorted(set(dropped) - set(split_frames["image"]))
+                if unknown:
+                    raise ValueError(
+                        f"{cfg.dropped(split)}: {unknown[0]} is not in the frame list of {split}"
+                    )
+                split_frames = split_frames[~split_frames["image"].isin(set(dropped))]
             found, notes = import_corrected(
                 json.loads(corrected.read_text()), split_frames, cfg.classes, cfg.ignore_class
             )
@@ -728,8 +975,12 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
         labels_sha[split] = hashlib.sha256(text.encode()).hexdigest()
         labels.append(found)
         problems += notes
-        before = prelabels[prelabels["split"] == split]
+        before = prelabels[
+            (prelabels["split"] == split) & prelabels["image"].isin(set(split_frames["image"]))
+        ]
         numbers: dict[str, float] = {"frames": len(split_frames)}
+        if dropped_path.is_file():
+            numbers["frames_dropped"] = len(dropped)
         numbers |= {f"boxes_{c}": int((boxes["class"] == c).sum()) for c in cfg.classes}
         if cfg.ignore_class is not None and split in cfg.ignore_splits:
             text = json.dumps(coco_dict(split_frames, regions, [cfg.ignore_class]), indent=1)
@@ -752,6 +1003,13 @@ def _eval_dataset(name: str, raw: Mapping[str, Any]) -> int:
     manifest["ignore_sha256"] = ignore_sha
     # A training run reads this: it refuses a dataset whose split is not frozen.
     manifest["split_frozen"] = cfg.split_frozen
+    # Where the labels of a pseudo-labelled split came from: rule values and teachers.
+    written_path = REPO_ROOT / cfg.pseudo_dir / "written.json"
+    manifest["pseudo_labels"] = (
+        json.loads(written_path.read_text())
+        if pseudo is not None and written_path.is_file()
+        else None
+    )
     manifest["dataset_sha256"] = (
         dataset_checksum(manifest["frames_sha256"], labels_sha, ignore_sha) if complete else None
     )

@@ -104,6 +104,16 @@ TVCALIB_DIR=/path/to/tvcalib
 
 `TVCALIB_DIR` is a checkout of TVCalib with its own `.venv` and segmentation checkpoint, set up as for the thesis. Frames are cut to `outputs/<config>/frames/`, calibrated once per clip (about 3 s per frame on CPU) and then run like a SoccerNet clip. Only use footage you have the right to use; nothing is downloaded.
 
+### Detector fine-tune (A6, in progress)
+
+A detector for the product path: RF-DETR Medium (Apache 2.0) fine-tuned on Wyscout event clips and free full-match streams instead of SoccerNet, then compared with the current detector in a disclosed round (R2). The runbook, with every command and the CVAT setup, is [docs/a6-detector-dataset.md](docs/a6-detector-dataset.md).
+
+- Implemented: shot segmentation, the dataset builder (2950 frames, split by match), pseudo-labels for train from two teachers with a hand-corrected audit, the RF-DETR adapter, the training entry point, the R2 run kind.
+- In progress: hand correction of the valid and test frames in CVAT.
+- Planned: timing and the real training run, then round R2. No fine-tuned weights exist yet, and nothing about their quality is measured.
+
+The licence state of the footage and of the fine-tuned weights is UNVERIFIED ([docs/licensing.md](docs/licensing.md)).
+
 ## Layout
 
 ```
@@ -112,6 +122,7 @@ src/bfcv/touch/    ball track, pose, features, classifier, attribution, applicat
 src/bfcv/demo/     Streamlit demo: scene (data), draw (images), app (widgets)
 configs/           one YAML per experiment
 docs/plans/        scope, decisions and every measured number
+docs/              licence inventory, A6 runbook
 tests/             synthetic clips and fake detectors; golden tests against the thesis outputs
 ```
 

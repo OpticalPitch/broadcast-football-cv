@@ -265,6 +265,16 @@ class DatasetRunConfig:
         """Where the COCO export of the corrected split is expected."""
         return self.out_dir / "corrected" / f"{split}.json"
 
+    def dropped(self, split: str) -> Path:
+        """The frames of a pseudo-labelled split that its label file leaves out (A6,
+        PR 8), next to that file; they stay in the frame list and out of the layout."""
+        return self.out_dir / "corrected" / f"{split}.dropped.json"
+
+    @property
+    def pseudo_dir(self) -> Path:
+        """The teachers' boxes, the decision per frame and the score distributions."""
+        return self.out_dir / "pseudo"
+
     def annotations(self, split: str) -> Path:
         """The checked labels of a split in the layout a training run reads."""
         return self.out_dir / split / ANNOTATIONS_FILE

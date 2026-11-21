@@ -38,7 +38,8 @@ dataset:
   # matches; test holds the snow match, one Eliteserien match without snow and one EFL
   # match. The table is option A of the proposal of 2026-11-21, chosen by the owner the
   # same day ("A6 split: option A"), and frozen: Rosenborg is in valid and test, not in
-  # train. Followed teams from the kits and the 2024-25 season, to be confirmed. A run
+  # train. Followed teams from the kits and the 2024-25 season, confirmed by the owner
+  # on 2026-11-21. A run
   # refuses a folder that is not listed.
   # Frames per match, decided 2026-11-16 and 2026-11-20: Wyscout train 200
   # (`sampling.per_match`), valid and test 100, the streams 50. The stream matches go into
@@ -102,11 +103,11 @@ dataset:
       agnostic_nms: true
 
   sampling:
-    # Seconds between two candidates of a shot; starting value. A time since 2026-11-16:
+    # Seconds between two candidates of a shot; decided 2026-11-21 on the sample. A time since 2026-11-16:
     # the Wyscout clips run at 25 fps (25 frames), the streams at 30 to 60 fps.
     stride_s: 1.0
     # A candidate is dropped when its mean absolute grey difference to the last kept frame
-    # of the same shot is under this, so a static stretch gives one frame. Starting value.
+    # of the same shot is under this, so a static stretch gives one frame. Decided 2026-11-21.
     min_diff: 6.0
     diff_size: [64, 36]  # width, height the frames are scaled to for that difference
     per_match: 200  # decided 2026-11-16: the same cap for every Wyscout match, 2400 in total
@@ -130,3 +131,33 @@ dataset:
         overlap: 0.2
         nms_iou: 0.5
     class_names: {0: player, 1: ball, 2: referee}  # goalkeepers are relabelled by hand
+
+  # PR 8, owner decision of 2026-11-20: train is not corrected by hand. Teachers label its
+  # frames; `bfcv run a6_dataset` (with `--group rfdetr`, for the second opinion) caches
+  # their boxes under pseudo/, prints the score distributions and the share of frames
+  # kept per match, and writes corrected/train.json only once `frozen` is true. The
+  # values below are the proposal of 2026-11-20, starting values, none measured on the
+  # footage; the owner confirms or changes them on the distributions, then sets `frozen`.
+  pseudo_labels:
+    split: train
+    frozen: false
+    score_floor: 0.01  # every box from here up is cached, as the boxes of R2
+    merge: {goalkeeper: player}  # Soccana has no goalkeeper class
+    person:  # Soccana, the `prelabel.player` settings at the score floor
+      keep_from: 0.5  # the labels
+      uncertain_from: 0.25  # a box from here up but under keep_from drops the frame
+      agree_iou: 0.5  # a match between the two teachers, one to one
+    ball:  # the best Soccana ball box, as `prelabel.ball` runs it (on tiles)
+      keep_from: 0.5  # the one ball label
+      uncertain_from: 0.25  # a best ball from here up but under keep_from drops the frame
+    teachers:
+      second_opinion:  # RF-DETR Medium, COCO weights, as S1 of a6_r2
+        backend: rfdetr
+        weights:
+          file: rf-detr-medium.pth  # under RFDETR_WEIGHTS_DIR, downloaded by hand
+          sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16
+        resolution: null  # the checkpoint's own, 576
+        class_names: {1: person}  # COCO person
+        # Its boxes from here up must match a kept Soccana box and the other way round;
+        # it drops a frame through that match only, never by its score.
+        keep_from: 0.5

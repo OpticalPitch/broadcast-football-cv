@@ -405,3 +405,206 @@ def test_the_dataset_config_of_the_repo_holds_the_frozen_split() -> None:
     assert cfg.out_dir == Path("outputs/a6_dataset") and cfg.root == Path(".")
     assert set(cfg.class_names.values()) == {"player", "referee", "ball"}
     assert cfg.ignore_class == "ignore" and cfg.ignore_splits == ("valid", "test")
+
+
+def test_the_pseudo_labels_of_the_repo_config_wait_for_the_owner() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
+    cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
+    pseudo = cli._pseudo_config(cfg, raw)
+    assert pseudo is not None and pseudo.split == "train" and pseudo.frozen is False
+    # The proposal of 2026-11-20.
+    assert pseudo.settings() == {
+        "split": "train",
+        "score_floor": 0.01,
+        "person": {"keep_from": 0.5, "uncertain_from": 0.25, "agree_iou": 0.5},
+        "ball": {"keep_from": 0.5, "uncertain_from": 0.25},
+        "second_opinion_keep_from": 0.5,
+        "merge": {"goalkeeper": "player"},
+    }
+    # The second opinion is S1 of the round, on the same checkpoint.
+    r2 = yaml.safe_load((REPO_ROOT / "configs" / "a6_r2.yaml").read_text())
+    s1 = r2["detector_round"]["systems"]["S1"]
+    assert pseudo.second_opinion["weights"] == s1["weights"]
+    # The section is not part of what fixes the frame list: a sampled list stays valid.
+    without = {**raw, "dataset": {k: v for k, v in raw["dataset"].items() if k != "pseudo_labels"}}
+    assert DatasetRunConfig.from_dict("a6_dataset", without).settings() == cfg.settings()
+
+
+class ScriptedDetector:
+    """Boxes ``(class_id, score, x1)`` per call, in frame list order; 10 by 30 px boxes."""
+
+    def __init__(self, per_call: list[list[tuple[int, float, float]]]) -> None:
+        self._per_call = per_call
+        self.calls = 0
+
+    def detect(self, image: np.ndarray, frame_idx: int) -> Detections:
+        boxes = self._per_call[self.calls % len(self._per_call)]
+        self.calls += 1
+        n = len(boxes)
+        return Detections(
+            frame_idx=np.full(n, frame_idx, dtype=np.int64),
+            bbox_xyxy_px=np.array([[x, 10, x + 10, 40] for _, _, x in boxes], float).reshape(n, 4),
+            score=np.array([s for _, s, _ in boxes], dtype=np.float64),
+            class_id=np.array([c for c, _, _ in boxes], dtype=np.int64),
+        )
+
+
+def _pseudo_config(frozen: bool = False) -> dict[str, Any]:
+    from test_pseudo_labels import pseudo_section
+
+    raw = _config_with_ignore()
+    raw["dataset"]["pseudo_labels"] = pseudo_section(frozen=frozen)
+    return raw
+
+
+@pytest.fixture
+def teachers(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, ScriptedDetector]]:
+    """The 4 train frames of the fixture: 1 clean, 2 an uncertain player, 3 an uncertain
+    ball, 4 clean without a ball."""
+    scripted = {
+        "soccana": {
+            "person": ScriptedDetector(
+                [
+                    [(0, 0.9, 0), (2, 0.8, 50)],
+                    [(0, 0.9, 0), (0, 0.3, 80)],
+                    [(0, 0.9, 0)],
+                    [(0, 0.9, 0)],
+                ]
+            ),
+            "ball": ScriptedDetector([[(1, 0.8, 100)], [], [(1, 0.4, 100)], [(1, 0.1, 100)]]),
+        },
+        "second_opinion": {
+            "person": ScriptedDetector(
+                [[(1, 0.9, 0), (1, 0.7, 50)], [(1, 0.9, 0)], [(1, 0.9, 0)], [(1, 0.9, 0)]]
+            )
+        },
+    }
+    monkeypatch.setattr(
+        cli, "_teacher_detectors", lambda teacher, cfg, pseudo, weights, device: scripted[teacher]
+    )
+    return scripted
+
+
+def test_the_teachers_report_without_writing_labels_until_the_values_are_frozen(
+    footage: Path,
+    detectors: list[FakeDetector],
+    teachers: dict[str, dict[str, ScriptedDetector]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert cli._run_dataset("ds", _pseudo_config()) == 0
+    out = footage / "out" / "ds"
+    # The teachers see the train frames only.
+    assert (
+        teachers["soccana"]["person"].calls == 4 and teachers["second_opinion"]["person"].calls == 4
+    )
+    decisions = pd.read_parquet(out / "pseudo" / "decisions.parquet")
+    assert decisions["kept"].tolist() == [True, False, False, True]
+    assert decisions["person_uncertain"].tolist() == [False, True, False, False]
+    assert decisions["ball_uncertain"].tolist() == [False, False, True, False]
+    scores = pd.read_parquet(out / "pseudo" / "scores.parquet")
+    assert scores.groupby("teacher")["n_boxes"].sum().to_dict() == {
+        "second_opinion": 5,
+        "soccana": 9,
+    }
+    printed = capsys.readouterr().out
+    assert "kept_share" in printed and "not frozen" in printed
+    assert "next: correct valid, test" in printed
+    assert not (out / "corrected" / "train.json").exists()
+
+    # A second run keeps the teachers' boxes; another teacher setting is refused.
+    assert cli._run_dataset("ds", _pseudo_config()) == 0
+    assert teachers["soccana"]["person"].calls == 4
+    raw = _pseudo_config()
+    raw["dataset"]["pseudo_labels"]["teachers"]["second_opinion"]["resolution"] = 704
+    assert cli._run_dataset("ds", raw) == 1
+    assert "second_opinion" in capsys.readouterr().err
+    # The values of the rule are not part of the cache.
+    raw = _pseudo_config()
+    raw["dataset"]["pseudo_labels"]["person"]["keep_from"] = 0.6
+    assert cli._run_dataset("ds", raw) == 0
+
+
+def test_frozen_pseudo_labels_pass_the_importer_and_leave_dropped_frames_out(
+    footage: Path,
+    detectors: list[FakeDetector],
+    teachers: dict[str, dict[str, ScriptedDetector]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw = _pseudo_config(frozen=True)
+    assert cli._run_dataset("ds", raw) == 0
+    out = footage / "out" / "ds"
+    frames = pd.read_parquet(out / "frames.parquet")
+    train = frames[frames["split"] == "train"]["image"].tolist()
+    coco = json.loads((out / "corrected" / "train.json").read_text())
+    assert [i["file_name"] for i in coco["images"]] == [train[0], train[3]]
+    assert [c["name"] for c in coco["categories"]] == [*CLASSES, "ignore"]
+    names = {c["id"]: c["name"] for c in coco["categories"]}
+    assert [names[a["category_id"]] for a in coco["annotations"]] == [
+        "player",
+        "referee",
+        "ball",
+        "player",
+    ]
+    dropped = json.loads((out / "corrected" / "train.dropped.json").read_text())
+    assert dropped["images"] == [train[1], train[2]]
+    assert dropped["reasons"] == {train[1]: ["person_uncertain"], train[2]: ["ball_uncertain"]}
+
+    # Rerun: the file is kept; a file the teachers did not write is not overwritten.
+    assert cli._run_dataset("ds", raw) == 0
+    assert "pseudo-labels kept" in capsys.readouterr().out
+    other = _pseudo_config(frozen=True)
+    other["dataset"]["pseudo_labels"]["ball"]["keep_from"] = 0.9
+    assert cli._run_dataset("ds", other) == 1
+    assert "move it away" in capsys.readouterr().err
+
+    _correct_with_regions(out, "valid")
+    _correct_with_regions(out, "test")
+    assert cli._eval_dataset("ds", raw) == 0
+    layout = json.loads((out / "train" / ANNOTATIONS_FILE).read_text())
+    assert [i["file_name"] for i in layout["images"]] == [train[0], train[3]]
+    assert [c["name"] for c in layout["categories"]] == list(CLASSES)
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert len(manifest["dataset_sha256"]) == 64
+    assert manifest["pseudo_labels"]["rule"]["person"]["keep_from"] == 0.5
+    assert manifest["pseudo_labels"]["kept"] == 2
+    results = pd.read_parquet(footage / "out" / "eval" / f"ds__{SHA[:12]}.parquet")
+    numbers = results[results["variant"] == "train"].set_index("metric")["value"]
+    assert numbers["frames"] == 2 and numbers["frames_dropped"] == 2
+    assert numbers["boxes_player"] == 2 and numbers["boxes_ball"] == 1
+
+
+def test_only_the_pseudo_labelled_split_may_leave_frames_out(
+    footage: Path,
+    detectors: list[FakeDetector],
+    teachers: dict[str, dict[str, ScriptedDetector]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw = _pseudo_config(frozen=True)
+    assert cli._run_dataset("ds", raw) == 0
+    out = footage / "out" / "ds"
+    _correct_with_regions(out, "valid")
+    _correct_with_regions(out, "test")
+    frames = pd.read_parquet(out / "frames.parquet")
+    valid = frames[frames["split"] == "valid"]["image"].tolist()
+    (out / "corrected" / "valid.dropped.json").write_text(json.dumps({"images": valid[:1]}))
+    capsys.readouterr()
+    assert cli._eval_dataset("ds", raw) == 1
+    assert "only the pseudo-labelled split" in capsys.readouterr().err
+    # A list that names a frame outside the split is refused.
+    (out / "corrected" / "valid.dropped.json").unlink()
+    (out / "corrected" / "train.dropped.json").write_text(json.dumps({"images": [valid[0]]}))
+    assert cli._eval_dataset("ds", raw) == 1
+    assert "not in the frame list of train" in capsys.readouterr().err
+
+
+def test_the_pseudo_labels_never_label_a_split_with_ignore_regions() -> None:
+    raw = _pseudo_config()
+    raw["dataset"]["pseudo_labels"]["split"] = "valid"
+    with pytest.raises(ValueError, match="corrected by hand"):
+        cli._run_dataset("ds", raw)
+
+
+def _correct_with_regions(out: Path, split: str) -> None:
+    """Correct an evaluation split by hand and draw its ignore region."""
+    _correct(out, split)
+    _add_region(out, split)

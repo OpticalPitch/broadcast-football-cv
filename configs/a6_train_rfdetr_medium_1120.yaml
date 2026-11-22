@@ -15,7 +15,7 @@ train:
   dataset: outputs/a6_dataset  # <split>/_annotations.coco.json next to the images
   # Printed by `bfcv eval a6_dataset` once every split is checked. Pinned here before the
   # run, so the weights say which frames and labels they saw.
-  dataset_sha256: null
+  dataset_sha256: bedd170e48807fdb6f1ba21967336043fe82ef31de53e905ad3e27d7462ed1f7  # pinned 2026-11-22
   base_weights:  # under RFDETR_WEIGHTS_DIR, as in l1_rfdetr_medium; downloaded by hand
     file: rf-detr-medium.pth
     sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16

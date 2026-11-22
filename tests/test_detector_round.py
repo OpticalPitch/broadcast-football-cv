@@ -44,6 +44,7 @@ from bfcv.eval.results import RESULT_COLUMNS, Revision
 from bfcv.interfaces import Detections
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+A6_DATASET_SHA256 = "bedd170e48807fdb6f1ba21967336043fe82ef31de53e905ad3e27d7462ed1f7"
 SHA = "fedcba9876543210fedcba9876543210fedcba98"
 CLASSES = ("player", "goalkeeper", "referee", "ball")
 
@@ -186,7 +187,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_the_round_config_of_the_repo_is_the_fixed_round() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_r2.yaml").read_text())
     cfg = DetectorRoundConfig.from_dict("a6_r2", raw)
-    assert cfg.dataset == Path("outputs/a6_dataset") and cfg.dataset_sha256 is None
+    assert cfg.dataset == Path("outputs/a6_dataset")
+    # Pinned 2026-11-22 after valid and test were corrected (plan, A6, PR 3).
+    assert cfg.dataset_sha256 == A6_DATASET_SHA256
     assert (cfg.val_split, cfg.test_split) == ("valid", "test")
     assert [s.name for s in cfg.systems] == ["S0", "S1", "S2"]
     assert (cfg.baseline, cfg.judged) == ("S0", "S2")

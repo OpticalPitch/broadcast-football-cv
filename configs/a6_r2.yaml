@@ -22,7 +22,7 @@ detector_round:
   dataset: outputs/a6_dataset
   # Printed by `bfcv eval a6_dataset`; the same value the training config pins, so the
   # round is scored on the labels and ignore regions the fine-tune was validated on.
-  dataset_sha256: null
+  dataset_sha256: bedd170e48807fdb6f1ba21967336043fe82ef31de53e905ad3e27d7462ed1f7  # pinned 2026-11-22
   out_dir: outputs/a6_r2
   results_dir: outputs/eval
   val_split: valid  # the thresholds of S1 and S2 are chosen here

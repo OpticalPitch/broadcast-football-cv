@@ -25,6 +25,7 @@ from bfcv.training import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+A6_DATASET_SHA256 = "bedd170e48807fdb6f1ba21967336043fe82ef31de53e905ad3e27d7462ed1f7"
 SHA = "fedcba9876543210fedcba9876543210fedcba98"
 CLEAN = Revision(SHA, dirty=False)
 CLASSES = ("player", "goalkeeper", "referee", "ball")
@@ -232,9 +233,11 @@ def test_bfcv_run_says_why_training_cannot_start(
 def test_the_train_config_of_the_repo_loads_and_waits_for_its_dataset() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_train_rfdetr_medium.yaml").read_text())
     cfg = TrainRunConfig.from_dict("a6_train_rfdetr_medium", raw)
-    assert cfg.dataset == Path("outputs/a6_dataset") and cfg.dataset_sha256 is None
+    assert cfg.dataset == Path("outputs/a6_dataset")
+    # Pinned 2026-11-22 after valid and test were corrected (plan, A6, PR 3).
+    assert cfg.dataset_sha256 == A6_DATASET_SHA256
     assert cfg.base_weights.file == "rf-detr-medium.pth"
-    # The start weights are pinned since 2026-11-16; the dataset does not exist yet.
+    # The start weights are pinned since 2026-11-16.
     assert cfg.base_weights.sha256 == (
         "749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8"
     )

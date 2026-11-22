@@ -59,6 +59,30 @@ def test_the_l1_config_loads_with_its_backend() -> None:
     assert backend.tracker.track_activation_threshold == backend.player.threshold
 
 
+def test_the_s2_config_of_set_2_is_s1_with_the_fine_tuned_weights() -> None:
+    """R2 (A6, PR 6): S1 and S2 share size, input resolution and tracker settings, so
+    `l1_rfdetr_medium_a6` differs from `l1_rfdetr_medium` only in its detector weights,
+    class map, merge, resolution, the comment on the player classes and its outputs."""
+    s1, s2 = _raw("l1_rfdetr_medium"), _raw("l1_rfdetr_medium_a6")
+    changed = {k for k in s1.keys() | s2.keys() if s1.get(k) != s2.get(k)}
+    assert changed == {"detector", "outputs"}
+    keys = s1["detector"].keys() | s2["detector"].keys()
+    moved = {k for k in keys if s1["detector"].get(k) != s2["detector"].get(k)}
+    assert moved == {"weights", "class_map"}
+    assert s2["detector"]["tracker"] == s1["detector"]["tracker"]
+    assert all(v.startswith("outputs/l1_rfdetr_medium_a6/") for v in s2["outputs"].values())
+    cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml")
+    backend = cfg.detector
+    assert backend is not None and backend.weights.file == "a6_train_rfdetr_medium.pth"
+    # 0-based ids of the fine-tuned checkpoint: goalkeeper into player, ball, referee.
+    assert backend.player.class_map == {0: 0, 1: 0, 2: 2, 3: 1}
+    assert backend.player.classes == (cfg.player_class, cfg.referee_class)
+    assert backend.ball.classes == (1,)
+    # Set before the round, with the run taken at PR 5: nothing runs before.
+    assert backend.weights.sha256 is None and backend.resolution is None
+    assert backend.player.agnostic_nms_iou is None
+
+
 def test_the_backend_section_is_checked() -> None:
     raw = _raw("l1_rfdetr_medium")
     bad = {**raw, "detector": {**raw["detector"], "backend": "dfine"}}

@@ -1,7 +1,7 @@
 # A6 PR 6: system S2 of round R2, set 2 (Project 1 plan, A6). l1_rfdetr_medium (S1) value
 # for value, but for the fine-tuned weights, their class map, the merge of a player and a
 # goalkeeper box of one person, and the output paths. Prepared 2026-11-22; the weights
-# checksum, the resolution and agnostic_nms_iou are set before the round, nothing has run.
+# checksum and the resolution are set once the PR 5 run is taken; nothing has run.
 # The fine-tuned weights are research only (docs/licensing.md); set 2 runs on SoccerNet
 # frames and describes the research pipeline, not a product.
 # Needs the dependency group: `uv sync --group rfdetr`.
@@ -62,9 +62,9 @@ detector:  # L1 option (b): RF-DETR behind `Detector`, standalone ByteTrack behi
   # (read on the 576 px checkpoint, 2026-11-22). Goalkeepers are players in the pipeline.
   class_map: {0: 0, 1: 0, 2: 2, 3: 1}
   # One person can come back as a player and as a goalkeeper box; boxes of the player
-  # classes overlapping by more than this are merged, the better score kept. The owner's
-  # value, set before the round; the same value goes into S2 of a6_r2.
-  agnostic_nms_iou: null
+  # classes overlapping by more than this are merged, the better score kept. Owner
+  # decision of 2026-11-22: 0.7, the NMS IoU of S0's person line; the same in S2 of a6_r2.
+  agnostic_nms_iou: 0.7
   tracker:  # trackers 2.7.0 ByteTrack; its defaults but for the two thresholds
     lost_track_buffer: 30
     frame_rate: 25.0  # SoccerNet GSR

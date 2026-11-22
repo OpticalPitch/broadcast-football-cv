@@ -35,8 +35,8 @@ detector_round:
   person_classes: [player, goalkeeper, referee]  # merged under `person`
   player_classes: [player, goalkeeper]  # the ground truth of the player recall
   # A box that matches no labelled box lies in an ignore region, and is left out, when
-  # at least this share of its own area is inside one region. Set while building; the
-  # owner confirms it before the run.
+  # at least this share of its own area is inside one region. Set while building,
+  # confirmed by the owner on 2026-11-22.
   ignore_min_share: 0.5
   ball:
     class: ball
@@ -85,9 +85,10 @@ detector_round:
       # categories, not in the category ids 1 to 4: read on 2026-11-22 from the 576 px
       # checkpoint on valid frames, before any run of the round (Project 1 plan, PR 6).
       class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
-      # One person can come back as a player and as a goalkeeper. Not set: it is the
-      # value of the S2 pipeline config of set 2, chosen with it before the round.
-      agnostic_nms_iou: null
+      # One person can come back as a player and as a goalkeeper. Owner decision of
+      # 2026-11-22: 0.7, the NMS IoU of S0's person line (the Ultralytics default); the
+      # same value as in l1_rfdetr_medium_a6, the S2 pipeline config of set 2.
+      agnostic_nms_iou: 0.7
       thresholds: null  # best F1 on the val match
 
   # Set 1, S2 against S0, pooled over the three test matches, in points.

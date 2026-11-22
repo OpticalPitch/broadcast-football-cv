@@ -206,6 +206,8 @@ def test_the_round_config_of_the_repo_is_the_fixed_round() -> None:
     assert cfg.system("S1").thresholds is None and cfg.system("S2").thresholds is None
     assert cfg.system("S0").ids(PERSON, "ball") == (0, 2)
     assert cfg.system("S2").ids(BALL_TILES, "ball") == (3,)
+    # Owner decision of 2026-11-22, the same value as l1_rfdetr_medium_a6.
+    assert cfg.system("S2").settings["agnostic_nms_iou"] == 0.7
     assert cfg.system("S1").person_classes("ball") == {"person"}
     grid = cfg.grid()
     assert (grid[0], grid[-1], len(grid)) == (0.05, 0.95, 91)

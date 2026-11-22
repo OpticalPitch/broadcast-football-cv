@@ -68,7 +68,7 @@ def test_the_s2_config_of_set_2_is_s1_with_the_fine_tuned_weights() -> None:
     assert changed == {"detector", "outputs"}
     keys = s1["detector"].keys() | s2["detector"].keys()
     moved = {k for k in keys if s1["detector"].get(k) != s2["detector"].get(k)}
-    assert moved == {"weights", "class_map"}
+    assert moved == {"weights", "class_map", "agnostic_nms_iou"}
     assert s2["detector"]["tracker"] == s1["detector"]["tracker"]
     assert all(v.startswith("outputs/l1_rfdetr_medium_a6/") for v in s2["outputs"].values())
     cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml")
@@ -78,9 +78,10 @@ def test_the_s2_config_of_set_2_is_s1_with_the_fine_tuned_weights() -> None:
     assert backend.player.class_map == {0: 0, 1: 0, 2: 2, 3: 1}
     assert backend.player.classes == (cfg.player_class, cfg.referee_class)
     assert backend.ball.classes == (1,)
-    # Set before the round, with the run taken at PR 5: nothing runs before.
+    # Set with the run taken at PR 5: nothing runs before.
     assert backend.weights.sha256 is None and backend.resolution is None
-    assert backend.player.agnostic_nms_iou is None
+    # Owner decision of 2026-11-22, the same in S2 of a6_r2; the ball line merges nothing.
+    assert backend.player.agnostic_nms_iou == 0.7 and backend.ball.agnostic_nms_iou is None
 
 
 def test_the_backend_section_is_checked() -> None:

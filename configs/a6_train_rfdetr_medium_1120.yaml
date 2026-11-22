@@ -1,0 +1,47 @@
+# A6, PR 5: fine-tune RF-DETR Medium (COCO start weights, Apache 2.0) at 1120 px on the
+# dataset of a6_dataset: player, goalkeeper, referee, ball. The twin of
+# a6_train_rfdetr_medium at 576 px; everything but size, batch and out_dir is the same.
+# `bfcv run a6_train_rfdetr_medium_1120`, with the dependency group: `uv sync --group rfdetr`.
+#
+# The run is refused until the dataset is complete (all three splits corrected and
+# checked by `bfcv eval a6_dataset`), its split is frozen, and the two checksums below
+# are pinned. Checkpoints go under weights/, with this file, the commit hash and the
+# dataset checksum next to them. Training data: Wyscout event clips, owner decision of
+# 2026-11-16 (Project 1 plan, L1); licence state UNVERIFIED (docs/licensing.md).
+seed: 10  # random, numpy, torch and the training stack
+device: mps  # mps locally, cuda on a rented GPU; neither is bit-reproducible
+
+train:
+  dataset: outputs/a6_dataset  # <split>/_annotations.coco.json next to the images
+  # Printed by `bfcv eval a6_dataset` once every split is checked. Pinned here before the
+  # run, so the weights say which frames and labels they saw.
+  dataset_sha256: bedd170e48807fdb6f1ba21967336043fe82ef31de53e905ad3e27d7462ed1f7  # pinned 2026-11-22
+  base_weights:  # under RFDETR_WEIGHTS_DIR, as in l1_rfdetr_medium; downloaded by hand
+    file: rf-detr-medium.pth
+    sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16
+  out_dir: weights/a6/a6_train_rfdetr_medium_1120
+
+  # Owner decision of PR 5, 2026-11-21 (Project 1 plan, A6, PR 5; timing on the M5 Pro):
+  # two runs, this one at 1120 px and a6_train_rfdetr_medium at 576 px; the val match
+  # decides between them. rfdetr trains multi-scale per batch, so 1120 trains at 960 to
+  # 1280 px and is evaluated at 1120. Timed at 0.39 h per epoch over the 1510 kept train
+  # frames, batch 1 with accumulation 4 (optimizer steps over 4 frames, as the 576 run).
+  # Memory: 30.1 of 31.1 GB at PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.6, so run it with CVAT
+  # stopped and the cap raised, from the checkout:
+  #   PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.7 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.6 \
+  #     uv run --group rfdetr bfcv run a6_train_rfdetr_medium_1120
+  # The run card does not record the cap. If it still runs out of memory, 960 px at batch 1
+  # takes its place (plan, PR 5), in a config of its own.
+  resolution: 1120
+  epochs: 50  # a cap; early stopping ends the run before it when the val mAP stops rising
+  batch_size: 1
+  grad_accum_steps: 4
+  lr: 1.0e-4
+  lr_encoder: 1.5e-4
+  num_workers: 2
+  checkpoint_interval: 10
+  # On the validation mAP 50:95 of the one val match (the package's best_model_metric map,
+  # minimum gain 0.001); the checkpoint taken is checkpoint_best_total.pth.
+  early_stopping: true
+  early_stopping_patience: 10
+  allow_dirty: false  # a run with uncommitted changes cannot name its code

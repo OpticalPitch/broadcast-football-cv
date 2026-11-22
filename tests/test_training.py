@@ -25,6 +25,7 @@ from bfcv.training import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+A6_DATASET_SHA256 = "bedd170e48807fdb6f1ba21967336043fe82ef31de53e905ad3e27d7462ed1f7"
 SHA = "fedcba9876543210fedcba9876543210fedcba98"
 CLEAN = Revision(SHA, dirty=False)
 CLASSES = ("player", "goalkeeper", "referee", "ball")
@@ -232,13 +233,44 @@ def test_bfcv_run_says_why_training_cannot_start(
 def test_the_train_config_of_the_repo_loads_and_waits_for_its_dataset() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_train_rfdetr_medium.yaml").read_text())
     cfg = TrainRunConfig.from_dict("a6_train_rfdetr_medium", raw)
-    assert cfg.dataset == Path("outputs/a6_dataset") and cfg.dataset_sha256 is None
+    assert cfg.dataset == Path("outputs/a6_dataset")
+    # Pinned 2026-11-22 after valid and test were corrected (plan, A6, PR 3).
+    assert cfg.dataset_sha256 == A6_DATASET_SHA256
     assert cfg.base_weights.file == "rf-detr-medium.pth"
-    # The start weights are pinned since 2026-11-16; the dataset does not exist yet.
+    # The start weights are pinned since 2026-11-16.
     assert cfg.base_weights.sha256 == (
         "749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8"
     )
     assert cfg.out_dir == Path("weights/a6/a6_train_rfdetr_medium") and not cfg.allow_dirty
+
+
+@pytest.mark.parametrize(
+    ("name", "resolution", "batch_size", "grad_accum_steps"),
+    [("a6_train_rfdetr_medium", 576, 4, 1), ("a6_train_rfdetr_medium_1120", 1120, 1, 4)],
+)
+def test_the_train_configs_of_the_repo_hold_the_owner_decision_of_pr5(
+    name: str, resolution: int, batch_size: int, grad_accum_steps: int
+) -> None:
+    """Owner decision of 2026-11-21 (plan, A6, PR 5): two runs, 576 and 1120 px, optimizer
+    steps over 4 frames each, a cap of 50 epochs with early stopping, patience 10; the rest
+    of the two configs is the same."""
+    raw = yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
+    cfg = TrainRunConfig.from_dict(name, raw)
+    assert (cfg.resolution, cfg.batch_size, cfg.grad_accum_steps) == (
+        resolution,
+        batch_size,
+        grad_accum_steps,
+    )
+    assert (cfg.epochs, cfg.early_stopping, cfg.early_stopping_patience) == (50, True, 10)
+    assert cfg.out_dir == Path("weights/a6") / name
+    twin = yaml.safe_load((REPO_ROOT / "configs" / "a6_train_rfdetr_medium.yaml").read_text())
+    differ = {"resolution", "batch_size", "grad_accum_steps", "out_dir"}
+    assert {k: v for k, v in raw["train"].items() if k not in differ} == {
+        k: v for k, v in twin["train"].items() if k not in differ
+    }
+    assert {k: v for k, v in raw.items() if k != "train"} == {
+        k: v for k, v in twin.items() if k != "train"
+    }
 
 
 def _synthetic_dataset(root: Path) -> str:

@@ -106,10 +106,10 @@ SCRIPTS: dict[str, dict[str, list[tuple[int, tuple[float, ...], float]]]] = {
         ],
         BALL: [(37, BALL_BOX, 0.4), (37, (30.0, 70.0, 34.0, 74.0), 0.2)],
     },
-    # Fine-tuned: all four classes, but it misses the second player.
+    # Fine-tuned: all four classes, in its 0-based ids, but it misses the second player.
     "S2": {
-        PERSON: [(1, P1, 0.9), (2, KEEPER, 0.7), (3, REFEREE, 0.6)],
-        BALL: [(4, BALL_BOX, 0.9)],
+        PERSON: [(0, P1, 0.9), (1, KEEPER, 0.7), (2, REFEREE, 0.6)],
+        BALL: [(3, BALL_BOX, 0.9)],
     },
 }
 
@@ -205,7 +205,7 @@ def test_the_round_config_of_the_repo_is_the_fixed_round() -> None:
     assert cfg.system("S0").thresholds == {PERSON: 0.25, BALL: 0.25, BALL_TILES: 0.25}
     assert cfg.system("S1").thresholds is None and cfg.system("S2").thresholds is None
     assert cfg.system("S0").ids(PERSON, "ball") == (0, 2)
-    assert cfg.system("S2").ids(BALL_TILES, "ball") == (4,)
+    assert cfg.system("S2").ids(BALL_TILES, "ball") == (3,)
     assert cfg.system("S1").person_classes("ball") == {"person"}
     grid = cfg.grid()
     assert (grid[0], grid[-1], len(grid)) == (0.05, 0.95, 91)

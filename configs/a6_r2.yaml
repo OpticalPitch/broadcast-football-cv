@@ -81,7 +81,10 @@ detector_round:
         file: a6_train_rfdetr_medium.pth
         sha256: null
       resolution: null  # the training resolution, fixed before the round
-      class_names: {1: player, 2: goalkeeper, 3: referee, 4: ball}
+      # The fine-tuned checkpoint answers in 0-based ids in the order of the dataset's
+      # categories, not in the category ids 1 to 4: read on 2026-11-22 from the 576 px
+      # checkpoint on valid frames, before any run of the round (Project 1 plan, PR 6).
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
       # One person can come back as a player and as a goalkeeper. Not set: it is the
       # value of the S2 pipeline config of set 2, chosen with it before the round.
       agnostic_nms_iou: null

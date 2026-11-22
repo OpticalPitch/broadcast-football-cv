@@ -344,14 +344,23 @@ def test_dry_run_on_twenty_synthetic_frames(
     card = json.loads((out / RUN_CARD).read_text())
     assert card["finished"] is True and "checkpoint_best_total.pth" in card["checkpoints"]
     assert card["versions"]["rfdetr"] and card["versions"]["torch"]
-    # The fine-tuned checkpoint loads from its file and answers in the dataset's category
-    # ids (1 player, 2 goalkeeper, 3 referee, 4 ball), which the class map takes over.
+    # The fine-tuned checkpoint answers in rfdetr's label indices, not in the category ids:
+    # on this layout the package remaps the ids 1 to 4 to 0 to 3 in category order
+    # (`CocoDetection.cat2label`), goalkeeper included though train holds none. Read so on
+    # the real 576 px checkpoint on 2026-11-22. A one-epoch model answers with random ids
+    # from all of its outputs (the four labels and the no-object slot), so its ids prove
+    # nothing about the map; the map is taken from the package itself.
+    from rfdetr.datasets.coco import CocoDetection
+
+    train = tmp_path / "outputs" / "ds" / "train"
+    remap = CocoDetection(train, train / "_annotations.coco.json", None, remap_category_ids=True)
+    assert remap.cat2label == {1: 0, 2: 1, 3: 2, 4: 3}
     model = load_rfdetr(out / "checkpoint_best_total.pth", "cpu", None)
     image = cv2.imread(str(tmp_path / "outputs" / "ds" / "test" / "test_001.jpg"))
     raw_ids = model.predict(
         np.ascontiguousarray(image[:, :, ::-1]), threshold=0.05, include_source_image=False
     ).class_id
-    assert set(int(c) for c in raw_ids) <= {1, 2, 3, 4}
-    class_map = {1: 0, 2: 0, 3: 2, 4: 1}
+    assert set(int(c) for c in raw_ids) <= set(range(len(CLASSES) + 1))
+    class_map = {0: 0, 1: 0, 2: 2, 3: 1}
     found = RFDetrDetector(model, RFDetrConfig((0, 1, 2), 0.05, class_map, None)).detect(image, 1)
     assert found.bbox_xyxy_px.shape[1] == 4 and set(found.class_id.tolist()) <= {0, 1, 2}

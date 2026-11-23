@@ -3094,7 +3094,9 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
     ) -> list:
         settings = cfg.classifier.model if model is None else model
         keep = [
-            i for i, name in enumerate(columns) for g in feature_group_names if name in groups[g]
+            i
+            for i, name in enumerate(columns)
+            if any(name in groups[g] for g in feature_group_names)
         ]
         subset = [with_columns(c, keep, unit_of[fold_by][c.clip_id]) for c in frames_of]
         if radius > 0:
@@ -3417,7 +3419,17 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
             )
         return pool_contact(per_clip)
 
-    results = held_out_attribution(data, make_model)
+    # The groups the stored ranker sees; None keeps every column, as before L1.
+    seen = (
+        None
+        if cfg.attribution.feature_groups == tuple(ATTRIBUTION_FEATURE_GROUPS)
+        else [
+            i
+            for i, name in enumerate(ATTRIBUTION_FEATURES)
+            if any(name in ATTRIBUTION_FEATURE_GROUPS[g] for g in cfg.attribution.feature_groups)
+        ]
+    )
+    results = held_out_attribution(data, make_model, seen)
     touch_tables: list[pd.DataFrame] = []
     candidate_tables: list[pd.DataFrame] = []
     for clip, clip_data in zip(clips, data, strict=True):
@@ -3464,7 +3476,8 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
     print(attribution_line("input touches (nearest box)", counts({}), radius))
     print(attribution_line("ranker", counts(ranker), radius))
     print("== diagnostics, not stored and not part of the pass rule")
-    print(attribution_line("plain pose rule", counts(pose_rule), radius))
+    if cfg.pose is not None:  # without poses the plain pose rule is the nearest box
+        print(attribution_line("plain pose rule", counts(pose_rule), radius))
     print(attribution_line("ranker without the pose features", counts(without_pose), radius))
     return 0
 

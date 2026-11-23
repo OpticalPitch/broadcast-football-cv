@@ -441,6 +441,50 @@ def test_run_and_eval_a_classifier_config(
     assert f1["value"].tolist() == [1.0]
 
 
+def test_a_config_without_pose_groups_needs_no_pose_table(
+    classifier_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open(classifier_repo / "configs" / "b5.yaml") as f:
+        config = yaml.safe_load(f)
+    config["classifier"]["feature_groups"] = ["trajectory", "box"]
+    config["classifier"]["diagnostics"] = [
+        {"name": "trajectory only", "feature_groups": ["trajectory"], "fold_by": "clip"}
+    ]
+    (classifier_repo / "configs" / "with_pose.yaml").write_text(yaml.safe_dump(config))
+    del config["paths"]["pose"]
+    config["outputs"] = {
+        "touches": "out/nopose/touches.parquet",
+        "frame_scores": "out/nopose/frame_scores.parquet",
+    }
+    (classifier_repo / "configs" / "nopose.yaml").write_text(yaml.safe_dump(config))
+    assert not (classifier_repo / "out" / "pose.parquet").exists()
+    assert main(["run", "nopose"]) == 0
+    assert "trajectory+box, held out by clip: +-2:" in capsys.readouterr().out
+    (classifier_repo / "out").mkdir(exist_ok=True)
+    pd.DataFrame(columns=POSE_COLUMNS).to_parquet(classifier_repo / "out" / "pose.parquet")
+    assert main(["run", "with_pose"]) == 0
+    a = pd.read_parquet(classifier_repo / "out" / "nopose" / "frame_scores.parquet")
+    b = pd.read_parquet(classifier_repo / "out" / "b5" / "frame_scores.parquet")
+    pd.testing.assert_frame_equal(a, b)
+
+
+@pytest.mark.parametrize(
+    ("groups", "diagnostic"),
+    [(["trajectory", "proximity"], ["trajectory"]), (["trajectory", "box"], ["pose"])],
+)
+def test_a_config_reading_poses_needs_the_pose_table(
+    groups: list[str], diagnostic: list[str]
+) -> None:
+    raw = _config("gt")
+    del raw["paths"]["pose"]
+    raw["classifier"]["feature_groups"] = groups
+    raw["classifier"]["diagnostics"] = [
+        {"name": "d", "feature_groups": diagnostic, "fold_by": "match"}
+    ]
+    with pytest.raises(ValueError, match="need paths.pose"):
+        ClassifierRunConfig.from_dict("x", raw)
+
+
 def test_run_refuses_a_classifier_output_under_data(
     classifier_repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

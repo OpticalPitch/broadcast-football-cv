@@ -86,7 +86,7 @@ def _features(
 def test_columns_are_the_two_groups_and_cover_the_window_only() -> None:
     table = frame_features(WINDOW, _series(_kink()), None, _pose_rows([]), {}, CONTACT, PROX, CFG)
     groups = feature_groups(CFG)
-    assert list(groups) == ["trajectory", "proximity"]
+    assert list(groups) == ["trajectory", "proximity", "pose", "box"]
     assert list(table.columns) == ["frame_idx", *groups["trajectory"], *groups["proximity"]]
     assert feature_columns(CFG) == list(table.columns[1:])
     assert len(set(table.columns)) == len(table.columns)
@@ -239,3 +239,29 @@ def test_frame_targets_mark_the_frames_around_each_label() -> None:
     assert frames[target].tolist() == [10, 11, 12, 13, 14, 18, 19, 20, 21, 22, 23]
     assert frame_targets(frames, [12], radius=0).sum() == 1
     assert not frame_targets(frames, [], radius=2).any()
+
+
+def test_pose_and_box_are_the_two_parts_of_proximity() -> None:
+    groups = feature_groups(CFG)
+    assert groups["box"] == ["box_dist", "box_dist_2", "ball_height_in_box"]
+    assert sorted(groups["pose"] + groups["box"]) == sorted(groups["proximity"])
+    assert not set(groups["pose"]) & set(groups["box"])
+    assert len(groups["pose"]) == 11
+    # The table keeps its columns: trajectory then proximity, as before the L1 pose round.
+    assert feature_columns(CFG) == groups["trajectory"] + groups["proximity"]
+
+
+def test_the_columns_without_pose_do_not_read_the_pose_table() -> None:
+    xy = _kink()
+    players, boxes = [], {}
+    for frame in range(25, 40):
+        x, y = xy[frame - 1]
+        players += [(frame, 4, x + 12, y), (frame, 9, x + 40, y + 5)]
+        boxes[frame] = [_box(4, x + 12, y), _box(9, x + 40, y + 5)]
+    groups = feature_groups(CFG)
+    with_pose = _features(_series(xy), _pose_rows(players), boxes)
+    without = _features(_series(xy), None, boxes)
+    kept = groups["trajectory"] + groups["box"]
+    pd.testing.assert_frame_equal(with_pose[kept], without[kept])
+    assert with_pose["box_dist"].notna().any()
+    assert with_pose["foot_dist"].notna().any() and without["foot_dist"].isna().all()

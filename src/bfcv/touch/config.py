@@ -673,7 +673,12 @@ def _model(d: Mapping[str, Any]) -> ModelConfig:
 
 
 FOLD_UNITS = ("clip", "match")
-FEATURE_GROUP_NAMES = ("trajectory", "proximity")
+FEATURE_GROUP_NAMES = ("trajectory", "proximity", "pose", "box")
+# Groups that read the pose table: ``pose`` and ``box`` are the two parts of
+# ``proximity`` (L1 pose round), so ``proximity`` needs poses too.
+POSE_FEATURE_GROUPS = ("proximity", "pose")
+# Groups of the attribution ranker, as ``bfcv.touch.attribution.ATTRIBUTION_FEATURE_GROUPS``.
+ATTRIBUTION_GROUP_NAMES = ("box", "size", "motion", "pose")
 
 
 def _fold_by(value: Any) -> str:
@@ -802,7 +807,8 @@ class ClassifierRunConfig:
             ``track``, relative to the repo root.
         camera_motion: camera motion table (``bfcv.touch.camera_motion``), relative to
             the repo root; None takes the trajectory features in image pixels.
-        pose: pose table (``bfcv.touch.run.POSE_COLUMNS``), relative to the repo root.
+        pose: pose table (``bfcv.touch.run.POSE_COLUMNS``), relative to the repo root;
+            None for a run whose feature groups read no pose (L1 pose round).
         pad_frames: frames before and after a window that the ground-truth ball covers,
             as in ``ContactRunConfig``.
         contact: trajectory settings of the features. ``half_window`` is the first of
@@ -831,7 +837,7 @@ class ClassifierRunConfig:
     ball: str
     ball_track: Path | None
     camera_motion: Path | None
-    pose: Path
+    pose: Path | None
     pad_frames: int
     contact: ContactConfig
     proximity: ProximityConfig
@@ -855,6 +861,18 @@ class ClassifierRunConfig:
             raise ValueError("paths.ball_track is set if and only if ball.source is track")
         features = FeatureConfig.from_dict(d["features"])
         classifier = ClassifierConfig.from_dict(d["classifier"])
+        pose = paths.get("pose")
+        reads_pose = {
+            g
+            for groups in (
+                classifier.feature_groups,
+                *(x.feature_groups for x in classifier.diagnostics),
+            )
+            for g in groups
+            if g in POSE_FEATURE_GROUPS
+        }
+        if pose is None and reads_pose:
+            raise ValueError(f"feature groups {sorted(reads_pose)} need paths.pose")
         score = d["score"]
         radii = tuple(sorted(int(r) for r in score["touch_radii"]))
         if classifier.threshold_radius not in radii:
@@ -873,7 +891,7 @@ class ClassifierRunConfig:
             ball=ball,
             ball_track=None if ball_track is None else Path(ball_track),
             camera_motion=None if camera_motion is None else Path(camera_motion),
-            pose=Path(paths["pose"]),
+            pose=None if pose is None else Path(pose),
             pad_frames=int(ball_cfg["pad_frames"]),
             contact=ContactConfig(
                 half_window=features.half_windows[0],
@@ -1062,6 +1080,8 @@ class AttributionConfig:
             diameter over box height.
         fold_by: ``clip`` or ``match``, the unit held out together.
         model: model settings.
+        feature_groups: groups of ``ATTRIBUTION_FEATURE_GROUPS`` the ranker sees, in
+            that order; all four by default.
     """
 
     n_candidates: int
@@ -1074,6 +1094,7 @@ class AttributionConfig:
     player_height_m: float
     fold_by: str
     model: HistGbConfig
+    feature_groups: tuple[str, ...] = ATTRIBUTION_GROUP_NAMES
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> AttributionConfig:
@@ -1082,6 +1103,12 @@ class AttributionConfig:
             raise ValueError("attribution.train_offsets must contain 0, the label frame")
         if int(d["n_candidates"]) < 2:
             raise ValueError("attribution.n_candidates must be at least 2")
+        groups = tuple(str(g) for g in d.get("feature_groups", ATTRIBUTION_GROUP_NAMES))
+        if not groups or any(g not in ATTRIBUTION_GROUP_NAMES for g in groups):
+            raise ValueError(
+                f"attribution.feature_groups must be taken from {ATTRIBUTION_GROUP_NAMES}, "
+                f"not {groups}"
+            )
         return cls(
             n_candidates=int(d["n_candidates"]),
             train_offsets=offsets,
@@ -1093,6 +1120,7 @@ class AttributionConfig:
             player_height_m=float(d["player_height_m"]),
             fold_by=_fold_by(d["fold_by"]),
             model=HistGbConfig.from_dict(d["model"]),
+            feature_groups=tuple(g for g in ATTRIBUTION_GROUP_NAMES if g in groups),
         )
 
 
@@ -1150,7 +1178,7 @@ class AttributionRunConfig:
     ball: str
     ball_track: Path | None
     camera_motion: Path | None
-    pose: Path
+    pose: Path | None
     pad_frames: int
     contact: ContactConfig
     proximity: ProximityConfig
@@ -1179,6 +1207,10 @@ class AttributionRunConfig:
             raise ValueError("score.pass_rule.radius must be one of score.touch_radii")
         low, high = (float(v) for v in d["proximity"]["height_ratio"])
         kicks = paths.get("kicks")
+        attribution = AttributionConfig.from_dict(d["attribution"])
+        pose = paths.get("pose")
+        if pose is None and "pose" in attribution.feature_groups:
+            raise ValueError("attribution.feature_groups with pose need paths.pose")
         return cls(
             name=name,
             pipeline_boxes=PipelineBoxes.from_optional(d),
@@ -1189,7 +1221,7 @@ class AttributionRunConfig:
             ball=ball,
             ball_track=None if ball_track is None else Path(ball_track),
             camera_motion=None if camera_motion is None else Path(camera_motion),
-            pose=Path(paths["pose"]),
+            pose=None if pose is None else Path(pose),
             pad_frames=int(ball_cfg["pad_frames"]),
             contact=ContactConfig(
                 half_window=int(ball_cfg["half_window"]),
@@ -1207,7 +1239,7 @@ class AttributionRunConfig:
             ),
             input_touches=Path(paths["input_touches"]),
             kicks=None if kicks is None else Path(kicks),
-            attribution=AttributionConfig.from_dict(d["attribution"]),
+            attribution=attribution,
             touch_radii=radii,
             results_dir=Path(score["results_dir"]),
             pass_rule=None

@@ -5,7 +5,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from bfcv.touch.ball_boxes import load_ball_boxes, top_box_positions
+from bfcv.interfaces import Detections
+from bfcv.touch.ball_boxes import (
+    cache_path,
+    detect_ball_boxes,
+    load_ball_boxes,
+    save_ball_boxes,
+    top_box_positions,
+)
 
 
 def _save(path: Path) -> None:
@@ -56,3 +63,51 @@ def test_top_box_positions_takes_the_best_box_from_the_score_floor(tmp_path: Pat
     assert xy[1].tolist() == [110.0, 105.0]  # frame 4: the 0.6 box, not the 0.3 box
     assert np.isnan(xy[[0, 2, 3]]).all()  # frame 6 has only a 0.1 box
     assert top_box_positions(detections, frames, 0.05)[3].tolist() == [55.0, 55.0]
+
+
+# The writer of the pre-work (b3_ball_box_cache).
+
+
+class _FakeBallDetector:
+    """One box per even frame at (frame, frame), score frame / 100."""
+
+    def __init__(self) -> None:
+        self.seen: list[int] = []
+
+    def detect(self, image: np.ndarray, frame_idx: int) -> Detections:
+        self.seen.append(frame_idx)
+        n = 1 if frame_idx % 2 == 0 else 0
+        f = float(frame_idx)
+        return Detections(
+            frame_idx=np.full(n, frame_idx, dtype=np.int64),
+            bbox_xyxy_px=np.array([[f, f, f + 10, f + 10]] * n, dtype=float).reshape(-1, 4),
+            score=np.full(n, frame_idx / 100),
+            class_id=np.full(n, 1, dtype=np.int64),
+        )
+
+
+def _image(frame: int) -> np.ndarray | None:
+    return None if frame == 5 else np.zeros((4, 4, 3), dtype=np.uint8)
+
+
+def test_detect_ball_boxes_writes_what_the_loader_reads(tmp_path: Path) -> None:
+    detector = _FakeBallDetector()
+    arrays = detect_ball_boxes(detector, [3, 4, 5, 6], _image)
+    assert detector.seen == [3, 4, 6]  # frame 5 has no image and is not run
+    assert arrays["run_frames"].tolist() == [3, 4, 6]
+    assert arrays["load_s"].shape == arrays["detect_s"].shape == (3,)
+    save_ball_boxes(cache_path(tmp_path / "cache", "SNGS-1", "full1280"), arrays)
+    detections, frames = load_ball_boxes(tmp_path / "cache", "SNGS-1", "full1280", class_id=1)
+    assert frames.tolist() == [3, 4, 6]
+    assert detections.frame_idx.tolist() == [4, 6]
+    assert detections.bbox_xyxy_px.tolist() == [[4, 4, 14, 14], [6, 6, 16, 16]]
+    assert detections.score.tolist() == [0.04, 0.06]
+
+
+def test_detect_ball_boxes_on_a_clip_without_any_box(tmp_path: Path) -> None:
+    arrays = detect_ball_boxes(_FakeBallDetector(), [3, 5], _image)
+    assert arrays["run_frames"].tolist() == [3]
+    assert arrays["det_bbox"].shape == (0, 4) and len(arrays["det_frame"]) == 0
+    save_ball_boxes(tmp_path / "x__v.npz", arrays)
+    detections, _ = load_ball_boxes(tmp_path, "x", "v", class_id=1)
+    assert len(detections) == 0

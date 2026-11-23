@@ -18,8 +18,8 @@ touch_labels:
 
 ball_boxes:
   # <clip_id>__<variant>.npz per clip, written by the B3 pre-work (7 h of tiles on CPU,
-  # not rerun). Outside the repo; the windows are padded by 5 frames on both sides.
-  dir: ~/b3_ball_diag_cache
+  # not rerun). Gitignored under data/; the windows are padded by 5 frames on both sides.
+  dir: data/cache/b3_ball_boxes  # frozen input; `b3_ball_box_cache` rebuilds it into outputs/
   variant: tiles2x  # 640 px tiles upscaled 2x; full1280 leaves 34 to 40% in gaps > 5
   class_id: 1  # Soccana ball class, as ball_detector.classes
 

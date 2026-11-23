@@ -11,7 +11,7 @@ touch_labels:
   windows: data/labels/touch_windows.csv
 
 ball_boxes:  # only for the first detector frame of each clip, where the lead-in ends
-  dir: ~/b3_ball_diag_cache
+  dir: data/cache/b3_ball_boxes  # frozen input; `b3_ball_box_cache` rebuilds it into outputs/
   variant: tiles2x
   class_id: 1
 

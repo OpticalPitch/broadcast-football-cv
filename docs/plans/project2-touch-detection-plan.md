@@ -2162,8 +2162,35 @@ Expected, written before the run: the attribution loses nothing (the NB diagnost
 Compute: upstream 2 to 3 hours (player boxes about an hour, poses about 10 minutes per ball), each arm minutes per config.
 
 - [x] Definitions and pass rule in this doc, bounds set by the owner (2026-11-23)
-- [ ] Feature groups `pose` and `box`, `attribution.feature_groups`, pose path optional, `nb_nopose_*` configs
-- [ ] Upstream rebuilt, both arms run and scored, numbers and the rule written back here
+- [x] Feature groups `pose` and `box`, `attribution.feature_groups`, pose path optional, `nb_nopose_*` configs (2026-11-23)
+- [x] Upstream rebuilt, both arms run and scored, numbers and the rule written back here (2026-11-23; rule not met on the touch F1)
+
+Result (upstream rebuilt 19:56 to 21:15 on 2026-11-23 from the unchanged configs on `f4d12d6`, both arms run and scored 21:15 to 21:35 on commit `2e0e34c`, clean tree, M5 Pro, High Power; `outputs/eval/nb_*__2e0e34ccec51.parquet`, logs in `outputs/l1_pose_round/`; self-check perfect in every eval; nothing was changed after the run). ±5 frames, all 33 clips, after the whole chain unless marked otherwise.
+
+| | Pipeline ball, with pose | without pose | change | Ground-truth ball, with pose | without pose | change |
+|---|---|---|---|---|---|---|
+| Detections | 409 | 397 | -12 | 401 | 390 | -11 |
+| Precision | 72.6% | 69.8% | -2.9 | 85.0% | 82.1% | -3.0 |
+| Recall | 76.0% | 70.8% | -5.1 | 87.2% | 81.8% | -5.4 |
+| **F1** | **74.2** | **70.3** | **-3.9** | 86.1 | 81.9 | -4.2 |
+| Detector alone, F1 (before kick and attribution) | 73.6 | 69.2 | -4.4 | 86.1 | 81.9 | -4.2 |
+| **Right player** | **77.5% (220 of 284)** | **79.3% (207 of 261)** | **+1.8** | 78.8% (256 of 325) | 79.9% (243 of 304) | +1.2 |
+| Right player: kick | 17 of 26 | 17 of 27 | | 20 of 30 | 20 of 30 | |
+| Right player: first contact | 10 of 14 | 8 of 14 | | 11 of 26 | 11 of 24 | |
+| Kick recall, corner / free kick | 12 of 17 / 16 of 16 | 13 of 17 / 16 of 16 | | | | |
+| First contact recall | 51.6% | 51.6% | | 93.5% | 87.1% | |
+
+| Rule, pipeline ball | With pose | Without pose | Change | Bound | |
+|---|---|---|---|---|---|
+| Touch F1 | 74.2 | 70.3 | -3.9 points | at most 2 under | no |
+| Right player | 77.5% | 79.3% | +1.8 points | at most 2 under | yes |
+
+**By the rule: not met, on the touch F1.** Without the pose features the chain finds touches 3.9 points of F1 worse on the pipeline ball (4.2 on the ground-truth ball); the bound was 2. As fixed beforehand: pose is needed for the product, and the RTMPose weights stay on the product path as a blocker. The next step is L1 option (b) or (d), its own decision.
+
+- **The pose works in the detector, not in the attribution.** The detector alone loses 4.4 and 4.2 points of F1, precision and recall both, recall more (5.1 and 5.4 points). The ranker without its pose group names the player as often or more often (+1.8 and +1.2 points), as the NB diagnostic had shown (79.2% against 78.8%) and as the diagnostic line of this run repeats (`nb_attr_track`: 77.8% without the pose features against 77.5% with them). The share of right players without pose is over fewer touches (261 against 284 with a labelled player found), so it is not a gain in named touches (207 against 220).
+- **What a replacement has to deliver**, read from the groups: foot and head positions of the two players nearest the ball, in their keypoint height, on the frames of a window. Not the full skeleton, not for every player, not for the attribution. That bounds option (b) or (d); it is a reading, not a decision.
+- **Reproduction of NB step B:** not exact. Pipeline ball with pose F1 74.2 against 73.3 and right player 77.5% against 78.8% (409 against 417 detections); ground-truth ball 86.1 against 85.5 and 78.8% against 80.6%. The ball track and the label bridge are as in October (round 3 hit 72.9% and 70.3%; 333 of 373 labelled players with a pipeline box). Where the difference comes from was not looked into: the player boxes and the poses were made again on another machine, and the October tables are not there to compare (the pose statistics of October were taken on the ground-truth boxes, median keypoint to box height 0.93; on the pipeline boxes now 0.89, which is not the same measurement). The rule compares the two arms of this run on the same tables, so it does not depend on this.
+- The attribution's own pass rule (the ranker at least 3 points over the nearest box) is not met by either arm, as in NB; it is not part of this round.
 
 ## Milestones
 

@@ -233,6 +233,63 @@ class TrackPassRule:
 
 
 @dataclass(frozen=True)
+class BallBoxCacheRunConfig:
+    """B3 pre-work: the ball detector over the padded touch label windows, raw boxes from
+    a score floor, one ``.npz`` per clip and variant (``bfcv.touch.ball_boxes``).
+
+    Attributes:
+        name: config name.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows: window file (``bfcv.touch.labels``), relative to the repo root; only
+            clips with a window run.
+        pipeline_config: pipeline config YAML whose ``ball_detector`` gives the weights,
+            the predict settings and the tiles, and whose ``seed`` is set; relative to the
+            repo root.
+        variants: variant name to the action class whose ``ball_detector`` tiles it runs
+            with, or None for the full frame.
+        conf_floor: boxes are kept from this score; thresholds come later.
+        pad_frames: frames run before and after each window.
+        out_dir: directory of the ``.npz`` files, relative to the repo root; never under
+            ``data/``. A file that exists is kept and not run again.
+    """
+
+    name: str
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    pipeline_config: Path
+    variants: Mapping[str, str | None]
+    conf_floor: float
+    pad_frames: int
+    out_dir: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> BallBoxCacheRunConfig:
+        section = d["ball_box_cache"]
+        variants = {
+            str(k): None if v is None else str(v) for k, v in dict(section["variants"]).items()
+        }
+        if not variants:
+            raise ValueError("ball_box_cache.variants must name at least one variant")
+        floor, pad = float(section["conf_floor"]), int(section["pad_frames"])
+        if not 0.0 <= floor < 1.0:
+            raise ValueError("ball_box_cache.conf_floor must be in [0, 1)")
+        if pad < 0:
+            raise ValueError("ball_box_cache.pad_frames must not be negative")
+        return cls(
+            name=name,
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            pipeline_config=Path(d["paths"]["pipeline_config"]),
+            variants=variants,
+            conf_floor=floor,
+            pad_frames=pad,
+            out_dir=Path(section["out_dir"]),
+        )
+
+
+@dataclass(frozen=True)
 class BallTrackRunConfig:
     """B3 ball track run over the touch label windows, from cached ball boxes.
 
@@ -240,7 +297,8 @@ class BallTrackRunConfig:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
-        boxes_dir: directory of the cached boxes (``bfcv.touch.ball_boxes``), ``~`` expanded.
+        boxes_dir: directory of the cached boxes (``bfcv.touch.ball_boxes``), relative to the
+            repo root or absolute, ``~`` expanded.
         variant: detector variant of the cache.
         class_id: detector class id of the ball.
         track: tracker settings.

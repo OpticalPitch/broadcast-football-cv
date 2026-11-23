@@ -12,6 +12,7 @@ import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -115,6 +116,7 @@ from bfcv.pipeline import (
     PipelineConfig,
     Stages,
     build_stages,
+    load_config,
     run_clip,
     run_pipeline,
     team_assigner,
@@ -160,7 +162,13 @@ from bfcv.touch.attribution import (
     pose_rule_pick,
     training_rows,
 )
-from bfcv.touch.ball_boxes import load_ball_boxes, top_box_positions
+from bfcv.touch.ball_boxes import (
+    cache_path,
+    detect_ball_boxes,
+    load_ball_boxes,
+    save_ball_boxes,
+    top_box_positions,
+)
 from bfcv.touch.ball_series import BallSeries, from_gt, from_track_rows
 from bfcv.touch.ball_track import ChainBallTracker, track_rows
 from bfcv.touch.ball_track_eval import TrackCounts, count_clip
@@ -182,6 +190,7 @@ from bfcv.touch.classifier import (
 )
 from bfcv.touch.config import (
     AttributionRunConfig,
+    BallBoxCacheRunConfig,
     BallTrackRunConfig,
     CameraMotionRunConfig,
     ClassifierRunConfig,
@@ -405,6 +414,8 @@ def _run(config: str) -> int:
         return _run_camera_motion(CameraMotionRunConfig.from_dict(path.stem, raw))
     if "pose" in raw:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
+    if "ball_box_cache" in raw:
+        return _run_ball_box_cache(BallBoxCacheRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
     if "detector_round" in raw:
@@ -2606,7 +2617,9 @@ def _run_camera_motion(cfg: CameraMotionRunConfig) -> int:
     tables: list[pd.DataFrame] = []
     for i, clip in enumerate(clips):
         try:
-            _, frames = load_ball_boxes(cfg.boxes_dir, clip.clip_id, cfg.variant, cfg.class_id)
+            _, frames = load_ball_boxes(
+                REPO_ROOT / cfg.boxes_dir, clip.clip_id, cfg.variant, cfg.class_id
+            )
         except FileNotFoundError as e:
             print(f"bfcv run: {e}", file=sys.stderr)
             return 1
@@ -2635,6 +2648,87 @@ def _run_camera_motion(cfg: CameraMotionRunConfig) -> int:
             f"{scope}: {len(rows)} frames, {len(valid)} of {pairs} frame pairs with motion, "
             f"median inliers {median:.0f}"
         )
+    return 0
+
+
+def _ball_cache_detectors(cfg: BallBoxCacheRunConfig, pipeline: PipelineConfig) -> dict:
+    """The ball detector of each cache variant: the pipeline's Soccana ``predict`` with the
+    cache's score floor, on tiles where the variant names an action that has them. The
+    variants are checked before any weights are loaded."""
+    ball = pipeline.ball_detector
+    if ball is None or ball.predict is None:
+        raise ValueError(f"{cfg.pipeline_config} has no Ultralytics ball_detector")
+    tiles = {}
+    for variant, action in cfg.variants.items():
+        if action is None:
+            tiles[variant] = None
+        elif action in ball.by_action and ball.by_action[action].tiles is not None:
+            tiles[variant] = ball.by_action[action].tiles
+        else:
+            raise ValueError(f"variant {variant}: {action!r} has no tiles in {cfg.pipeline_config}")
+    raw = UltralyticsDetector(
+        load_yolo(resolve_weights(pipeline.weights, local_files_only=True)),
+        replace(ball.predict, conf=cfg.conf_floor),
+    )
+    return {v: raw if t is None else TiledDetector(raw, t) for v, t in tiles.items()}
+
+
+def _run_ball_box_cache(cfg: BallBoxCacheRunConfig) -> int:
+    """B3 pre-work: raw ball boxes over the padded label windows, one file per clip and
+    variant. A file that exists is kept, so the run resumes."""
+    out_dir = REPO_ROOT / cfg.out_dir
+    if out_dir.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: ball box cache must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    clips = sorted(
+        (c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows),
+        key=lambda c: c.clip_id,
+    )
+    if not clips:
+        print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
+        return 1
+    pipeline = load_config(REPO_ROOT / cfg.pipeline_config)
+    set_deterministic(pipeline.seed)
+    try:
+        detectors = _ball_cache_detectors(cfg, pipeline)
+    except ValueError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    print(
+        f"config {cfg.name}  clips {len(clips)}  variants {', '.join(cfg.variants)}  "
+        f"score from {cfg.conf_floor}",
+        flush=True,
+    )
+    for variant, detector in detectors.items():
+        for clip in clips:
+            out = cache_path(out_dir, clip.clip_id, variant)
+            if out.is_file():
+                print(f"  {variant} {clip.clip_id}: cached", flush=True)
+                continue
+            window = windows[clip.clip_id]
+            known = frame_image_ids(load_labels(clip.clip_path))
+            frames = [
+                f
+                for f in range(
+                    window.start_frame - cfg.pad_frames, window.end_frame + cfg.pad_frames + 1
+                )
+                if f in known
+            ]
+            arrays = detect_ball_boxes(detector, frames, partial(load_frame, clip.clip_path))
+            save_ball_boxes(out, arrays)
+            print(
+                f"  {variant} {clip.clip_id} ({clip.action_class}): {len(arrays['run_frames'])} "
+                f"frames, {len(arrays['det_frame'])} boxes, "
+                f"{arrays['detect_s'].sum():.0f} s detect",
+                flush=True,
+            )
+    print(f"wrote: {cfg.out_dir}")
     return 0
 
 
@@ -2672,7 +2766,7 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     for clip in clips:
         try:
             detections, frames = load_ball_boxes(
-                cfg.boxes_dir, clip.clip_id, cfg.variant, cfg.class_id
+                REPO_ROOT / cfg.boxes_dir, clip.clip_id, cfg.variant, cfg.class_id
             )
         except FileNotFoundError as e:
             print(f"bfcv run: {e}", file=sys.stderr)
@@ -3213,7 +3307,7 @@ def _run_rest_kick(cfg: RestKickRunConfig) -> int:
     for i, clip in enumerate(clips):
         try:
             detections, frames = load_ball_boxes(
-                track_cfg.boxes_dir, clip.clip_id, track_cfg.variant, track_cfg.class_id
+                REPO_ROOT / track_cfg.boxes_dir, clip.clip_id, track_cfg.variant, track_cfg.class_id
             )
         except FileNotFoundError as e:
             print(f"bfcv run: {e}", file=sys.stderr)
@@ -3970,6 +4064,9 @@ def _eval(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "ball_box_cache" in raw:
+        print(f"bfcv eval: {config} writes a box cache and has nothing to score", file=sys.stderr)
+        return 1
     if "window_calib" in raw:
         return _eval_window_calib(WindowCalibRunConfig.from_dict(path.stem, raw))
     if "window_teams" in raw:

@@ -1,7 +1,7 @@
-# A6 PR 6: system S2 of round R2, set 2 (Project 1 plan, A6). l1_rfdetr_medium (S1) value
-# for value, but for the fine-tuned weights, their class map, the merge of a player and a
-# goalkeeper box of one person, and the output paths. Prepared 2026-11-22; the weights
-# checksum and the resolution are set once the PR 5 run is taken; nothing has run.
+# A6 PR 6: system S2 of round R2, set 2 (Project 1 plan, A6). l1_rfdetr_medium_1120 (S1 of
+# set 2) value for value, but for the fine-tuned weights, their class map, the merge of a
+# player and a goalkeeper box of one person, and the output paths. Prepared 2026-11-22,
+# weights pinned 2026-11-23; nothing has run.
 # The fine-tuned weights are research only (docs/licensing.md); set 2 runs on SoccerNet
 # frames and describes the research pipeline, not a product.
 # Needs the dependency group: `uv sync --group rfdetr`.
@@ -51,12 +51,12 @@ ball_detector:  # A2 ball stage on the same model; tiles and gates as a2_team_co
 detector:  # L1 option (b): RF-DETR behind `Detector`, standalone ByteTrack behind `Tracker`
   backend: rfdetr
   weights:
-    # checkpoint_best_total.pth of the training run taken at PR 5, copied by hand under
-    # RFDETR_WEIGHTS_DIR (.env) as this file, the same file as S2 in a6_r2. The sha256 is
-    # the one its run card names; not pinned until the run is taken, so no run starts.
-    file: a6_train_rfdetr_medium.pth
-    sha256: null
-  resolution: null  # the training resolution of the run taken, set with the checksum
+    # checkpoint_best_total.pth of a6_train_rfdetr_medium_1120, the run taken at PR 5,
+    # copied by hand under RFDETR_WEIGHTS_DIR (.env) as this file, the same file as S2 in
+    # a6_r2. The sha256 is the one its run card names. Pinned 2026-11-23.
+    file: a6_train_rfdetr_medium_1120.pth
+    sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+  resolution: 1120  # the training resolution
   # Model class id to pipeline class id. The fine-tuned checkpoint answers in 0-based ids
   # in the order of the dataset's categories: 0 player, 1 goalkeeper, 2 referee, 3 ball
   # (read on the 576 px checkpoint, 2026-11-22). Goalkeepers are players in the pipeline.

@@ -1110,7 +1110,7 @@ What follows for this plan:
 - [ ] Calibration: segmenter replacement trained on owned and synthetic frames
 - [ ] Pose: Body7 terms read, or pose dropped after a measured round
   - [x] Body7 terms read on 2026-11-23, per dataset in `docs/licensing.md`, Table 4. MPII forbids commercial use in writing ("Commercial use is not allowed due to the fact that the authors do not have the copyright for the images themselves"); AI Challenger, CrowdPose, sub-JHMDB, Halpe and PoseTrack18 state no terms that could be read (three of the sites are unreachable); COCO leaves its images to the photographers. The weights state no licence of their own, and the rtmlib maintainer defers to the datasets. **Option (a) ends with the weights a blocker**; the pose question is left to option (c), the measured round, and failing that to (b) or (d)
-  - [ ] Option (c): the touch chain without the pose features, a disclosed round in the Project 2 plan
+  - [ ] Option (c): the touch chain without the pose features, a disclosed round in the Project 2 plan ("L1 pose round", definitions and bounds of 2 points F1 and 2 points right player set 2026-11-23)
 - [ ] Touch models retrained on owned footage
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use

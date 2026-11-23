@@ -9,7 +9,7 @@ Project 1 at M2 (ball tracker with velocity and acceleration stable).
 ## Constraints
 
 - Same rules as Project 1.
-- Pose and depth models must be permissively licensed (rtmlib/RTMPose, Depth Anything V2 Small, both Apache 2.0).
+- Pose and depth models must be permissively licensed (rtmlib/RTMPose, Depth Anything V2 Small, both Apache 2.0). That holds for the code; the RTMPose Body7 weights are a blocker on the product path since 2026-11-23, as MPII in their training data forbids commercial use (`docs/licensing.md`, Table 4).
 
 ## Eval additions
 
@@ -140,7 +140,7 @@ Result 2026-10-04, all 33 windows:
 - Frames without a ground-truth ball box get no pose. Every frame with a ball box has a player box; a few have only one.
 - 20 ms per pose on CPU, about 11 min of pose time for all windows.
 - Known limit: for a player cut off by the frame edge or mostly hidden, the model still returns a full skeleton, so the keypoint height can exceed the box height several times over (seen: 24 px box, 81 px keypoint height). B3 needs a bound on the ratio before it normalises by this height.
-- Licence: rtmlib is Apache 2.0, ONNX Runtime MIT. The weights are trained on AI Challenger, MS COCO, CrowdPose, MPII, sub-JHMDB, Halpe and PoseTrack18 (https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose); the terms of these datasets are not checked yet, so the weights count as unclear for commercial use.
+- Licence: rtmlib is Apache 2.0, ONNX Runtime MIT. The weights are trained on AI Challenger, MS COCO, CrowdPose, MPII, sub-JHMDB, Halpe and PoseTrack18 (https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose); the terms of these datasets were not checked then, so the weights counted as unclear for commercial use. Read 2026-11-23: MPII forbids commercial use, so the weights are a blocker for the product (`docs/licensing.md`, Table 4).
 
 ## B3 step 1: ball track over the label windows
 

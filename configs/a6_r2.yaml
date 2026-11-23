@@ -69,18 +69,21 @@ detector_round:
       weights:
         file: rf-detr-medium.pth  # under RFDETR_WEIGHTS_DIR, downloaded by hand
         sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # pinned 2026-11-16
-      resolution: null  # the checkpoint's own, 576
+      # The training resolution of S2 (R2: the same input resolution for S1 and S2), set
+      # 2026-11-23 when the 1120 px run was taken at PR 5; the checkpoint's own is 576.
+      resolution: 1120
       class_names: {1: person, 37: ball}  # COCO: person, sports ball
       agnostic_nms_iou: null  # one person class, nothing to merge
       thresholds: null  # best F1 on the val match
-    S2:  # the same, fine-tuned by a6_train_rfdetr_medium
+    S2:  # the same, fine-tuned by a6_train_rfdetr_medium_1120
       backend: rfdetr
       weights:
-        # The checkpoint with the best validation mAP of the training run, copied under
-        # RFDETR_WEIGHTS_DIR; the sha256 is the one its run card names.
-        file: a6_train_rfdetr_medium.pth
-        sha256: null
-      resolution: null  # the training resolution, fixed before the round
+        # checkpoint_best_total.pth of a6_train_rfdetr_medium_1120, the run taken at PR 5
+        # (better validation mAP than 576 px), copied under RFDETR_WEIGHTS_DIR; the sha256
+        # is the one its run card names. Pinned 2026-11-23.
+        file: a6_train_rfdetr_medium_1120.pth
+        sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+      resolution: 1120  # the training resolution
       # The fine-tuned checkpoint answers in 0-based ids in the order of the dataset's
       # categories, not in the category ids 1 to 4: read on 2026-11-22 from the 576 px
       # checkpoint on valid frames, before any run of the round (Project 1 plan, PR 6).
@@ -98,7 +101,7 @@ detector_round:
     ball_recall_max_drop: 3.0
 
   # Set 2, the 33-clip SoccerNet cohort: `bfcv run` and `bfcv eval` of a2_team_colour
-  # (S0), l1_rfdetr_medium (S1) and the same on the fine-tuned weights (S2). The results
+  # (S0), l1_rfdetr_medium_1120 (S1) and l1_rfdetr_medium_a6 (S2). The results
   # tables are named here once they exist; until then the round stays open. Set 2 is
   # measured on SoccerNet frames and describes the research pipeline, not a product.
   set2:

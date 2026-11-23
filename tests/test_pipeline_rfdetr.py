@@ -59,11 +59,28 @@ def test_the_l1_config_loads_with_its_backend() -> None:
     assert backend.tracker.track_activation_threshold == backend.player.threshold
 
 
+S2_WEIGHTS_SHA256 = "b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b"
+
+
+def test_the_s1_config_of_set_2_is_l1_at_the_training_resolution_of_s2() -> None:
+    """R2 (A6, PR 6): S1 runs at the input resolution of S2, 1120 px since the 1120 px run
+    was taken at PR 5 (2026-11-23); `l1_rfdetr_medium` stays at the checkpoint's own."""
+    l1, s1 = _raw("l1_rfdetr_medium"), _raw("l1_rfdetr_medium_1120")
+    changed = {k for k in l1.keys() | s1.keys() if l1.get(k) != s1.get(k)}
+    assert changed == {"detector", "outputs"}
+    keys = l1["detector"].keys() | s1["detector"].keys()
+    assert {k for k in keys if l1["detector"].get(k) != s1["detector"].get(k)} == {"resolution"}
+    assert all(v.startswith("outputs/l1_rfdetr_medium_1120/") for v in s1["outputs"].values())
+    cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium_1120.yaml")
+    assert cfg.detector is not None and cfg.detector.resolution == 1120
+    assert load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium.yaml").detector.resolution is None
+
+
 def test_the_s2_config_of_set_2_is_s1_with_the_fine_tuned_weights() -> None:
     """R2 (A6, PR 6): S1 and S2 share size, input resolution and tracker settings, so
-    `l1_rfdetr_medium_a6` differs from `l1_rfdetr_medium` only in its detector weights,
-    class map, merge, resolution, the comment on the player classes and its outputs."""
-    s1, s2 = _raw("l1_rfdetr_medium"), _raw("l1_rfdetr_medium_a6")
+    `l1_rfdetr_medium_a6` differs from `l1_rfdetr_medium_1120` only in its detector
+    weights, class map, merge, the comment on the player classes and its outputs."""
+    s1, s2 = _raw("l1_rfdetr_medium_1120"), _raw("l1_rfdetr_medium_a6")
     changed = {k for k in s1.keys() | s2.keys() if s1.get(k) != s2.get(k)}
     assert changed == {"detector", "outputs"}
     keys = s1["detector"].keys() | s2["detector"].keys()
@@ -73,13 +90,13 @@ def test_the_s2_config_of_set_2_is_s1_with_the_fine_tuned_weights() -> None:
     assert all(v.startswith("outputs/l1_rfdetr_medium_a6/") for v in s2["outputs"].values())
     cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml")
     backend = cfg.detector
-    assert backend is not None and backend.weights.file == "a6_train_rfdetr_medium.pth"
+    assert backend is not None and backend.weights.file == "a6_train_rfdetr_medium_1120.pth"
     # 0-based ids of the fine-tuned checkpoint: goalkeeper into player, ball, referee.
     assert backend.player.class_map == {0: 0, 1: 0, 2: 2, 3: 1}
     assert backend.player.classes == (cfg.player_class, cfg.referee_class)
     assert backend.ball.classes == (1,)
-    # Set with the run taken at PR 5: nothing runs before.
-    assert backend.weights.sha256 is None and backend.resolution is None
+    # checkpoint_best_total.pth of the run taken at PR 5, pinned 2026-11-23.
+    assert backend.weights.sha256 == S2_WEIGHTS_SHA256 and backend.resolution == 1120
     # Owner decision of 2026-11-22, the same in S2 of a6_r2; the ball line merges nothing.
     assert backend.player.agnostic_nms_iou == 0.7 and backend.ball.agnostic_nms_iou is None
 

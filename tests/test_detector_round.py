@@ -163,6 +163,8 @@ def _raw(dataset_sha256: str | None = None) -> dict[str, Any]:
     section = raw["detector_round"]
     section["dataset"], section["out_dir"], section["results_dir"] = "out/ds", "out/r2", "out/eval"
     section["dataset_sha256"] = dataset_sha256
+    # The repo names the real set 2 tables; the synthetic repo has none until a test writes them.
+    section["set2"]["results"] = {name: None for name in section["set2"]["results"]}
     return raw
 
 
@@ -198,7 +200,13 @@ def test_the_round_config_of_the_repo_is_the_fixed_round() -> None:
     assert (rule.player_recall_max_drop, rule.person_ap50_max_drop) == (1.0, 1.0)
     assert rule.ball_recall_max_drop == 3.0
     assert (set2.clip_mae_max_rise, set2.pc_in_box_bias_max_rise) == (0.02, 0.02)
-    assert set2.autonomous_max_drop == 2 and set(set2.results.values()) == {None}
+    assert set2.autonomous_max_drop == 2
+    # Named after the set 2 runs at ca70702 (2026-11-23).
+    assert {k: None if v is None else str(v) for k, v in set2.results.items()} == {
+        "S0": "outputs/eval/a2_team_colour__ca7070253f0c.parquet",
+        "S1": "outputs/eval/l1_rfdetr_medium_1120__ca7070253f0c.parquet",
+        "S2": "outputs/eval/l1_rfdetr_medium_a6__ca7070253f0c.parquet",
+    }
     assert cfg.ball_radius_diameters == 1.0 and cfg.ball_size_bins_px == (8, 12, 20)
     assert cfg.match_iou == 0.5 and cfg.ignore_min_share == 0.5
     # S0 runs at the pipeline's thresholds; S1 and S2 get theirs on the val match.

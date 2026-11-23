@@ -465,9 +465,37 @@ Goldens, run 2026-11-16 on `main` at `ba8bbc2`, after PRs 2 to 7 were merged wit
     - Done 2026-11-23 with the 1120 px run: once the run is taken (PR 5): copy its `checkpoint_best_total.pth` under `RFDETR_WEIGHTS_DIR`, pin its sha256 and its training resolution in S2 of `a6_r2` and in `l1_rfdetr_medium_a6`. If 1120 px is taken: S1 runs at 1120 px too, `resolution: 1120` in S1 of `a6_r2` and a set 2 config `l1_rfdetr_medium_1120` (S1 at 1120 px, `l1_rfdetr_medium` stays as it is), and the path in the licence row of the fine-tuned weights
   - [x] Metric functions for set 1 (2026-11-16, `src/bfcv/eval/detection.py`, own code on NumPy): COCO average precision, counts at an operating threshold, ball recall by size with the centre rule, merged classes. The AP agrees with pycocotools on random boxes at all ten IoU levels
   - [x] Run kind of the round (2026-11-16): a config with a top-level `detector_round:` section, `src/bfcv/eval/detector_round.py`, config `a6_r2`. `bfcv run a6_r2` writes the boxes of each system on the val and the test split to `outputs/a6_r2/predictions/<system>.parquet`, three lines per system (its person classes, the ball on the full frame, the ball on tiles), every box from the score floor up, with a card of what they were made with; a system that has its table is not run again, and boxes made on another dataset or under other settings are refused. `bfcv eval a6_r2` chooses the thresholds on the val match, scores the test matches pooled and per match, writes the results table and prints the pass rule line by line. It refuses to score while a system has no boxes, so the test split is scored with all three at once. Both refuse a dataset that is not checked, frozen and the one pinned in the config, and a frame or label file that differs from the manifest. Tests on a synthetic dataset with scripted detectors (21); nothing was run on real frames
-  - [ ] Set 1, the held-out matches of this footage with the corrected labels: AP per class, player recall, ball recall by ball size in pixels
-  - [ ] Set 2, the 33-clip SoccerNet cohort through the existing six checks
-  - [ ] Results, "not met" included, written back here, the two sets apart; then the L1 detector decision (T6)
+  - [x] Set 1, the held-out matches of this footage with the corrected labels: AP per class, player recall, ball recall by ball size in pixels (run 2026-11-23, results below)
+  - [x] Set 2, the 33-clip SoccerNet cohort through the existing six checks (run 2026-11-23, results below)
+  - [x] Results, "not met" included, written back here, the two sets apart (2026-11-23, below); then the L1 detector decision (T6), open, the owner's
+  - **Run 2026-11-23** on the M5 Pro, `num_threads` 8, CPU, all from main at ca70702 with a clean tree. Set 1: `bfcv run a6_r2` (S0 7 min, S1 35 min, S2 37 min; 15901, 106913 and 95778 boxes from the score floor up), then `bfcv eval a6_r2`. Set 2: run and eval of `a2_team_colour`, `l1_rfdetr_medium_1120` and `l1_rfdetr_medium_a6`, the tables named in `set2.results` at 48db57c, then `bfcv eval a6_r2` again: set 1 came out identical, and the round table is `outputs/eval/a6_r2__48db57c316d8.parquet`. The S1 and S2 pipeline runs printed RuntimeWarnings from the Kalman filter of the `trackers` package (divide by zero, overflow and invalid value in matmul, about once per clip); every clip ran and gave detections, the cause is not looked into
+  - **Result: round NOT met.** Set 1 not met, on player recall; set 2 not met, on the clip MAE of `pc_at_ball`. Every other judged line is met
+  - **Set 1**, test split, three Wyscout matches pooled. Operating thresholds chosen on valid by best F1: S1 person 0.47, ball 0.57, tiles 0.55; S2 person 0.74, ball 0.22, tiles 0.38; S0 fixed at 0.25. Research dataset, not a product measurement:
+
+    | Line | S0 Soccana | S1 COCO | S2 fine-tuned | S2 against S0 | Bound | |
+    |---|---|---|---|---|---|---|
+    | Player recall | 0.994 | 0.941 | 0.962 | −3.16 points | −1 | **not met** |
+    | Person AP50 | 0.988 | 0.970 | 0.989 | +0.04 | −1 | met |
+    | Ball recall | 0.546 | 0.479 | 0.646 | +10.0 | −3 | met |
+
+    - Reported: person precision 0.925, 0.972, 0.996; person AP50:95 0.964, 0.556, 0.824 (the test labels are corrections of Soccana boxes, so S0 sits on their edges); referee AP50 0.856 (S0), 0.903 (S2); player and goalkeeper AP50 0.987, 0.988; S2 goalkeeper AP50 0.000 (train holds no goalkeeper); ball AP50 0.543, 0.545, 0.661; ball recall by size, 12 to 19 px 0.564, 0.462, 0.692 (117 balls), 20 px and over 0.532, 0.494, 0.614 (158), 8 to 11 px 5 balls only, none under 8 px; tiles ball recall 0.654, 0.521, 0.646
+    - Per match the judged lines go the same way: S2's player recall 2.4 to 3.6 points under S0's, its ball recall 7 to 15 points over it, person AP50 level
+    - Read, not tested: S2's person AP50 equals S0's while its recall at the operating point does not, and its precision there is 0.996 against 0.925. The F1 rule put S2's person threshold at 0.74, and the recall line is judged at that threshold. Nothing is changed on that reading: the rule was fixed before the run
+  - **Set 2**, the 33-clip SoccerNet cohort, the six checks. Set 2 is home ground for S0 (Soccana has SoccerNet among its training sources) and SoccerNet frames describe the research pipeline, not a product:
+
+    | Line | S0 | S1 | S2 | S2 against S0 | Bound | |
+    |---|---|---|---|---|---|---|
+    | Clip MAE `pc_mean` | 0.089 | 0.116 | 0.082 | −0.007 | +0.02 | met |
+    | Clip MAE `pc_at_ball` | 0.131 | 0.254 | 0.174 | +0.043 | +0.02 | **not met** |
+    | Clip MAE `pc_in_box` | 0.157 | 0.159 | 0.138 | −0.019 | +0.02 | met |
+    | Clip MAE `pc_in_third` | 0.088 | 0.117 | 0.064 | −0.024 | +0.02 | met |
+    | Clip MAE `pc_area_gt_0p5` | 0.092 | 0.123 | 0.086 | −0.007 | +0.02 | met |
+    | `pc_in_box` bias, absolute | 0.087 | 0.067 | 0.073 | −0.014 | +0.02 | met |
+    | Clips with an autonomous ball | 28 | 28 | 29 | +1 | −2 | met |
+
+    - Reported: matched players over GT players 0.975, 0.648, 0.896, over pipeline players 0.855, 0.912, 0.966; median match distance 0.77, 0.67, 0.76 m; resting ball median error 0.94, 0.90, 0.93 m, none off by 5 m; ball track frame coverage 0.824, 0.845, 0.787; Spearman of `pc_in_third` 0.393, 0.237, 0.544
+    - S1 and S2 ran set 2 at the `conf` 0.25 of their pipeline configs, not at the thresholds set 1 chose on valid. Their configs call 0.25 a starting value "fixed on the val match before R2", the R2 definitions name no threshold for set 2; this was not settled before the run and is open for the owner (below)
+  - Open for the owner: the L1 detector decision (T6) on this result; whether the thresholds of set 2 should have been the ones of set 1, and if so a written decision on what follows (the round as run stands either way)
 
 Decisions that are the owner's, and when they fall due:
 

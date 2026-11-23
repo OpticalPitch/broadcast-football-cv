@@ -38,7 +38,9 @@ def feature_groups(cfg: FeatureConfig) -> dict[str, list[str]]:
     """The feature columns of ``frame_features`` per group, in table order.
 
     ``trajectory`` needs the ball positions only, ``proximity`` also the player boxes
-    and poses.
+    and poses. ``pose`` and ``box`` are the two parts of ``proximity``: the columns that
+    read the poses and the three that read only the boxes (L1 pose round). Groups name
+    membership; the table is ``trajectory`` then ``proximity`` (``feature_columns``).
     """
     trajectory: list[str] = []
     for hw in cfg.half_windows:
@@ -70,12 +72,19 @@ def feature_groups(cfg: FeatureConfig) -> dict[str, list[str]]:
         "ball_height_in_box",
         "pose_usable",
     ]
-    return {"trajectory": trajectory, "proximity": proximity}
+    box = ["box_dist", "box_dist_2", "ball_height_in_box"]
+    return {
+        "trajectory": trajectory,
+        "proximity": proximity,
+        "pose": [name for name in proximity if name not in box],
+        "box": box,
+    }
 
 
 def feature_columns(cfg: FeatureConfig) -> list[str]:
     """All feature columns of ``frame_features``, in table order."""
-    return [name for names in feature_groups(cfg).values() for name in names]
+    groups = feature_groups(cfg)
+    return groups["trajectory"] + groups["proximity"]
 
 
 def _shift(values: NDArray[np.float64], k: int) -> NDArray[np.float64]:

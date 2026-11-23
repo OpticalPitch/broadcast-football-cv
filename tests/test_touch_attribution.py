@@ -26,6 +26,7 @@ from bfcv.touch.attribution import (
 )
 from bfcv.touch.ball_series import BallSeries
 from bfcv.touch.config import (
+    ATTRIBUTION_GROUP_NAMES,
     AttributionConfig,
     AttributionPassRule,
     AttributionRunConfig,
@@ -330,6 +331,8 @@ def test_step_2_configs_differ_from_step_1_only_in_the_pose_and_the_outputs(ball
         ("attribution", "train_offsets", [1, 2], "train_offsets must contain 0"),
         ("attribution", "n_candidates", 1, "n_candidates must be at least 2"),
         ("paths", "ball_track", "x.parquet", "paths.ball_track is set if and only if"),
+        ("attribution", "feature_groups", ["depth"], "feature_groups must be taken from"),
+        ("attribution", "feature_groups", [], "feature_groups must be taken from"),
     ],
 )
 def test_config_errors(section: str, key: str, value: object, message: str) -> None:
@@ -337,6 +340,25 @@ def test_config_errors(section: str, key: str, value: object, message: str) -> N
     raw[section][key] = value
     with pytest.raises(ValueError, match=message):
         AttributionRunConfig.from_dict("x", raw)
+
+
+def test_feature_groups_default_to_all_and_keep_the_table_order() -> None:
+    assert ATTRIBUTION_GROUP_NAMES == tuple(ATTRIBUTION_FEATURE_GROUPS)
+    raw = _config("gt")
+    assert AttributionRunConfig.from_dict("x", raw).attribution.feature_groups == (
+        ATTRIBUTION_GROUP_NAMES
+    )
+    raw["attribution"]["feature_groups"] = ["motion", "box"]
+    assert AttributionRunConfig.from_dict("x", raw).attribution.feature_groups == (
+        "box",
+        "motion",
+    )
+    raw["attribution"]["feature_groups"] = ["box", "pose"]
+    del raw["paths"]["pose"]
+    with pytest.raises(ValueError, match="need paths.pose"):
+        AttributionRunConfig.from_dict("x", raw)
+    raw["attribution"]["feature_groups"] = ["box", "size", "motion"]
+    assert AttributionRunConfig.from_dict("x", raw).pose is None
 
 
 CLIPS = {"SNGS-1": "1", "SNGS-2": "2", "SNGS-3": "3"}
@@ -461,6 +483,23 @@ def test_run_and_eval_an_attribution_config(
         "pass rule +-5: attribution 100.0% (>= 3.0%: yes), first contact right 3 (>= 0: yes) -> met"
     ) in out
     assert "self-check, labels scored against themselves: ok" in out
+
+
+def test_a_run_without_the_pose_group_reads_no_pose_table(
+    attribution_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with open(attribution_repo / "configs" / "attr.yaml") as f:
+        config = yaml.safe_load(f)
+    del config["paths"]["pose"]
+    config["attribution"]["feature_groups"] = ["box", "size", "motion"]
+    (attribution_repo / "configs" / "nopose.yaml").write_text(yaml.safe_dump(config))
+    (attribution_repo / "out" / "pose.parquet").unlink()
+    assert main(["run", "nopose"]) == 0
+    out = capsys.readouterr().out
+    assert "ranker, right player at +-5: all 6/6 (100.0%)" in out
+    assert "plain pose rule" not in out
+    touches = pd.read_parquet(attribution_repo / "out" / "attr" / "touches.parquet")
+    assert touches["track_id"].tolist() == [7] * 6
 
 
 def test_run_keeps_the_player_of_a_kick_from_the_rest(

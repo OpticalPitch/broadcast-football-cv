@@ -9,7 +9,7 @@ Project 1 at M2 (ball tracker with velocity and acceleration stable).
 ## Constraints
 
 - Same rules as Project 1.
-- Pose and depth models must be permissively licensed (rtmlib/RTMPose, Depth Anything V2 Small, both Apache 2.0).
+- Pose and depth models must be permissively licensed (rtmlib/RTMPose, Depth Anything V2 Small, both Apache 2.0). That holds for the code; the RTMPose Body7 weights are a blocker on the product path since 2026-11-23, as MPII in their training data forbids commercial use (`docs/licensing.md`, Table 4).
 
 ## Eval additions
 
@@ -140,7 +140,7 @@ Result 2026-10-04, all 33 windows:
 - Frames without a ground-truth ball box get no pose. Every frame with a ball box has a player box; a few have only one.
 - 20 ms per pose on CPU, about 11 min of pose time for all windows.
 - Known limit: for a player cut off by the frame edge or mostly hidden, the model still returns a full skeleton, so the keypoint height can exceed the box height several times over (seen: 24 px box, 81 px keypoint height). B3 needs a bound on the ratio before it normalises by this height.
-- Licence: rtmlib is Apache 2.0, ONNX Runtime MIT. The weights are trained on AI Challenger, MS COCO, CrowdPose, MPII, sub-JHMDB, Halpe and PoseTrack18 (https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose); the terms of these datasets are not checked yet, so the weights count as unclear for commercial use.
+- Licence: rtmlib is Apache 2.0, ONNX Runtime MIT. The weights are trained on AI Challenger, MS COCO, CrowdPose, MPII, sub-JHMDB, Halpe and PoseTrack18 (https://github.com/open-mmlab/mmpose/tree/main/projects/rtmpose); the terms of these datasets were not checked then, so the weights counted as unclear for commercial use. Read 2026-11-23: MPII forbids commercial use, so the weights are a blocker for the product (`docs/licensing.md`, Table 4).
 
 ## B3 step 1: ball track over the label windows
 
@@ -2136,6 +2136,61 @@ Verdict: the applications run end to end on broadcast clips without any label in
 - [x] NC1: teams over the windows, numbers written back here (2026-10-16)
 - [x] NC2: homographies over the windows, numbers written back here (2026-10-16)
 - [x] NC3: six application configs, runs, rule, numbers written back here (2026-10-16; rule not met on the pass precision by 0.1 point, NC closed)
+
+## L1 pose round: the chain without pose (2026-11-23)
+
+Why: L1 of the Project 1 plan. The terms of the seven Body7 datasets were read on 2026-11-23 (`docs/licensing.md`, Table 4): MPII forbids commercial use, so the RTMPose weights are a blocker on the product path and option (a) is closed. This round is option (c): the touch chain without ground truth, run once with and once without the pose features, so that the pose question is decided by a number. Definitions, bounds and pass rule written before any run; the bounds were set by the owner on 2026-11-23.
+
+Definitions:
+
+- **Without pose:** the touch detector sees the trajectory group and the three box columns of the proximity group (`box_dist`, `box_dist_2`, `ball_height_in_box`); the eleven pose columns (foot and head distances at the frame, over ±1 and ±2 frames and for the second player, `foot_approach`, `foot_depart`, `pose_usable`) are left out. The attribution ranker sees its groups box, size and motion, not pose. No pose table is read (`paths.pose` absent), so the chain runs without a pose model. The kick from the rest reads no pose and is unchanged. The trajectory-only diagnostic of B5 is not this ablation: it dropped the box columns too.
+- **New feature groups**, membership only: `pose` and `box` are the two parts of `proximity`, and the table keeps its columns and their order, so every existing config gives what it gave. The attribution takes its groups from `attribution.feature_groups` (default all four).
+- **Arms**, both run on one commit on one machine (the tables of October are not on this machine, and the tree models are bit-exact only on one machine): **with pose**, the `nb_*` chain as it is (`nb_touch_track`, `nb_touch_track_kick`, `nb_attr_track`; `nb_touch_gt`, `nb_attr_gt`); **without pose**, the `nb_nopose_*` configs, each its `nb_*` original with `paths.pose` removed, the feature groups set and the outputs moved (`tests/test_nb_chain_configs.py`). Upstream tables (camera motion, ball track from the cached B3 boxes, resting ball, lead-in motion, pipeline player boxes, poses) are rebuilt once with the unchanged configs and serve both arms.
+- Scored as NB step B: ±5 frames, all 33 clips, the label bridge at IoU 0.5.
+
+Pass rule, pipeline ball, after the whole chain (`nb_nopose_attr_track` against `nb_attr_track`): **pose leaves the product path** if the touch F1 without pose is at most **2 points** under the arm with pose and the share of right players at most **2 points** under it. Both hold or the rule is not met. Bounds set by the owner on 2026-11-23 (proposed against a run-to-run noise of 0.1 to 0.3 points of F1, NB step D4, and about 0.35 points of right player per touch).
+
+What the outcomes mean, fixed beforehand:
+
+- **Met:** the product chain takes the `nb_nopose_*` configs; the pose stage stays a research stage and the RTMPose weights leave the product path. The L1 pose checkbox of the Project 1 plan is ticked.
+- **Not met:** pose is needed for the product. The next step is L1 option (b) (a pose model on COCO plus AI Challenger, whose terms are open too) or (d) (pose trained on owned data), its own decision.
+
+Reported, not gated: the detector alone (F1 before the kick and the attribution); kick and first contact counts; the ground-truth ball with pipeline boxes; and whether the arm with pose reproduces NB step B (pipeline ball F1 73.3 and right player 78.8%, ground-truth ball 85.5 and 80.6%). A deviation is reported and does not stop the round: the rule compares the two arms of this run.
+
+Expected, written before the run: the attribution loses nothing (the NB diagnostic "ranker without the pose features" gave 79.2% against 78.8% on the pipeline ball); the detector loses 0 to 3 points of F1, not known, since no earlier run dropped the pose columns alone. The applications (NC) are out of scope: pose reaches them only through the touches and their players, which the rule measures.
+
+Compute: upstream 2 to 3 hours (player boxes about an hour, poses about 10 minutes per ball), each arm minutes per config.
+
+- [x] Definitions and pass rule in this doc, bounds set by the owner (2026-11-23)
+- [x] Feature groups `pose` and `box`, `attribution.feature_groups`, pose path optional, `nb_nopose_*` configs (2026-11-23)
+- [x] Upstream rebuilt, both arms run and scored, numbers and the rule written back here (2026-11-23; rule not met on the touch F1)
+
+Result (upstream rebuilt 19:56 to 21:15 on 2026-11-23 from the unchanged configs on `f4d12d6`, both arms run and scored 21:15 to 21:35 on commit `2e0e34c`, clean tree, M5 Pro, High Power; `outputs/eval/nb_*__2e0e34ccec51.parquet`, logs in `outputs/l1_pose_round/`; self-check perfect in every eval; nothing was changed after the run). ±5 frames, all 33 clips, after the whole chain unless marked otherwise.
+
+| | Pipeline ball, with pose | without pose | change | Ground-truth ball, with pose | without pose | change |
+|---|---|---|---|---|---|---|
+| Detections | 409 | 397 | -12 | 401 | 390 | -11 |
+| Precision | 72.6% | 69.8% | -2.9 | 85.0% | 82.1% | -3.0 |
+| Recall | 76.0% | 70.8% | -5.1 | 87.2% | 81.8% | -5.4 |
+| **F1** | **74.2** | **70.3** | **-3.9** | 86.1 | 81.9 | -4.2 |
+| Detector alone, F1 (before kick and attribution) | 73.6 | 69.2 | -4.4 | 86.1 | 81.9 | -4.2 |
+| **Right player** | **77.5% (220 of 284)** | **79.3% (207 of 261)** | **+1.8** | 78.8% (256 of 325) | 79.9% (243 of 304) | +1.2 |
+| Right player: kick | 17 of 26 | 17 of 27 | | 20 of 30 | 20 of 30 | |
+| Right player: first contact | 10 of 14 | 8 of 14 | | 11 of 26 | 11 of 24 | |
+| Kick recall, corner / free kick | 12 of 17 / 16 of 16 | 13 of 17 / 16 of 16 | | | | |
+| First contact recall | 51.6% | 51.6% | | 93.5% | 87.1% | |
+
+| Rule, pipeline ball | With pose | Without pose | Change | Bound | |
+|---|---|---|---|---|---|
+| Touch F1 | 74.2 | 70.3 | -3.9 points | at most 2 under | no |
+| Right player | 77.5% | 79.3% | +1.8 points | at most 2 under | yes |
+
+**By the rule: not met, on the touch F1.** Without the pose features the chain finds touches 3.9 points of F1 worse on the pipeline ball (4.2 on the ground-truth ball); the bound was 2. As fixed beforehand: pose is needed for the product, and the RTMPose weights stay on the product path as a blocker. The next step is L1 option (b) or (d), its own decision.
+
+- **The pose works in the detector, not in the attribution.** The detector alone loses 4.4 and 4.2 points of F1, precision and recall both, recall more (5.1 and 5.4 points). The ranker without its pose group names the player as often or more often (+1.8 and +1.2 points), as the NB diagnostic had shown (79.2% against 78.8%) and as the diagnostic line of this run repeats (`nb_attr_track`: 77.8% without the pose features against 77.5% with them). The share of right players without pose is over fewer touches (261 against 284 with a labelled player found), so it is not a gain in named touches (207 against 220).
+- **What a replacement has to deliver**, read from the groups: foot and head positions of the two players nearest the ball, in their keypoint height, on the frames of a window. Not the full skeleton, not for every player, not for the attribution. That bounds option (b) or (d); it is a reading, not a decision.
+- **Reproduction of NB step B:** not exact. Pipeline ball with pose F1 74.2 against 73.3 and right player 77.5% against 78.8% (409 against 417 detections); ground-truth ball 86.1 against 85.5 and 78.8% against 80.6%. The ball track and the label bridge are as in October (round 3 hit 72.9% and 70.3%; 333 of 373 labelled players with a pipeline box). Where the difference comes from was not looked into: the player boxes and the poses were made again on another machine, and the October tables are not there to compare (the pose statistics of October were taken on the ground-truth boxes, median keypoint to box height 0.93; on the pipeline boxes now 0.89, which is not the same measurement). The rule compares the two arms of this run on the same tables, so it does not depend on this.
+- The attribution's own pass rule (the ranker at least 3 points over the nearest box) is not met by either arm, as in NB; it is not part of this round.
 
 ## Milestones
 

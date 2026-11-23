@@ -105,7 +105,11 @@ detector_round:
   # tables are named here once they exist; until then the round stays open. Set 2 is
   # measured on SoccerNet frames and describes the research pipeline, not a product.
   set2:
-    results: {S0: null, S1: null, S2: null}  # outputs/eval/<config>__<commit>.parquet
+    # Named 2026-11-23 after the three runs and evals at ca70702 (main, clean tree).
+    results:
+      S0: outputs/eval/a2_team_colour__ca7070253f0c.parquet
+      S1: outputs/eval/l1_rfdetr_medium_1120__ca7070253f0c.parquet
+      S2: outputs/eval/l1_rfdetr_medium_a6__ca7070253f0c.parquet
     clip_mae_max_rise: 0.02  # each pitch control metric
     pc_in_box_bias_max_rise: 0.02  # absolute bias
     autonomous_max_drop: 2  # clips with an autonomous ball

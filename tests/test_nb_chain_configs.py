@@ -111,3 +111,33 @@ def test_a_mix_config_takes_the_tile_touches_and_keeps_the_tracker_boxes(mix: st
     config = yaml.safe_load((REPO_ROOT / "configs" / f"{mix}.yaml").read_text())
     assert config == yaml.safe_load(text)
     assert config["pipeline_boxes"] == BOXES
+
+
+# L1 pose round: each no-pose config is its nb config without the pose table, with the
+# feature groups that read no pose, and with its own and its inputs' outputs moved.
+NOPOSE = {
+    "touch_track": ["touch_track"],
+    "touch_gt": ["touch_gt"],
+    "touch_track_kick": ["touch_track", "touch_track_kick"],
+    "attr_track": ["touch_track_kick", "attr_track"],
+    "attr_gt": ["touch_gt", "attr_gt"],
+}
+
+
+@pytest.mark.parametrize("stage", sorted(NOPOSE))
+def test_a_nopose_config_is_its_nb_config_without_the_pose(stage: str) -> None:
+    text = (REPO_ROOT / "configs" / f"nb_{stage}.yaml").read_text()
+    for moved in NOPOSE[stage]:
+        assert f"outputs/nb_{moved}/" in text
+        text = text.replace(f"outputs/nb_{moved}/", f"outputs/nb_nopose_{moved}/")
+    expected = yaml.safe_load(text)
+    expected["paths"].pop("pose", None)
+    if "classifier" in expected:
+        assert expected["classifier"]["feature_groups"] == ["trajectory", "proximity"]
+        expected["classifier"]["feature_groups"] = ["trajectory", "box"]
+    if "attribution" in expected:
+        assert "feature_groups" not in expected["attribution"]
+        expected["attribution"]["feature_groups"] = ["box", "size", "motion"]
+    nopose = yaml.safe_load((REPO_ROOT / "configs" / f"nb_nopose_{stage}.yaml").read_text())
+    assert nopose == expected
+    assert "pose" not in nopose["paths"]

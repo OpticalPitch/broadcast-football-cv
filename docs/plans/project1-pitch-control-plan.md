@@ -1108,7 +1108,7 @@ What follows for this plan:
 
 - [x] Detector: decision between (a), (b), (c); recommendation (b). **Decided (b), RF-DETR, by the owner on 2026-11-23** on round R2 of A6 (not met, missed on player recall and `pc_at_ball`, ahead on the ball); also the path for a commercial product. Product weights still need owned or licensed footage with labels not derived from Soccana; the A6 weights stay research only
 - [ ] Calibration: segmenter replacement trained on owned and synthetic frames
-  - [ ] Own line segmenter on synthetic frames from an own renderer, first (owner, 2026-11-24); a disclosed round drafted below, "L1 calibration round", values marked (owner) open
+  - [ ] Own line segmenter on synthetic frames from an own renderer, first (owner, 2026-11-24); a disclosed round drafted below, "L1 calibration round", values marked (owner) set unchanged the same day
 - [x] Pose: Body7 terms read, or pose dropped after a measured round (2026-11-24: replaced by RF-DETR Keypoint Preview after L1 pose round 2; verdict UNVERIFIED, the COCO image risk of the detector)
   - [x] Body7 terms read on 2026-11-23, per dataset in `docs/licensing.md`, Table 4. MPII forbids commercial use in writing ("Commercial use is not allowed due to the fact that the authors do not have the copyright for the images themselves"); AI Challenger, CrowdPose, sub-JHMDB, Halpe and PoseTrack18 state no terms that could be read (three of the sites are unreachable); COCO leaves its images to the photographers. The weights state no licence of their own, and the rtmlib maintainer defers to the datasets. **Option (a) ends with the weights a blocker**; the pose question is left to option (c), the measured round, and failing that to (b) or (d)
   - [x] Option (c): the touch chain without the pose features, a disclosed round in the Project 2 plan ("L1 pose round", definitions and bounds of 2 points F1 and 2 points right player set 2026-11-23). **Run 2026-11-23: not met.** Without pose the touch F1 on the pipeline ball falls by 3.9 points (74.2 to 70.3; bound 2), the right player does not fall (77.5% to 79.3%). Pose is needed by the touch detector, not by the attribution, so it stays on the product path and the RTMPose weights stay a blocker. Open: option (b) or (d), its own decision; what it has to deliver is foot and head points of the two players nearest the ball
@@ -1121,7 +1121,7 @@ What follows for this plan:
 
 ### L1 calibration round: own line segmenter on synthetic frames (drafted 2026-11-24)
 
-**Status: draft.** The owner chose this route on 2026-11-24 ("draft the calibration plan, own renderer first"). Every value marked *(owner)* is the assistant's proposal and waits for the owner; nothing is built or run before that.
+**Status: definitions set by the owner on 2026-11-24 ("all proposals as written, go ahead").** The owner chose this route the same day ("draft the calibration plan, own renderer first"). Every value marked *(owner)* below was proposed by the assistant and confirmed unchanged by the owner before anything was built or run.
 
 Why: the line segmenter is the last product-path blocker of the inventory that is neither cleared nor UNVERIFIED. `train_59.pt` is trained on SoccerNet-Calibration and states no licence, and the `sn_segmentation` code that runs it and turns its masks into line points declares no licence either (`docs/licensing.md`, Tables 1 and 2: both Block). TVCalib's optimiser is MIT and stays. This round asks whether a segmenter trained only on frames rendered by our own code can take `train_59.pt`'s place in live calibration. Numbers are measured on SoccerNet frames and describe the research pipeline, not a product.
 
@@ -1179,7 +1179,7 @@ Dependencies: none new. torch, torchvision, OpenCV and NumPy are core pins. Trai
 
 Compute, not measured: rendering minutes. Training on MPS (not bit-exact across devices; seeds fixed) is timed on 500 frames before the full run and reported here; if the full run needs more than a night, the owner decides. Live TVCalib takes about 91 s per clip, so about 4 hours per arm over 164 clips, two arms overnight.
 
-- [ ] Definitions, ranges marked *(owner)*, build check and pass rule set by the owner
+- [x] Definitions, ranges marked *(owner)*, build check and pass rule set by the owner (2026-11-24)
 - [ ] Licence rows: none expected; checked again at the build (the ImageNet row of Table 1 covers the initialisation)
 - [ ] `bfcv/lines/`: renderer, extraction, segmenter behind `LineSegmenter`, configs, tests (synthetic only, no real inference outside `slow`); the TVCalib optimiser script
 - [ ] Build check: own extraction against `sn_segmentation` on `train_59.pt`'s masks, written here

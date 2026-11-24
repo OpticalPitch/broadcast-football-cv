@@ -1108,6 +1108,7 @@ What follows for this plan:
 
 - [x] Detector: decision between (a), (b), (c); recommendation (b). **Decided (b), RF-DETR, by the owner on 2026-11-23** on round R2 of A6 (not met, missed on player recall and `pc_at_ball`, ahead on the ball); also the path for a commercial product. Product weights still need owned or licensed footage with labels not derived from Soccana; the A6 weights stay research only
 - [ ] Calibration: segmenter replacement trained on owned and synthetic frames
+  - [ ] Own line segmenter on synthetic frames from an own renderer, first (owner, 2026-11-24); a disclosed round drafted below, "L1 calibration round", values marked (owner) open
 - [x] Pose: Body7 terms read, or pose dropped after a measured round (2026-11-24: replaced by RF-DETR Keypoint Preview after L1 pose round 2; verdict UNVERIFIED, the COCO image risk of the detector)
   - [x] Body7 terms read on 2026-11-23, per dataset in `docs/licensing.md`, Table 4. MPII forbids commercial use in writing ("Commercial use is not allowed due to the fact that the authors do not have the copyright for the images themselves"); AI Challenger, CrowdPose, sub-JHMDB, Halpe and PoseTrack18 state no terms that could be read (three of the sites are unreachable); COCO leaves its images to the photographers. The weights state no licence of their own, and the rtmlib maintainer defers to the datasets. **Option (a) ends with the weights a blocker**; the pose question is left to option (c), the measured round, and failing that to (b) or (d)
   - [x] Option (c): the touch chain without the pose features, a disclosed round in the Project 2 plan ("L1 pose round", definitions and bounds of 2 points F1 and 2 points right player set 2026-11-23). **Run 2026-11-23: not met.** Without pose the touch F1 on the pipeline ball falls by 3.9 points (74.2 to 70.3; bound 2), the right player does not fall (77.5% to 79.3%). Pose is needed by the touch detector, not by the attribution, so it stays on the product path and the RTMPose weights stay a blocker. Open: option (b) or (d), its own decision; what it has to deliver is foot and head points of the two players nearest the ball
@@ -1117,6 +1118,74 @@ What follows for this plan:
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
 - [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet. (Lifted for the Wyscout event clips and for the free full-match streams, owner decisions of 2026-11-16, below. It stands for every other source.)
+
+### L1 calibration round: own line segmenter on synthetic frames (drafted 2026-11-24)
+
+**Status: draft.** The owner chose this route on 2026-11-24 ("draft the calibration plan, own renderer first"). Every value marked *(owner)* is the assistant's proposal and waits for the owner; nothing is built or run before that.
+
+Why: the line segmenter is the last product-path blocker of the inventory that is neither cleared nor UNVERIFIED. `train_59.pt` is trained on SoccerNet-Calibration and states no licence, and the `sn_segmentation` code that runs it and turns its masks into line points declares no licence either (`docs/licensing.md`, Tables 1 and 2: both Block). TVCalib's optimiser is MIT and stays. This round asks whether a segmenter trained only on frames rendered by our own code can take `train_59.pt`'s place in live calibration. Numbers are measured on SoccerNet frames and describe the research pipeline, not a product.
+
+What TVCalib needs from the segmenter (read in `$TVCALIB_DIR`, `run_inference.py` and `tvcalib/inference.py`, 2026-11-24): one class per pixel over the 28 line classes of `SoccerPitch.lines_classes` (the SoccerNet package, MIT) plus background, from a DeepLabV3-ResNet101 on the frame resized to a short side of 256 px. Line points per class are then taken from the mask by `sn_segmentation` (`generate_class_synthesis`, radius 4; `get_line_extremities`, max distance 30, 4 points per line and 8 per circle) and handed to the optimiser. So two pieces leave the product path together: the weights and the point extraction.
+
+Definitions:
+
+- **Own code, three parts, under a new `src/bfcv/lines/`:**
+  - `render.py`, the renderer: the 28 line classes as 3D segments and arcs on the 105 by 68 pitch (goal posts and crossbars at their height), drawn through a sampled camera into an RGB frame and its class mask. NumPy and OpenCV only, no new dependency.
+  - `extract.py`, mask to line points: own code with the same output and the same settings as `sn_segmentation` (radius 4, max distance 30, 4 and 8 points), written from the description above, not copied.
+  - `segmenter.py`, the segmenter behind a new `LineSegmenter` protocol (`bfcv/interfaces.py`): frame in, class mask out.
+  - TVCalib's optimiser keeps running in its own environment. bfcv writes the line points per frame, and a script in the TVCalib checkout runs the optimiser alone on them (phase 2 of `run_inference.py`). The format of the points file is fixed at the build.
+- **Cameras:** pan, tilt, roll, angle of view and position drawn uniformly from the ranges of TVCalib's own main-camera prior (`tvcalib/cam_distr/tv_main_center.py`, MIT): pan ±45°, tilt 45° to 90°, roll ±10°, angle of view 8.2° to 90°, camera position in TVCalib's centred pitch coordinates x ±12 m, y 40 to 110 m, height 5 to 40 m *(owner)*. Frames that show fewer than **3 line classes** are drawn again *(owner)*. Nothing about the cameras is fitted to SoccerNet.
+- **Appearance, randomised per frame** *(owner, the list; its ranges are fixed at the build and written here before the first training run)*:
+  - grass with a random hue and mowing stripes along either axis;
+  - lines 12 cm wide in pitch metres, so their pixel width follows the perspective, with random brightness, wear and blur;
+  - stands above the far touchline as random texture;
+  - occluders standing on the pitch, scaled by the camera, as stand-ins for players, which take their pixels out of the mask;
+  - scoreboard-like boxes; a lighting gradient and shadows; noise; JPEG compression.
+- **Masks** are drawn at the segmenter's input size with a line width fixed at the build, as the classes TVCalib reads.
+- **Model:** DeepLabV3-ResNet101 from torchvision (BSD-3 code), with the input size and 29 outputs of `train_59.pt`, so the two segmenters differ in their training data only.
+- **Initialisation:** the **ImageNet backbone** (`IMAGENET1K_V1`, UNVERIFIED in Table 1, the same risk `train_59.pt` carries) *(owner)*. The other choice is random initialisation (verdict No), expected to carry less from synthetic to real frames. Choosing between them by a second run on SoccerNet would be tuning on the evaluation set; if wanted, both go in as two arms now.
+- **Training set:** **20,000** rendered frames for training and a frozen set of **2,000** for validation, seeds fixed *(owner)*. The checkpoint is chosen on the synthetic validation set only, by mean IoU over the 28 classes. No SoccerNet frame is used for training, selection or tuning the renderer. The renderer is judged by eye on its own frames and the Pixabay corner of A5, not on SoccerNet.
+- **Frozen before the evaluation:** the renderer, its ranges and the checkpoint, each pinned by a checksum in the round's config. The evaluation runs once. A second try with other settings is a new disclosed round.
+- **Build check, before training:** own extraction on `train_59.pt`'s masks against `sn_segmentation`'s extraction, on the 33 cohort clips, frames 1 to 31. It passes with a median frame error at most **0.05 m** above `sn_segmentation`'s and failed frames at most **0.5 points** above *(owner)*. Otherwise the extraction is fixed before anything is trained. This separates the extraction from the segmenter. The blocked code runs only here and in the reference arm, as a reference.
+
+Measured as H1 and H1b (the measure H1 found to work: a frame's calibration error is the median over its ground-truth boxes of the distance between the bottom centre projected by the pipeline homography and its ground-truth pitch position; frames with at least 4 boxes; **wrong** over 2 m, **failed** over 5 m):
+
+- **Frames:** all **164 labelled GSR clips, frames 1 to 31**, live TVCalib with the settings of `h1_heldout`, reported as the 33 and the other 131 *(owner; the 131 hold the tail H1 found)*.
+- **Arms, both run live on one commit on one machine:**
+  - **Reference:** `train_59.pt` with the `sn_segmentation` extraction. It is run again because the H1 tables are no longer in `outputs/`.
+  - **Candidate:** the own segmenter with the own extraction.
+- **Bias, stated beforehand:** `train_59.pt` was trained on SoccerNet-Calibration, which may hold these matches (H1 said the same of the weights), so the reference plays at home. The candidate has seen no real frame.
+
+Pass rule, pooled over all frames of the 164 clips that have at least 4 boxes *(owner, proposed)*: the candidate can replace `train_59.pt` if its **median frame error is at most 0.2 m** above the reference's (the relative line of H1) **and its share of failed frames at most 2 points** above it. Both hold, or it does not pass.
+
+What the outcomes mean, fixed beforehand:
+
+- **Passes:** live calibration on the product path takes the own segmenter and extraction. `train_59.pt` and `sn_segmentation` leave it, and the Calibration item above is ticked with the verdict of the initialisation (UNVERIFIED with the ImageNet backbone, No with random weights). The cohort cache and the goldens stay on `train_59.pt` as research references, unchanged.
+- **Not met:** synthetic frames alone do not carry. The next arm adds real frames with drawn pitch lines. That needs a footage decision first (the Wyscout and stream decisions of 2026-11-16 cover the detector only) or owned footage, and it is a new round. The by-class report below says which views the real frames must cover. A reading fixed now, not a decision.
+
+Reported, not gated:
+
+- median, p90, wrong and failed per group (33, 131, by action class);
+- per clip median and the worst tenth of clips;
+- the per-class IoU of both segmenters' masks against each other (no ground-truth masks exist);
+- the build check;
+- render, training and calibration time.
+
+Downstream numbers (Pitch Control, the NC applications) are left to a later step if the candidate passes.
+
+Expected, written before the run: not known, and likely not met in the tail. Published synthetic-only line segmenters lose to real-data ones on broadcast frames. The median may hold, because the optimiser forgives noisy points. The failed frames are where synthetic training usually shows: close-ups, unusual angles, the goal area.
+
+Dependencies: none new. torch, torchvision, OpenCV and NumPy are core pins. Training goes in its own config kind, with checkpoints under `weights/` and a run card as A6 has. The TVCalib script is outside this repo, in its own checkout.
+
+Compute, not measured: rendering minutes. Training on MPS (not bit-exact across devices; seeds fixed) is timed on 500 frames before the full run and reported here; if the full run needs more than a night, the owner decides. Live TVCalib takes about 91 s per clip, so about 4 hours per arm over 164 clips, two arms overnight.
+
+- [ ] Definitions, ranges marked *(owner)*, build check and pass rule set by the owner
+- [ ] Licence rows: none expected; checked again at the build (the ImageNet row of Table 1 covers the initialisation)
+- [ ] `bfcv/lines/`: renderer, extraction, segmenter behind `LineSegmenter`, configs, tests (synthetic only, no real inference outside `slow`); the TVCalib optimiser script
+- [ ] Build check: own extraction against `sn_segmentation` on `train_59.pt`'s masks, written here
+- [ ] Appearance ranges written here; training timed on 500 frames, written here
+- [ ] Training, checkpoint frozen by checksum
+- [ ] Both arms run and scored, numbers and the rule written back here
 
 ### Owner decision, 2026-11-16: Wyscout event clips as detector training and evaluation data
 

@@ -417,3 +417,17 @@ class FrameClassifier(Protocol):
     def score(self, x: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the (N,) score in [0, 1] of the positive class for (N, F) feature rows."""
         ...
+
+
+@runtime_checkable
+class LineSegmenter(Protocol):
+    """Pitch line classes per pixel (L1 calibration round, ``bfcv.lines``)."""
+
+    def segment(self, images: list[Image]) -> NDArray[np.uint8]:
+        """Classify the pixels of (H, W, 3) BGR frames of one size.
+
+        Returns:
+            (B, h, w) uint8 class masks at the segmenter's own size: 0 the background,
+            ``k + 1`` the line class ``bfcv.lines.pitch.LINE_CLASSES[k]``.
+        """
+        ...

@@ -348,6 +348,79 @@ def calibrate(
     return parse_tvcalib(json.loads(results.read_text()))
 
 
+OPTIM_SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "tvcalib_optim.py"
+
+
+def optim_command(
+    root: Path, keypoints: Path, out_dir: Path, size_px: tuple[int, int], cfg: TVCalibRunConfig
+) -> list[str]:
+    """The call of ``tools/tvcalib_optim.py`` in TVCalib's environment (L1 calibration
+    round): the optimiser alone on line points from a file."""
+    return [
+        str(root / _TVCALIB_PYTHON),
+        str(OPTIM_SCRIPT),
+        "--keypoints",
+        str(keypoints),
+        "--output_dir",
+        str(out_dir),
+        "--image_width",
+        str(size_px[0]),
+        "--image_height",
+        str(size_px[1]),
+        "--batch_size_calib",
+        str(cfg.batch_size_calib),
+        "--optim_steps",
+        str(cfg.optim_steps),
+        "--device",
+        cfg.device,
+    ]
+
+
+def calibrate_points(
+    points: Mapping[str, Mapping[str, Any]],
+    size_px: tuple[int, int],
+    root: Path,
+    work_dir: Path,
+    cfg: TVCalibRunConfig,
+    run: Callable[..., Any] = subprocess.run,
+) -> pd.DataFrame:
+    """TVCalib's optimiser on line points found by bfcv's own segmenter and extraction.
+
+    Args:
+        points: staged name (``<split>__<clip_id>__<frame>.jpg``) to the frame's line
+            points, ``bfcv.lines.extract.extract_points``.
+        size_px: (width, height) of the frames.
+        root: the TVCalib checkout (``tvcalib_root``).
+        work_dir: scratch directory; emptied first.
+        cfg: run settings (``max_frame`` and ``batch_size_seg`` are not read).
+        run: ``subprocess.run``; replaced in tests.
+
+    Returns:
+        Cache rows (``CACHE_COLUMNS``), one per frame the optimiser returned a matrix for.
+
+    Raises:
+        RuntimeError: if there are no points or the optimiser wrote no result.
+    """
+    if not points:
+        raise RuntimeError("no frame to calibrate")
+    out_dir = work_dir / "out"
+    shutil.rmtree(work_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True)
+    keypoints = work_dir / "keypoints.json"
+    keypoints.write_text(json.dumps(points))
+    env = {**os.environ, "PYTHONPATH": str(root)}
+    run(optim_command(root, keypoints, out_dir, size_px, cfg), cwd=root, check=True, env=env)
+    results = out_dir / _TVCALIB_RESULTS
+    if not results.is_file():
+        raise RuntimeError(f"the optimiser wrote no {_TVCALIB_RESULTS} in {out_dir}")
+    return parse_tvcalib(json.loads(results.read_text()))
+
+
+def staged_name(clip: ClipInfo, frame_idx: int) -> str:
+    """The frame's file name in a TVCalib run, ``<split>__<clip_id>__<frame>.jpg``."""
+    return _staged_name(clip, frame_idx)
+
+
 def cached_clip_ids(cache_path: Path) -> set[str]:
     """Clip ids a homography cache already holds; empty if the file does not exist."""
     if not cache_path.is_file():

@@ -388,12 +388,59 @@ def _print_clip(i: int, clip: ClipInfo, run: ClipRun) -> None:
     print(f"  [{i + 1}] {clip.split}/{clip.clip_id}: {status}", flush=True)
 
 
+def _line_segmenter(cfg: Any, arm: Any) -> Any:
+    """The bfcv segmenter of a ``line_calib`` arm, from its pinned local checkpoint."""
+    from bfcv.lines.segmenter import DeepLabLineSegmenter, load_checkpoint
+
+    ref = arm.segmenter
+    base = tvcalib_root(REPO_ROOT / ".env") if ref.root == "tvcalib" else REPO_ROOT
+    model = load_checkpoint(base / ref.path, ref.sha256, ref.trusted_pickle)
+    return DeepLabLineSegmenter(model, cfg.segmenter_device, cfg.segmenter_batch_size)
+
+
+def _run_line_calib(name: str, raw: Mapping[str, Any]) -> int:
+    """L1 calibration round: every arm live on the labelled clips, resumable."""
+    from bfcv.lines.round import LineCalibConfig
+    from bfcv.lines.runs import run_line_calib
+
+    cfg = LineCalibConfig.from_dict(name, raw)
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+        tvcalib = tvcalib_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    clips = discover_setpiece_clips(root, cfg.splits, cfg.actions)
+    print(f"config {cfg.name}  clips {len(clips)}  arms {[a.name for a in cfg.arms]}", flush=True)
+    try:
+        return run_line_calib(cfg, clips, partial(_line_segmenter, cfg), tvcalib, REPO_ROOT)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+
+
+def _eval_line_calib(name: str, raw: Mapping[str, Any]) -> int:
+    from bfcv.lines.round import LineCalibConfig
+    from bfcv.lines.runs import eval_line_calib
+
+    cfg = LineCalibConfig.from_dict(name, raw)
+    try:
+        root = gsr_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    status, _ = eval_line_calib(cfg, root, REPO_ROOT, git_revision(REPO_ROOT))
+    return status
+
+
 def _run(config: str) -> int:
     path = _config_path("run", config)
     if path is None:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "line_calib" in raw:
+        return _run_line_calib(path.stem, raw)
     if "window_calib" in raw:
         return _run_window_calib(WindowCalibRunConfig.from_dict(path.stem, raw))
     if "window_teams" in raw:
@@ -4117,6 +4164,8 @@ def _eval(config: str) -> int:
     if "ball_box_cache" in raw:
         print(f"bfcv eval: {config} writes a box cache and has nothing to score", file=sys.stderr)
         return 1
+    if "line_calib" in raw:
+        return _eval_line_calib(path.stem, raw)
     if "window_calib" in raw:
         return _eval_window_calib(WindowCalibRunConfig.from_dict(path.stem, raw))
     if "window_teams" in raw:

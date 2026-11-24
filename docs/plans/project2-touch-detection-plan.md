@@ -2248,7 +2248,52 @@ Over the cohort (about 33 000 posed players per ball): MediaPipe about 5 minutes
 
 - **MediaPipe finds a person in a quarter of the crops.** Its first stage finds the person by the face on a 224 px input; a 107 px player is outside its card (an API probe on 300 random posed crops before the build: 108 found). As fixed, a crop without a person gives an unusable pose.
 - **RF-DETR scores the hidden points low**, unlike RTMPose, which scores even the nose of a player seen from behind high (Body7 reduced to COCO 17 keeps a usable height for 97.4% of the players, its nose scored 0.3 or more for 99.3%). With the one floor of 0.3 the trunk of the height fails for about half the RF-DETR poses. The definitions foresaw scores on different scales and kept one floor rather than tuning it per model on the cohort; the shares are reported per arm.
-- [ ] Upstream pose tables built, all arms run and scored, numbers and the rule written back here
+- [x] Upstream pose tables built, all arms run and scored, numbers and the rule written back here (2026-11-24; RF-DETR passes, MediaPipe does not)
+
+Result (pose tables 11:29 to 15:11 on 2026-11-24, on `281dbe8` for `nb_mppose_pose_track` and `44deaba` for the other five, which differ from `281dbe8` in this doc only; the Body7 reference and the three arms run and scored 15:11 to 15:55 on commit `df9bdd2`, clean tree, M5 Pro, CPU; `outputs/eval/nb_*__df9bdd228a4c.parquet`, logs in `outputs/l1_pose_round2/`; self-check perfect in every eval; nothing was changed after the run). ±5 frames, all 33 clips, after the whole chain unless marked otherwise. Numbers on SoccerNet frames, research pipeline, not a product.
+
+| Pipeline ball | Body7 | MediaPipe | RF-DETR | Body7 as COCO 17 (diagnostic) |
+|---|---|---|---|---|
+| Detections | 409 | 369 | 397 | 392 |
+| Precision | 72.6% | 73.4% | 72.0% | 73.7% |
+| Recall | 76.0% | 69.3% | 73.1% | 73.9% |
+| **F1** | **74.2** | **71.3** | **72.6** | **73.8** |
+| Detector alone, F1 (before kick and attribution) | 73.6 | 70.4 | 71.7 | 73.0 |
+| **Right player** | **77.5% (220 of 284)** | **79.5% (202 of 254)** | **78.3% (213 of 272)** | **78.5% (215 of 274)** |
+| Right player: kick | 17 of 26 | 17 of 26 | 17 of 26 | 17 of 26 |
+| Right player: first contact | 10 of 14 | 8 of 13 | 10 of 15 | 10 of 16 |
+| Kick recall, corner / free kick | 12 of 17 / 16 of 16 | 12 of 17 / 16 of 16 | 12 of 17 / 16 of 16 | 12 of 17 / 16 of 16 |
+| First contact recall | 51.6% | 51.6% | 51.6% | 61.3% |
+| Usable keypoint height | 96.6% | 36.3% | 61.8% | 97.4% |
+| At least one foot scored | 97.8% | 36.1% | 97.1% | 98.6% |
+| Pose time per posed player | 8 ms (timing table) | 11 ms | 187 ms | none (no inference) |
+
+| Ground-truth ball | Body7 | MediaPipe | RF-DETR | Body7 as COCO 17 |
+|---|---|---|---|---|
+| Detections | 401 | 411 | 398 | 402 |
+| Precision | 85.0% | 81.0% | 81.9% | 83.6% |
+| Recall | 87.2% | 85.2% | 83.4% | 85.9% |
+| F1 | 86.1 | 83.0 | 82.6 | 84.7 |
+| Right player | 78.8% (256 of 325) | 79.5% (252 of 317) | 79.6% (246 of 309) | 79.7% (255 of 320) |
+| Right player: kick / first contact | 20 of 30 / 11 of 26 | 19 of 30 / 11 of 27 | 21 of 30 / 12 of 24 | 20 of 30 / 13 of 26 |
+| Usable keypoint height | 96.5% | 37.2% | 61.2% | 97.1% |
+| At least one foot scored | 97.7% | 37.0% | 97.0% | 98.5% |
+| Pose time per posed player | 8 ms | 11 ms | 183 ms | none |
+
+| Rule, pipeline ball, against Body7 | MediaPipe | RF-DETR | Bound |
+|---|---|---|---|
+| Touch F1 | 71.3, -2.9 points: no | 72.6, -1.6 points: yes | at most 2 under |
+| Right player | 79.5%, +2.0 points: yes | 78.3%, +0.8 points: yes | at most 2 under |
+| Candidate passes | **no** | **yes** | both |
+
+**By the rule: RF-DETR Keypoint Preview can replace Body7; MediaPipe cannot** (touch F1 2.9 points under, bound 2). Only one candidate passes, so the tie rule does not apply. As fixed beforehand: the product chain takes the RF-DETR adapter (`bfcv/touch/pose_rfdetr.py`) and the `nb_rfkp_*` configs, the Body7 weights leave the product path, and the L1 pose item of the Project 1 plan is ticked with the verdict UNVERIFIED (COCO images, as for the detector).
+
+- **Body7 reproduces the first pose round exactly:** 409 detections, F1 74.2, right player 220 of 284 (77.5%) on the pipeline ball; 86.1 and 256 of 325 (78.8%) on the ground-truth ball. Same pose tables, same machine, another commit.
+- **RF-DETR passes, and it is not free.** It is 1.6 points of F1 under Body7, inside the bound but well over the run-to-run noise of 0.1 to 0.3 points; the loss is recall (73.1% against 76.0%), as in the first round. Its right-player share is over fewer touches (272 against 284 with a labelled player found), so it names 213 touches right against 220. On the ground-truth ball it loses 3.5 points of F1 (gated only on the pipeline ball). On CPU it costs 187 ms per posed player against 8 ms, about 1.7 hours per ball over the cohort.
+- **MediaPipe loses on recall** (69.3% against 76.0%): it finds a person in about 37% of the crops, so most posed players have no usable pose. That is the card's scope (people near the camera), not a mapping problem: of the poses it does find, 95% keep the trunk of the height and 87% a full leg.
+- **Where RF-DETR loses its height:** the head point alone. Over the cohort 37% of the matched RF-DETR poses have the nose under 0.3 (neck, hip and legs each scored 0.3 or more for about 97% of the poses, 2.3% of the boxes without a matched person). The timing note above ("about half") was one clip; over the cohort 61.8% of the RF-DETR poses keep a usable height.
+- **The diagnostic arm,** read as fixed beforehand although a candidate passed: Body7 reduced to COCO 17 loses 0.4 points of F1 and 0.6 of the detector alone, so the missing foot and head points cost little; RF-DETR loses 1.2 points more than that arm, so most of its loss is the model on small broadcast players (or its low head scores at the one floor), not the skeleton. For option (d) later: fine-tuning RF-DETR Keypoint on owned frames is the first thing to try, heel and toe are not the priority.
+- The NB attribution pass rule printed by each eval (ranker against the nearest box) is not part of this round.
 
 ## Milestones
 

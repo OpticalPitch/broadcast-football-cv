@@ -433,6 +433,20 @@ def _eval_line_calib(name: str, raw: Mapping[str, Any]) -> int:
     return status
 
 
+def _run_line_train(name: str, raw: Mapping[str, Any]) -> int:
+    """L1 calibration round: train the line segmenter on rendered frames."""
+    from bfcv.lines.train import TrainConfig, train
+
+    cfg = TrainConfig.from_dict(name, raw)
+    try:
+        card = train(cfg, REPO_ROOT)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(card, indent=2))
+    return 0
+
+
 def _run(config: str) -> int:
     path = _config_path("run", config)
     if path is None:
@@ -441,6 +455,8 @@ def _run(config: str) -> int:
         raw = yaml.safe_load(f)
     if "line_calib" in raw:
         return _run_line_calib(path.stem, raw)
+    if "line_train" in raw:
+        return _run_line_train(path.stem, raw)
     if "window_calib" in raw:
         return _run_window_calib(WindowCalibRunConfig.from_dict(path.stem, raw))
     if "window_teams" in raw:
@@ -4166,6 +4182,9 @@ def _eval(config: str) -> int:
         return 1
     if "line_calib" in raw:
         return _eval_line_calib(path.stem, raw)
+    if "line_train" in raw:
+        print(f"bfcv eval: {config} trains; its numbers are in its run card", file=sys.stderr)
+        return 1
     if "window_calib" in raw:
         return _eval_window_calib(WindowCalibRunConfig.from_dict(path.stem, raw))
     if "window_teams" in raw:

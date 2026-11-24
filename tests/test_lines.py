@@ -309,3 +309,106 @@ def test_calibrate_points_calls_the_optimiser_script(tmp_path: Path):
     assert calls["env"]["PYTHONPATH"] == str(tmp_path / "tv")
     assert (tmp_path / "work" / "keypoints.json").is_file()
     assert list(rows["frame_idx"]) == [3] and rows["loss_ndc_total"].iloc[0] == 0.5
+
+
+# Renderer and training (no model is trained here).
+from bfcv.lines import render as render_mod  # noqa: E402
+from bfcv.lines import train as train_mod  # noqa: E402
+
+SMALL = render_mod.RenderConfig(render_size_px=(320, 180), mask_size_px=(152, 86), min_class_px=5)
+
+
+def test_render_is_deterministic_and_has_enough_classes():
+    a, b = render_mod.render(7, SMALL), render_mod.render(7, SMALL)
+    assert np.array_equal(a.image, b.image) and np.array_equal(a.mask, b.mask)
+    assert a.image.shape == (180, 320, 3) and a.mask.shape == (86, 152)
+    assert render_mod.visible_classes(a.mask, SMALL.min_class_px) >= SMALL.min_classes
+    assert a.mask.max() <= len(LINE_CLASSES)
+    assert not np.array_equal(a.image, render_mod.render(8, SMALL).image)
+
+
+def test_render_never_draws_the_unknown_classes():
+    unknown = {LINE_CLASSES.index("Goal unknown") + 1, LINE_CLASSES.index("Line unknown") + 1}
+    for seed in range(5):
+        assert not unknown & set(np.unique(render_mod.render(seed, SMALL).mask))
+
+
+def test_mask_follows_the_camera():
+    cam = Camera(0.0, np.deg2rad(60), 0.0, np.deg2rad(60), (0.0, 60.0, -25.0), 455, 256)
+    mask = render_mod.draw_mask(cam, render_mod.RenderConfig())
+    k = LINE_CLASSES.index("Middle line") + 1
+    rows, cols = np.nonzero(mask == k)
+    assert len(rows) > 0
+    centre = cam.project(np.zeros((1, 3)))[0]
+    assert abs(np.median(cols) - centre[0]) < 5  # the halfway line passes the centre spot
+
+
+def test_occluders_leave_the_mask():
+    mask = np.full((10, 10), 3, np.uint8)
+    occ = np.zeros((20, 20), np.uint8)
+    occ[:10, :10] = 1
+    out = render_mod._remove_occluded(mask, occ)
+    assert (out[:5, :5] == 0).all() and (out[6:, 6:] == 3).all()
+
+
+def test_render_config_from_dict_and_checksum():
+    cfg = render_mod.RenderConfig.from_dict(
+        {"render_size_px": [320, 180], "camera": {"pan_deg": [-10, 10]}, "appearance": {}}
+    )
+    assert cfg.render_size_px == (320, 180) and cfg.camera.pan_deg == (-10.0, 10.0)
+    assert cfg.checksum() != render_mod.RenderConfig().checksum()
+    with pytest.raises(ValueError):
+        render_mod.RenderConfig.from_dict({"camera": {"zoom": [1, 2]}})
+
+
+def test_rendered_frames_match_the_segmenter_input():
+    ds = train_mod.RenderedFrames((0, 2), render_mod.RenderConfig())
+    x, y = ds[0]
+    assert tuple(x.shape) == (3, 256, 455) and tuple(y.shape) == (256, 455)
+
+
+def test_mean_iou_over_present_classes():
+    import torch
+
+    target = torch.tensor([[0, 1, 1, 2]])
+    pred = torch.tensor([[0, 1, 2, 2]])
+    miou, per = train_mod.mean_iou(train_mod.confusion(pred, target))
+    assert per[LINE_CLASSES[0]] == pytest.approx(0.5)
+    assert per[LINE_CLASSES[1]] == pytest.approx(0.5)
+    assert np.isnan(per[LINE_CLASSES[2]]) and miou == pytest.approx(0.5)
+
+
+TRAIN = {
+    "seed": 1,
+    "line_train": {
+        "train_seeds": [0, 10],
+        "val_seeds": [100, 104],
+        "epochs": 1,
+        "batch_size": 2,
+        "lr": 0.01,
+        "momentum": 0.9,
+        "weight_decay": 0.0,
+        "aux_weight": 0.5,
+        "device": "cpu",
+        "num_workers": 0,
+        "out_dir": "w",
+        "render_checksum": "0" * 64,
+    },
+}
+
+
+def test_train_config_refuses_overlapping_seeds_and_a_wrong_render_checksum(tmp_path):
+    bad = yaml.safe_load(yaml.safe_dump(TRAIN))
+    bad["line_train"]["val_seeds"] = [5, 20]
+    with pytest.raises(ValueError):
+        train_mod.TrainConfig.from_dict("t", bad)
+    cfg = train_mod.TrainConfig.from_dict("t", TRAIN)
+    with pytest.raises(ValueError, match="checksum"):
+        train_mod.train(cfg, tmp_path)
+    assert not (tmp_path / "w").exists()
+
+
+def test_committed_train_configs_pin_the_current_renderer():
+    for path in Path("configs").glob("l1_lines_train*.yaml"):
+        cfg = train_mod.TrainConfig.from_dict(path.stem, yaml.safe_load(path.read_text()))
+        assert train_mod.render_checksum(cfg.render) == cfg.render_checksum, path

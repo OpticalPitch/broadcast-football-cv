@@ -1102,11 +1102,11 @@ What follows for this plan:
 
 1. Now, no footage needed: the Body7 dataset terms; a lawyer's reading of the NDA and the SoccerNet team's answers (read 2026-10-16, see above). Owned or licensed footage is the product's evaluation set too, not only its training data.
 2. Now, on the stored tables: one disclosed round, the touch detector without the pose features on the chain without ground truth, so that the pose question is decided by a number.
-3. With the first owned footage (A5): one labelling plan that covers boxes, pitch lines and touches.
+3. On the footage in hand (owner decision 2026-11-24, below; owned footage before that): one labelling plan that covers boxes, pitch lines and touches.
 4. Detector option (b) with RF-DETR or D-FINE behind `Detector`, measured against the current chain; (a) only if (b) clearly underperforms.
 5. Segmenter retrain behind the TVCalib optimiser, measured as NC2 was.
 
-- [x] Detector: decision between (a), (b), (c); recommendation (b). **Decided (b), RF-DETR, by the owner on 2026-11-23** on round R2 of A6 (not met, missed on player recall and `pc_at_ball`, ahead on the ball); also the path for a commercial product. Product weights still need owned or licensed footage with labels not derived from Soccana; the A6 weights stay research only
+- [x] Detector: decision between (a), (b), (c); recommendation (b). **Decided (b), RF-DETR, by the owner on 2026-11-23** on round R2 of A6 (not met, missed on player recall and `pc_at_ball`, ahead on the ball); also the path for a commercial product. Product weights still need labels not derived from Soccana, made on the footage in hand (owner decision 2026-11-24, below); the A6 weights stay research only
 - [ ] Calibration: segmenter replacement trained on owned and synthetic frames
   - [ ] Own line segmenter on synthetic frames from an own renderer, first (owner, 2026-11-24); a disclosed round drafted below, "L1 calibration round", values marked (owner) set unchanged the same day
 - [x] Pose: Body7 terms read, or pose dropped after a measured round (2026-11-24: replaced by RF-DETR Keypoint Preview after L1 pose round 2; verdict UNVERIFIED, the COCO image risk of the detector)
@@ -1114,10 +1114,10 @@ What follows for this plan:
   - [x] Option (c): the touch chain without the pose features, a disclosed round in the Project 2 plan ("L1 pose round", definitions and bounds of 2 points F1 and 2 points right player set 2026-11-23). **Run 2026-11-23: not met.** Without pose the touch F1 on the pipeline ball falls by 3.9 points (74.2 to 70.3; bound 2), the right player does not fall (77.5% to 79.3%). Pose is needed by the touch detector, not by the attribution, so it stays on the product path and the RTMPose weights stay a blocker. Open: option (b) or (d), its own decision; what it has to deliver is foot and head points of the two players nearest the ball
   - [x] Option (b) chosen by the owner on 2026-11-24; licence read of the candidates the same day, `docs/licensing.md`, Table 5. Not blocked: MediaPipe BlazePose GHUM 3D (No: Apache 2.0, Google's own consented images; heel and toe, no head top; its card puts several people per image and people beyond 4 m out of scope) and RF-DETR Keypoint Preview in rfdetr 1.12.1 (UNVERIFIED: Apache 2.0 code and weights, COCO Keypoints, the COCO image risk of L1; COCO 17 points, skeleton configurable for own labels). Blocked: ViTPose (MAE init under CC BY-NC 4.0), ViTPose+ (MPII, COCO-WholeBody), everything trained on COCO-WholeBody (non-commercial). UNVERIFIED: RTMPose COCO, whose backbone starts from an AI Challenger plus COCO checkpoint. Next: a disclosed round on the stored chain, its definitions (which candidates, the mapping of COCO 17 points to the foot and head segments, the reference arm) and bounds set by the owner before the run. Drafted 2026-11-24 in the Project 2 plan, "L1 pose round 2"
   - [x] L1 pose round 2 run 2026-11-24 (Project 2 plan): **RF-DETR Keypoint Preview passes, MediaPipe does not.** Pipeline ball after the whole chain: Body7 F1 74.2 and right player 77.5%; RF-DETR 72.6 (-1.6) and 78.3% (+0.8); MediaPipe 71.3 (-2.9, bound 2) and 79.5%. As fixed beforehand, the product chain takes the RF-DETR adapter and the Body7 weights leave the product path. The verdict stays UNVERIFIED (COCO Keypoints images), the same risk the detector carries; it is cleared only by weights trained on owned or licensed footage (option (d)). RF-DETR costs about 23 times Body7's CPU time per posed player
-- [ ] Touch models retrained on owned footage
+- [ ] Touch models retrained on touches labelled by hand on the footage in hand (owner decision 2026-11-24, below)
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
-- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet. (Lifted for the Wyscout event clips and for the free full-match streams, owner decisions of 2026-11-16, below. It stands for every other source.)
+- [ ] Training data: one labelling plan for all models (boxes, pitch lines, touches) on the footage in hand, usable for every model by the owner decision of 2026-11-24 (below). Sources beyond it still need their own dated decision.
 
 ### L1 calibration round: own line segmenter on synthetic frames (drafted 2026-11-24)
 
@@ -1161,7 +1161,7 @@ Pass rule, pooled over all frames of the 164 clips that have at least 4 boxes *(
 What the outcomes mean, fixed beforehand:
 
 - **Passes:** live calibration on the product path takes the own segmenter and extraction. `train_59.pt` and `sn_segmentation` leave it, and the Calibration item above is ticked with the verdict of the initialisation (UNVERIFIED with the ImageNet backbone, No with random weights). The cohort cache and the goldens stay on `train_59.pt` as research references, unchanged.
-- **Not met:** synthetic frames alone do not carry. The next arm adds real frames with drawn pitch lines. That needs a footage decision first (the Wyscout and stream decisions of 2026-11-16 cover the detector only) or owned footage, and it is a new round. The by-class report below says which views the real frames must cover. A reading fixed now, not a decision.
+- **Not met:** synthetic frames alone do not carry. The next arm adds real frames with drawn pitch lines. That needed a footage decision first (the decisions of 2026-11-16 cover the detector only); the owner decision of 2026-11-24 (below, after the definitions were set) makes the footage in hand usable for pitch-line labels too. It is a new round. The by-class report below says which views the real frames must cover. A reading fixed now, not a decision.
 
 Reported, not gated:
 
@@ -1226,7 +1226,7 @@ Timing, 2026-11-24 on `d06cdbe` (`configs/l1_lines_train_timing.yaml`, M5 Pro, M
 
 ### Owner decision, 2026-11-16: Wyscout event clips as detector training and evaluation data
 
-Decided by the repo owner on 2026-11-16. Recorded here, not reopened.
+Decided by the repo owner on 2026-11-16. Recorded here, not reopened. Extended to every model by the owner decision of 2026-11-24 below.
 
 - **Source:** event-aligned broadcast clips exported from Wyscout, 1920 by 1080, 25 fps: 4 players, 12 matches (Eliteserien, EFL Championship, League One; 9 in the first version of this entry, the export holds three per player and the owner took all 12 the same day), one folder per match under `$VIDEO_LOCAL_DIR/wyscout/<match>/`. The owner places the files; the code downloads, moves and copies no footage.
 - **Use:** training and evaluation data for the detector of option (b) above (players, goalkeepers, referees, ball). The work is A6.
@@ -1236,7 +1236,7 @@ Decided by the repo owner on 2026-11-16. Recorded here, not reopened.
 
 ### Owner decision, 2026-11-16: free full-match streams as detector training data
 
-Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips. Recorded here, not reopened.
+Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips. Recorded here, not reopened. Extended to every model, training and evaluation, by the owner decision of 2026-11-24 below.
 
 - **Source:** the competitions of the sheet "Free streaming for ALL GAMES in football leagues" ([Google Sheet](https://docs.google.com/spreadsheets/d/18QxXLSGo_gqU0lKApfkQOkW9Z-O0sj0AfFNECAbCUOk)), 72 rows when read on 2026-11-16: league and federation YouTube channels (most rows), free competitions on DAZN, and league or broadcaster sites (K League TV, vidio.com, SAFF+, MediaKlikk, TVP Sport, VK Video, streamer.com.au, NWSL+). The owner's words: "you can use all those for training. you have my permission."
 - **Use:** training data for the detector of option (b) above (A6). Evaluation was not named: the held-out matches of A6 stay the Wyscout ones unless that is decided.
@@ -1245,12 +1245,22 @@ Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips
 - **What it does not settle:** the terms of YouTube, DAZN and the other platforms, and the rights of the leagues, federations and broadcasters in the footage, were not read in this repo. The row in `docs/licensing.md` (Table 3) carries the decision and the verdict UNVERIFIED, and weights trained on this footage inherit that row for their training data. Not settled either: which matches are taken, how many frames each gives, and how they enter the split by match of A6. Those are decisions for A6, proposed there and taken by the owner.
 - **Handling:** as for the Wyscout clips above.
 
+### Owner decision, 2026-11-24: the footage in hand is usable, not a blocker for now
+
+Decided by the repo owner on 2026-11-24: "i can use the footage I have now. this is not a blocker for now." Recorded here, not reopened.
+
+- **Source:** the footage under `VIDEO_LOCAL_DIR` on 2026-11-24: the Wyscout event clips (`wyscout/`, 12 matches) and the free full-match streams (`streams/`), as the two decisions of 2026-11-16 above describe them.
+- **Use:** training and evaluation data for every model of the product path: the detector, the line segmenter (pitch lines drawn on its frames), pose and the touch models, and the evaluation of the pipeline on footage outside SoccerNet (A5). This extends the two decisions of 2026-11-16, which named the detector only and the streams for training only.
+- **What it lifts:** the rights to this footage as a blocker of the product path, for now. Work that waited for "owned or licensed footage" can start on it: one labelling plan for boxes, pitch lines and touches, retraining on own labels, and the measured error profile of A5.
+- **What it does not settle:** the rights in the footage were still not read. Its rows in `docs/licensing.md` (Table 3) keep the verdict UNVERIFIED, as the licence rules require without a primary source, and carry this decision next to it. It does not clean labels: anything derived from Soccana or SoccerNet (the A6 train pseudo-labels, the pre-labels the A6 corrections started from, the touch models trained on the SoccerNet touch labels) stays research only, so product weights need labels made on this footage. Footage from any other source still needs its own dated decision; customer footage still needs a written agreement; the lawyer's reading stays open.
+- **Handling:** as for the Wyscout clips above: nothing from it goes into the repository, the README, a landing page, a deck, sales material or a customer demo.
+
 ## Milestones
 
 - [x] **M1:** Step 0, Eval, A1. Penalty box fixed and measured. Reached with a limit: Step 0 and Eval done (thesis-grade statistics deferred by design), A1 built and measured, but its "done when" is not met (`pc_in_box` bias +0.21 against the GT-teams bound +0.097); the rest sits on the ball / attack direction side
 - [x] **M2:** A2, A3. Ball tracker and velocity stable. **Project 2 can start**. Reached: A2 at 28/33 autonomous with 0 off 5 m, the other 5 with one click; A3 velocity estimator built, velocity in time-to-intercept dropped after the diagnosis (zero velocity kept)
 - [x] **M3:** A4. Ranking test result. Reached, result not passed: `pc_in_box` median Spearman 0.22, top-3 overlap 0.99 of 3 (chance 0.9)
-- [ ] **M4:** A5. Pipeline confirmed to run on non-SoccerNet footage, with a measured error profile. Runs after Project 2, not blocking it. Open: Part 1 and the Pixabay smoke test done (runs end to end, calibration wrong, no Pitch Control); labelled ground truth, domain-shift test and error profile wait for owned or licensed footage
+- [ ] **M4:** A5. Pipeline confirmed to run on non-SoccerNet footage, with a measured error profile. Runs after Project 2, not blocking it. Open: Part 1 and the Pixabay smoke test done (runs end to end, calibration wrong, no Pitch Control); labelled ground truth, domain-shift test and error profile can run on the footage in hand (owner decision 2026-11-24) and wait for its labels
 
 ## Handover to Project 2
 

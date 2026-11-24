@@ -165,6 +165,7 @@ def train(cfg: TrainConfig, repo_root: Path) -> dict[str, Any]:
         raise ValueError(
             f"line_train: renderer checksum {got} is not the pinned {cfg.render_checksum}"
         )
+    revision = git_revision(repo_root)  # the code the run starts on
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     out = repo_root / cfg.out_dir
@@ -236,7 +237,6 @@ def train(cfg: TrainConfig, repo_root: Path) -> dict[str, Any]:
             f"{' (best)' if entry.get('best') else ''}, {entry['epoch_s']:.0f} s",
             flush=True,
         )
-    revision = git_revision(repo_root)
     card = {
         "config": cfg.name,
         "commit": revision.commit,

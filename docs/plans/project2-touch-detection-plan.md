@@ -2192,9 +2192,9 @@ Result (upstream rebuilt 19:56 to 21:15 on 2026-11-23 from the unchanged configs
 - **Reproduction of NB step B:** not exact. Pipeline ball with pose F1 74.2 against 73.3 and right player 77.5% against 78.8% (409 against 417 detections); ground-truth ball 86.1 against 85.5 and 78.8% against 80.6%. The ball track and the label bridge are as in October (round 3 hit 72.9% and 70.3%; 333 of 373 labelled players with a pipeline box). Where the difference comes from was not looked into: the player boxes and the poses were made again on another machine, and the October tables are not there to compare (the pose statistics of October were taken on the ground-truth boxes, median keypoint to box height 0.93; on the pipeline boxes now 0.89, which is not the same measurement). The rule compares the two arms of this run on the same tables, so it does not depend on this.
 - The attribution's own pass rule (the ranker at least 3 points over the nearest box) is not met by either arm, as in NB; it is not part of this round.
 
-## L1 pose round 2: option (b) candidates against Body7 (draft 2026-11-24)
+## L1 pose round 2: option (b) candidates against Body7 (2026-11-24)
 
-**Status: proposed, for the owner. Nothing is built or run.** Values marked *(owner)* are the assistant's proposals and enter the configs only once the owner has set them.
+**Status: definitions set by the owner on 2026-11-24 ("all proposals as written, go ahead").** Every value marked *(owner)* below was proposed by the assistant and confirmed unchanged by the owner the same day, before anything was built or run.
 
 Why: the first L1 pose round was not met (touch F1 on the pipeline ball 74.2 with pose, 70.3 without; bound 2), so pose stays on the product path and the Body7 RTMPose weights stay a blocker. The owner chose L1 option (b) on 2026-11-24. The licence read of the same day (`docs/licensing.md`, Table 5) leaves two candidates that are not blocked: **MediaPipe BlazePose GHUM 3D** (verdict No) and **RF-DETR Keypoint Preview** (verdict UNVERIFIED, the COCO image risk the L1 detector carries too). This round asks whether either can take Body7's place in the touch chain without ground truth. Numbers are measured on SoccerNet frames and describe the research pipeline, not a product.
 
@@ -2231,7 +2231,7 @@ Dependencies, before any code: `mediapipe` goes into its own optional group with
 
 Compute, not measured: Body7 posed about 33 000 players per ball in about 10 minutes. MediaPipe heavy per crop and RF-DETR per frame on CPU are timed on one clip before the run and reported here; if the RF-DETR arm needs more than a night on CPU, running it on MPS is an owner decision (not bit-exact across devices).
 
-- [ ] Definitions, mappings and pass rule set by the owner; values marked *(owner)* confirmed or changed
+- [x] Definitions, mappings and pass rule set by the owner; values marked *(owner)* confirmed unchanged (2026-11-24)
 - [ ] `mediapipe` group: licence rows, resolution next to the core pins (or a separate environment)
 - [ ] Adapters behind `PoseEstimator`, the skeleton mappings, the reduced Body7 tables, the configs and their tests (fake models, no inference outside `slow`)
 - [ ] Timing on one clip per candidate, written here

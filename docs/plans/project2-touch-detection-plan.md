@@ -2232,8 +2232,8 @@ Dependencies, before any code: `mediapipe` goes into its own optional group with
 Compute, not measured: Body7 posed about 33 000 players per ball in about 10 minutes. MediaPipe heavy per crop and RF-DETR per frame on CPU are timed on one clip before the run and reported here; if the RF-DETR arm needs more than a night on CPU, running it on MPS is an owner decision (not bit-exact across devices).
 
 - [x] Definitions, mappings and pass rule set by the owner; values marked *(owner)* confirmed unchanged (2026-11-24)
-- [ ] `mediapipe` group: licence rows, resolution next to the core pins (or a separate environment)
-- [ ] Adapters behind `PoseEstimator`, the skeleton mappings, the reduced Body7 tables, the configs and their tests (fake models, no inference outside `slow`)
+- [x] `mediapipe` group: licence rows, resolution next to the core pins (or a separate environment) (2026-11-24: `mediapipe` 1.2.3 resolves next to the core pins in the group `mediapipe`; rows in `docs/licensing.md`, Tables 1 and 2)
+- [x] Adapters behind `PoseEstimator`, the skeleton mappings, the reduced Body7 tables, the configs and their tests (fake models, no inference outside `slow`) (2026-11-24, `281dbe8`)
 - [x] Timing on one clip per candidate, written here (2026-11-24)
 
 Timing, 2026-11-24, commit `281dbe8`, M5 Pro, CPU: SNGS-066 on the track ball, 608 window frames, 1216 posed players, through `pose_clip` with the real adapters (not the measurement; no feature, touch or score was computed).

@@ -2234,7 +2234,20 @@ Compute, not measured: Body7 posed about 33 000 players per ball in about 10 min
 - [x] Definitions, mappings and pass rule set by the owner; values marked *(owner)* confirmed unchanged (2026-11-24)
 - [ ] `mediapipe` group: licence rows, resolution next to the core pins (or a separate environment)
 - [ ] Adapters behind `PoseEstimator`, the skeleton mappings, the reduced Body7 tables, the configs and their tests (fake models, no inference outside `slow`)
-- [ ] Timing on one clip per candidate, written here
+- [x] Timing on one clip per candidate, written here (2026-11-24)
+
+Timing, 2026-11-24, commit `281dbe8`, M5 Pro, CPU: SNGS-066 on the track ball, 608 window frames, 1216 posed players, through `pose_clip` with the real adapters (not the measurement; no feature, touch or score was computed).
+
+| | Model time | Per pose | Usable keypoint height | At least one foot scored | Any score above 0 |
+|---|---|---|---|---|---|
+| Body7 (`nb_pose_track`) | 10 s | 8 ms | 95.4% | 97.3% | 100% |
+| MediaPipe (`nb_mppose_pose_track`) | 11 s | 9 ms | 18.4% | 18.3% | 24.0% |
+| RF-DETR (`nb_rfkp_pose_track`) | 225 s | 185 ms | 51.3% | 95.0% | 95.7% |
+
+Over the cohort (about 33 000 posed players per ball): MediaPipe about 5 minutes per ball, RF-DETR about 1.7 hours, so the RF-DETR arm runs on CPU as fixed. Two things seen before the run, neither a change to the definitions:
+
+- **MediaPipe finds a person in a quarter of the crops.** Its first stage finds the person by the face on a 224 px input; a 107 px player is outside its card (an API probe on 300 random posed crops before the build: 108 found). As fixed, a crop without a person gives an unusable pose.
+- **RF-DETR scores the hidden points low**, unlike RTMPose, which scores even the nose of a player seen from behind high (Body7 reduced to COCO 17 keeps a usable height for 97.4% of the players, its nose scored 0.3 or more for 99.3%). With the one floor of 0.3 the trunk of the height fails for about half the RF-DETR poses. The definitions foresaw scores on different scales and kept one floor rather than tuning it per model on the cohort; the shares are reported per arm.
 - [ ] Upstream pose tables built, all arms run and scored, numbers and the rule written back here
 
 ## Milestones

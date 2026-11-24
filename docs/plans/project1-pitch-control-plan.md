@@ -1181,9 +1181,46 @@ Compute, not measured: rendering minutes. Training on MPS (not bit-exact across 
 
 - [x] Definitions, ranges marked *(owner)*, build check and pass rule set by the owner (2026-11-24)
 - [ ] Licence rows: none expected; checked again at the build (the ImageNet row of Table 1 covers the initialisation)
-- [ ] `bfcv/lines/`: renderer, extraction, segmenter behind `LineSegmenter`, configs, tests (synthetic only, no real inference outside `slow`); the TVCalib optimiser script
-- [ ] Build check: own extraction against `sn_segmentation` on `train_59.pt`'s masks, written here
-- [ ] Appearance ranges written here; training timed on 500 frames, written here
+- [x] `bfcv/lines/`: renderer, extraction, segmenter behind `LineSegmenter`, configs, tests (synthetic only, no real inference outside `slow`); the TVCalib optimiser script (2026-11-24, `aca5f81` and `d06cdbe`)
+- [x] Build check: own extraction against `sn_segmentation` on `train_59.pt`'s masks, written here (2026-11-24, met)
+
+Fixed at the build, before any training or round run (2026-11-24):
+
+- **Where the optimiser script lives:** `tools/tvcalib_optim.py` in this repository, so it is versioned, run with the TVCalib checkout's interpreter, the checkout as working directory and on `PYTHONPATH` (the definitions said "in the TVCalib checkout"). It is phase 2 of `run_inference.py`, with the points read from a file.
+- **The own arms segment in bfcv's environment** (torch 2.12, frames decoded by OpenCV), not in TVCalib's. So the build check covers the whole own path (decoding, resizing, segmenter run, extraction), not the extraction alone.
+- **The own extraction** keeps TVCalib's output and settings but is written anew: a disk without enough support is dropped at once, and the start pixel of each disk comes from a generator seeded per mask, so a mask always gives the same points (TVCalib's draws from Python's unseeded `random`).
+- **A frame without a usable homography counts as failed** (infinite error), so an arm cannot leave out the frames it gets wrong. TVCalib returned a matrix for every frame of the build check.
+- **Camera check:** `bfcv.lines.pitch.Camera` gives TVCalib's `SNProjectiveCamera` projection to within 0.001 px on three test cameras (`tests/test_lines.py`).
+- **Backbone file:** `resnet101-63fe2227.pth` copied by hand from the torch hub cache into `weights/torchvision/`, sha256 `63fe2227b86e…a0a` (the prefix in torchvision's file name), pinned in the training config.
+
+Build check, run 2026-11-24 17:07 to 17:57 on `aca5f81`, scored on `d06cdbe` (no change to the run code in between; `configs/l1_lines_check.yaml`, `outputs/eval/l1_lines_check__d06cdbe49d0e.parquet`, logs in `outputs/l1_lines_check/`). The 33 cohort clips, frames 1 to 31: 1023 frames per arm, 992 of them with at least 4 boxes (32 clips; SNGS-125 has none).
+
+| Arm | Median | p90 | Wrong (over 2 m) | Failed (over 5 m) | Clip median: median, p90 |
+|---|---|---|---|---|---|
+| Reference: TVCalib's run (`train_59.pt`, `sn_segmentation`) | 0.57 m | 1.04 m | 0.1% | 0.1% | 0.60 m, 0.81 m |
+| `train_59.pt` in bfcv with the own extraction | 0.57 m | 1.05 m | 0.0% | 0.0% | 0.58 m, 0.86 m |
+
+**Met:** median -0.001 m (bound 0.05 m), failed frames -0.10 points (bound 0.5). The own extraction and segmenter path reproduce TVCalib's run, so a difference in the round is the segmenter's weights. The reference repeats H1's number for these clips (median 0.58 m pooled over boxes then, 0.57 m over frames now).
+- [x] Appearance ranges written here; training timed on 500 frames, written here (2026-11-24)
+
+Appearance and training, fixed 2026-11-24 before the training run (`configs/l1_lines_train.yaml`, renderer checksum `885969e6…fbd86` over the settings and the source of `bfcv/lines/render.py` and `pitch.py`). Judged by eye on the renderer's own frames only; the first version's stands (saturated colour blocks) were replaced by a muted crowd texture before anything was trained. Each range is drawn uniformly per frame:
+
+| | Range |
+|---|---|
+| Frame, mask | rendered at 960 by 540, resized by the segmenter's own preprocessing to 455 by 256; mask at 455 by 256, lines 5 px wide as TVCalib's training masks |
+| Visible classes | at least 3, a class counting with 20 mask pixels or more; a new camera otherwise (one or two tries per frame) |
+| Grass | OpenCV hue 30 to 80, saturation 60 to 200, value 50 to 170; brightness noise up to 10%, smooth and per pixel; grass 2 to 8 m beyond the lines |
+| Mowing stripes | along x or y, 4 to 8 m wide, contrast up to 15% |
+| Stands | everything that is not grass: blocks of muted random colours (saturation up to 140, value 20 to 170) |
+| Lines | 12 cm on the ground (goal frame 12 cm thick), value 170 to 255, opacity 0.5 to 1.0, wear up to 50% |
+| Players | 0 to 22, 1.70 to 1.95 m tall, two team colours (one in ten another colour), out of the mask |
+| Overlays | 0 to 2 boxes, mostly at the top, out of the mask |
+| Light | gradient up to ±40%, 0 to 2 shadows darkening to 0.5 to 0.85 |
+| Camera noise | Gaussian blur up to 1.5 px, noise up to 8 grey levels, JPEG quality 30 to 95 |
+
+Training: DeepLabV3-ResNet101 from the ImageNet backbone, batch 8, SGD (learning rate 0.01, momentum 0.9, weight decay 1e-4) with a polynomial decay of power 0.9, auxiliary head weighted 0.5 (torchvision's segmentation reference, as `sn_segmentation`'s `train.py`); no flip, which would swap the left and right classes. Training seeds 0 to 19,999, validation seeds 1,000,000 to 1,001,999, rendered on the fly; the checkpoint with the best validation mean IoU over the line classes is kept.
+
+Timing, 2026-11-24 on `d06cdbe` (`configs/l1_lines_train_timing.yaml`, M5 Pro, MPS, 8 render workers): one epoch of 500 frames 76 s, 0.15 s per frame, validation of 100 frames 9 s. So one epoch of 20,000 frames with its validation takes about 54 minutes. **12 epochs** (about 11 hours) fit one night, as the compute line asks; the epochs were not among the owner's values and are set here, before the run. `sn_segmentation`'s default of 30 epochs would take about 27 hours.
 - [ ] Training, checkpoint frozen by checksum
 - [ ] Both arms run and scored, numbers and the rule written back here
 

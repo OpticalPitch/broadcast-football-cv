@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 from fake_yolo import FakeYolo
 from thesis_ref.calibration import load_tvcalib_lookup
 from thesis_ref.run_optimized_pipeline import run_optimized_clip
@@ -360,8 +361,10 @@ def _pipeline_config_paths() -> list[Path]:
     (``test_heldout.py``), and ``a6_shots`` and ``a6_dataset`` cut video files into shots and frames
     without a pipeline (``test_cli_shots.py``, ``test_cli_dataset.py``), ``a6_train_*`` train
     a detector (``test_training.py``), ``a6_r2`` scores detectors on labelled frames
-    (``test_detector_round.py``), and ``l1_*`` are
-    ``a2_team_colour`` with another detector backend (``test_pipeline_rfdetr.py``)."""
+    (``test_detector_round.py``), ``l1_*`` are
+    ``a2_team_colour`` with another detector backend (``test_pipeline_rfdetr.py``), and
+    ``explore_*`` are explorations on video files, outside the plan's numbers
+    (``test_explore_configs_are_a2_team_colour_on_video``)."""
     paths = sorted((REPO_ROOT / "configs").glob("*.yaml"))
     return [
         p
@@ -386,9 +389,26 @@ def _pipeline_config_paths() -> list[Path]:
                 "a6_train_",
                 "a6_r2",
                 "l1_",
+                "explore_",
             )
         )
     ]
+
+
+def test_explore_configs_are_a2_team_colour_on_video() -> None:
+    """An exploration runs ``a2_team_colour`` unchanged on video files: only its own
+    homography table, its outputs and its ``videos`` and ``calibration`` sections differ,
+    and it has no ``eval`` section (the clips have no labels)."""
+    base = yaml.safe_load((REPO_ROOT / "configs" / "a2_team_colour.yaml").read_text())
+    paths = sorted((REPO_ROOT / "configs").glob("explore_*.yaml"))
+    assert paths
+    for path in paths:
+        raw = yaml.safe_load(path.read_text())
+        assert set(raw) == (set(base) - {"eval"}) | {"videos", "calibration"}, path.stem
+        changed = {k for k in set(raw) & set(base) if raw[k] != base[k]}
+        assert changed == {"paths", "outputs"}, path.stem
+        assert raw["paths"]["homographies"].startswith(f"outputs/{path.stem}/"), path.stem
+        assert all(str(v).startswith(f"outputs/{path.stem}/") for v in raw["outputs"].values())
 
 
 VOTING_CONFIGS = ("a2_clip_attack", "a2_ball_track", "a2_ball_fallback", "a2_attack_fallback")

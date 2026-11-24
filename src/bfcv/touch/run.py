@@ -15,6 +15,7 @@ from bfcv.touch.config import PoseRunConfig
 from bfcv.touch.gt_boxes import GtBox
 from bfcv.touch.labels import TouchWindow
 from bfcv.touch.pose import N_KEYPOINTS, feet_scored, keypoint_height_px, nearest_players
+from bfcv.touch.skeleton import halpe26_reduced_to_coco17
 
 KEYPOINT_COLUMNS = [
     f"kp{i}_{field}" for i in range(N_KEYPOINTS) for field in ("x_px", "y_px", "score")
@@ -111,6 +112,26 @@ def pose_clip(
         parts.append(pd.concat([part, pd.DataFrame(flat, columns=KEYPOINT_COLUMNS)], axis=1))
     rows = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=POSE_COLUMNS)
     return ClipPoseRun(rows[POSE_COLUMNS], n_frames, n_no_ball, n_no_player, pose_s)
+
+
+def reduce_to_coco17(rows: pd.DataFrame, min_keypoint_score: float) -> pd.DataFrame:
+    """Pose rows of a Halpe26 model as a COCO 17 model would give them (L1 pose round 2,
+    the diagnostic arm): keypoints by ``skeleton.halpe26_reduced_to_coco17``, the keypoint
+    height recomputed; every other column kept.
+
+    Args:
+        rows: ``POSE_COLUMNS``.
+        min_keypoint_score: keypoints below this score are not used for the height.
+    """
+    if rows.empty:
+        return rows[POSE_COLUMNS].copy()
+    xy = rows[[c for c in KEYPOINT_COLUMNS if not c.endswith("_score")]].to_numpy(np.float64)
+    kp, score = halpe26_reduced_to_coco17(xy.reshape(len(rows), N_KEYPOINTS, 2), pose_scores(rows))
+    out = rows[POSE_COLUMNS].copy().reset_index(drop=True)
+    out["keypoint_height_px"] = keypoint_height_px(kp, score, min_keypoint_score)
+    flat = np.concatenate([kp, score[:, :, None]], axis=2).reshape(len(rows), -1)
+    out[KEYPOINT_COLUMNS] = flat
+    return out
 
 
 def pose_scores(rows: pd.DataFrame) -> np.ndarray:

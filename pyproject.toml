@@ -106,6 +106,13 @@ rfdetr = [
     "rfdetr[train]==1.12.1",
     "trackers==2.7.0",
 ]
+# L1 pose round 2: MediaPipe BlazePose GHUM 3D behind `PoseEstimator`. Its own group, so the
+# pinned pipeline environment, the goldens and CI stay as they are: `uv sync --group
+# mediapipe`. Imported only in `bfcv.touch.pose_mediapipe`. Its opencv-contrib-python stays
+# out by the override above. Licences: docs/licensing.md.
+mediapipe = [
+    "mediapipe==1.2.3",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

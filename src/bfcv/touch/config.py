@@ -146,6 +146,104 @@ class PoseModelConfig:
 
 
 @dataclass(frozen=True)
+class MediaPipePoseConfig:
+    """MediaPipe Pose Landmarker (BlazePose GHUM 3D) on one square crop per player (L1 pose
+    round 2, ``pose.backend: mediapipe``).
+
+    Attributes:
+        weights: the ``.task`` file, relative to the repo root, downloaded once by hand.
+        sha256: sha256 of the file.
+        crop_margin: crop side over the box's longer edge (the model card's 25 % margin).
+    """
+
+    weights: Path
+    sha256: str
+    crop_margin: float
+
+
+@dataclass(frozen=True)
+class RFDetrKeypointConfig:
+    """RF-DETR Keypoint Preview on one square crop per frame holding the posed players (L1
+    pose round 2, ``pose.backend: rfdetr_keypoint``).
+
+    Attributes:
+        weights_file: checkpoint file under ``RFDETR_WEIGHTS_DIR``, downloaded by hand.
+        sha256: sha256 of the file.
+        device: torch device, ``cpu`` for reproducible runs.
+        crop_margin: crop side over the longer edge of the posed boxes' union.
+        min_crop_px: the crop is at least this many frame pixels, so players keep their
+            native scale.
+        min_score: people the model detects from this score on are matched to the boxes.
+        match_min_iou: a box takes the person it is paired with (Hungarian on the IoU)
+            from this IoU on; a box without one gets no pose.
+    """
+
+    weights_file: str
+    sha256: str
+    device: str
+    crop_margin: float
+    min_crop_px: int
+    min_score: float
+    match_min_iou: float
+
+
+@dataclass(frozen=True)
+class PoseTableConfig:
+    """An existing pose table reduced to another skeleton, no inference (L1 pose round 2,
+    ``pose.backend: table``, the diagnostic arm).
+
+    Attributes:
+        source: pose table (``bfcv.touch.run.POSE_COLUMNS``), relative to the repo root.
+        skeleton: the skeleton it is reduced to; only ``coco17``.
+    """
+
+    source: Path
+    skeleton: str
+
+
+PoseModel = PoseModelConfig | MediaPipePoseConfig | RFDetrKeypointConfig | PoseTableConfig
+POSE_BACKENDS = ("rtmlib", "mediapipe", "rfdetr_keypoint", "table")
+
+
+def _pose_model(p: Mapping[str, Any]) -> PoseModel:
+    """The model section of ``pose``, by ``backend`` (``rtmlib`` when absent)."""
+    backend = str(p.get("backend", "rtmlib"))
+    if backend == "rtmlib":
+        width, height = (int(v) for v in p["input_size"])
+        return PoseModelConfig(
+            model_url=str(p["model_url"]),
+            sha256=str(p["sha256"]),
+            input_size=(width, height),
+            device=str(p["device"]),
+        )
+    if backend == "mediapipe":
+        cfg: PoseModel = MediaPipePoseConfig(
+            weights=Path(p["weights"]),
+            sha256=str(p["sha256"]),
+            crop_margin=float(p["crop_margin"]),
+        )
+    elif backend == "rfdetr_keypoint":
+        cfg = RFDetrKeypointConfig(
+            weights_file=str(p["weights"]["file"]),
+            sha256=str(p["weights"]["sha256"]),
+            device=str(p["device"]),
+            crop_margin=float(p["crop_margin"]),
+            min_crop_px=int(p["min_crop_px"]),
+            min_score=float(p["min_score"]),
+            match_min_iou=float(p["match_min_iou"]),
+        )
+    elif backend == "table":
+        if p["skeleton"] != "coco17":
+            raise ValueError(f"pose.skeleton must be coco17, got {p['skeleton']}")
+        return PoseTableConfig(source=Path(p["source"]), skeleton=str(p["skeleton"]))
+    else:
+        raise ValueError(f"pose.backend must be one of {POSE_BACKENDS}, got {backend}")
+    if cfg.crop_margin < 1:
+        raise ValueError("pose.crop_margin must be at least 1")
+    return cfg
+
+
+@dataclass(frozen=True)
 class PoseRunConfig:
     """Pose run over the touch label windows (B2 on the ground-truth ball, B3 on the track).
 
@@ -159,7 +257,8 @@ class PoseRunConfig:
             ground-truth ball boxes.
         ball_max_bridge: lost runs of the track up to this many frames are interpolated,
             as the contact rule does (``ContactConfig.max_bridge``); None without a track.
-        model: the pose model.
+        model: the pose model, by ``pose.backend``: rtmlib (the default, Body7),
+            MediaPipe, RF-DETR Keypoint, or an existing table reduced to COCO 17.
         nearest_k: players posed per frame, the ones nearest the ball.
         min_keypoint_score: keypoints below this score are not used for the height.
         output: pose table (``bfcv.touch.run.POSE_COLUMNS``), relative to the repo root.
@@ -173,7 +272,7 @@ class PoseRunConfig:
     windows: Path
     ball_track: Path | None
     ball_max_bridge: int | None
-    model: PoseModelConfig
+    model: PoseModel
     nearest_k: int
     min_keypoint_score: float
     output: Path
@@ -182,7 +281,6 @@ class PoseRunConfig:
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PoseRunConfig:
         p = d["pose"]
-        width, height = (int(v) for v in p["input_size"])
         if int(p["nearest_k"]) < 1:
             raise ValueError("pose.nearest_k must be at least 1")
         ball_track, max_bridge = d.get("paths", {}).get("ball_track"), p.get("ball_max_bridge")
@@ -196,12 +294,7 @@ class PoseRunConfig:
             windows=Path(d["touch_labels"]["windows"]),
             ball_track=None if ball_track is None else Path(ball_track),
             ball_max_bridge=None if max_bridge is None else int(max_bridge),
-            model=PoseModelConfig(
-                model_url=str(p["model_url"]),
-                sha256=str(p["sha256"]),
-                input_size=(width, height),
-                device=str(p["device"]),
-            ),
+            model=_pose_model(p),
             nearest_k=int(p["nearest_k"]),
             min_keypoint_score=float(p["min_keypoint_score"]),
             output=Path(d["outputs"]["pose"]),

@@ -98,7 +98,7 @@ from bfcv.eval.results import (
     write_run_card,
 )
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
-from bfcv.interfaces import Detector, FrameClassifier, FrameMotion, TeamAssigner
+from bfcv.interfaces import Detector, FrameClassifier, FrameMotion, PoseEstimator, TeamAssigner
 from bfcv.io import ClipFrames as ClipImages
 from bfcv.io import (
     ClipInfo,
@@ -198,12 +198,16 @@ from bfcv.touch.config import (
     Conv1dConfig,
     DepthRunConfig,
     FirstContactRunConfig,
+    MediaPipePoseConfig,
     ModelConfig,
     PassReceptionRunConfig,
     PlayerBoxesRunConfig,
+    PoseModelConfig,
     PoseRunConfig,
+    PoseTableConfig,
     PressureRunConfig,
     RestKickRunConfig,
+    RFDetrKeypointConfig,
     TileBoxesRunConfig,
     TileRelinkRunConfig,
     WindowCalibRunConfig,
@@ -289,7 +293,13 @@ from bfcv.touch.rest_kick import (
     seed_from_click,
     seed_from_pitch,
 )
-from bfcv.touch.run import POSE_COLUMNS, ClipPoseRun, pose_clip, summary_lines
+from bfcv.touch.run import (
+    POSE_COLUMNS,
+    ClipPoseRun,
+    pose_clip,
+    reduce_to_coco17,
+    summary_lines,
+)
 from bfcv.touch.temporal import Conv1dFrameClassifier
 from bfcv.touch.tile_boxes import add_tile_boxes, relink_ids
 from bfcv.touch.window_calib import key_frames, player_errors, seed_frame, window_homography
@@ -1828,12 +1838,50 @@ def _eval_heldout(name: str, raw: Mapping[str, Any]) -> int:
     return 0
 
 
+def _pose_estimator(cfg: PoseRunConfig) -> PoseEstimator | None:
+    """The pose model of ``pose.backend``; None (after saying why) if it cannot load."""
+    try:
+        if isinstance(cfg.model, MediaPipePoseConfig):
+            from bfcv.touch.pose_mediapipe import MediaPipePoseEstimator
+
+            return MediaPipePoseEstimator.from_config(cfg.model, REPO_ROOT)
+        if isinstance(cfg.model, RFDetrKeypointConfig):
+            from bfcv.touch.pose_rfdetr import RFDetrKeypointEstimator
+
+            return RFDetrKeypointEstimator.from_config(cfg.model, REPO_ROOT / ".env")
+    except (RuntimeError, FileNotFoundError, ValueError, ImportError) as e:
+        # Local pinned weights and an optional group; say what is missing.
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return None
+    assert isinstance(cfg.model, PoseModelConfig)
+    return RtmlibPoseEstimator.from_config(cfg.model)
+
+
+def _run_pose_table(cfg: PoseRunConfig, table: PoseTableConfig) -> int:
+    """L1 pose round 2, diagnostic arm: an existing pose table reduced to COCO 17."""
+    source = REPO_ROOT / table.source
+    if not source.is_file():
+        print(f"bfcv run: no pose table: {table.source}", file=sys.stderr)
+        return 1
+    rows = reduce_to_coco17(pd.read_parquet(source), cfg.min_keypoint_score)
+    out = REPO_ROOT / cfg.output
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rows.to_parquet(out, index=False)
+    usable = float(rows["keypoint_height_px"].notna().mean()) if len(rows) else 0.0
+    print(f"config {cfg.name}  {table.source} reduced to {table.skeleton}: {len(rows)} poses")
+    print(f"wrote: {cfg.output}")
+    print(f"keypoint height {100 * usable:.1f}%")
+    return 0
+
+
 def _run_pose(cfg: PoseRunConfig) -> int:
     """B2, B3: pose the players nearest the ball inside the label windows."""
     out = REPO_ROOT / cfg.output
     if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
         print(f"bfcv run: pose output must not be under data/: {cfg.output}", file=sys.stderr)
         return 1
+    if isinstance(cfg.model, PoseTableConfig):
+        return _run_pose_table(cfg, cfg.model)
     try:
         root = gsr_root(REPO_ROOT / ".env")
     except RuntimeError as e:
@@ -1860,7 +1908,9 @@ def _run_pose(cfg: PoseRunConfig) -> int:
                 file=sys.stderr,
             )
             return 1
-    estimator = RtmlibPoseEstimator.from_config(cfg.model)
+    estimator = _pose_estimator(cfg)
+    if estimator is None:
+        return 1
     ball = "gt" if cfg.ball_track is None else "track"
     print(
         f"config {cfg.name}  clips {len(clips)}  nearest_k {cfg.nearest_k}  ball {ball}",

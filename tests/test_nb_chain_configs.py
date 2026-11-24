@@ -141,3 +141,48 @@ def test_a_nopose_config_is_its_nb_config_without_the_pose(stage: str) -> None:
     nopose = yaml.safe_load((REPO_ROOT / "configs" / f"nb_nopose_{stage}.yaml").read_text())
     assert nopose == expected
     assert "pose" not in nopose["paths"]
+
+
+# L1 pose round 2: each arm's pose configs are the nb pose configs with only the pose model
+# swapped, and its chain configs the nb ones with only the paths moved.
+ROUND2_ARMS = ("mppose", "rfkp", "b7coco")
+POSE_MODEL_KEYS = {"model_url", "sha256", "input_size", "device"}
+
+
+@pytest.mark.parametrize("ball", ["track", "gt"])
+@pytest.mark.parametrize("arm", ROUND2_ARMS)
+def test_a_round2_pose_config_is_its_nb_pose_config_with_another_model(arm: str, ball: str) -> None:
+    def load(name: str) -> dict:
+        return yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
+
+    original, config = load(f"nb_pose_{ball}"), load(f"nb_{arm}_pose_{ball}")
+    assert config["outputs"] == {"pose": f"outputs/nb_{arm}_pose_{ball}/pose.parquet"}
+    shared = set(original["pose"]) - POSE_MODEL_KEYS
+    assert {k: config["pose"][k] for k in shared} == {k: original["pose"][k] for k in shared}
+    assert not POSE_MODEL_KEYS & set(config["pose"]) - {"sha256", "device"}
+    assert (
+        config["pose"]["backend"]
+        == {
+            "mppose": "mediapipe",
+            "rfkp": "rfdetr_keypoint",
+            "b7coco": "table",
+        }[arm]
+    )
+    for key in ("pose", "outputs"):
+        del original[key], config[key]
+    assert config == original
+
+
+@pytest.mark.parametrize("stage", sorted(NOPOSE))
+@pytest.mark.parametrize("arm", ROUND2_ARMS)
+def test_a_round2_chain_config_is_its_nb_config_on_the_arm_poses(arm: str, stage: str) -> None:
+    text = (REPO_ROOT / "configs" / f"nb_{stage}.yaml").read_text()
+    for ball in ("track", "gt"):
+        text = text.replace(f"outputs/nb_pose_{ball}/", f"outputs/nb_{arm}_pose_{ball}/")
+    for moved in NOPOSE[stage]:
+        text = text.replace(f"outputs/nb_{moved}/", f"outputs/nb_{arm}_{moved}/")
+    config = (REPO_ROOT / "configs" / f"nb_{arm}_{stage}.yaml").read_text()
+    assert yaml.safe_load(config) == yaml.safe_load(text)
+    body = "\n".join(line.split("#")[0] for line in config.splitlines())
+    for other in ("pose_track", "pose_gt", *NOPOSE[stage]):
+        assert f"outputs/nb_{other}/" not in body, other

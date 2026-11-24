@@ -2192,6 +2192,51 @@ Result (upstream rebuilt 19:56 to 21:15 on 2026-11-23 from the unchanged configs
 - **Reproduction of NB step B:** not exact. Pipeline ball with pose F1 74.2 against 73.3 and right player 77.5% against 78.8% (409 against 417 detections); ground-truth ball 86.1 against 85.5 and 78.8% against 80.6%. The ball track and the label bridge are as in October (round 3 hit 72.9% and 70.3%; 333 of 373 labelled players with a pipeline box). Where the difference comes from was not looked into: the player boxes and the poses were made again on another machine, and the October tables are not there to compare (the pose statistics of October were taken on the ground-truth boxes, median keypoint to box height 0.93; on the pipeline boxes now 0.89, which is not the same measurement). The rule compares the two arms of this run on the same tables, so it does not depend on this.
 - The attribution's own pass rule (the ranker at least 3 points over the nearest box) is not met by either arm, as in NB; it is not part of this round.
 
+## L1 pose round 2: option (b) candidates against Body7 (draft 2026-11-24)
+
+**Status: proposed, for the owner. Nothing is built or run.** Values marked *(owner)* are the assistant's proposals and enter the configs only once the owner has set them.
+
+Why: the first L1 pose round was not met (touch F1 on the pipeline ball 74.2 with pose, 70.3 without; bound 2), so pose stays on the product path and the Body7 RTMPose weights stay a blocker. The owner chose L1 option (b) on 2026-11-24. The licence read of the same day (`docs/licensing.md`, Table 5) leaves two candidates that are not blocked: **MediaPipe BlazePose GHUM 3D** (verdict No) and **RF-DETR Keypoint Preview** (verdict UNVERIFIED, the COCO image risk the L1 detector carries too). This round asks whether either can take Body7's place in the touch chain without ground truth. Numbers are measured on SoccerNet frames and describe the research pipeline, not a product.
+
+What the chain reads from a pose (Halpe26 indices, `src/bfcv/touch/pose.py`): heel (24, 25) and big toe (20, 21) for the foot segments, head top (17) and neck (18) for the head segment, and head, neck, mid hip (19), hip, knee, ankle and heel for the keypoint height that normalises every distance. Neither candidate gives the head top; RF-DETR gives no foot point below the ankle.
+
+Definitions:
+
+- **One pose table schema for every arm.** Each candidate runs behind `PoseEstimator` (`bfcv/interfaces.py`) in its own adapter and returns the 26 Halpe26 slots, filled by a fixed mapping. The pose table, the features, the classifier and the ranker are unchanged code. A slot no feature reads and no candidate gives (small toes 22, 23) takes the big toe's position with score 0.
+- **Mapping, COCO 17 to Halpe26** (RF-DETR, and the diagnostic arm below): slots 0 to 16 are the same points in the same order. Neck (18) is the midpoint of the shoulders (5, 6), mid hip (19) the midpoint of the hips (11, 12), each scored the lower of its two sources. **Head (17) is the nose (0)** *(owner)*. **Heel and big toe of a foot are its ankle** (15 or 16) *(owner)*, so the foot segment shrinks to the ankle point and the leg chain of the height ends at the ankle. No offset is invented to reach the toe: any such factor would be a value with nothing to fix it on but the cohort.
+- **Mapping, MediaPipe 33 to Halpe26:** nose 0 to 0; eyes 2, 5 to 1, 2; ears 7, 8 to 3, 4; shoulders 11, 12 to 5, 6; elbows 13, 14 to 7, 8; wrists 15, 16 to 9, 10; hips 23, 24 to 11, 12; knees 25, 26 to 13, 14; ankles 27, 28 to 15, 16; **heels 29, 30 to 24, 25; foot index 31, 32 (the toe tip) to big toe 20, 21**. Head, neck and mid hip as in the COCO mapping. The score of a point is MediaPipe's visibility. Left and right do not matter to the features: they take the nearer foot.
+- **What the head and height mapping changes,** stated beforehand: nose to neck is shorter than head top to neck, so the keypoint height of the mapped arms is smaller and every normalised distance larger by a near constant factor. The touch classifier and the ranker are trained per arm (matches held out, as in NB), so a constant scale is learnt, not a bias.
+- **MediaPipe input:** Pose Landmarker **heavy** *(owner)*, `num_poses` 1, image mode, CPU. One crop per posed player: a square around the box, side 1.25 times its longer edge (the card's 25 % margin), padded black where it leaves the frame. No person found in the crop: no pose for that player (as an unusable Body7 pose today).
+- **RF-DETR input:** `RFDETRKeypointPreview` of rfdetr 1.12.1 (already in the group `rfdetr`), CPU. The model detects people itself and sees 576 px, so one crop per frame instead of per player: the smallest square holding the posed players' boxes with the same 25 % margin, **at least 576 px of the frame** *(owner)* so players keep their native scale (median posed box 107 px high), resized to 576. People from a detection score of **0.1** *(owner)* are matched to the posed boxes by IoU (Hungarian), **from IoU 0.5** *(owner, the label bridge's value)*; a box without a match gets no pose. Keypoint score: the model's `keypoint_confidence`.
+- **`min_keypoint_score` stays 0.3** for every arm *(owner)*. Scores of the three models are not on one scale, but tuning the threshold per candidate on the cohort would choose a value on the data the rule judges. The share of usable poses per arm is reported instead.
+- **Weights pinned, downloaded by hand:** the MediaPipe `.task` file from `storage.googleapis.com/mediapipe-models` and `rf-detr-keypoint-preview-xlarge.pth` from `repo.roboflow.com`, each by sha256 in the config, as the RF-DETR detector is (`RFDETR_WEIGHTS_DIR`). The code downloads nothing.
+- **Arms**, all on one commit on one machine, upstream tables (camera motion, ball track, resting ball, lead-in motion, pipeline player boxes) reused from the first pose round:
+  - **Body7**, the reference: the `nb_*` chain run again on the round's commit from its existing pose tables (minutes). Whether it reproduces the first round (74.2, 77.5 %) is reported.
+  - **MediaPipe** (`nb_mppose_*`) and **RF-DETR** (`nb_rfkp_*`): new pose tables on both balls (`nb_*pose_track`, `nb_*pose_gt`), then the five downstream configs of the chain (`touch_track`, `touch_track_kick`, `attr_track`, `touch_gt`, `attr_gt`), each its `nb_*` original with the pose path and outputs moved and nothing else changed (tested as `nb_nopose_*` is).
+  - **Diagnostic, not gated: Body7 reduced to COCO 17** (`nb_b7coco_*`) *(owner)*: the Body7 pose tables passed through the COCO 17 mapping above, no new inference. It separates the two causes a candidate can lose by: the missing points (this arm against Body7) and the model on small broadcast players (RF-DETR against this arm).
+- Scored as NB step B and the first pose round: ±5 frames, all 33 clips, label bridge at IoU 0.5.
+
+Pass rule, pipeline ball, after the whole chain (`nb_*_attr_track` of a candidate against `nb_attr_track` of the Body7 arm): **a candidate can replace Body7** if its touch F1 is at most **2 points** under the Body7 arm and its share of right players at most **2 points** under it *(owner; the bounds of the first pose round, against a run-to-run noise of 0.1 to 0.3 points of F1)*. Both hold or the candidate does not pass. **If both candidates pass, MediaPipe is taken** *(owner)*: its verdict is No, RF-DETR's UNVERIFIED, and the rule already says both are close enough to Body7.
+
+What the outcomes mean, fixed beforehand:
+
+- **A candidate passes:** the product chain takes its adapter and configs; the Body7 weights leave the product path; the L1 pose checkbox of the Project 1 plan is ticked with the candidate's licence verdict. With RF-DETR that verdict stays UNVERIFIED, as for the detector.
+- **Neither passes:** option (d), pose trained on owned footage, needs that footage (A5) first. The diagnostic arm says what (d) has to label: if Body7 reduced to COCO 17 loses about as much as the candidates, the foot points carry the loss and heel and toe go into the labelling plan; if it stays near Body7, the loss is the model on small players, and fine-tuning RF-DETR Keypoint (configurable skeleton) on owned frames is the first thing to try. A reading fixed now, not a decision.
+
+Reported, not gated: the detector alone (F1 before the kick and the attribution); kick and first contact counts; the ground-truth ball; per arm the share of posed players with a usable height and with at least one scored foot; pose time per ball.
+
+Expected, written before the run: not known. BlazePose works outside its card (several people near each crop, small players), and the COCO 17 arms lose the foot points the features were designed on; RF-DETR sees players near the scale COCO trains on. A candidate between the arm without pose (70.3) and the bound (72.2 if Body7 repeats 74.2) helps the chain and still does not pass.
+
+Dependencies, before any code: `mediapipe` goes into its own optional group with a licence row per new package in `docs/licensing.md`, in the same PR. The core pins (numpy 2.1.1, opencv-python 4.13.0.92, the contrib wheel overridden away) must stay; if `mediapipe` cannot be resolved next to them, its adapter runs in a separate environment that writes the pose table, as TVCalib runs beside the pipeline. RF-DETR needs nothing new.
+
+Compute, not measured: Body7 posed about 33 000 players per ball in about 10 minutes. MediaPipe heavy per crop and RF-DETR per frame on CPU are timed on one clip before the run and reported here; if the RF-DETR arm needs more than a night on CPU, running it on MPS is an owner decision (not bit-exact across devices).
+
+- [ ] Definitions, mappings and pass rule set by the owner; values marked *(owner)* confirmed or changed
+- [ ] `mediapipe` group: licence rows, resolution next to the core pins (or a separate environment)
+- [ ] Adapters behind `PoseEstimator`, the skeleton mappings, the reduced Body7 tables, the configs and their tests (fake models, no inference outside `slow`)
+- [ ] Timing on one clip per candidate, written here
+- [ ] Upstream pose tables built, all arms run and scored, numbers and the rule written back here
+
 ## Milestones
 
 - [x] **P2-M1:** B1 to B3, first measured numbers. Reached 2026-10-06 (end of B3)

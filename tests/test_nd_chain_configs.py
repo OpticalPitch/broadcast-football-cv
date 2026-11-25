@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from nd_chain import CHAIN
+from nd_chain import CHAIN, FOURTH
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,4 +67,34 @@ def test_the_kick_reads_the_nd_ball_cache_and_the_rfdetr_resting_ball() -> None:
     for arm in ("nd", "nd_rfkp"):
         paths = _load(f"{arm}_touch_track_kick")["paths"]
         assert paths["ball_track_config"] == "configs/nd_ball_track.yaml"
+        assert paths["ball_positions"] == "outputs/l1_rfdetr_medium_a6/ball_positions.parquet"
+
+
+@pytest.mark.parametrize("config", sorted(FOURTH))
+def test_a_fourth_arm_config_is_its_nd_config_with_the_soccana_ball(config: str) -> None:
+    original, moves = FOURTH[config]
+    text = (REPO_ROOT / "configs" / f"{original}.yaml").read_text()
+    for old, new in moves:
+        text = text.replace(old, new)
+    assert _load(config) == yaml.safe_load(text)
+    body = "\n".join(line.split("#")[0] for line in text.splitlines())
+    assert "nd_ball_track" not in body
+    for nb in ("nb_player_boxes", "a2_ball_fallback", "nc_window_teams"):
+        assert nb not in body, nb
+    for nd_stage in ("pose_track", "touch_track", "attr_track"):
+        assert f"outputs/nd_{nd_stage}" not in body and f"outputs/nd_rfkp_{nd_stage}" not in body
+    outputs = [v for v in _flat(_load(config).get("outputs", {})) if isinstance(v, str)]
+    assert outputs and all(Path(v).parts[1] == config for v in outputs), outputs
+
+
+def test_the_fourth_arm_reads_the_reference_ball_and_the_nd_boxes() -> None:
+    for arm in ("ndt", "ndt_rfkp"):
+        assert _load(f"{arm}_pose_track")["paths"]["ball_track"] == (
+            "outputs/b3_ball_track_stab/ball_track.parquet"
+        )
+        assert _load(f"{arm}_pose_track")["pipeline_boxes"]["table"] == (
+            "outputs/nd_player_boxes/player_boxes.parquet"
+        )
+        paths = _load(f"{arm}_touch_track_kick")["paths"]
+        assert paths["ball_track_config"] == "configs/b3_ball_track_stab.yaml"
         assert paths["ball_positions"] == "outputs/l1_rfdetr_medium_a6/ball_positions.parquet"

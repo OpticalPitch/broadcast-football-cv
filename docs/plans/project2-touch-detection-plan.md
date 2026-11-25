@@ -2513,6 +2513,23 @@ Against the expectation written before the run (ND against the reference of this
 **What follows, by the rule fixed beforehand.** ND is not level or better on every line, so the second outcome applies: the stage tables say where, and E1 takes RF-DETR for the stage where it is better. The players are better (step A: toucher covered, identity; step B: right player, passes); the ball is worse where the kick needs it (step A: frame coverage; step B: the corner kick). So **E1's detector is RF-DETR S2 for the players and the Soccana tiles for the ball** (B3 ball box cache), on RF-DETR Keypoint pose as planned: the third arm shows that pose runs on the RF-DETR boxes at about the reference's level. That combination, RF-DETR players with the Soccana ball, has not been run; how much of the F1 gain it keeps is not known, since step B changed both inputs at once. A fourth arm would measure it in minutes from the tables that exist; that is the owner's decision, not part of ND. Both detectors are research only, as E1 is.
 - [x] README Limits: add the ND numbers next to NB and NC (2026-11-25)
 
+### Fourth arm: RF-DETR players with the Soccana ball (added by the owner, 2026-11-25)
+
+Step B changed the players and the ball at once, so it does not say how much of the gain the combination named for E1 keeps. The fourth arm measures it. Written before the run.
+
+- **Configs:** `ndt_*` (Body7) and `ndt_rfkp_*` (RF-DETR Keypoint, owner 2026-11-25), each its `nd_*` or `nd_rfkp_*` config with `nd_ball_track` moved back to `b3_ball_track_stab` (the ball track, and the box cache the kick reads through `ball_track_config`) and its own outputs, nothing else. They are held by `tests/test_nd_chain_configs.py` (moves in `tests/nd_chain.py`, `FOURTH`).
+- **Kept from ND:** the players of `nd_player_boxes`, the teams of `nd_window_teams`, the resting ball of `l1_rfdetr_medium_a6` and the homographies of `nc_window_calib`. The reference read the same `b3_ball_track_stab` table in step B.
+- **Run again:** the poses, since they pose the two players nearest the ball (`nearest_k: 2`), so they follow the ball track. Body7 takes minutes and RF-DETR Keypoint about 1.7 hours. Then touch, kick and attribution, the three applications, and every eval, on one commit.
+- Scored as step B: pipeline ball, ±5 frames, all 33 clips, on the same six expectation lines, next to the reference, `nd_*` and `nd_rfkp_*` of step B.
+
+What follows for E1, fixed by the owner on 2026-11-25, read on the Body7 arm (`ndt_*`, the same pose as the reference and as `nd_*`):
+
+- **E1 keeps RF-DETR players with the Soccana ball** if `ndt_*` holds the lines ND met: touch F1 74.2 or more, right player 77.5% or more, and pass precision and recall at or above the reference (20.1% and 31.9%). It must also find more corner kicks than ND (more than 6 of 17).
+- **Otherwise E1 takes RF-DETR for both,** as `nd_*`, and the corner kick stays a known gap.
+- `ndt_rfkp_*` is reported against `nd_rfkp_*`, as the third arm was, and is not gated.
+
+- [ ] Fourth arm: configs and test, run, evals, numbers and the outcome for E1 written here
+
 Done when: the ND numbers stand next to the reference in this doc, and the detector of E1 is named.
 
 ## Milestones

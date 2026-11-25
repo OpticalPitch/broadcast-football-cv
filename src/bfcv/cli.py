@@ -1979,15 +1979,11 @@ def _run_pose(cfg: PoseRunConfig) -> int:
         return 1
     if isinstance(cfg.model, PoseTableConfig):
         return _run_pose_table(cfg, cfg.model)
-    try:
-        root = gsr_root(REPO_ROOT / ".env")
-    except RuntimeError as e:
-        print(f"bfcv run: {e}", file=sys.stderr)
-        return 1
     windows = load_windows(REPO_ROOT / cfg.windows)
-    clips = [
-        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
-    ]
+    cohort = _cohort_clips(cfg, windows, "bfcv run")
+    if cohort is None:
+        return 1
+    clips = cohort
     if not clips:
         print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
         return 1
@@ -2015,7 +2011,7 @@ def _run_pose(cfg: PoseRunConfig) -> int:
     )
     runs: list[tuple[ClipInfo, ClipPoseRun]] = []
     for i, clip in enumerate(clips):
-        labels = load_labels(clip.clip_path)
+        labels = _clip_labels(cfg, clip)
         if cfg.ball_track is None or cfg.ball_max_bridge is None:
             ball_xy = {f: b.centre_px for f, b in gt_ball_by_frame(labels).items()}
         else:
@@ -2192,22 +2188,51 @@ def _window_clips(cfg: Any, written: Sequence[Path]) -> tuple[list[ClipInfo], di
     return clips, windows
 
 
-def _cohort_clips(cfg: Any, windows: Mapping[str, TouchWindow]) -> list[ClipInfo] | None:
+def _needs_labels(cfg: Any) -> str | None:
+    """What of a config's inputs comes from the ground-truth labels, None if nothing
+    does: a clip of a clip table (E1) has no label file."""
+    if getattr(cfg, "ball", None) == "gt":
+        return "the ground-truth ball (ball.source gt)"
+    if hasattr(cfg, "trained_model") and (
+        cfg.trained_model is None or cfg.trained_model.apply is None
+    ):
+        return "the touch labels to train on (no trained_model.apply)"
+    if isinstance(cfg, PoseRunConfig) and (cfg.ball_track is None or cfg.ball_max_bridge is None):
+        return "the ground-truth ball (no paths.ball_track)"
+    if hasattr(cfg, "pipeline_boxes") and cfg.pipeline_boxes is None:
+        return "the ground-truth player boxes (no pipeline_boxes)"
+    if (
+        hasattr(cfg, "window")
+        and cfg.window is None
+        and getattr(cfg, "homography", "") != "carried"
+    ):
+        return "the homographies fitted to the label boxes (no window section)"
+    return None
+
+
+def _cohort_clips(
+    cfg: Any, windows: Mapping[str, TouchWindow], prefix: str = "bfcv"
+) -> list[ClipInfo] | None:
     """The clips of a config that have a window: those of its clip table (E1) when the
     config names one, else the SoccerNet cohort; None (with a message) if neither can
-    be read."""
+    be read, or if the config runs on a clip table and reads the labels."""
     table = getattr(cfg, "clip_table", None)
     if table is not None:
+        needs = _needs_labels(cfg)
+        if needs is not None:
+            print(f"{prefix}: a clip table has no labels, and {cfg.name} reads {needs}",
+                  file=sys.stderr)  # fmt: skip
+            return None
         try:
             clips = load_clip_table(REPO_ROOT / table.table, REPO_ROOT / table.frames_dir)
         except (FileNotFoundError, ValueError) as e:
-            print(f"bfcv: {e}", file=sys.stderr)
+            print(f"{prefix}: {e}", file=sys.stderr)
             return None
         return [c for c in clips if c.clip_id in windows and c.action_class in cfg.actions]
     try:
         root = gsr_root(REPO_ROOT / ".env")
     except RuntimeError as e:
-        print(f"bfcv: {e}", file=sys.stderr)
+        print(f"{prefix}: {e}", file=sys.stderr)
         return None
     return [
         c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
@@ -2496,7 +2521,8 @@ def _run_window_teams(cfg: WindowTeamsRunConfig) -> int:
     clips, _ = found
     try:
         boxes_of = _box_table(REPO_ROOT / cfg.boxes)
-        pairs_of = _box_table(REPO_ROOT / cfg.pairs)
+        # The pairs with the ground-truth boxes; a clip table has none (E1).
+        pairs_of = {} if cfg.clip_table is not None else _box_table(REPO_ROOT / cfg.pairs)
     except FileNotFoundError as e:
         print(f"bfcv run: missing input: {e.filename or e}", file=sys.stderr)
         return 1
@@ -2519,7 +2545,7 @@ def _run_window_teams(cfg: WindowTeamsRunConfig) -> int:
             gt_id, side = paired_sides(
                 rows,
                 pairs_of.get(clip.clip_id, no_pairs),
-                gt_boxes_by_frame(load_labels(clip.clip_path)),
+                gt_boxes_by_frame(_clip_labels(cfg, clip)),
             )
             rows = rows.assign(
                 team=team, gt_track_id=gt_id, gt_side=pd.array(side, dtype="string")
@@ -2784,15 +2810,11 @@ def _run_camera_motion(cfg: CameraMotionRunConfig) -> int:
             f"bfcv run: camera motion output must not be under data/: {cfg.output}", file=sys.stderr
         )
         return 1
-    try:
-        root = gsr_root(REPO_ROOT / ".env")
-    except RuntimeError as e:
-        print(f"bfcv run: {e}", file=sys.stderr)
-        return 1
     windows = load_windows(REPO_ROOT / cfg.windows)
-    clips = [
-        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
-    ]
+    cohort = _cohort_clips(cfg, windows, "bfcv run")
+    if cohort is None:
+        return 1
+    clips = cohort
     if not clips:
         print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
         return 1
@@ -3037,16 +3059,12 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
         print(f"bfcv run: ball track output must not be under data/: {cfg.output}", file=sys.stderr)
         return 1
-    try:
-        root = gsr_root(REPO_ROOT / ".env")
-    except RuntimeError as e:
-        print(f"bfcv run: {e}", file=sys.stderr)
-        return 1
     windows = load_windows(REPO_ROOT / cfg.windows)
     touches = load_touches(REPO_ROOT / cfg.touches)
-    clips = [
-        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
-    ]
+    cohort = _cohort_clips(cfg, windows, "bfcv run")
+    if cohort is None:
+        return 1
+    clips = cohort
     if not clips:
         print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
         return 1
@@ -3071,7 +3089,7 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
             print(f"bfcv run: {e}", file=sys.stderr)
             return 1
         window = windows[clip.clip_id]
-        gt = gt_ball_by_frame(load_labels(clip.clip_path))
+        gt = gt_ball_by_frame(_clip_labels(cfg, clip))
         touch_frames = [t.frame_idx for t in touches.get(clip.clip_id, ())]
 
         def count(
@@ -3107,6 +3125,9 @@ def _run_ball_track(cfg: BallTrackRunConfig) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     pd.concat(tables, ignore_index=True).to_parquet(out, index=False)
     print(f"wrote: {cfg.output}")
+    if cfg.clip_table is not None:
+        print("clips without labels: the track is not scored", flush=True)
+        return 0
     print(f"== raw boxes: best box per frame, score >= {cfg.baseline_min_score}")
     for line in track_summary_lines(baseline, cfg.touch_radii, cfg.pass_rule):
         print(line)
@@ -3133,15 +3154,10 @@ def _contact_clips(
     command: str,
 ) -> list[ClipInfo] | None:
     """The labelled clips of a touch config, None (after a message) if there is none."""
-    try:
-        root = gsr_root(REPO_ROOT / ".env")
-    except RuntimeError as e:
-        print(f"bfcv {command}: {e}", file=sys.stderr)
-        return None
     windows = load_windows(REPO_ROOT / cfg.windows)
-    clips = [
-        c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
-    ]
+    clips = _cohort_clips(cfg, windows, f"bfcv {command}")
+    if clips is None:
+        return None
     if not clips:
         print(f"bfcv {command}: no labelled clip in {cfg.windows}", file=sys.stderr)
         return None
@@ -3390,12 +3406,21 @@ def _prf_line(name: str, counts: list[ContactCounts], radii: tuple[int, ...]) ->
 
 
 def _clip_labels(cfg: Any, clip: ClipInfo) -> dict[str, Any]:
-    """A clip's ground-truth labels; empty for a clip without a label file when the
-    config applies a trained model, whose inputs need none (E1)."""
-    applies = cfg.trained_model is not None and cfg.trained_model.apply is not None
+    """A clip's ground-truth labels; empty for a clip of a clip table (E1), and for a
+    clip without a label file when the config applies a trained model, whose inputs
+    need none."""
+    if getattr(cfg, "clip_table", None) is not None:
+        return _no_labels()
+    trained = getattr(cfg, "trained_model", None)
+    applies = trained is not None and trained.apply is not None
     if applies and not (clip.clip_path / LABELS_FILE).is_file():
-        return {}
+        return _no_labels()
     return load_labels(clip.clip_path)
+
+
+def _no_labels() -> dict[str, Any]:
+    """A label file with nothing in it: every reader of the labels finds no frame."""
+    return {"info": {}, "images": [], "annotations": []}
 
 
 def _model_card(cfg: Any, kind: str, training_clips: Sequence[str], **fields: Any) -> dict:
@@ -3740,7 +3765,7 @@ def _run_rest_kick(cfg: RestKickRunConfig) -> int:
                 cfg.rest_kick.seed_frames,
             )
         kick = kick_from_rest(tracker.tracklets(detections, frames), seed, motion, cfg.rest_kick)
-        touch = kick_touch(clip, kick, _player_boxes(cfg, clip, load_labels(clip.clip_path)))
+        touch = kick_touch(clip, kick, _player_boxes(cfg, clip, _clip_labels(cfg, clip)))
         own = classifier[classifier["clip_id"] == clip.clip_id]
         merged = merge_kick(own, touch, cfg.rest_kick.replace_radius)
         touch_tables.append(merged)
@@ -4161,7 +4186,7 @@ def _run_first_contact(cfg: FirstContactRunConfig) -> int:
     print(f"config {cfg.name}  clips {len(clips)}  homography {cfg.homography}", flush=True)
     rows: list[dict[str, object]] = []
     for i, clip in enumerate(clips):
-        labels = load_labels(clip.clip_path)
+        labels = _clip_labels(cfg, clip)
         homography_of: HomographyOf
         if calib is None:
             homography_of = _app_homography(cfg, labels, clip)
@@ -4289,7 +4314,7 @@ def _clip_passes(
 ]:
     """The touch pairs of one clip and the rows of its passes, with the clip's player
     boxes and homographies: those of ``cfg`` (NC3), the labels' without it."""
-    labels = load_labels(clip.clip_path)
+    labels = _clip_labels(cfg, clip)
     boxes = _app_boxes(cfg, clip, labels)
     homography_of = _app_homography(cfg, labels, clip)
     pairs = pass_reception.touch_pairs(touches, boxes)
@@ -4421,7 +4446,7 @@ def _run_pressure(cfg: PressureRunConfig) -> int:
     )
     rows: list[dict[str, object]] = []
     for i, clip in enumerate(clips):
-        labels = load_labels(clip.clip_path)
+        labels = _clip_labels(cfg, clip)
         clip_rows = pressure.pressure_rows(
             passes[passes["clip_id"] == clip.clip_id],
             _app_boxes(cfg, clip, labels),

@@ -207,6 +207,50 @@ def held_out_scores(
     return [out[c.clip_id] for c in clips]
 
 
+def fit_final(
+    clips: Sequence[ClipFrames], make_model: Callable[[], FrameClassifier], cfg: ClassifierConfig
+) -> tuple[FrameClassifier, float]:
+    """The model and threshold for clips outside the labelled ones (E1).
+
+    The protocol of ``held_out_scores`` with every group on the training side: the
+    groups are dealt into ``cfg.inner_folds`` folds, each scored by a model trained on
+    the others, the threshold is picked on those scores, and the model is trained on
+    all clips. A new clip then gets what a held-out group gets in ``held_out_scores``.
+
+    Returns:
+        The model trained on all clips, and the threshold.
+    """
+    if len({c.group for c in clips}) < 2:
+        raise ValueError("fit_final needs at least two groups of clips")
+    inner_score: dict[str, NDArray[np.float64]] = {}
+    for fold in inner_folds([c.group for c in clips], cfg.inner_folds):
+        fit_on = [c for c in clips if c.group not in fold]
+        score_on = [c for c in clips if c.group in fold]
+        for clip, score in zip(score_on, _fit_and_score(fit_on, score_on, make_model), strict=True):
+            inner_score[clip.clip_id] = score
+    threshold = pick_threshold(clips, [inner_score[c.clip_id] for c in clips], cfg)
+    model = make_model()
+    model.fit(np.concatenate([c.x for c in clips]), np.concatenate([c.y for c in clips]))
+    return model, threshold
+
+
+APPLIED_FOLD = "applied"
+
+
+def score_clip(
+    model: FrameClassifier, threshold: float, clip: ClipFrames, nms_radius: int
+) -> ClipScores:
+    """Score a clip with a fitted model (``fit_final``); its fold is ``applied``."""
+    score = model.score(clip.x)
+    return ClipScores(
+        clip.clip_id,
+        APPLIED_FOLD,
+        threshold,
+        score,
+        score_peaks(clip.frame_idx, score, threshold, nms_radius),
+    )
+
+
 def with_columns(clip: ClipFrames, columns: Sequence[int], group: str) -> ClipFrames:
     """The clip with only the given feature columns and another held-out group."""
     return replace(clip, x=clip.x[:, list(columns)], group=group)

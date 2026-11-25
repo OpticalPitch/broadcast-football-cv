@@ -381,6 +381,7 @@ def _pipeline_config_paths() -> list[Path]:
                 "nc_",
                 "nd_",
                 "ndt_",
+                "e1_",
                 "app_",
                 "demo",
                 "a5_",

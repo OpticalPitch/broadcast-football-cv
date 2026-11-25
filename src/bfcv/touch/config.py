@@ -73,6 +73,44 @@ class PipelineBoxes:
 
 
 @dataclass(frozen=True)
+class TrainedModel:
+    """E1: the ``trained_model`` section of a classifier or attribution config.
+
+    ``save`` fits the model on all labelled clips after the held-out run and writes it
+    (``bfcv.touch.saved_model``); ``apply`` reads such a model and scores the clips of
+    the window file with it, labels or not, with no held-out run. One of the two.
+
+    Attributes:
+        save: model directory to write, relative to the repo root, or None.
+        apply: model directory to read, relative to the repo root, or None.
+    """
+
+    save: Path | None
+    apply: Path | None
+
+    @classmethod
+    def from_optional(cls, d: Mapping[str, Any]) -> TrainedModel | None:
+        """The section, None without one."""
+        section = d.get("trained_model")
+        if section is None:
+            return None
+        unknown = sorted(set(section) - {"save", "apply"})
+        if unknown:
+            raise ValueError(f"trained_model: unknown keys {unknown}")
+        save, apply = section.get("save"), section.get("apply")
+        if (save is None) == (apply is None):
+            raise ValueError("trained_model takes save or apply, one of the two")
+        return cls(
+            save=None if save is None else Path(save), apply=None if apply is None else Path(apply)
+        )
+
+    def check_apply(self, ball: str, pipeline_boxes: PipelineBoxes | None) -> None:
+        """A model is applied to clips without labels, so it needs inputs without them."""
+        if self.apply is not None and (ball != "track" or pipeline_boxes is None):
+            raise ValueError("trained_model.apply needs ball.source track and pipeline_boxes")
+
+
+@dataclass(frozen=True)
 class TouchLabelConfig:
     """Where the touch labels live and how ``bfcv annotate`` behaves.
 
@@ -977,9 +1015,12 @@ class ClassifierRunConfig:
         output: detected touches (``bfcv.touch.contact.TOUCH_COLUMNS``), every one from
             a model that was not trained on its held-out unit, relative to the repo root.
         frame_scores: the out-of-fold score of every window frame
-            (``bfcv.touch.classifier.SCORE_COLUMNS``), relative to the repo root.
+            (``bfcv.touch.classifier.SCORE_COLUMNS``), relative to the repo root. With
+            ``trained_model.apply`` the scores of the applied model, fold ``applied``.
         pipeline_boxes: NB, the pipeline's player boxes in place of the labels' boxes;
             None for the ground-truth boxes.
+        trained_model: E1, save the model fitted on all clips or apply a saved one;
+            None for the held-out run alone.
     """
 
     name: str
@@ -1002,6 +1043,7 @@ class ClassifierRunConfig:
     output: Path
     frame_scores: Path
     pipeline_boxes: PipelineBoxes | None = None
+    trained_model: TrainedModel | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> ClassifierRunConfig:
@@ -1034,9 +1076,18 @@ class ClassifierRunConfig:
         if raw_rule is not None and int(raw_rule["radius"]) not in radii:
             raise ValueError("score.pass_rule.radius must be one of score.touch_radii")
         low, high = (float(v) for v in d["proximity"]["height_ratio"])
+        trained = TrainedModel.from_optional(d)
+        pipeline_boxes = PipelineBoxes.from_optional(d)
+        if trained is not None:
+            if isinstance(classifier.model, Conv1dConfig):
+                raise ValueError("trained_model is for the trees (HistGb) only")
+            trained.check_apply(ball, pipeline_boxes)
+            if trained.apply is not None and classifier.diagnostics:
+                raise ValueError("trained_model.apply runs no diagnostics; leave them out")
         return cls(
             name=name,
-            pipeline_boxes=PipelineBoxes.from_optional(d),
+            pipeline_boxes=pipeline_boxes,
+            trained_model=trained,
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
@@ -1321,6 +1372,8 @@ class AttributionRunConfig:
             (``bfcv.touch.attribution.CANDIDATE_COLUMNS``), relative to the repo root.
         pipeline_boxes: NB, the pipeline's player boxes in place of the labels' boxes;
             None for the ground-truth boxes.
+        trained_model: E1, save the ranker fitted on all clips or apply a saved one;
+            None for the held-out run alone.
     """
 
     name: str
@@ -1344,6 +1397,7 @@ class AttributionRunConfig:
     output: Path
     candidates: Path
     pipeline_boxes: PipelineBoxes | None = None
+    trained_model: TrainedModel | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> AttributionRunConfig:
@@ -1364,9 +1418,14 @@ class AttributionRunConfig:
         pose = paths.get("pose")
         if pose is None and "pose" in attribution.feature_groups:
             raise ValueError("attribution.feature_groups with pose need paths.pose")
+        trained = TrainedModel.from_optional(d)
+        pipeline_boxes = PipelineBoxes.from_optional(d)
+        if trained is not None:
+            trained.check_apply(ball, pipeline_boxes)
         return cls(
             name=name,
-            pipeline_boxes=PipelineBoxes.from_optional(d),
+            pipeline_boxes=pipeline_boxes,
+            trained_model=trained,
             splits=tuple(d["cohort"]["splits"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),

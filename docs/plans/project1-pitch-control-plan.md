@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: draft.** Values marked *(proposed)* are the owner's to set before step 1 runs. A feasibility check with an expectation and no pass rule.
+**Status: step 0 and step 1 done (2026-11-25).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -287,7 +287,7 @@ Written here, then step 1 is fixed. Minutes, nothing trained.
 - **Scored** against the MOT boxes of those frames, player-class predictions only (goalkeepers are merged into players; the referee class is left out, MOT has no referee): true and false boxes at IoU 0.5 and 0.3 (`bfcv.eval.detection.count_matches`), recall and precision; recall by ground-truth box height in thirds, the cut points taken from the 60 frames' boxes. Precision counts every unmatched player box as false, people off the pitch included, since no ignore regions are given.
 - **Expectation, no rule:** the full frame finds few players (the model's square input squeezes the frame to about a quarter of its width); the tiles find most.
 
-**Later steps, not drafted:** teams, positions and Pitch Control against the GSR positions; the ball; corners and free kicks from BAS. Each gets its own entry once step 1 is in.
+**Later steps:** positions (step 2, drafted below), then teams and Pitch Control against the GSR positions; the ball; corners and free kicks from BAS. Each gets its own entry before it runs.
 
 - [x] Step 0 on match 117093, written here (2026-11-25; videos and annotations read, nothing measured)
 
@@ -317,7 +317,48 @@ Step 0, the annotations (2026-11-25; release v1.2 of the dataset per its `CHANGE
 - **The match** is Tsukuba University against its own B team (tracker XML, 2023-11-25). Two kits, one club: a team assignment by colour has it easier than in a league match, by kit design not harder.
 - **What step 0 says for step 1:** the detector can be scored on the 5,976 frames with MOT boxes, not on the whole match. Positions can be scored on every frame, after the detections are mapped to the pitch with the fixed calibration (fisheye undistortion, then a homography); which way the released maps and homography go is the first thing step 1 checks, against the 65 keypoints.
 - [x] Step 1 definitions fixed (owner, 2026-11-25)
-- [ ] Step 1 run, numbers written here
+- [x] Step 1 run, numbers written here (2026-11-25)
+
+Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc, which adds docs only; `outputs/eval/st2_detection__f5f35cc9d7b2.parquet`; the match now lies under `$VIDEO_LOCAL_DIR/soccertrack_v2/117093/`). The numbers describe S2, a research detector trained on broadcast frames, on one match of one panoramic rig.
+
+- **Alignment:** the 1st half, *d* = 4 (MOT frame *m* is video frame *m* + 5), median foot distance 13.4 px, under the 20 px stop, so the run went on. The 2nd half's best was 96 px. The minimum is flat: every *d* from 1 to 6 lies within 13.4 to 14.4 px.
+- **Run:** 60 frames, 3,091 boxes of both arms (1,286 full, 1,805 tiles) in 136 s on CPU; 1,320 MOT boxes scored. The height thirds cut at 41 and 52 px.
+
+| Player class against MOT | full, IoU 0.5 | full, IoU 0.3 | tiles, IoU 0.5 | tiles, IoU 0.3 |
+|---|---|---|---|---|
+| true, false, missed boxes | 422, 857, 898 | 928, 351, 392 | 760, 916, 560 | 1,073, 603, 247 |
+| recall | 0.320 | 0.703 | 0.576 | 0.813 |
+| precision | 0.330 | 0.726 | 0.453 | 0.640 |
+| recall, boxes under 41 px | 0.136 | 0.516 | 0.564 | 0.793 |
+| recall, 41 to 52 px | 0.325 | 0.764 | 0.616 | 0.850 |
+| recall, 52 px and over | 0.498 | 0.830 | 0.548 | 0.795 |
+
+- **The expectation holds in its direction:** the tiles find more players than the full frame, and the gap is largest on the smallest third (0.56 against 0.14 at IoU 0.5). The full frame's boxes are too wide: matched to their nearest MOT box, their width is 1.74 times the MOT width (median), the tiles' 1.14 times. That is the square input stretching the frame back out.
+- **The alignment is about 3 frames off, so the IoU 0.5 numbers are low for a reason the round did not intend.** Read after the run, with a script outside the repo, not a definition of the round: the horizontal gap between a detection's centre and its nearest MOT box grows with the player's horizontal speed in the MOT track. A straight line through the pairs has a slope of 3.3 frames: 3.24 and 3.38 for the tiles on MOT frames under and from 3,000, 3.43 and 3.50 for the full frame, so there is no drift. The spread of the gap is 2.8 px for players slower than 1 px per frame and 17.4 px for players faster than 3 px per frame. So the scored video frame shows the players about 3 frames later than their MOT boxes: MOT frame *m* is nearer video frame *m* + 2 (*d* = 1) than *m* + 5. The GSR foot points did not fix *d*: their 13 px floor is larger than what 3 frames move most players.
+- **A slice read after the run, not a result of the round:** on the 570 MOT boxes of players slower than 1 px per frame, where 3 frames hardly matter, the tiles' recall is 0.896 at IoU 0.5 and 0.960 at IoU 0.3, the full frame's 0.382 and 0.732.
+- **Precision** counts people off the pitch and the timing error as false boxes; 129 of the tiles' boxes are of the referee class and are not scored.
+
+**Step 1b, proposed, the owner's to decide (not run):** the same round with *d* fixed by the detections in place of the GSR foot points. The tiles arm runs on MOT frames 50, 150, ..., 5,950 (60 frames, none of them scored) at the *d* of step 1; *d* is then corrected by the rounded slope of the horizontal gap on the MOT box speed, as above, and the round reruns on the 60 scored frames with that *d*, everything else as fixed. About 5 min on CPU. Step 1 stands as run either way.
+
+**Before step 2: the released calibration, read 2026-11-25** (scripts outside the repo; `rvecs`, `tvecs` not loaded; nothing measured with the detector):
+
+- **Which way it goes:** `mapx`/`mapy` are OpenCV fixed-point remap maps (`CV_16SC2` and its interpolation table) from the video to an undistorted image with the camera matrix `Knew`: `cv2.fisheye.undistortPoints` with `K`, `D` and `P = Knew` puts video pixel (2280, 583) at (2047.8, 539.9), where the map takes it from. `homography.npy` maps the pitch in metres (corner origin) to that undistorted image, so a video pixel goes to the pitch by undistorting it, then the inverse homography.
+- **It is poor on the left of the pitch.** On the 65 keypoints the error is 1.79 m median, 3.60 m at the 75th percentile, 12.65 m at worst. All ten worst points lie at the left goal line and the left far side (the corner at (0, 0): 12.65 m).
+- **The GSR positions are not made with it, and are right there.** MOT feet taken to the pitch with the released calibration miss the GSR positions by 6.1 m median in the left 17 m and by 0.7 to 1.2 m between x = 35 and 88 m. A smooth correction of the released mapping, fitted to the 65 keypoints (thin-plate spline on the residuals, smoothing 1.0; leave-one-out on the keypoints 0.42 m median, 2.82 m at worst), puts the same MOT feet on the GSR positions in the left penalty area as well (plotted on five frames, checked by eye).
+- **The GSR `bbox_image` is the released calibration run backwards from the GSR positions:** the bottom centres of the GSR boxes taken to the pitch with it land 0.41 m (median) from the GSR positions. So the GSR image boxes inherit the calibration's error on the left. That explains the 13 px floor of the step 1 alignment and why it could not fix *d*.
+- **The GSR positions lie on a grid** of 1.05 by 0.68 m (a hundredth of the pitch each way; every position of the first half read is a whole multiple). They are worth up to 0.53 m and 0.34 m of rounding, so position errors under about 0.4 m cannot be told apart.
+
+**Step 2: positions against GSR (drafted 2026-11-25; values *(proposed)*, the owner's to set before it runs).** The tiles arm of step 1 maps detected players to the pitch, scored against the GSR positions, which exist on every frame of both halves.
+
+- **Frames** *(proposed)*: video frames 1,000, 2,000, ... of both halves (67 + 70 = 137 frames), fixed by the config before the run. GSR frame *f* is taken as video frame *f*. This is checked first, the way step 1 was read after its run: the gap between a detection's pitch position and its matched GSR position, against the GSR player's speed. The run stops if the slope is over 2 frames *(proposed)*.
+- **Detector:** the tiles arm of step 1, value for value; the player class only. The foot point is the bottom centre of the box.
+- **Arms, the calibration:**
+  - `released`: undistort with `K`, `D`, `Knew`, then the inverse of `homography.npy`;
+  - `keypoints` *(proposed)*: `released` plus a thin-plate spline correction fitted to its residuals on the 65 keypoints, smoothing 1.0 (`scipy.interpolate.RBFInterpolator`, BSD).
+- **Scored** per frame: detected feet inside the pitch plus 2 m are matched one to one to the GSR players and goalkeepers (Hungarian on pitch distance, no match over 3 m *(proposed)*). Reported per arm: the position error of the matched pairs (median and 90th percentile), the share of GSR players matched within 1, 2 and 3 m, unmatched detections as false, all also by pitch third in x.
+- **Expectation, no rule:** `released` about 1 m in the middle and on the right and several metres in the left third; `keypoints` about 1 m everywhere, with the GSR grid's 0.4 m as the floor.
+
+Step 3 (teams and Pitch Control against GSR) is drafted once step 2 is in.
 
 ## A6: detector fine-tune on event clips (2026-11-16)
 

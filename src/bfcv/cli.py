@@ -4540,6 +4540,71 @@ def _eval_pressure(cfg: PressureRunConfig) -> int:
     return 0 if perfect else 1
 
 
+def _panorama_detectors(
+    pipeline_config: Path, device: str, tiles: TileConfig
+) -> tuple[RFDetrDetector, TiledDetector] | None:
+    """The player detector of a pipeline config, on the whole frame and on tiles."""
+    pipeline = load_config(REPO_ROOT / pipeline_config)
+    backend = pipeline.detector
+    if backend is None:
+        print(f"bfcv run: {pipeline_config} has no detector section", file=sys.stderr)
+        return None
+    try:
+        weights = resolve_rfdetr_weights(backend.weights, rfdetr_weights_root(REPO_ROOT / ".env"))
+    except (RuntimeError, FileNotFoundError, ValueError) as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return None
+    if pipeline.num_threads is not None:
+        set_num_threads(pipeline.num_threads)
+    set_deterministic(pipeline.seed)
+    detector = RFDetrDetector(load_rfdetr(weights, device, backend.resolution), backend.player)
+    return detector, TiledDetector(detector, tiles)
+
+
+def _refine_offset(
+    cfg: PanoramaDetectionConfig,
+    mot: pd.DataFrame,
+    video: Path,
+    offset: int,
+    tiled: TiledDetector,
+) -> int | None:
+    """Step 1b: the GSR offset corrected by the rounded slope of the tiles' horizontal
+    gap to the MOT boxes on their speed; written into the alignment file."""
+    refine = cfg.refine
+    assert refine is not None
+    images = soccertrack.read_frames(video, [m + 1 + offset for m in refine.frames])
+    pred = soccertrack.run_arms(
+        {m: images[m + 1 + offset] for m in refine.frames}, {"tiles": tiled.detect}
+    )
+    pred.to_parquet(REPO_ROOT / cfg.refine_predictions, index=False)
+    players = pred[pred["class_id"] == cfg.player_class]
+    pairs = soccertrack.timing_pairs(mot, players, refine.max_px, refine.span)
+    slope = soccertrack.timing_slope(pairs, "gap_px", "speed_px")
+    path = REPO_ROOT / cfg.alignment
+    alignment = json.loads(path.read_text())
+    if len(pairs) < refine.min_pairs or not np.isfinite(slope):
+        print(
+            f"bfcv run: {len(pairs)} pairs on the calibration frames, slope {slope}: "
+            f"under {refine.min_pairs} pairs or no slope",
+            file=sys.stderr,
+        )
+        return None
+    refined = offset - round(slope)
+    alignment |= {
+        "gsr_offset": offset,
+        "slope_frames": slope,
+        "pairs": len(pairs),
+        "offset": refined,
+    }
+    path.write_text(json.dumps(alignment, indent=2))
+    print(
+        f"step 1b: {len(pairs)} pairs, slope {slope:.2f} frames: MOT frame m is video "
+        f"frame m + 1 + {refined}",
+        flush=True,
+    )
+    return refined
+
+
 def _run_panorama_detection(cfg: PanoramaDetectionConfig) -> int:
     """A5, SoccerTrack v2 step 1: align the MOT boxes to a half, then run the player
     detector on the scored frames, on the full frame and on tiles."""
@@ -4585,23 +4650,18 @@ def _run_panorama_detection(cfg: PanoramaDetectionConfig) -> int:
         )
         return 1
     video = match / next(h.video for h in cfg.halves if h.name == found.half)
-    images = soccertrack.read_frames(video, [m + 1 + found.offset for m in cfg.frames])
-    by_mot = {m: images[m + 1 + found.offset] for m in cfg.frames}
-    pipeline = load_config(REPO_ROOT / cfg.pipeline_config)
-    backend = pipeline.detector
-    if backend is None:
-        print(f"bfcv run: {cfg.pipeline_config} has no detector section", file=sys.stderr)
+    detectors = _panorama_detectors(cfg.pipeline_config, cfg.device, cfg.tiles)
+    if detectors is None:
         return 1
-    try:
-        weights = resolve_rfdetr_weights(backend.weights, rfdetr_weights_root(REPO_ROOT / ".env"))
-    except (RuntimeError, FileNotFoundError, ValueError) as e:
-        print(f"bfcv run: {e}", file=sys.stderr)
-        return 1
-    if pipeline.num_threads is not None:
-        set_num_threads(pipeline.num_threads)
-    set_deterministic(pipeline.seed)
-    detector = RFDetrDetector(load_rfdetr(weights, cfg.device, backend.resolution), backend.player)
-    tiled = TiledDetector(detector, cfg.tiles)
+    detector, tiled = detectors
+    offset = found.offset
+    if cfg.refine is not None:
+        refined = _refine_offset(cfg, mot, video, offset, tiled)
+        if refined is None:
+            return 1
+        offset = refined
+    images = soccertrack.read_frames(video, [m + 1 + offset for m in cfg.frames])
+    by_mot = {m: images[m + 1 + offset] for m in cfg.frames}
     start = time.perf_counter()
     table = soccertrack.run_arms(by_mot, {"full": detector.detect, "tiles": tiled.detect})
     seconds = time.perf_counter() - start

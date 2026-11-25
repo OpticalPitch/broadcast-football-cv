@@ -11,7 +11,7 @@ import yaml
 from fake_rfdetr import PERSON, FakeRfDetr
 from test_video import _write_video_at
 
-from bfcv import cli
+from bfcv import cli, soccertrack
 from bfcv.eval.results import Revision
 from bfcv.interfaces import Detections
 from bfcv.soccertrack import (
@@ -201,3 +201,83 @@ def test_run_and_eval_on_a_synthetic_match(
     raw["panorama_detection"]["alignment"]["max_median_px"] = -1
     assert cli._run_panorama_detection(PanoramaDetectionConfig.from_dict("st2", raw)) == 1
     assert "no half and offset" in capsys.readouterr().err
+
+
+def test_the_timing_slope_finds_how_many_frames_the_video_lags() -> None:
+    speeds = (-2.0, 0.0, 1.0, 3.0)
+    rows = [
+        (m, i + 1, 100 * i + v * m - 4, 0.0, 100 * i + v * m + 4, 20.0)
+        for m in range(0, 40)
+        for i, v in enumerate(speeds)
+    ]
+    mot = pd.DataFrame(rows, columns=["mot_frame", "track_id", "x1_px", "y1_px", "x2_px", "y2_px"])
+    # The video shows each player 3 frames later than the MOT box of the same frame.
+    pred = mot[mot["mot_frame"].isin([10, 20, 30])].copy()
+    shift = np.array([speeds[t - 1] * 3 for t in pred["track_id"]])
+    pred = pred.assign(x1_px=pred["x1_px"] + shift, x2_px=pred["x2_px"] + shift)
+    pred = pred.rename(columns={"mot_frame": "image"}).assign(arm="tiles", score=0.9, class_id=0)
+    pairs = soccertrack.timing_pairs(mot, pred[PRED_COLUMNS], 30, 2)
+    assert len(pairs) == 12 and sorted(pairs["speed_px"].unique()) == list(speeds)
+    assert soccertrack.timing_slope(pairs, "gap_px", "speed_px") == pytest.approx(3.0)
+    assert np.isnan(soccertrack.timing_slope(pairs[pairs["track_id"] == 3], "gap_px", "speed_px"))
+    # Boxes without the speed span, and pairs over the distance, are left out.
+    assert soccertrack.timing_pairs(mot, pred[PRED_COLUMNS], 0.0, 2).empty
+    assert (
+        soccertrack.timing_pairs(mot, pred[PRED_COLUMNS], 30, 15)["mot_frame"].tolist() == [20] * 4
+    )
+
+
+def test_step_1b_corrects_the_offset_before_the_scored_frames_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    match = tmp_path / "videos" / "soccertrack_v2" / "117093"
+    match.mkdir(parents=True)
+    _mot(match / "mot.txt", 21)
+    _gsr(match / "a.json", 30, 0, dx=500)
+    _gsr(match / "b.json", 30, 2)
+    for name in ("a.avi", "b.avi"):
+        _write_video_at(match / name, 30, 25.0)
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
+    monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
+    monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, r: tmp_path / w.file)
+    monkeypatch.setattr(
+        cli,
+        "load_rfdetr",
+        lambda path, device, resolution: FakeRfDetr(0, 64, 48, boxes=[(PERSON, 1, 10, 9, 30, 0.9)]),
+    )
+    monkeypatch.setattr(cli, "set_num_threads", lambda n: None)
+    read: list[list[int]] = []
+    real_read = soccertrack.read_frames
+
+    def reading(path: Path, frames: list[int]) -> Any:
+        read.append(sorted(frames))
+        return real_read(path, frames)
+
+    monkeypatch.setattr(soccertrack, "read_frames", reading)
+    monkeypatch.setattr(soccertrack, "timing_slope", lambda pairs, gap, speed: 2.4)
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "l1_rfdetr_medium_a6.yaml").write_text(
+        (REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text()
+    )
+    raw = _config(tmp_path)
+    raw["panorama_detection"]["tiles"] = {"tile_px": 32, "overlap": 0.12, "nms_iou": 0.7}
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_detection_1b.yaml").read_text())
+    by_detections = shipped["panorama_detection"]["alignment"]["by_detections"]
+    raw["panorama_detection"]["alignment"]["by_detections"] = by_detections | {
+        "frames": {"first": 5, "last": 15, "every": 10},
+        "min_pairs": 1,
+    }
+    cfg = PanoramaDetectionConfig.from_dict("st2_1b", raw)
+    assert cfg.refine is not None and cfg.refine.frames == (5, 15)
+
+    assert cli._run_panorama_detection(cfg) == 0
+    assert "slope 2.40 frames: MOT frame m is video frame m + 1 + 0" in capsys.readouterr().out
+    alignment = json.loads((tmp_path / "out" / "st2" / "alignment.json").read_text())
+    assert (alignment["gsr_offset"], alignment["offset"], alignment["pairs"]) == (2, 0, 6)
+    assert read == [[8, 18], [1, 11, 21]]  # calibration frames at the GSR offset, then d = 0
+    assert (tmp_path / "out" / "st2" / "refine_predictions.parquet").is_file()
+
+    raw["panorama_detection"]["alignment"]["by_detections"]["min_pairs"] = 100
+    assert cli._run_panorama_detection(PanoramaDetectionConfig.from_dict("st2_1b", raw)) == 1
+    assert "under 100 pairs" in capsys.readouterr().err

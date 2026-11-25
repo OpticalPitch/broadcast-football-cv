@@ -340,6 +340,8 @@ Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc,
 
 **Step 1b, confirmed by the owner on 2026-11-25 ("ja, 1b und Schritt 2 wie vorgeschlagen"), not run yet:** the same round with *d* fixed by the detections in place of the GSR foot points. The tiles arm runs on MOT frames 50, 150, ..., 5,950 (60 frames, none of them scored) at the *d* of step 1; *d* is then corrected by the rounded slope of the horizontal gap on the MOT box speed, as above, and the round reruns on the 60 scored frames with that *d*, everything else as fixed. About 5 min on CPU. Step 1 stands as run either way.
 
+Step 1b as built, fixed before its run (config `st2_detection_1b`, the step 1 run kind with `alignment.by_detections`): the GSR alignment of step 1 runs first, unchanged, with its 20 px stop. Then each MOT box of the 60 calibration frames is paired with the nearest tiles player box by centre distance, if under 30 px; its speed is the horizontal centre speed of its MOT track between MOT frames *m* - 2 and *m* + 2. *d* becomes the GSR *d* minus the rounded slope of the least-squares line of the horizontal gap on that speed. The run stops if fewer than 100 pairs are found. The slope, both *d* and the pairs are written to `alignment.json`; both arms then run on the 60 scored frames at the new *d*.
+
 **Before step 2: the released calibration, read 2026-11-25** (scripts outside the repo; `rvecs`, `tvecs` not loaded; nothing measured with the detector):
 
 - **Which way it goes:** `mapx`/`mapy` are OpenCV fixed-point remap maps (`CV_16SC2` and its interpolation table) from the video to an undistorted image with the camera matrix `Knew`: `cv2.fisheye.undistortPoints` with `K`, `D` and `P = Knew` puts video pixel (2280, 583) at (2047.8, 539.9), where the map takes it from. `homography.npy` maps the pitch in metres (corner origin) to that undistorted image, so a video pixel goes to the pitch by undistorting it, then the inverse homography.
@@ -357,6 +359,12 @@ Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc,
   - `keypoints` *(proposed)*: `released` plus a thin-plate spline correction fitted to its residuals on the 65 keypoints, smoothing 1.0 (`scipy.interpolate.RBFInterpolator`, BSD).
 - **Scored** per frame: detected feet inside the pitch plus 2 m are matched one to one to the GSR players and goalkeepers (Hungarian on pitch distance, no match over 3 m *(proposed)*). Reported per arm: the position error of the matched pairs (median and 90th percentile), the share of GSR players matched within 1, 2 and 3 m, unmatched detections as false, all also by pitch third in x.
 - **Expectation, no rule:** `released` about 1 m in the middle and on the right and several metres in the left third; `keypoints` about 1 m everywhere, with the GSR grid's 0.4 m as the floor.
+
+Step 2 as built, fixed before its run (config `st2_positions`, run kind `panorama_positions`, `bfcv/soccertrack_positions.py`):
+
+- A GSR position is the `bbox_pitch` bottom middle plus (52.5, 34) m, players and goalkeepers. The frames of a half are 1,000, 2,000, ... up to its last GSR frame minus 5.
+- The timing check runs on the `keypoints` arm's matched pairs. A GSR player's velocity comes from the player's positions at *f* - 5 and *f* + 5. The gap from GSR position to detection is projected on that velocity's direction, and the slope is that of its least-squares line on the speed, over the players faster than 0.05 m per frame. The slope is written to `timing.json` either way.
+- Pitch thirds in x cut at 35 and 70 m: a GSR player counts in the third of the player's GSR position, an unmatched detection in the third of its own position.
 
 Step 3 (teams and Pitch Control against GSR) is drafted once step 2 is in.
 

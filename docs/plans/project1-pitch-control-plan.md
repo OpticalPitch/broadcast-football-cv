@@ -1311,7 +1311,7 @@ Decided by the repo owner on 2026-11-24: "i can use the footage I have now. this
 - [x] **M1:** Step 0, Eval, A1. Penalty box fixed and measured. Reached with a limit: Step 0 and Eval done (thesis-grade statistics deferred by design), A1 built and measured, but its "done when" is not met (`pc_in_box` bias +0.21 against the GT-teams bound +0.097); the rest sits on the ball / attack direction side
 - [x] **M2:** A2, A3. Ball tracker and velocity stable. **Project 2 can start**. Reached: A2 at 28/33 autonomous with 0 off 5 m, the other 5 with one click; A3 velocity estimator built, velocity in time-to-intercept dropped after the diagnosis (zero velocity kept)
 - [x] **M3:** A4. Ranking test result. Reached, result not passed: `pc_in_box` median Spearman 0.22, top-3 overlap 0.99 of 3 (chance 0.9)
-- [ ] **M4:** A5. Pipeline confirmed to run on non-SoccerNet footage, with a measured error profile. Runs after Project 2, not blocking it. Open: Part 1 and the Pixabay smoke test done (runs end to end, calibration wrong, no Pitch Control); labelled ground truth, domain-shift test and error profile can run on the footage in hand (owner decision 2026-11-24) and wait for its labels
+- [ ] **M4:** A5. Pipeline confirmed to run on non-SoccerNet footage, with a measured error profile. Runs after Project 2, not blocking it. Open: Part 1 and the Pixabay smoke test done (runs end to end, calibration wrong, no Pitch Control); labelled ground truth, domain-shift test and error profile can run on the footage in hand (owner decision 2026-11-24) and wait for its labels. The first measurement on footage outside SoccerNet, a hand check on one full match, is E1 (`docs/plans/product-e1-match-plan.md`, drafted 2026-11-25)
 
 ## Handover to Project 2
 

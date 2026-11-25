@@ -9,6 +9,7 @@ The repo has two roles. The research core (thesis parity, goldens, measured roun
 
 ## Plans
 - `docs/plans/project1-pitch-control-plan.md` (pitch control, A1 to A5, L1 licensing) and `docs/plans/project2-touch-detection-plan.md` (touches, B1 to B6, applications) are the source of truth for scope, order, decisions and every measured number. Read the relevant section before starting a task.
+- `docs/plans/product-e1-match-plan.md`: E1, one full match file in, one row per set piece out (product path; every trained part research only or UNVERIFIED today). ND, the chain on the RF-DETR detector, is in the Project 2 plan.
 - Anything that enters a measuring round (features, metrics, configs, new folders under `src/`) must be in the plan. Add it to the plan first, or ask.
 - Supporting changes need no plan entry: helpers, tests, fixtures, and refactors that leave behaviour and goldens identical.
 - Exploration goes into `notebooks/`. Notebooks read outputs and never contain pipeline logic.

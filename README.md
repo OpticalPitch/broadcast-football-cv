@@ -129,9 +129,9 @@ tests/             synthetic clips and fake detectors; golden tests against the 
 ## Limits
 
 - One cohort of 33 clips, set pieces only, one broadcast style. No result here says how the pipeline does on other footage.
-- Project 2 uses the dataset's player boxes and teams. Touches from the pipeline's own detections are not measured.
+- Project 2 is developed on the dataset's player boxes and teams. On the pipeline's own boxes, teams and calibration (NB, NC, L1 pose round 2) the touch F1 is 74.2 and the right player is named in 77.5% of touches, against 88.9% on ground-truth boxes; the applications run without any label in the input, with pass lists in which about a fifth of the passes are real (precision 21.5%). Measured on SoccerNet frames: research pipeline, not a product.
 - The pitch is taken as 105 by 68 m, and frame-based settings assume 25 fps.
-- Whole matches need cut detection first; a video entry is one continuous shot.
+- Cut detection exists (`bfcv.shots`), but a full match does not run end to end yet: there are no windows without labels, no saved touch models and no 25 fps resampling (planned, E1).
 
 ## Licensing
 

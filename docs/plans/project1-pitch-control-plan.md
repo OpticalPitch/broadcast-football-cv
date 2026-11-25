@@ -111,14 +111,14 @@ One command, `cli eval <config-name>`, writes one results table per run.
 - [x] Wire `bfcv run <config>` to write the stage outputs to the config's `outputs:` paths; needed before A1 so a changed config can be run and then evaluated. Verified end to end: all three tables equal the goldens exactly (33 clips, 44 min CPU). `run` refuses outputs under `data/golden/`, so `thesis_baseline` keeps reading the goldens and new configs write to `outputs/<name>/`
 - [x] Store run results with config name and commit hash for comparison
 - [x] Machine and thread count in every results table (`machine`, `num_threads`), from the run card the pipeline run leaves next to its tables (2026-11-21, Step 0 decision). Since that decision, the slow golden test compares float columns within stated tolerances. The exact-equality results recorded above were measured on the M3 and stay as written
-- [ ] Thesis-grade statistics (ICC, Bland-Altman, bootstrap) only when publishing a result, not per run
+- [x] Thesis-grade statistics (ICC, Bland-Altman, bootstrap) only when publishing a result, not per run **Closed 2026-11-24 by the owner, not done:** deferred by design; it comes back as its own entry if a result is published.
 
 ## A1: Team assignment in the box
 
 - [x] GT substitution first: does `pc_in_box` bias disappear with GT team labels? If not, the problem is elsewhere. It halves (+0.204 to +0.097, box MAE 0.250 to 0.117) but does not disappear. GT players with the pipeline resting ball alone give +0.100, so the other half sits on the ball / attack direction side
 - [x] Assign team per tracklet (majority vote) instead of per frame; cheapest fix, try first. Already the case in the thesis port: KMeans clusters per-track mean HSV, 0 of 1065 tracks carry more than one label. The team error is HSV purity plus the k=3 rule (third cluster ignored: 20% of player rows; defence on the attack's side in 14% of frames)
 - [x] Replace HSV/KMeans with appearance embeddings, clustering in embedding space. Kept: `a1_dinov2_teams` (DINOv2-small, Apache 2.0, torso band, per-clip UMAP to 3-d, KMeans k=2), the best of 14 variants scored on PC-window crops. Full run against thesis_baseline: `pc_in_box` bias +0.210 (+0.204), clip MAE pc_mean 0.122 (0.197), pc_in_box 0.219 (0.250), pc_in_third 0.107 (0.155), pc_area_gt_0p5 0.134 (0.219), pc_at_ball 0.097 (0.052, worse); Spearman pc_mean 0.58 (0.22), pc_area_gt_0p5 0.56 (0.11). Cluster purity vs GT sides 0.85 (HSV 0.88 with its third cluster). SigLIP on full boxes (`a1_siglip_teams`) was worse (bias +0.311, purity 0.70) and stays as a recorded negative result
-- [ ] Done when `pc_in_box` bias and box MAE reach the GT-teams bound (+0.097 / 0.117 on the thesis cohort). The remaining ~+0.10 comes from the ball / attack direction side, outside A1. Not reached: no unsupervised variant moves the bias (all +0.19 to +0.32); likely limits are goalkeepers forced into a team by kit with k=2 and ~30 tracks per clip. Next: the ball / attack direction half
+- [x] Done when `pc_in_box` bias and box MAE reach the GT-teams bound (+0.097 / 0.117 on the thesis cohort). The remaining ~+0.10 comes from the ball / attack direction side, outside A1. Not reached: no unsupervised variant moves the bias (all +0.19 to +0.32); likely limits are goalkeepers forced into a team by kit with k=2 and ~30 tracks per clip. Next: the ball / attack direction half **Closed 2026-11-24 by the owner, not done:** the bound was not reached, as recorded here and in M1 ("reached with a limit"); the rest of the bias sits on the ball and attack direction side, outside A1.
 
 ## A2: Ball coverage
 
@@ -179,7 +179,7 @@ The GT reference (thesis `scripts/run_pc_gt_full.py`) is the same zero-velocity 
   - Pipeline velocity vs GT velocity on matched rows: error median 1.61, 0.94, 0.78, 0.59 m/s, p90 5.30, 3.88, 3.40, 2.72 m/s. Assuming zero velocity is closer at every window: error median 0.49 to 0.52, p90 1.47 to 1.56 m/s. Corners and free kicks are the same
   - By GT speed (same pairs; windows 0.6 s, 1.0 s, whole 31-frame window): 76 to 78% of rows are below 1 m/s, and there the pipeline loses to zero (closer in 25, 34, 44% of rows). Moving players get the right direction (median cosine 0.90 to 0.98 at 1 to 4 m/s, 0.98 to 0.99 above 4 m/s) and a better median than zero at 1 to 4 m/s, more so with longer windows (2 to 4 m/s, whole window: median error 1.17 vs 2.37 m/s, closer in 83%). The tails stay worse than zero in every band (p90 3.0 to 4.7 vs 1.7 to 3.2 m/s at 1 to 4 m/s), and above 4 m/s (0.6 to 1% of rows) it is a coin flip on magnitude. Usable signal for players who move, noise for the rest
 - [x] Velocity from smoothed position deltas (Savitzky-Golay or Kalman), cap implausible speeds. `bfcv.velocity`: `estimate_velocity(rows, VelocityConfig)` gives `Velocities` (`v_mps` (N, 2), `valid` (N,)) for pipeline or GT detections, per `(split, clip_id, track_id)`, negative track ids (referees) invalid. Same estimator as the diagnosis (equal to 1e-13 on synthetic tracks). Not wired into `bfcv run` or a config yet: its first consumer is Project 2, which needs frames past 31. Local linear fit per track over a 1.0 s window (25 frames), speeds above 12 m/s and too-short windows give 0 and are flagged invalid; the window is a config value for Project 2 to retune on its own frames
-- [ ] Extend time-to-intercept with velocity (Spearman et al. 2017; Fernandez & Bornn 2018). Not built: dropped after the diagnosis, see the next item
+- [x] Extend time-to-intercept with velocity (Spearman et al. 2017; Fernandez & Bornn 2018). Not built: dropped after the diagnosis, see the next item **Closed 2026-11-24 by the owner, not done:** dropped after the diagnosis below; zero velocity stays.
 - [x] Compare against zero-velocity config through eval, keep whichever ranks better. Decided on the diagnosis instead of an eval run: zero velocity kept. Even GT velocities move the clip means by at most 0.019 per metric on average (a tenth of the current error) and keep the ranking (Spearman 0.95 to 0.996), and pipeline velocity is further from GT than zero for the 77% of players who stand still. Revisit if a later window (open play, frames past 31) has players that move
 
 ## A4: Ranking test
@@ -1102,25 +1102,182 @@ What follows for this plan:
 
 1. Now, no footage needed: the Body7 dataset terms; a lawyer's reading of the NDA and the SoccerNet team's answers (read 2026-10-16, see above). Owned or licensed footage is the product's evaluation set too, not only its training data.
 2. Now, on the stored tables: one disclosed round, the touch detector without the pose features on the chain without ground truth, so that the pose question is decided by a number.
-3. With the first owned footage (A5): one labelling plan that covers boxes, pitch lines and touches.
+3. On the footage in hand (owner decision 2026-11-24, below; owned footage before that): one labelling plan that covers boxes, pitch lines and touches.
 4. Detector option (b) with RF-DETR or D-FINE behind `Detector`, measured against the current chain; (a) only if (b) clearly underperforms.
 5. Segmenter retrain behind the TVCalib optimiser, measured as NC2 was.
 
-- [x] Detector: decision between (a), (b), (c); recommendation (b). **Decided (b), RF-DETR, by the owner on 2026-11-23** on round R2 of A6 (not met, missed on player recall and `pc_at_ball`, ahead on the ball); also the path for a commercial product. Product weights still need owned or licensed footage with labels not derived from Soccana; the A6 weights stay research only
+- [x] Detector: decision between (a), (b), (c); recommendation (b). **Decided (b), RF-DETR, by the owner on 2026-11-23** on round R2 of A6 (not met, missed on player recall and `pc_at_ball`, ahead on the ball); also the path for a commercial product. Product weights still need labels not derived from Soccana, made on the footage in hand (owner decision 2026-11-24, below); the A6 weights stay research only
 - [ ] Calibration: segmenter replacement trained on owned and synthetic frames
+  - [x] Own line segmenter on synthetic frames from an own renderer, first (owner, 2026-11-24); a disclosed round drafted below, "L1 calibration round", values marked (owner) set unchanged the same day. **Run 2026-11-25: not met.** Over the 164 clips the candidate's median frame error is 5.00 m against the reference's 0.66 m (bound +0.2 m) and it fails 50.0% of frames against 1.9% (bound +2 points). Synthetic frames alone do not carry; `train_59.pt` and `sn_segmentation` stay blockers
+  - [ ] Next arm: real frames with pitch lines drawn on the footage in hand, a new disclosed round set by the owner (reading of the round below: views near the goal first, stands and boards as negatives)
 - [x] Pose: Body7 terms read, or pose dropped after a measured round (2026-11-24: replaced by RF-DETR Keypoint Preview after L1 pose round 2; verdict UNVERIFIED, the COCO image risk of the detector)
   - [x] Body7 terms read on 2026-11-23, per dataset in `docs/licensing.md`, Table 4. MPII forbids commercial use in writing ("Commercial use is not allowed due to the fact that the authors do not have the copyright for the images themselves"); AI Challenger, CrowdPose, sub-JHMDB, Halpe and PoseTrack18 state no terms that could be read (three of the sites are unreachable); COCO leaves its images to the photographers. The weights state no licence of their own, and the rtmlib maintainer defers to the datasets. **Option (a) ends with the weights a blocker**; the pose question is left to option (c), the measured round, and failing that to (b) or (d)
   - [x] Option (c): the touch chain without the pose features, a disclosed round in the Project 2 plan ("L1 pose round", definitions and bounds of 2 points F1 and 2 points right player set 2026-11-23). **Run 2026-11-23: not met.** Without pose the touch F1 on the pipeline ball falls by 3.9 points (74.2 to 70.3; bound 2), the right player does not fall (77.5% to 79.3%). Pose is needed by the touch detector, not by the attribution, so it stays on the product path and the RTMPose weights stay a blocker. Open: option (b) or (d), its own decision; what it has to deliver is foot and head points of the two players nearest the ball
   - [x] Option (b) chosen by the owner on 2026-11-24; licence read of the candidates the same day, `docs/licensing.md`, Table 5. Not blocked: MediaPipe BlazePose GHUM 3D (No: Apache 2.0, Google's own consented images; heel and toe, no head top; its card puts several people per image and people beyond 4 m out of scope) and RF-DETR Keypoint Preview in rfdetr 1.12.1 (UNVERIFIED: Apache 2.0 code and weights, COCO Keypoints, the COCO image risk of L1; COCO 17 points, skeleton configurable for own labels). Blocked: ViTPose (MAE init under CC BY-NC 4.0), ViTPose+ (MPII, COCO-WholeBody), everything trained on COCO-WholeBody (non-commercial). UNVERIFIED: RTMPose COCO, whose backbone starts from an AI Challenger plus COCO checkpoint. Next: a disclosed round on the stored chain, its definitions (which candidates, the mapping of COCO 17 points to the foot and head segments, the reference arm) and bounds set by the owner before the run. Drafted 2026-11-24 in the Project 2 plan, "L1 pose round 2"
   - [x] L1 pose round 2 run 2026-11-24 (Project 2 plan): **RF-DETR Keypoint Preview passes, MediaPipe does not.** Pipeline ball after the whole chain: Body7 F1 74.2 and right player 77.5%; RF-DETR 72.6 (-1.6) and 78.3% (+0.8); MediaPipe 71.3 (-2.9, bound 2) and 79.5%. As fixed beforehand, the product chain takes the RF-DETR adapter and the Body7 weights leave the product path. The verdict stays UNVERIFIED (COCO Keypoints images), the same risk the detector carries; it is cleared only by weights trained on owned or licensed footage (option (d)). RF-DETR costs about 23 times Body7's CPU time per posed player
-- [ ] Touch models retrained on owned footage
+- [ ] Touch models retrained on touches labelled by hand on the footage in hand (owner decision 2026-11-24, below)
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
-- [ ] Training data: owned or licensed footage (A5) with one labelling plan for all models. Do not start collecting for this yet. (Lifted for the Wyscout event clips and for the free full-match streams, owner decisions of 2026-11-16, below. It stands for every other source.)
+- [ ] Training data: one labelling plan for all models (boxes, pitch lines, touches) on the footage in hand, usable for every model by the owner decision of 2026-11-24 (below). Sources beyond it still need their own dated decision.
+
+### L1 calibration round: own line segmenter on synthetic frames (drafted 2026-11-24)
+
+**Status: run 2026-11-25, not met (results at the end of this section).** Definitions set by the owner on 2026-11-24 ("all proposals as written, go ahead"). The owner chose this route the same day ("draft the calibration plan, own renderer first"). Every value marked *(owner)* below was proposed by the assistant and confirmed unchanged by the owner before anything was built or run.
+
+Why: the line segmenter is the last product-path blocker of the inventory that is neither cleared nor UNVERIFIED. `train_59.pt` is trained on SoccerNet-Calibration and states no licence, and the `sn_segmentation` code that runs it and turns its masks into line points declares no licence either (`docs/licensing.md`, Tables 1 and 2: both Block). TVCalib's optimiser is MIT and stays. This round asks whether a segmenter trained only on frames rendered by our own code can take `train_59.pt`'s place in live calibration. Numbers are measured on SoccerNet frames and describe the research pipeline, not a product.
+
+What TVCalib needs from the segmenter (read in `$TVCALIB_DIR`, `run_inference.py` and `tvcalib/inference.py`, 2026-11-24): one class per pixel over the 28 line classes of `SoccerPitch.lines_classes` (the SoccerNet package, MIT) plus background, from a DeepLabV3-ResNet101 on the frame resized to a short side of 256 px. Line points per class are then taken from the mask by `sn_segmentation` (`generate_class_synthesis`, radius 4; `get_line_extremities`, max distance 30, 4 points per line and 8 per circle) and handed to the optimiser. So two pieces leave the product path together: the weights and the point extraction.
+
+Definitions:
+
+- **Own code, three parts, under a new `src/bfcv/lines/`:**
+  - `render.py`, the renderer: the 28 line classes as 3D segments and arcs on the 105 by 68 pitch (goal posts and crossbars at their height), drawn through a sampled camera into an RGB frame and its class mask. NumPy and OpenCV only, no new dependency.
+  - `extract.py`, mask to line points: own code with the same output and the same settings as `sn_segmentation` (radius 4, max distance 30, 4 and 8 points), written from the description above, not copied.
+  - `segmenter.py`, the segmenter behind a new `LineSegmenter` protocol (`bfcv/interfaces.py`): frame in, class mask out.
+  - TVCalib's optimiser keeps running in its own environment. bfcv writes the line points per frame, and a script in the TVCalib checkout runs the optimiser alone on them (phase 2 of `run_inference.py`). The format of the points file is fixed at the build.
+- **Cameras:** pan, tilt, roll, angle of view and position drawn uniformly from the ranges of TVCalib's own main-camera prior (`tvcalib/cam_distr/tv_main_center.py`, MIT): pan ±45°, tilt 45° to 90°, roll ±10°, angle of view 8.2° to 90°, camera position in TVCalib's centred pitch coordinates x ±12 m, y 40 to 110 m, height 5 to 40 m *(owner)*. Frames that show fewer than **3 line classes** are drawn again *(owner)*. Nothing about the cameras is fitted to SoccerNet.
+- **Appearance, randomised per frame** *(owner, the list; its ranges are fixed at the build and written here before the first training run)*:
+  - grass with a random hue and mowing stripes along either axis;
+  - lines 12 cm wide in pitch metres, so their pixel width follows the perspective, with random brightness, wear and blur;
+  - stands above the far touchline as random texture;
+  - occluders standing on the pitch, scaled by the camera, as stand-ins for players, which take their pixels out of the mask;
+  - scoreboard-like boxes; a lighting gradient and shadows; noise; JPEG compression.
+- **Masks** are drawn at the segmenter's input size with a line width fixed at the build, as the classes TVCalib reads.
+- **Model:** DeepLabV3-ResNet101 from torchvision (BSD-3 code), with the input size and 29 outputs of `train_59.pt`, so the two segmenters differ in their training data only.
+- **Initialisation:** the **ImageNet backbone** (`IMAGENET1K_V1`, UNVERIFIED in Table 1, the same risk `train_59.pt` carries) *(owner)*. The other choice is random initialisation (verdict No), expected to carry less from synthetic to real frames. Choosing between them by a second run on SoccerNet would be tuning on the evaluation set; if wanted, both go in as two arms now.
+- **Training set:** **20,000** rendered frames for training and a frozen set of **2,000** for validation, seeds fixed *(owner)*. The checkpoint is chosen on the synthetic validation set only, by mean IoU over the 28 classes. No SoccerNet frame is used for training, selection or tuning the renderer. The renderer is judged by eye on its own frames and the Pixabay corner of A5, not on SoccerNet.
+- **Frozen before the evaluation:** the renderer, its ranges and the checkpoint, each pinned by a checksum in the round's config. The evaluation runs once. A second try with other settings is a new disclosed round.
+- **Build check, before training:** own extraction on `train_59.pt`'s masks against `sn_segmentation`'s extraction, on the 33 cohort clips, frames 1 to 31. It passes with a median frame error at most **0.05 m** above `sn_segmentation`'s and failed frames at most **0.5 points** above *(owner)*. Otherwise the extraction is fixed before anything is trained. This separates the extraction from the segmenter. The blocked code runs only here and in the reference arm, as a reference.
+
+Measured as H1 and H1b (the measure H1 found to work: a frame's calibration error is the median over its ground-truth boxes of the distance between the bottom centre projected by the pipeline homography and its ground-truth pitch position; frames with at least 4 boxes; **wrong** over 2 m, **failed** over 5 m):
+
+- **Frames:** all **164 labelled GSR clips, frames 1 to 31**, live TVCalib with the settings of `h1_heldout`, reported as the 33 and the other 131 *(owner; the 131 hold the tail H1 found)*.
+- **Arms, both run live on one commit on one machine:**
+  - **Reference:** `train_59.pt` with the `sn_segmentation` extraction. It is run again because the H1 tables are no longer in `outputs/`.
+  - **Candidate:** the own segmenter with the own extraction.
+- **Bias, stated beforehand:** `train_59.pt` was trained on SoccerNet-Calibration, which may hold these matches (H1 said the same of the weights), so the reference plays at home. The candidate has seen no real frame.
+
+Pass rule, pooled over all frames of the 164 clips that have at least 4 boxes *(owner, proposed)*: the candidate can replace `train_59.pt` if its **median frame error is at most 0.2 m** above the reference's (the relative line of H1) **and its share of failed frames at most 2 points** above it. Both hold, or it does not pass.
+
+What the outcomes mean, fixed beforehand:
+
+- **Passes:** live calibration on the product path takes the own segmenter and extraction. `train_59.pt` and `sn_segmentation` leave it, and the Calibration item above is ticked with the verdict of the initialisation (UNVERIFIED with the ImageNet backbone, No with random weights). The cohort cache and the goldens stay on `train_59.pt` as research references, unchanged.
+- **Not met:** synthetic frames alone do not carry. The next arm adds real frames with drawn pitch lines. That needed a footage decision first (the decisions of 2026-11-16 cover the detector only); the owner decision of 2026-11-24 (below, after the definitions were set) makes the footage in hand usable for pitch-line labels too. It is a new round. The by-class report below says which views the real frames must cover. A reading fixed now, not a decision.
+
+Reported, not gated:
+
+- median, p90, wrong and failed per group (33, 131, by action class);
+- per clip median and the worst tenth of clips;
+- the per-class IoU of both segmenters' masks against each other (no ground-truth masks exist);
+- the build check;
+- render, training and calibration time.
+
+Downstream numbers (Pitch Control, the NC applications) are left to a later step if the candidate passes.
+
+Expected, written before the run: not known, and likely not met in the tail. Published synthetic-only line segmenters lose to real-data ones on broadcast frames. The median may hold, because the optimiser forgives noisy points. The failed frames are where synthetic training usually shows: close-ups, unusual angles, the goal area.
+
+Dependencies: none new. torch, torchvision, OpenCV and NumPy are core pins. Training goes in its own config kind, with checkpoints under `weights/` and a run card as A6 has. The TVCalib script is outside this repo, in its own checkout.
+
+Compute, not measured: rendering minutes. Training on MPS (not bit-exact across devices; seeds fixed) is timed on 500 frames before the full run and reported here; if the full run needs more than a night, the owner decides. Live TVCalib takes about 91 s per clip, so about 4 hours per arm over 164 clips, two arms overnight.
+
+- [x] Definitions, ranges marked *(owner)*, build check and pass rule set by the owner (2026-11-24)
+- [x] Licence rows: none expected; checked again at the build (the ImageNet row of Table 1 covers the initialisation). None needed (2026-11-25): no new dependency, the backbone file is the ImageNet weights of Table 1, the renderer and the extraction are own code
+- [x] `bfcv/lines/`: renderer, extraction, segmenter behind `LineSegmenter`, configs, tests (synthetic only, no real inference outside `slow`); the TVCalib optimiser script (2026-11-24, `aca5f81` and `d06cdbe`)
+- [x] Build check: own extraction against `sn_segmentation` on `train_59.pt`'s masks, written here (2026-11-24, met)
+
+Fixed at the build, before any training or round run (2026-11-24):
+
+- **Where the optimiser script lives:** `tools/tvcalib_optim.py` in this repository, so it is versioned, run with the TVCalib checkout's interpreter, the checkout as working directory and on `PYTHONPATH` (the definitions said "in the TVCalib checkout"). It is phase 2 of `run_inference.py`, with the points read from a file.
+- **The own arms segment in bfcv's environment** (torch 2.12, frames decoded by OpenCV), not in TVCalib's. So the build check covers the whole own path (decoding, resizing, segmenter run, extraction), not the extraction alone.
+- **The own extraction** keeps TVCalib's output and settings but is written anew: a disk without enough support is dropped at once, and the start pixel of each disk comes from a generator seeded per mask, so a mask always gives the same points (TVCalib's draws from Python's unseeded `random`).
+- **A frame without a usable homography counts as failed** (infinite error), so an arm cannot leave out the frames it gets wrong. TVCalib returned a matrix for every frame of the build check.
+- **Camera check:** `bfcv.lines.pitch.Camera` gives TVCalib's `SNProjectiveCamera` projection to within 0.001 px on three test cameras (`tests/test_lines.py`).
+- **Backbone file:** `resnet101-63fe2227.pth` copied by hand from the torch hub cache into `weights/torchvision/`, sha256 `63fe2227b86e…a0a` (the prefix in torchvision's file name), pinned in the training config.
+
+Build check, run 2026-11-24 17:07 to 17:57 on `aca5f81`, scored on `d06cdbe` (no change to the run code in between; `configs/l1_lines_check.yaml`, `outputs/eval/l1_lines_check__d06cdbe49d0e.parquet`, logs in `outputs/l1_lines_check/`). The 33 cohort clips, frames 1 to 31: 1023 frames per arm, 992 of them with at least 4 boxes (32 clips; SNGS-125 has none).
+
+| Arm | Median | p90 | Wrong (over 2 m) | Failed (over 5 m) | Clip median: median, p90 |
+|---|---|---|---|---|---|
+| Reference: TVCalib's run (`train_59.pt`, `sn_segmentation`) | 0.57 m | 1.04 m | 0.1% | 0.1% | 0.60 m, 0.81 m |
+| `train_59.pt` in bfcv with the own extraction | 0.57 m | 1.05 m | 0.0% | 0.0% | 0.58 m, 0.86 m |
+
+**Met:** median -0.001 m (bound 0.05 m), failed frames -0.10 points (bound 0.5). The own extraction and segmenter path reproduce TVCalib's run, so a difference in the round is the segmenter's weights. The reference repeats H1's number for these clips (median 0.58 m pooled over boxes then, 0.57 m over frames now).
+- [x] Appearance ranges written here; training timed on 500 frames, written here (2026-11-24)
+
+Appearance and training, fixed 2026-11-24 before the training run (`configs/l1_lines_train.yaml`, renderer checksum `885969e6…fbd86` over the settings and the source of `bfcv/lines/render.py` and `pitch.py`). Judged by eye on the renderer's own frames only; the first version's stands (saturated colour blocks) were replaced by a muted crowd texture before anything was trained. Each range is drawn uniformly per frame:
+
+| | Range |
+|---|---|
+| Frame, mask | rendered at 960 by 540, resized by the segmenter's own preprocessing to 455 by 256; mask at 455 by 256, lines 5 px wide as TVCalib's training masks |
+| Visible classes | at least 3, a class counting with 20 mask pixels or more; a new camera otherwise (one or two tries per frame) |
+| Grass | OpenCV hue 30 to 80, saturation 60 to 200, value 50 to 170; brightness noise up to 10%, smooth and per pixel; grass 2 to 8 m beyond the lines |
+| Mowing stripes | along x or y, 4 to 8 m wide, contrast up to 15% |
+| Stands | everything that is not grass: blocks of muted random colours (saturation up to 140, value 20 to 170) |
+| Lines | 12 cm on the ground (goal frame 12 cm thick), value 170 to 255, opacity 0.5 to 1.0, wear up to 50% |
+| Players | 0 to 22, 1.70 to 1.95 m tall, two team colours (one in ten another colour), out of the mask |
+| Overlays | 0 to 2 boxes, mostly at the top, out of the mask |
+| Light | gradient up to ±40%, 0 to 2 shadows darkening to 0.5 to 0.85 |
+| Camera noise | Gaussian blur up to 1.5 px, noise up to 8 grey levels, JPEG quality 30 to 95 |
+
+Training: DeepLabV3-ResNet101 from the ImageNet backbone, batch 8, SGD (learning rate 0.01, momentum 0.9, weight decay 1e-4) with a polynomial decay of power 0.9, auxiliary head weighted 0.5 (torchvision's segmentation reference, as `sn_segmentation`'s `train.py`); no flip, which would swap the left and right classes. Training seeds 0 to 19,999, validation seeds 1,000,000 to 1,001,999, rendered on the fly; the checkpoint with the best validation mean IoU over the line classes is kept.
+
+Timing, 2026-11-24 on `d06cdbe` (`configs/l1_lines_train_timing.yaml`, M5 Pro, MPS, 8 render workers): one epoch of 500 frames 76 s, 0.15 s per frame, validation of 100 frames 9 s. So one epoch of 20,000 frames with its validation takes about 54 minutes. **12 epochs** (about 11 hours) fit one night, as the compute line asks; the epochs were not among the owner's values and are set here, before the run. `sn_segmentation`'s default of 30 epochs would take about 27 hours.
+- [x] Training, checkpoint frozen by checksum (2026-11-25)
+
+Training, run 2026-11-24 about 18:00 to 2026-11-25 03:07 (`configs/l1_lines_train.yaml`, M5 Pro, MPS; run card and history in `weights/lines/l1_lines_train/`). Started on `56712e7`; the run card says `d0f1da3` because the `train.py` of that start read the commit at the end of the run (fixed in `65d0814`). Between the two commits only that line and the plan changed, and the renderer checksum of the run matches the pinned one. 12 epochs of 2725 s (45 minutes, below the timed 54), 9.1 hours in all.
+
+| Epoch | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Validation mean IoU | 0.500 | 0.618 | 0.665 | 0.685 | 0.691 | 0.709 | 0.709 | 0.715 | 0.724 | 0.725 | 0.726 | **0.727** |
+
+The last epoch is the best, still rising by under 0.001 per epoch. `best.pth` sha256 `0994e959…cdc895`, validation set checksum `d23116f5…0e3e`, pinned in `configs/l1_lines_round.yaml` (`edf112d`) before the round ran.
+
+- [x] Both arms run and scored, numbers and the rule written back here (2026-11-25, **not met**)
+
+Round, run 2026-11-25 03:12 to 08:07 on `edf112d`, scored once on the same commit (`configs/l1_lines_round.yaml`, `outputs/eval/l1_lines_round__edf112dea5e8.parquet`, logs in `outputs/l1_lines_round/`). All 164 clips ran in every arm, none failed. Each arm calibrated all 5084 frames, so no frame was left out; 4887 frames of 158 clips have at least 4 boxes. Time: reference 70 s per clip (3.2 hours), candidate 27 s per clip (75 minutes), `train_59.pt` masks for the agreement 26 minutes. Numbers on SoccerNet frames describe the research pipeline, not a product.
+
+| Arm | Group | Frames / clips | Median | p90 | Wrong (over 2 m) | Failed (over 5 m) | Clip median: median, p90 |
+|---|---|---|---|---|---|---|---|
+| Reference (`train_59.pt`, `sn_segmentation`) | all | 4887 / 158 | 0.66 m | 1.64 m | 5.8% | 1.9% | 0.64 m, 1.37 m |
+| | the 33 | 992 / 32 | 0.58 m | 1.04 m | 0.1% | 0.0% | 0.58 m, 0.81 m |
+| | the 131 | 3895 / 126 | 0.69 m | 1.79 m | 7.2% | 2.4% | 0.66 m, 1.67 m |
+| Candidate (own segmenter, own extraction) | all | 4887 / 158 | 5.00 m | 94.5 m | 62.0% | 50.0% | 5.39 m, 50.1 m |
+| | the 33 | 992 / 32 | 1.88 m | 153.8 m | 48.2% | 39.3% | 1.76 m, 49.7 m |
+| | the 131 | 3895 / 126 | 5.76 m | 85.8 m | 65.5% | 52.7% | 7.00 m, 49.1 m |
+
+**Pass rule: not met.** Median +4.33 m (bound 0.2 m), failed frames +48.1 points (bound 2). The expectation written before the run ("the median may hold") was wrong too: the candidate fails half of all frames, and 100 of 158 clips have a clip median over 2 m (reference 7). The reference repeats the build check on the 33 (0.58 m against 0.57 m) and H1's tail on the 131.
+
+By action class, median and failed frames (reference; candidate):
+
+| Class | Clips | Reference | Candidate |
+|---|---|---|---|
+| Kick-off | 15 | 0.60 m, 0.0% | 1.37 m, 25.6% |
+| Substitution | 8 | 0.57 m, 0.0% | 1.56 m, 33.5% |
+| Direct free-kick | 16 | 0.56 m, 0.0% | 1.80 m, 36.3% |
+| Corner | 16 | 0.59 m, 0.0% | 2.02 m, 42.3% |
+| Offside | 12 | 0.82 m, 10.5% | 3.82 m, 42.3% |
+| Goal | 15 | 0.75 m, 0.0% | 5.65 m, 52.9% |
+| Yellow card | 14 | 0.55 m, 4.4% | 7.02 m, 53.4% |
+| Shots off target | 16 | 0.83 m, 3.0% | 8.21 m, 58.7% |
+| Clearance | 15 | 0.88 m, 0.4% | 8.72 m, 59.1% |
+| Foul | 15 | 0.67 m, 4.3% | 12.00 m, 67.3% |
+| Shots on target | 15 | 0.59 m, 0.0% | 14.03 m, 69.6% |
+| Penalty | 1 | 0.89 m, 0.0% | 36.97 m, 64.5% |
+
+The candidate does least badly on the wide, central main-camera views (kick-off, substitution, set pieces from midfield) and worst where the camera looks at one goal area (shots, fouls, clearances, the penalty).
+
+Per-class agreement of the two segmenters' masks (IoU, 5084 frames): central circle 0.81, big box left bottom 0.73, middle line 0.67, side line bottom 0.66, big box mains 0.60 and 0.65; the far side line 0.33, the small box tops 0.24 and 0.25, the goal frame 0.14 to 0.41 (right goal 0.14 to 0.19).
+
+Why, read afterwards from the stored masks (post hoc, not gated, nothing rerun; `train_59.pt`'s masks stand in for the missing ground-truth masks):
+
+- **Lines where there are none.** The candidate marks 19% more line pixels than `train_59.pt`. 30% of its line pixels are background in `train_59.pt`'s mask, and 40% of those lie in the top third of the frame, where only 23% of `train_59.pt`'s line pixels are: stands, advertising boards and the far edge of the pitch. The share of failed frames rises with it, from 31% in the quarter of frames with the fewest such pixels to 74% in the quarter with the most. Part of the base share (26% even in frames that calibrate) may be line width, not error.
+- **Neighbouring classes swapped.** Of `train_59.pt`'s line pixels the candidate gives 73% the same class, 17% background and 9% another class: the big box main lines go to the penalty arc (7 to 8%), the side lines to the box corners (4 to 6%). Wrong classes hand the optimiser wrong correspondences, which it does not forgive as it forgives noise.
+
+What it means, as fixed beforehand: synthetic frames alone do not carry. `train_59.pt` and `sn_segmentation` stay blockers and the Calibration item stays open. The next arm adds real frames with pitch lines drawn on the footage in hand (owner decision of 2026-11-24, below), as a new disclosed round. Its frames must cover the views near the goal first, and the stands and boards above the pitch as negatives. A reading, not a decision: the owner sets that round.
 
 ### Owner decision, 2026-11-16: Wyscout event clips as detector training and evaluation data
 
-Decided by the repo owner on 2026-11-16. Recorded here, not reopened.
+Decided by the repo owner on 2026-11-16. Recorded here, not reopened. Extended to every model by the owner decision of 2026-11-24 below.
 
 - **Source:** event-aligned broadcast clips exported from Wyscout, 1920 by 1080, 25 fps: 4 players, 12 matches (Eliteserien, EFL Championship, League One; 9 in the first version of this entry, the export holds three per player and the owner took all 12 the same day), one folder per match under `$VIDEO_LOCAL_DIR/wyscout/<match>/`. The owner places the files; the code downloads, moves and copies no footage.
 - **Use:** training and evaluation data for the detector of option (b) above (players, goalkeepers, referees, ball). The work is A6.
@@ -1130,7 +1287,7 @@ Decided by the repo owner on 2026-11-16. Recorded here, not reopened.
 
 ### Owner decision, 2026-11-16: free full-match streams as detector training data
 
-Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips. Recorded here, not reopened.
+Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips. Recorded here, not reopened. Extended to every model, training and evaluation, by the owner decision of 2026-11-24 below.
 
 - **Source:** the competitions of the sheet "Free streaming for ALL GAMES in football leagues" ([Google Sheet](https://docs.google.com/spreadsheets/d/18QxXLSGo_gqU0lKApfkQOkW9Z-O0sj0AfFNECAbCUOk)), 72 rows when read on 2026-11-16: league and federation YouTube channels (most rows), free competitions on DAZN, and league or broadcaster sites (K League TV, vidio.com, SAFF+, MediaKlikk, TVP Sport, VK Video, streamer.com.au, NWSL+). The owner's words: "you can use all those for training. you have my permission."
 - **Use:** training data for the detector of option (b) above (A6). Evaluation was not named: the held-out matches of A6 stay the Wyscout ones unless that is decided.
@@ -1139,12 +1296,22 @@ Decided by the repo owner on 2026-11-16, after the decision on the Wyscout clips
 - **What it does not settle:** the terms of YouTube, DAZN and the other platforms, and the rights of the leagues, federations and broadcasters in the footage, were not read in this repo. The row in `docs/licensing.md` (Table 3) carries the decision and the verdict UNVERIFIED, and weights trained on this footage inherit that row for their training data. Not settled either: which matches are taken, how many frames each gives, and how they enter the split by match of A6. Those are decisions for A6, proposed there and taken by the owner.
 - **Handling:** as for the Wyscout clips above.
 
+### Owner decision, 2026-11-24: the footage in hand is usable, not a blocker for now
+
+Decided by the repo owner on 2026-11-24: "i can use the footage I have now. this is not a blocker for now." Recorded here, not reopened.
+
+- **Source:** the footage under `VIDEO_LOCAL_DIR` on 2026-11-24: the Wyscout event clips (`wyscout/`, 12 matches) and the free full-match streams (`streams/`), as the two decisions of 2026-11-16 above describe them.
+- **Use:** training and evaluation data for every model of the product path: the detector, the line segmenter (pitch lines drawn on its frames), pose and the touch models, and the evaluation of the pipeline on footage outside SoccerNet (A5). This extends the two decisions of 2026-11-16, which named the detector only and the streams for training only.
+- **What it lifts:** the rights to this footage as a blocker of the product path, for now. Work that waited for "owned or licensed footage" can start on it: one labelling plan for boxes, pitch lines and touches, retraining on own labels, and the measured error profile of A5.
+- **What it does not settle:** the rights in the footage were still not read. Its rows in `docs/licensing.md` (Table 3) keep the verdict UNVERIFIED, as the licence rules require without a primary source, and carry this decision next to it. It does not clean labels: anything derived from Soccana or SoccerNet (the A6 train pseudo-labels, the pre-labels the A6 corrections started from, the touch models trained on the SoccerNet touch labels) stays research only, so product weights need labels made on this footage. Footage from any other source still needs its own dated decision; customer footage still needs a written agreement; the lawyer's reading stays open.
+- **Handling:** as for the Wyscout clips above: nothing from it goes into the repository, the README, a landing page, a deck, sales material or a customer demo.
+
 ## Milestones
 
 - [x] **M1:** Step 0, Eval, A1. Penalty box fixed and measured. Reached with a limit: Step 0 and Eval done (thesis-grade statistics deferred by design), A1 built and measured, but its "done when" is not met (`pc_in_box` bias +0.21 against the GT-teams bound +0.097); the rest sits on the ball / attack direction side
 - [x] **M2:** A2, A3. Ball tracker and velocity stable. **Project 2 can start**. Reached: A2 at 28/33 autonomous with 0 off 5 m, the other 5 with one click; A3 velocity estimator built, velocity in time-to-intercept dropped after the diagnosis (zero velocity kept)
 - [x] **M3:** A4. Ranking test result. Reached, result not passed: `pc_in_box` median Spearman 0.22, top-3 overlap 0.99 of 3 (chance 0.9)
-- [ ] **M4:** A5. Pipeline confirmed to run on non-SoccerNet footage, with a measured error profile. Runs after Project 2, not blocking it. Open: Part 1 and the Pixabay smoke test done (runs end to end, calibration wrong, no Pitch Control); labelled ground truth, domain-shift test and error profile wait for owned or licensed footage
+- [ ] **M4:** A5. Pipeline confirmed to run on non-SoccerNet footage, with a measured error profile. Runs after Project 2, not blocking it. Open: Part 1 and the Pixabay smoke test done (runs end to end, calibration wrong, no Pitch Control); labelled ground truth, domain-shift test and error profile can run on the footage in hand (owner decision 2026-11-24) and wait for its labels
 
 ## Handover to Project 2
 

@@ -1,0 +1,65 @@
+# L1 calibration round (Project 1 plan, "L1 calibration round"): the own segmenter, trained
+# on rendered frames only, against TVCalib's train_59.pt in live calibration on every
+# labelled GSR clip, frames 1 to 31. Definitions, bounds and pass rule set by the owner
+# on 2026-11-24, before the run. Arm `train59_masks` writes train_59.pt's masks for the
+# per-class agreement only; it calibrates nothing.
+seed: 10
+
+line_calib:
+  splits: [train, valid, test, challenge]
+  actions:  # all 164 labelled clips: the cohort's two classes and the ten of h1_heldout
+    - Corner
+    - Direct free-kick
+    - Clearance
+    - Foul
+    - Goal
+    - Kick-off
+    - Offside
+    - Penalty
+    - Shots off target
+    - Shots on target
+    - Substitution
+    - Yellow card
+  standard_actions: [Corner, Direct free-kick]
+  calibration:  # the settings of h1_heldout
+    max_frame: 31
+    optim_steps: 2000
+    batch_size_seg: 8
+    batch_size_calib: 256
+    device: cpu
+  extraction:  # TVCalib run_inference.py's settings; the build check met
+    radius: 4
+    min_support: 0.1
+    max_dist: 30.0
+    n_line: 4
+    n_circle: 8
+    seed: 0
+  segmenter_device: cpu
+  segmenter_batch_size: 8
+  arms:
+    reference:
+      segmenter: tvcalib
+    candidate:
+      segmenter:
+        checkpoint: weights/lines/l1_lines_train/best.pth
+        sha256: 0994e95921250b5b1d273f76871a14689ea6b4eb2c5521a493e3717772cdc895  # best.pth of l1_lines_train (epoch 12, val mIoU 0.727), frozen before the run
+    train59_masks:
+      segmenter:
+        checkpoint: data/segment_localization/train_59.pt
+        root: tvcalib
+        sha256: ec551dc181692e1758c953e9bffde718664cebd19f39b674918f7a4588ca9066
+        trusted_pickle: true
+      calibrate: false
+  agreement: [candidate, train59_masks]
+  out_dir: outputs/l1_lines_round
+  gt_margin_m: 2.0
+  frames:  # H1b
+    min_boxes: 4
+    wrong_m: 2.0
+    failed_m: 5.0
+  pass_rule:  # owner, 2026-11-24
+    arm: candidate
+    reference: reference
+    median_max_gap_m: 0.2
+    failed_max_gap: 0.02  # 2 points
+  results_dir: outputs/eval

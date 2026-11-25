@@ -22,7 +22,7 @@ Project 1 at M2 (ball tracker with velocity and acceleration stable).
 ## B1: Labels
 
 - [x] Annotate touch frame, player ID and body part on the 33 GSR clips with a simple clip annotator
-- [ ] Request SoccerNet Ball Action Spotting labels for comparison with published results (optional, later)
+- [x] Request SoccerNet Ball Action Spotting labels for comparison with published results (optional, later) **Closed 2026-11-24 by the owner, not done:** optional, never needed for a decision; SoccerNet comparisons are research only.
 
 Decided 2026-10-03:
 
@@ -229,7 +229,7 @@ Around the touch frames (233 corner touches, 158 free-kick touches):
 ### Round 2: the chain step
 
 - [x] Step A: chain over boxes instead of whole tracklets, numbers
-- [ ] Step B: static test on the pitch plane, numbers (built, not measurable: no homographies inside the windows)
+- [x] Step B: static test on the pitch plane, numbers (built, not measurable: no homographies inside the windows) **Closed 2026-11-24 by the owner, not done:** not measurable without homographies inside the windows; NC2 later measured the homographies over the windows directly.
 
 Decided 2026-10-04 after the round 1 numbers, so this round is designed with the cohort result known. The pass rule and its thresholds stay. Both rules below are written down before their run; no parameter changes after a run.
 
@@ -361,7 +361,7 @@ Decision 2026-10-05: the ball track stops here. The pass rule is recorded as not
 ## B3: Rule-based contact v1
 
 - [x] Foot-to-ball distance normalised by player height (image)
-- [ ] Ground-plane distance via homography (not built, see the decision of 2026-10-06 at the end of this section)
+- [x] Ground-plane distance via homography (not built, see the decision of 2026-10-06 at the end of this section) **Closed 2026-11-24 by the owner, not done:** not built, per the decision of 2026-10-06 at the end of this section.
 - [x] Ball trajectory change (direction and speed) from the Project 1 ball tracker
 - [x] Touch = peak of trajectory change while a foot is within threshold; attribute to nearest player and foot
 - [x] First numbers through eval
@@ -654,7 +654,7 @@ def depth_consistency(ball_diam_px: float, player_height_px: float, player_heigh
     return observed / expected
 ```
 
-- [ ] Compare: rules only / + size ratio / + Depth Anything. Keep only what improves eval
+- [x] Compare: rules only / + size ratio / + Depth Anything. Keep only what improves eval **Closed 2026-11-24 by the owner, not done:** superseded by the learned touch classifier (B5), which chose its features in its own measured rounds.
 
 B4 was taken up after B5, on 2026-10-06, for the attribution and not for the touch detector. The reason is the diagnosis of the wrong first contacts at the end of B5: in most wrong attributions another player's foot or head is nearer the ball in the image, the size ratio above is the same for the right and the wrong player, and the dataset holds no further set pieces to label. Depth is the one cue of this plan not yet tried against that cause.
 
@@ -1313,7 +1313,7 @@ Verdict: the stacked trees stay the detector. The applications are limited by th
 
 ## B6: Body part
 
-- [ ] Foot / head / other from keypoint proximity
+- [ ] Foot / head / other from keypoint proximity (kept open by the owner on 2026-11-24 as future work: the body part at first contact, header or foot, is wanted for a set-piece report)
 
 ## Applications
 

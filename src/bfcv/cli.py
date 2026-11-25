@@ -10,7 +10,7 @@ import json
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
@@ -113,8 +113,8 @@ from bfcv.interfaces import (
     TeamAssigner,
     Tracker,
 )
-from bfcv.io import ClipFrames as ClipImages
 from bfcv.io import (
+    LABELS_FILE,
     ClipInfo,
     OutputPaths,
     discover_setpiece_clips,
@@ -125,6 +125,7 @@ from bfcv.io import (
     load_labels,
     save_ball_click,
 )
+from bfcv.io import ClipFrames as ClipImages
 from bfcv.pipeline import (
     ClipRun,
     PipelineConfig,
@@ -169,9 +170,11 @@ from bfcv.touch.attribution import (
     CANDIDATE_COLUMNS,
     ClipAttribution,
     TouchCandidates,
+    attribute,
     build_scene,
     candidate_features,
     candidate_rows,
+    fit_ranker,
     held_out_attribution,
     pose_rule_pick,
     training_rows,
@@ -198,7 +201,9 @@ from bfcv.touch.camera_motion import (
 from bfcv.touch.classifier import (
     ClipFrames,
     HistGbFrameClassifier,
+    fit_final,
     held_out_scores,
+    score_clip,
     score_rows,
     with_columns,
 )
@@ -315,6 +320,7 @@ from bfcv.touch.run import (
     reduce_to_coco17,
     summary_lines,
 )
+from bfcv.touch.saved_model import load_model, save_model
 from bfcv.touch.temporal import Conv1dFrameClassifier
 from bfcv.touch.tile_boxes import add_tile_boxes, relink_ids
 from bfcv.touch.window_calib import key_frames, player_errors, seed_frame, window_homography
@@ -3361,10 +3367,47 @@ def _prf_line(name: str, counts: list[ContactCounts], radii: tuple[int, ...]) ->
     return f"{name}: " + "; ".join(cells)
 
 
+def _clip_labels(cfg: Any, clip: ClipInfo) -> dict[str, Any]:
+    """A clip's ground-truth labels; empty for a clip without a label file when the
+    config applies a trained model, whose inputs need none (E1)."""
+    applies = cfg.trained_model is not None and cfg.trained_model.apply is not None
+    if applies and not (clip.clip_path / LABELS_FILE).is_file():
+        return {}
+    return load_labels(clip.clip_path)
+
+
+def _model_card(cfg: Any, kind: str, training_clips: Sequence[str], **fields: Any) -> dict:
+    """What a saved model was fitted on (``bfcv.touch.saved_model``)."""
+    import sklearn
+
+    revision = git_revision(REPO_ROOT)
+    return {
+        "kind": kind,
+        "config": cfg.name,
+        "commit": revision.commit,
+        "dirty": revision.dirty,
+        "sklearn": sklearn.__version__,
+        "training_clips": sorted(training_clips),
+        **fields,
+    }
+
+
+def _check_card(card: Mapping[str, Any], expected: Mapping[str, Any], where: Path) -> str | None:
+    """A message if the card was fitted with other settings than the config applies."""
+    for key, value in expected.items():
+        if card.get(key) != value:
+            return f"{where}: the model was fitted with {key} {card.get(key)!r}, not {value!r}"
+    return None
+
+
 def _run_classifier(cfg: ClassifierRunConfig) -> int:
     """B5: score every window frame with a model that never saw its clip, and take the
     peaks of the score as touches."""
-    for target in (cfg.output, cfg.frame_scores):
+    trained = cfg.trained_model
+    applies = trained is not None and trained.apply is not None
+    saving = trained is not None and trained.save is not None
+    targets = [cfg.output, cfg.frame_scores] + ([trained.save] if saving else [])
+    for target in targets:
         if (REPO_ROOT / target).resolve().is_relative_to((REPO_ROOT / "data").resolve()):
             print(f"bfcv run: touch output must not be under data/: {target}", file=sys.stderr)
             return 1
@@ -3398,7 +3441,7 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
     unit_of: dict[str, dict[str, str]] = {"clip": {}, "match": {}}
     for clip in clips:
         window = windows[clip.clip_id]
-        labels = load_labels(clip.clip_path)
+        labels = _clip_labels(cfg, clip)
         series = _ball_series(cfg, clip, window, labels, track_rows_of)
         if series is None:
             return 1
@@ -3418,10 +3461,15 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
         game_id = labels.get("info", {}).get("game_id")
         unit_of["clip"][clip.clip_id] = clip.clip_id
         unit_of["match"][clip.clip_id] = f"{clip.split}/{game_id}"
-        if game_id is None and "match" in {
-            cfg.classifier.fold_by,
-            *(d.fold_by for d in cfg.classifier.diagnostics),
-        }:
+        if (
+            game_id is None
+            and not applies
+            and "match"
+            in {
+                cfg.classifier.fold_by,
+                *(d.fold_by for d in cfg.classifier.diagnostics),
+            }
+        ):
             print(f"bfcv run: no game_id in the labels of {clip.clip_id}", file=sys.stderr)
             return 1
         frames_of.append(
@@ -3454,25 +3502,48 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
 
     radius = cfg.classifier.window_radius
 
-    def run_pass(
-        feature_group_names: tuple[str, ...], fold_by: str, model: ModelConfig | None = None
-    ) -> list:
-        settings = cfg.classifier.model if model is None else model
-        keep = [
+    def kept(feature_group_names: tuple[str, ...]) -> list[int]:
+        return [
             i
             for i, name in enumerate(columns)
             if any(name in groups[g] for g in feature_group_names)
         ]
-        subset = [with_columns(c, keep, unit_of[fold_by][c.clip_id]) for c in frames_of]
+
+    def subset_of(feature_group_names: tuple[str, ...], fold_by: str) -> list[ClipFrames]:
+        keep = kept(feature_group_names)
+        subset = [
+            with_columns(c, keep, unit_of[fold_by].get(c.clip_id, c.clip_id)) for c in frames_of
+        ]
         if radius > 0:
             subset = [replace(c, x=stack_window(c.x, radius)) for c in subset]
+        return subset
+
+    def model_maker(model: ModelConfig | None = None) -> Callable[[], FrameClassifier]:
+        settings = cfg.classifier.model if model is None else model
 
         def make_model() -> FrameClassifier:
             if isinstance(settings, Conv1dConfig):
                 return Conv1dFrameClassifier(settings, 2 * radius + 1)
             return HistGbFrameClassifier(settings)
 
-        return held_out_scores(subset, make_model, cfg.classifier)
+        return make_model
+
+    def run_pass(
+        feature_group_names: tuple[str, ...], fold_by: str, model: ModelConfig | None = None
+    ) -> list:
+        return held_out_scores(
+            subset_of(feature_group_names, fold_by), model_maker(model), cfg.classifier
+        )
+
+    main_columns = [columns[i] for i in kept(cfg.classifier.feature_groups)]
+    card_fields = {
+        "feature_groups": list(cfg.classifier.feature_groups),
+        "feature_columns": main_columns,
+        "features": json.loads(json.dumps(asdict(cfg.features))),
+        "window_radius": radius,
+        "nms_radius": cfg.classifier.nms_radius,
+        "label_radius": cfg.classifier.label_radius,
+    }
 
     def pass_counts(scores: list) -> list[ContactCounts]:
         return [
@@ -3485,7 +3556,28 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
             for c, s in zip(frames_of, scores, strict=True)
         ]
 
-    scores = run_pass(cfg.classifier.feature_groups, cfg.classifier.fold_by)
+    if applies:
+        assert trained is not None and trained.apply is not None
+        try:
+            model, card = load_model(REPO_ROOT / trained.apply, "touch_classifier")
+        except (FileNotFoundError, ValueError) as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        problem = _check_card(card, card_fields, trained.apply)
+        if problem is not None:
+            print(f"bfcv run: {problem}", file=sys.stderr)
+            return 1
+        threshold = float(card["threshold"])
+        print(
+            f"applying {trained.apply} (fitted by {card['config']} on "
+            f"{len(card['training_clips'])} clips, commit {str(card['commit'])[:12]}), "
+            f"threshold {threshold:.2f}",
+            flush=True,
+        )
+        subset = subset_of(cfg.classifier.feature_groups, cfg.classifier.fold_by)
+        scores = [score_clip(model, threshold, c, cfg.classifier.nms_radius) for c in subset]
+    else:
+        scores = run_pass(cfg.classifier.feature_groups, cfg.classifier.fold_by)
     touch_tables: list[pd.DataFrame] = []
     score_tables: list[pd.DataFrame] = []
     for i, (clip, frames, clip_scores) in enumerate(zip(clips, frames_of, scores, strict=True)):
@@ -3510,8 +3602,32 @@ def _run_classifier(cfg: ClassifierRunConfig) -> int:
         (REPO_ROOT / target).parent.mkdir(parents=True, exist_ok=True)
         table.to_parquet(REPO_ROOT / target, index=False)
         print(f"wrote: {target}")
+    if applies:
+        return 0
     name = f"{'+'.join(cfg.classifier.feature_groups)}, held out by {cfg.classifier.fold_by}"
     print(_prf_line(name, pass_counts(scores), cfg.touch_radii), flush=True)
+    if saving:
+        assert trained is not None and trained.save is not None
+        model, threshold = fit_final(
+            subset_of(cfg.classifier.feature_groups, cfg.classifier.fold_by),
+            model_maker(),
+            cfg.classifier,
+        )
+        card = _model_card(
+            cfg,
+            "touch_classifier",
+            [c.clip_id for c in frames_of],
+            **card_fields,
+            fold_by=cfg.classifier.fold_by,
+            threshold=threshold,
+            model=asdict(cfg.classifier.model),
+        )
+        save_model(REPO_ROOT / trained.save, model, card)
+        print(
+            f"saved: {trained.save}, fitted on all {len(frames_of)} clips, "
+            f"threshold {threshold:.2f}",
+            flush=True,
+        )
     if cfg.classifier.diagnostics:
         print("== diagnostics, not stored and not part of the pass rule")
     for diagnostic in cfg.classifier.diagnostics:
@@ -3687,7 +3803,10 @@ def _eval_rest_kick(cfg: RestKickRunConfig) -> int:
 def _run_attribution(cfg: AttributionRunConfig) -> int:
     """B5: give every stored touch to one of the boxes nearest the ball, chosen by a
     model that saw no label of the touch's clip or match."""
-    for target in (cfg.output, cfg.candidates):
+    trained = cfg.trained_model
+    applies = trained is not None and trained.apply is not None
+    saving = trained is not None and trained.save is not None
+    for target in [cfg.output, cfg.candidates] + ([trained.save] if saving else []):
         if (REPO_ROOT / target).resolve().is_relative_to((REPO_ROOT / "data").resolve()):
             print(f"bfcv run: touch output must not be under data/: {target}", file=sys.stderr)
             return 1
@@ -3721,7 +3840,7 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
     n_kept_kicks = n_no_candidates = 0
     for clip in clips:
         window = windows[clip.clip_id]
-        labels = load_labels(clip.clip_path)
+        labels = _clip_labels(cfg, clip)
         series = _ball_series(cfg, clip, window, labels, track_rows_of)
         if series is None:
             return 1
@@ -3734,7 +3853,7 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
             cfg.proximity,
         )
         game_id = labels.get("info", {}).get("game_id")
-        if att.fold_by == "match" and game_id is None:
+        if att.fold_by == "match" and game_id is None and not applies:
             print(f"bfcv run: no game_id in the labels of {clip.clip_id}", file=sys.stderr)
             return 1
         own = stored[stored["clip_id"] == clip.clip_id].reset_index(drop=True)
@@ -3794,7 +3913,34 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
             if any(name in ATTRIBUTION_FEATURE_GROUPS[g] for g in cfg.attribution.feature_groups)
         ]
     )
-    results = held_out_attribution(data, make_model, seen)
+    seen_columns = (
+        list(ATTRIBUTION_FEATURES) if seen is None else [ATTRIBUTION_FEATURES[i] for i in seen]
+    )
+    settings = {k: v for k, v in asdict(att).items() if k != "fold_by"}
+    card_fields = {
+        "feature_columns": seen_columns,
+        "attribution": json.loads(json.dumps(settings)),
+    }
+    if applies:
+        assert trained is not None and trained.apply is not None
+        try:
+            model, card = load_model(REPO_ROOT / trained.apply, "attribution_ranker")
+        except (FileNotFoundError, ValueError) as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+        problem = _check_card(card, card_fields, trained.apply)
+        if problem is not None:
+            print(f"bfcv run: {problem}", file=sys.stderr)
+            return 1
+        print(
+            f"applying {trained.apply} (fitted by {card['config']} on "
+            f"{len(card['training_clips'])} clips, commit {str(card['commit'])[:12]})",
+            flush=True,
+        )
+        cols = list(range(len(ATTRIBUTION_FEATURES))) if seen is None else seen
+        results = {c.clip_id: attribute(model, c.touches, cols) for c in data}
+    else:
+        results = held_out_attribution(data, make_model, seen)
     touch_tables: list[pd.DataFrame] = []
     candidate_tables: list[pd.DataFrame] = []
     for clip, clip_data in zip(clips, data, strict=True):
@@ -3817,6 +3963,8 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
         (REPO_ROOT / target).parent.mkdir(parents=True, exist_ok=True)
         table.to_parquet(REPO_ROOT / target, index=False)
         print(f"wrote: {target}")
+    if applies:
+        return 0
 
     radius = max(cfg.touch_radii) if cfg.pass_rule is None else cfg.pass_rule.radius
     ranker = {c: {r.index: r.track_id for r in rows} for c, rows in results.items()}
@@ -3844,6 +3992,17 @@ def _run_attribution(cfg: AttributionRunConfig) -> int:
     if cfg.pose is not None:  # without poses the plain pose rule is the nearest box
         print(attribution_line("plain pose rule", counts(pose_rule), radius))
     print(attribution_line("ranker without the pose features", counts(without_pose), radius))
+    if saving:
+        assert trained is not None and trained.save is not None
+        card = _model_card(
+            cfg,
+            "attribution_ranker",
+            [c.clip_id for c in data if len(c.train_y)],
+            **card_fields,
+            n_training_rows=sum(len(c.train_y) for c in data),
+        )
+        save_model(REPO_ROOT / trained.save, fit_ranker(data, make_model, seen), card)
+        print(f"saved: {trained.save}, fitted on all {len(data)} clips", flush=True)
     return 0
 
 

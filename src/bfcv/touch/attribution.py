@@ -342,11 +342,39 @@ def held_out_attribution(
             np.concatenate([c.train_y for c in train]),
         )
         for clip in test:
-            for touch in clip.touches:
-                scores = model.score(touch.x[:, cols])
-                best = int(np.argmax(scores))  # the first of equal scores: the nearer box
-                out[clip.clip_id].append(Attribution(touch.index, touch.track_ids[best], scores))
+            out[clip.clip_id] = attribute(model, clip.touches, cols)
     return out
+
+
+def attribute(
+    model: FrameClassifier, touches: Sequence[TouchCandidates], columns: Sequence[int]
+) -> list[Attribution]:
+    """Give each touch to its candidate with the highest score of a fitted model."""
+    out = []
+    for touch in touches:
+        scores = model.score(touch.x[:, list(columns)])
+        best = int(np.argmax(scores))  # the first of equal scores: the nearer box
+        out.append(Attribution(touch.index, touch.track_ids[best], scores))
+    return out
+
+
+def fit_ranker(
+    clips: Sequence[ClipAttribution],
+    make_model: Callable[[], FrameClassifier],
+    columns: Sequence[int] | None = None,
+) -> FrameClassifier:
+    """The ranker for clips outside the labelled ones (E1): trained on the rows of all
+    clips, as ``held_out_attribution`` trains on the clips outside a group."""
+    cols = list(range(len(ATTRIBUTION_FEATURES))) if columns is None else list(columns)
+    train = [c for c in clips if len(c.train_y)]
+    if not train:
+        raise ValueError("no training rows")
+    model = make_model()
+    model.fit(
+        np.concatenate([c.train_x[:, cols] for c in train]),
+        np.concatenate([c.train_y for c in train]),
+    )
+    return model
 
 
 def pose_rule_pick(touch: TouchCandidates) -> int:

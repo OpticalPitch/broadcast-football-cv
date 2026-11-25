@@ -338,7 +338,7 @@ Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc,
 - **A slice read after the run, not a result of the round:** on the 570 MOT boxes of players slower than 1 px per frame, where 3 frames hardly matter, the tiles' recall is 0.896 at IoU 0.5 and 0.960 at IoU 0.3, the full frame's 0.382 and 0.732.
 - **Precision** counts people off the pitch and the timing error as false boxes; 129 of the tiles' boxes are of the referee class and are not scored.
 
-**Step 1b, proposed, the owner's to decide (not run):** the same round with *d* fixed by the detections in place of the GSR foot points. The tiles arm runs on MOT frames 50, 150, ..., 5,950 (60 frames, none of them scored) at the *d* of step 1; *d* is then corrected by the rounded slope of the horizontal gap on the MOT box speed, as above, and the round reruns on the 60 scored frames with that *d*, everything else as fixed. About 5 min on CPU. Step 1 stands as run either way.
+**Step 1b, confirmed by the owner on 2026-11-25 ("ja, 1b und Schritt 2 wie vorgeschlagen"), not run yet:** the same round with *d* fixed by the detections in place of the GSR foot points. The tiles arm runs on MOT frames 50, 150, ..., 5,950 (60 frames, none of them scored) at the *d* of step 1; *d* is then corrected by the rounded slope of the horizontal gap on the MOT box speed, as above, and the round reruns on the 60 scored frames with that *d*, everything else as fixed. About 5 min on CPU. Step 1 stands as run either way.
 
 **Before step 2: the released calibration, read 2026-11-25** (scripts outside the repo; `rvecs`, `tvecs` not loaded; nothing measured with the detector):
 
@@ -348,7 +348,7 @@ Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc,
 - **The GSR `bbox_image` is the released calibration run backwards from the GSR positions:** the bottom centres of the GSR boxes taken to the pitch with it land 0.41 m (median) from the GSR positions. So the GSR image boxes inherit the calibration's error on the left. That explains the 13 px floor of the step 1 alignment and why it could not fix *d*.
 - **The GSR positions lie on a grid** of 1.05 by 0.68 m (a hundredth of the pitch each way; every position of the first half read is a whole multiple). They are worth up to 0.53 m and 0.34 m of rounding, so position errors under about 0.4 m cannot be told apart.
 
-**Step 2: positions against GSR (drafted 2026-11-25; values *(proposed)*, the owner's to set before it runs).** The tiles arm of step 1 maps detected players to the pitch, scored against the GSR positions, which exist on every frame of both halves.
+**Step 2: positions against GSR (drafted 2026-11-25; the values marked *(proposed)* were confirmed by the owner on 2026-11-25 as proposed).** The tiles arm of step 1 maps detected players to the pitch, scored against the GSR positions, which exist on every frame of both halves.
 
 - **Frames** *(proposed)*: video frames 1,000, 2,000, ... of both halves (67 + 70 = 137 frames), fixed by the config before the run. GSR frame *f* is taken as video frame *f*. This is checked first, the way step 1 was read after its run: the gap between a detection's pitch position and its matched GSR position, against the GSR player's speed. The run stops if the slope is over 2 frames *(proposed)*.
 - **Detector:** the tiles arm of step 1, value for value; the player class only. The foot point is the bottom centre of the box.

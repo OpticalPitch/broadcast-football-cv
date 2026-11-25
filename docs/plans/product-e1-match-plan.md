@@ -22,7 +22,8 @@ Every trained part of the chain is research only or UNVERIFIED today, so E1 prov
 
 | Part | In E1 | Verdict | Why |
 |---|---|---|---|
-| Detector, players and ball | RF-DETR, A6's S2 weights (the detector ND names) | research only | trained on Soccana pseudo-labels |
+| Player detector | RF-DETR, A6's S2 weights (named by ND step B, 2026-11-25) | research only | trained on Soccana pseudo-labels |
+| Ball detector | Soccana on tiles, the B3 ball box cache's detector (named by ND step B: the full-frame RF-DETR ball track missed the resting ball at most corners) | Blocks, research only | no licence, AGPL base, SoccerNet in training (`docs/licensing.md`) |
 | Line segmenter in live calibration | TVCalib's `train_59.pt` with `sn_segmentation` | Blocks, research only | the L1 calibration round (2026-11-25) was **not met**, so no own segmenter replaces it yet |
 | Pose | RF-DETR Keypoint Preview (L1 pose round 2) | UNVERIFIED | COCO Keypoints images |
 | Touch classifier and attribution ranker | fitted on the 33 SoccerNet clips | research only | derived from SoccerNet video |
@@ -62,7 +63,7 @@ Checked against `main` on 2026-11-25.
    - New: fit them on all 33 labelled clips, with the RF-DETR Keypoint pose features of the `nb_rfkp_*` chain, and save them under `weights/touch/` with a card (config, commit, training clips, feature columns).
    - The touch and attribution configs get a `model:` key that loads the saved model and scores clips without labels.
    - To check: whether the kick from the rest has a trained part.
-4. **Ball and player boxes on new frames.** The ball track reads cached boxes. E1 makes them with the detection pass of ND step A (Project 2 plan), over the E1 windows.
+4. **Ball and player boxes on new frames.** The ball track reads cached boxes. E1 makes the player boxes with the detection pass of ND step A (Project 2 plan) and the ball boxes with the B3 ball box pass (Soccana on tiles, run kind `ball_box_cache`), both over the E1 windows. By ND step B, unless a fourth arm of ND (RF-DETR players with the Soccana ball, not run) says otherwise.
 5. **Calibration.** Live TVCalib on the key frames of each window, every 25th frame carried by the camera motion, as in NC2. It already runs over windows and gets the E1 windows through item 2. `bfcv click` stays the fallback for a set piece whose resting ball is not found. This uses `train_59.pt` (table above) until a later L1 calibration round passes.
 6. **One command.** A `match:` run kind runs the stages in the order of the chain. Each stage writes under `outputs/<config>/<stage>/`. The run can be resumed, and when it stops it names the stage that failed. At the end it writes `outputs/<config>/setpieces.parquet`.
 
@@ -106,16 +107,16 @@ Expectation, no rule:
 - Which match, and whether fetching it falls under the 2026-11-24 footage decision
 - Resampling to 25 fps *(proposed)*
 - Window length of 520 frames *(proposed)*
-- The device, from the ND timing
-- The detector stages, from the ND result
-- Whether ND measures the RF-DETR detector with RF-DETR Keypoint pose first (the optional third arm of ND step B), since E1 runs that combination
+- The device, from the ND timing (ND ran on `cpu`, owner 2026-11-25)
+- The detector stages, from the ND result: by the rule fixed before ND step B, RF-DETR for the players and the Soccana tiles for the ball (2026-11-25); whether a fourth arm measures that combination first is open
+- ~~Whether ND measures the RF-DETR detector with RF-DETR Keypoint pose first~~: measured as the third arm of ND step B (2026-11-25), F1 73.4 and right player 82.6% on the pipeline ball, so E1 runs on it
 
 ## Tasks
 
 - [ ] Resampling to 25 fps at extraction, with tests on synthetic video
 - [ ] Windows file written from `setpieces.csv` and the shot table; `touches.csv` optional for `run`
 - [ ] Fit, save and apply for the touch classifier and the ranker, with tests on synthetic clips
-- [ ] Ball and player boxes from the ND detection pass over the E1 windows
+- [ ] Player boxes from the ND detection pass and ball boxes from the B3 ball box pass over the E1 windows
 - [ ] `match:` run kind, resumable, writing `setpieces.parquet`
 - [ ] Run on one match; coverage, run time and the hand check written here
 - [ ] Demo variant `match`, local only

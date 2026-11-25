@@ -2297,7 +2297,7 @@ Result (pose tables 11:29 to 15:11 on 2026-11-24, on `281dbe8` for `nb_mppose_po
 
 ## ND: the chain on the RF-DETR detector (drafted 2026-11-23, updated 2026-11-25)
 
-**Status: draft.** Values marked *(proposed)* are the owner's to set before the run. ND measures with an expectation and no pass rule, as NB and NC did.
+**Status: step A and step B run (2026-11-25); E1's detector named by the rule fixed beforehand, a fourth arm open for the owner.** ND measures with an expectation and no pass rule, as NB and NC did.
 
 NB and NC took every label out of the chain's input, with the Soccana detector. L1 chose RF-DETR on 2026-11-23 (A6, Project 1 plan). ND runs the same chain with RF-DETR for the players and the ball and measures what changes. Pipeline ball only, as in NC.
 
@@ -2444,8 +2444,74 @@ Against the expectation written before the run:
 
 What it means for step B, a reading and not a decision: the chain gets more of the touchers and cleaner tracks, a cleaner ball where there is one, and loses on the kick, which the kick from the rest and the first contact are built on. The referee confusion at the corner flag is a class question, not a threshold one; why S2 makes it was not looked into. It is for the labels of the product detector, and step B runs as defined.
 - [x] ND configs and their config test (2026-11-25: 15 configs, `nd_*` and `nd_rfkp_*`, `tests/test_nd_chain_configs.py`)
-- [ ] Reference rerun on ND's commit, step B run, evals, numbers written here next to the reference
-- [ ] README Limits: add the ND numbers next to NB and NC
+- [x] Reference rerun on ND's commit, step B run, evals, numbers written here next to the reference (2026-11-25; touch F1, right player and passes met, the kick and the first contact not)
+
+Step B, run 2026-11-25 13:27 to 15:43 on `db34b84` (clean tree), CPU, M5 Pro: the reference (`nc_window_calib`, `nc_window_teams`, the `nb_*` and `nb_rfkp_*` touch chains from their stored pose tables), the poses of `nd_pose_track` and `nd_rfkp_pose_track` on `nd_player_boxes`, then every touch chain, every application and every eval on the same commit (`outputs/eval/*__db34b8422b72.parquet`, logs and `steps.log` in `outputs/nd_step_b/`). Self-check perfect in every eval that has one; nothing was changed after the run. Pipeline ball, ±5 frames, all 33 clips. Numbers on SoccerNet frames describe the research pipeline, not a product; the S2 weights are research only.
+
+**The reference reproduces.** `nb_*` gives L1 pose round 2's Body7 numbers exactly (409 detections, F1 74.2, right player 220 of 284), and `nb_rfkp_*` its RF-DETR Keypoint numbers exactly (397, 72.6, 213 of 272). `nc_window_calib` gives NC2 to within a few centimetres, not bit for bit (table below). `nc_window_teams` does not reproduce NC1: two corners lose their teams (lift 0 in SNGS-140 and SNGS-199), where NC1 had none; its input `nb_player_boxes` was rebuilt on another machine on 2026-11-23 (L1 pose round), and the cause was not looked into. So the NC applications of this run are the reference, and October's are shown beside them.
+
+The touch chain, the 2 by 2:
+
+| Pipeline ball | Soccana, Body7 (reference) | Soccana, RF-DETR Keypoint | **RF-DETR S2, Body7 (ND)** | RF-DETR S2, RF-DETR Keypoint |
+|---|---|---|---|---|
+| Labelled players with a pipeline box, of 373 | 333 | 333 | 341 | 341 |
+| Detections | 409 | 397 | 393 | 413 |
+| Precision | 72.6% | 72.0% | 76.8% | 71.4% |
+| Recall | 76.0% | 73.1% | 77.2% | 75.4% |
+| **F1** | **74.2** | 72.6 | **77.0** | 73.4 |
+| Detector alone, F1 (before kick and attribution) | 73.6 | 71.7 | 76.9 | 73.4 |
+| **Right player** | **77.5% (220 of 284)** | 78.3% (213 of 272) | **83.0% (239 of 288)** | 82.6% (233 of 282) |
+| Right player, nearest box (the ranker's input) | 75.7% | 77.2% | 79.5% | 80.9% |
+| Right player: kick | 17 of 26 | 17 of 26 | 16 of 20 | 15 of 18 |
+| Right player: first contact | 10 of 14 | 10 of 15 | 8 of 15 | 8 of 17 |
+| Kick recall, corner / free kick | 12 of 17 / 16 of 16 | 12 of 17 / 16 of 16 | **6 of 17** / 16 of 16 | **4 of 17** / 16 of 16 |
+| Kick from the rest, corners: picked / beyond bound / no candidate | 11 / 6 / 0 | 11 / 6 / 0 | **3 / 13 / 1** | 3 / 13 / 1 |
+| First contact recall | 51.6% | 51.6% | 51.6% | 58.1% |
+
+Teams and calibration over the windows (NC1 and NC2, rerun; `nd_window_teams` clusters the tracks of `nd_player_boxes` with the same assigner):
+
+| | NC1/NC2, 2026-10-16 | `nc_*` rerun | `nd_window_teams` |
+|---|---|---|---|
+| Team purity, median / lowest clip | 0.924 / 0.789 | 0.921 / 0.534 | 0.901 / 0.823 |
+| Clips with a lift under 0.1 | 0 | 2 (SNGS-140, 199) | 0 |
+| Touching player with a paired box / right team | 333 / 90.4% | 333 / 85.9% | 341 / 88.0% |
+| Kick taker with a paired box, right team | 20 of 22 | 19 of 22 | 21 of 21 |
+| Calibration: median / p90 / over 5 m | 0.72 m / 1.73 m / 1.0% | 0.72 m / 1.73 m / 1.0% | (the same table) |
+| Calibration: key frame median; largest clip median | 0.57 m; 0.93 m | 0.56 m; 0.99 m (both SNGS-167) | |
+
+The applications (NC3 level L2, nothing from the labels in the input):
+
+| | NC3 L2, 2026-10-16 | `nc_*` rerun (reference) | **`nd_*`** | `nd_rfkp_*` |
+|---|---|---|---|---|
+| Pass: found | 144 | 149 | 126 | 132 |
+| Pass: both frames matched / both players right | 36 / 31 | 38 / 30 | 40 / 34 | 37 / 30 |
+| **Pass: precision / recall** | 21.5% / 33.0% | 20.1% / 31.9% | **27.0% / 36.2%** | 22.7% / 31.9% |
+| Pass: spot error of the right ones, median (over 5 m) | 1.06 m (1) | 1.22 m (1) | 1.02 m (2) | 1.02 m (2) |
+| First contact: picked, of 27 with a reference | 25 | 24 | 21 | 23 |
+| First contact: kick / first contact within 5 frames | 17 / 10 | 16 / 9 | **8 / 6** | 8 / 6 |
+| **First contact: found with the right player / side** | 8 / 8 | 8 / 8 | **4 / 3** | 3 / 5 |
+| First contact: side right on any frame | 15 of 25 | 16 of 24 | 9 of 21 | 12 of 23 |
+| Pressure: right passes compared, same nearest opponent | 26, 23 | 25, 20 | 28, 20 | 24, 16 |
+| Pressure: distance / closing speed difference, median | 0.40 m / 0.86 m/s | 0.28 m / 0.86 m/s | 0.42 m / 1.42 m/s | 0.44 m / 2.02 m/s |
+
+Against the expectation written before the run (ND against the reference of this run):
+
+| Line | Reference | ND | Expected | |
+|---|---|---|---|---|
+| Touch F1 | 74.2 | 77.0 | 74.2 or more | met |
+| Right player | 77.5% (220 of 284) | 83.0% (239 of 288) | 77.5% or more | met |
+| Right player at the kick | 17 of 26 | 16 of 20 | more than 17 | not met |
+| Right player at the first contact | 10 of 14 | 8 of 15 | 10 or more | not met |
+| First contact found with the right player / side | 8 / 8 | 4 / 3 | 8 or more | not met |
+| Pass precision / recall | 20.1% / 31.9% | 27.0% / 36.2% | level or higher | met |
+
+- **The chain gains everywhere but the kick.** Touch F1 +2.8 points, all of it in the detector (76.9 alone against 73.6), precision more than recall; the right player +5.5 points over more touches (239 named right against 220), and the nearest box is already 3.8 points better, so most of it is the boxes. The pass list is shorter and more of it is real (precision +6.9, recall +4.3 points). The free kicks lose nothing.
+- **The corner kick is lost on the ball.** The kick from the rest picks a resting ball in 3 of 17 corners against 11: in 13 the nearest ball tracklet at rest lies far from the seed (median 33 ball diameters against 1.8 on the Soccana tiles), one has no candidate. The seed is the resting ball of `l1_rfdetr_medium_a6`, at most 1.44 m from the reference's, so it is not the seed: the full-frame RF-DETR ball track has no ball resting at the corner flag, which the tiles had. Why the detector misses it there was not looked into; step A's lower frame coverage points the same way. The taker read as a referee (step A) costs the kick's player on top. The first contact follows the kick: it is the second touch, so in corners it goes with it (1 of 12 picked corners with the kick within 5 frames).
+- **Third arm, reported:** RF-DETR Keypoint on the RF-DETR boxes costs 3.6 points of F1 against Body7 on the same boxes (1.6 on the Soccana boxes), recall and precision both; the right player is level (82.6% against 83.0%, -0.4 points, under the 0.5 read as noise). Against the Soccana and Body7 reference it is 0.8 points of F1 under and 5.1 points of right player over.
+- Printed by the evals and not part of ND: the kick stage's own pass rule is not met for `nd_*` and `nd_rfkp_*` (corner kicks), and the NB attribution rule (ranker 3 points over the nearest box) is met by `nd_attr_track` alone (83.0% against 82.5%).
+
+**What follows, by the rule fixed beforehand.** ND is not level or better on every line, so the second outcome applies: the stage tables say where, and E1 takes RF-DETR for the stage where it is better. The players are better (step A: toucher covered, identity; step B: right player, passes); the ball is worse where the kick needs it (step A: frame coverage; step B: the corner kick). So **E1's detector is RF-DETR S2 for the players and the Soccana tiles for the ball** (B3 ball box cache), on RF-DETR Keypoint pose as planned: the third arm shows that pose runs on the RF-DETR boxes at about the reference's level. That combination, RF-DETR players with the Soccana ball, has not been run; how much of the F1 gain it keeps is not known, since step B changed both inputs at once. A fourth arm would measure it in minutes from the tables that exist; that is the owner's decision, not part of ND. Both detectors are research only, as E1 is.
+- [x] README Limits: add the ND numbers next to NB and NC (2026-11-25)
 
 Done when: the ND numbers stand next to the reference in this doc, and the detector of E1 is named.
 

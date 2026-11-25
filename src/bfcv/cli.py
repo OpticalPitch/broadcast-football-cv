@@ -114,6 +114,7 @@ from bfcv.interfaces import (
     Tracker,
 )
 from bfcv.io import (
+    FRAMES_DIR,
     LABELS_FILE,
     ClipInfo,
     OutputPaths,
@@ -126,6 +127,7 @@ from bfcv.io import (
     save_ball_click,
 )
 from bfcv.io import ClipFrames as ClipImages
+from bfcv.match import load_clip_table
 from bfcv.pipeline import (
     ClipRun,
     PipelineConfig,
@@ -2180,19 +2182,44 @@ def _window_clips(cfg: Any, written: Sequence[Path]) -> tuple[list[ClipInfo], di
             file=sys.stderr,
         )
         return None
+    windows = load_windows(REPO_ROOT / cfg.windows)
+    clips = _cohort_clips(cfg, windows)
+    if clips is None:
+        return None
+    if not clips:
+        print(f"bfcv: no labelled clip in {cfg.windows}", file=sys.stderr)
+        return None
+    return clips, windows
+
+
+def _cohort_clips(cfg: Any, windows: Mapping[str, TouchWindow]) -> list[ClipInfo] | None:
+    """The clips of a config that have a window: those of its clip table (E1) when the
+    config names one, else the SoccerNet cohort; None (with a message) if neither can
+    be read."""
+    table = getattr(cfg, "clip_table", None)
+    if table is not None:
+        try:
+            clips = load_clip_table(REPO_ROOT / table.table, REPO_ROOT / table.frames_dir)
+        except (FileNotFoundError, ValueError) as e:
+            print(f"bfcv: {e}", file=sys.stderr)
+            return None
+        return [c for c in clips if c.clip_id in windows and c.action_class in cfg.actions]
     try:
         root = gsr_root(REPO_ROOT / ".env")
     except RuntimeError as e:
         print(f"bfcv: {e}", file=sys.stderr)
         return None
-    windows = load_windows(REPO_ROOT / cfg.windows)
-    clips = [
+    return [
         c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows
     ]
-    if not clips:
-        print(f"bfcv: no labelled clip in {cfg.windows}", file=sys.stderr)
-        return None
-    return clips, windows
+
+
+def _clip_frames(cfg: Any, clip: ClipInfo) -> set[int]:
+    """The frames a clip has: those of its label file, or for a clip of a clip table
+    (E1), which has none, those whose image is on disk."""
+    if getattr(cfg, "clip_table", None) is None:
+        return set(frame_image_ids(load_labels(clip.clip_path)))
+    return {int(p.stem) for p in (clip.clip_path / FRAMES_DIR).glob("*.jpg") if p.stem.isdigit()}
 
 
 def _run_player_boxes(cfg: PlayerBoxesRunConfig) -> int:
@@ -2837,16 +2864,11 @@ def _run_ball_box_cache(cfg: BallBoxCacheRunConfig) -> int:
     if out_dir.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
         print(f"bfcv run: ball box cache must not be under data/: {cfg.out_dir}", file=sys.stderr)
         return 1
-    try:
-        root = gsr_root(REPO_ROOT / ".env")
-    except RuntimeError as e:
-        print(f"bfcv run: {e}", file=sys.stderr)
-        return 1
     windows = load_windows(REPO_ROOT / cfg.windows)
-    clips = sorted(
-        (c for c in discover_setpiece_clips(root, cfg.splits, cfg.actions) if c.clip_id in windows),
-        key=lambda c: c.clip_id,
-    )
+    cohort = _cohort_clips(cfg, windows)
+    if cohort is None:
+        return 1
+    clips = sorted(cohort, key=lambda c: c.clip_id)
     if not clips:
         print(f"bfcv run: no labelled clip in {cfg.windows}", file=sys.stderr)
         return 1
@@ -2869,7 +2891,7 @@ def _run_ball_box_cache(cfg: BallBoxCacheRunConfig) -> int:
                 print(f"  {variant} {clip.clip_id}: cached", flush=True)
                 continue
             window = windows[clip.clip_id]
-            known = frame_image_ids(load_labels(clip.clip_path))
+            known = _clip_frames(cfg, clip)
             frames = [
                 f
                 for f in range(

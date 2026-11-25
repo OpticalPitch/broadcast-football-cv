@@ -73,6 +73,33 @@ class PipelineBoxes:
 
 
 @dataclass(frozen=True)
+class ClipTable:
+    """E1: clips cut from a video file in place of the SoccerNet cohort.
+
+    Read from the ``cohort`` section (``clips`` and ``frames_dir``); with them a window
+    run takes the rows of the clip table (``bfcv.match.CLIP_COLUMNS``) that have a
+    window, their frames under ``<frames_dir>/<clip_id>/img1``, and no label file.
+
+    Attributes:
+        table: the clip table, relative to the repo root.
+        frames_dir: directory of the clip directories, relative to the repo root.
+    """
+
+    table: Path
+    frames_dir: Path
+
+    @classmethod
+    def from_cohort(cls, cohort: Mapping[str, Any]) -> ClipTable | None:
+        """The clip table of a ``cohort`` section, None for the SoccerNet cohort."""
+        table, frames_dir = cohort.get("clips"), cohort.get("frames_dir")
+        if table is None and frames_dir is None:
+            return None
+        if table is None or frames_dir is None:
+            raise ValueError("cohort.clips and cohort.frames_dir go together")
+        return cls(Path(table), Path(frames_dir))
+
+
+@dataclass(frozen=True)
 class TrainedModel:
     """E1: the ``trained_model`` section of a classifier or attribution config.
 
@@ -373,6 +400,7 @@ class BallBoxCacheRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows: window file (``bfcv.touch.labels``), relative to the repo root; only
             clips with a window run.
         pipeline_config: pipeline config YAML whose ``ball_detector`` gives the weights,
@@ -396,6 +424,8 @@ class BallBoxCacheRunConfig:
     pad_frames: int
     out_dir: Path
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> BallBoxCacheRunConfig:
         section = d["ball_box_cache"]
@@ -412,6 +442,7 @@ class BallBoxCacheRunConfig:
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             pipeline_config=Path(d["paths"]["pipeline_config"]),
@@ -1933,6 +1964,7 @@ class PlayerBoxesRunConfig:
         name: config name.
         seed: seed set before every clip.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows: window file, relative to the repo root; only labelled clips run.
         touches: touch label file, for the labelled players the eval looks for.
         pad_frames: frames tracked before and after each window.
@@ -1969,6 +2001,8 @@ class PlayerBoxesRunConfig:
     results_dir: Path
     cached: CachedPlayersConfig | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PlayerBoxesRunConfig:
         boxes, score = d["player_boxes"], d["score"]
@@ -1985,6 +2019,7 @@ class PlayerBoxesRunConfig:
             name=name,
             seed=int(d["seed"]),
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -2047,6 +2082,7 @@ class DetectionCacheRunConfig:
         name: config name.
         seed: seed set before every clip.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows: window file (``bfcv.touch.labels``), relative to the repo root.
         pipeline_config: pipeline config YAML whose ``detector`` section (RF-DETR) gives
             the weights, the resolution, the class map and ``num_threads``; relative to
@@ -2084,6 +2120,8 @@ class DetectionCacheRunConfig:
     def parts_dir(self) -> Path:
         return self.out_dir / "parts"
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> DetectionCacheRunConfig:
         s = d["detection_cache"]
@@ -2094,6 +2132,7 @@ class DetectionCacheRunConfig:
             name=name,
             seed=int(d["seed"]),
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             pipeline_config=Path(s["pipeline_config"]),

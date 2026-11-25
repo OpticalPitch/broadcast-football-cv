@@ -2369,9 +2369,9 @@ Not covered by ND and flagged for the owner: E1 runs the ND detector with RF-DET
 
 ### Tasks
 
-- [ ] `CachedDetector` and the detection pass (run kind and config `nd_detections`), with tests on `tests/fake_rfdetr.py`
-- [ ] `player_boxes` run kind reads the cache as a second source; Ultralytics stays the default, so `nb_player_boxes` gives what it gave
-- [ ] Ball boxes from the cache in the B3 cache format, under `outputs/`
+- [x] `CachedDetector` and the detection pass (run kind and config `nd_detections`), with tests on `tests/fake_rfdetr.py` (2026-11-25: `bfcv/detection_cache.py`, run kind `detection_cache`, `tests/test_detection_cache.py`; the cache is read back at the live detector's threshold and merge and gives the live detector's boxes on the fake, whose boxes over a threshold do not depend on the threshold, as DETR's top-k)
+- [x] `player_boxes` run kind reads the cache as a second source; Ultralytics stays the default, so `nb_player_boxes` gives what it gave (2026-11-25: `player_boxes.detections`, config `nd_player_boxes`; its tracker and merge are those of `l1_rfdetr_medium_a6`, held by a test, and the threshold 0.25 stays proposed)
+- [x] Ball boxes from the cache in the B3 cache format, under `outputs/` (2026-11-25: written by the same run, from score 0.05, the B3 cache's floor; `nd_ball_track` differs from `b3_ball_track_stab` in the box directory, the variant and the output path only, held by a test)
 - [ ] Timing on one clip, `cpu` and `mps`, written here; device decided by the owner
 - [ ] Step A run, both evals, numbers written here
 - [ ] ND configs and their config test

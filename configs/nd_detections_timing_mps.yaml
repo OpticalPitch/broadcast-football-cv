@@ -1,0 +1,31 @@
+# ND (Project 2), step A, timing on mps: nd_detections on one clip, SNGS-066 (608
+# frames, the median window). Not part of the chain; its seconds per frame go into the
+# plan, and the owner picks the device of nd_detections from them.
+#
+# The pass it times is nd_detections, value for value but for the device, the clip and
+# the output directory.
+# Needs the dependency group: `uv sync --group rfdetr`.
+#
+# Definitions: docs/plans/project2-touch-detection-plan.md, ND. Drafted 2026-11-23,
+# built 2026-11-25; the device is the owner's, from the timing (nd_detections_timing_*).
+seed: 10  # set before every clip
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  windows: data/labels/touch_windows.csv
+
+detection_cache:
+  pipeline_config: configs/l1_rfdetr_medium_a6.yaml  # weights, resolution, class map, threads
+  device: mps
+  clips: [SNGS-066]
+  pad_frames: 5  # as nb_player_boxes and the B3 ball box cache
+  conf_floor: 0.01  # every box from here; the thresholds come when the cache is read
+  out_dir: outputs/nd_detections_timing_mps
+  ball_boxes:  # the ball class in the format of the B3 ball box cache (bfcv.touch.ball_boxes)
+    dir: outputs/nd_detections_timing_mps/ball_boxes
+    variant: rfdetr1120  # full frame, no tiles
+    class_id: 1  # pipeline class of the ball after the class map
+    conf_floor: 0.05  # the B3 cache's floor and the ball track's min_score

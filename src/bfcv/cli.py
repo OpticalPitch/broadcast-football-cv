@@ -54,6 +54,13 @@ from bfcv.detection import (
     pin_ultralytics_threads,
     resolve_weights,
 )
+from bfcv.detection_cache import (
+    CachedDetector,
+    ball_box_arrays,
+    detect_frames,
+    load_cache,
+    save_cache,
+)
 from bfcv.detection_rfdetr import RFDetrConfig, RFDetrDetector, RFDetrWeights, load_rfdetr
 from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
 from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
@@ -98,7 +105,14 @@ from bfcv.eval.results import (
     write_run_card,
 )
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
-from bfcv.interfaces import Detector, FrameClassifier, FrameMotion, PoseEstimator, TeamAssigner
+from bfcv.interfaces import (
+    Detector,
+    FrameClassifier,
+    FrameMotion,
+    PoseEstimator,
+    TeamAssigner,
+    Tracker,
+)
 from bfcv.io import ClipFrames as ClipImages
 from bfcv.io import (
     ClipInfo,
@@ -197,6 +211,7 @@ from bfcv.touch.config import (
     ContactRunConfig,
     Conv1dConfig,
     DepthRunConfig,
+    DetectionCacheRunConfig,
     FirstContactRunConfig,
     MediaPipePoseConfig,
     ModelConfig,
@@ -312,6 +327,7 @@ from bfcv.touch.window_teams import (
     to_pipeline_ids,
     touch_teams,
 )
+from bfcv.tracking import ByteTrackTracker
 from bfcv.training import RUN_CARD, TrainRefused, TrainRunConfig, fine_tune
 from bfcv.video import (
     VideoRunConfig,
@@ -489,6 +505,8 @@ def _run(config: str) -> int:
         return _run_pose(PoseRunConfig.from_dict(path.stem, raw))
     if "ball_box_cache" in raw:
         return _run_ball_box_cache(BallBoxCacheRunConfig.from_dict(path.stem, raw))
+    if "detection_cache" in raw:
+        return _run_detection_cache(DetectionCacheRunConfig.from_dict(path.stem, raw))
     if "ball_boxes" in raw:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
     if "detector_round" in raw:
@@ -2169,15 +2187,27 @@ def _run_player_boxes(cfg: PlayerBoxesRunConfig) -> int:
     if found is None:
         return 1
     clips, windows = found
-    print(f"config {cfg.name}  clips {len(clips)}", flush=True)
-    tracker: UltralyticsTracker | None = None
+    source = "detection cache" if cfg.cached is not None else "Ultralytics"
+    print(f"config {cfg.name}  clips {len(clips)}  boxes from {source}", flush=True)
+    tracker: Tracker | None = None
     tables: list[pd.DataFrame] = []
     for i, clip in enumerate(clips):
         part = REPO_ROOT / cfg.parts_dir / f"{clip.clip_id}.parquet"
         if part.is_file():
             rows = pd.read_parquet(part)
         else:
-            if tracker is None:
+            if cfg.cached is not None:
+                # One cache file per clip, so the tracker is built per clip.
+                try:
+                    arrays = load_cache(REPO_ROOT / cfg.cached.parts_dir / f"{clip.clip_id}.npz")
+                except FileNotFoundError as e:
+                    print(f"bfcv run: {e}", file=sys.stderr)
+                    return 1
+                tracker = ByteTrackTracker(
+                    CachedDetector(arrays, cfg.cached.detector), cfg.cached.tracker
+                )
+            elif tracker is None:
+                assert cfg.weights is not None and cfg.tracker is not None
                 tracker = UltralyticsTracker.from_weights(resolve_weights(cfg.weights), cfg.tracker)
             window = windows[clip.clip_id]
             frames = range(
@@ -2842,6 +2872,126 @@ def _run_ball_box_cache(cfg: BallBoxCacheRunConfig) -> int:
                 flush=True,
             )
     print(f"wrote: {cfg.out_dir}")
+    return 0
+
+
+def _run_detection_cache(cfg: DetectionCacheRunConfig) -> int:
+    """ND step A: one RF-DETR pass over the padded label windows, every box of every class
+    from the score floor, one file per clip; then the ball class in the B3 cache format.
+    A part that exists is kept, so the run resumes."""
+    found = _window_clips(cfg, [cfg.out_dir, cfg.ball_dir])
+    if found is None:
+        return 1
+    clips, windows = found
+    if cfg.clips is not None:
+        missing = sorted(set(cfg.clips) - {c.clip_id for c in clips})
+        if missing:
+            print(f"bfcv run: no labelled clip {', '.join(missing)}", file=sys.stderr)
+            return 1
+        clips = [c for c in clips if c.clip_id in cfg.clips]
+    clips = sorted(clips, key=lambda c: c.clip_id)
+    pipeline = load_config(REPO_ROOT / cfg.pipeline_config)
+    backend = pipeline.detector
+    if backend is None:
+        print(f"bfcv run: {cfg.pipeline_config} has no detector section", file=sys.stderr)
+        return 1
+    device = cfg.device or backend.device
+    class_map = dict(backend.player.class_map)
+    classes = tuple(sorted(set(class_map.values())))
+    revision = git_revision(REPO_ROOT)
+    print(
+        f"config {cfg.name}  clips {len(clips)}  weights {backend.weights.file}  "
+        f"device {device}  score from {cfg.conf_floor}",
+        flush=True,
+    )
+    detector: RFDetrDetector | None = None
+    cards: list[dict[str, Any]] = []
+    for i, clip in enumerate(clips):
+        part = REPO_ROOT / cfg.parts_dir / f"{clip.clip_id}.npz"
+        meta = part.with_suffix(".json")
+        if part.is_file() and meta.is_file():
+            arrays = load_cache(part)
+            card = json.loads(meta.read_text())
+        else:
+            if detector is None:
+                try:
+                    path = resolve_rfdetr_weights(
+                        backend.weights, rfdetr_weights_root(REPO_ROOT / ".env")
+                    )
+                except (RuntimeError, FileNotFoundError, ValueError) as e:
+                    print(f"bfcv run: {e}", file=sys.stderr)
+                    return 1
+                if pipeline.num_threads is not None:
+                    set_num_threads(pipeline.num_threads)
+                detector = RFDetrDetector(
+                    load_rfdetr(path, device, backend.resolution),
+                    RFDetrConfig(classes, cfg.conf_floor, class_map, None),
+                )
+            window = windows[clip.clip_id]
+            frames = range(
+                max(1, window.start_frame - cfg.pad_frames), window.end_frame + cfg.pad_frames + 1
+            )
+            set_deterministic(cfg.seed)  # per clip, so a resumed run gives the same
+            arrays = detect_frames(detector, frames, partial(load_frame, clip.clip_path))
+            save_cache(part, arrays)
+            card = {
+                "clip_id": clip.clip_id,
+                "commit": revision.commit,
+                "dirty": revision.dirty,
+                "machine": machine_id(),
+                "device": device,
+                "num_threads": pipeline.num_threads,
+                "frames": len(arrays["run_frames"]),
+                "boxes": len(arrays["det_frame"]),
+                "load_s": float(arrays["load_s"].sum()),
+                "detect_s": float(arrays["detect_s"].sum()),
+            }
+            meta.write_text(json.dumps(card, indent=2))
+        save_ball_boxes(
+            cache_path(REPO_ROOT / cfg.ball_dir, clip.clip_id, cfg.ball_variant),
+            ball_box_arrays(arrays, cfg.ball_class, cfg.ball_floor),
+        )
+        cards.append(card)
+        per_frame = card["detect_s"] / max(card["frames"], 1)
+        print(
+            f"  [{i + 1}/{len(clips)}] {clip.split}/{clip.clip_id}: {card['frames']} frames, "
+            f"{card['boxes']} boxes, {per_frame:.2f} s per frame ({card['device']})",
+            flush=True,
+        )
+    n_frames = sum(c["frames"] for c in cards)
+    detect_s = sum(c["detect_s"] for c in cards)
+    summary = {
+        "config": cfg.name,
+        "pipeline_config": str(cfg.pipeline_config),
+        "weights": backend.weights.file,
+        "weights_sha256": backend.weights.sha256,
+        "resolution": backend.resolution,
+        "class_map": {str(k): v for k, v in class_map.items()},
+        "conf_floor": cfg.conf_floor,
+        "pad_frames": cfg.pad_frames,
+        "clips": len(cards),
+        "frames": n_frames,
+        "boxes": sum(c["boxes"] for c in cards),
+        "detect_s": detect_s,
+        "detect_s_per_frame": detect_s / max(n_frames, 1),
+        "load_s": sum(c["load_s"] for c in cards),
+        # More than one value means the parts come from runs that differ.
+        "devices": sorted({c["device"] for c in cards}),
+        "num_threads": sorted({c["num_threads"] for c in cards}, key=str),
+        "machines": sorted({c["machine"] for c in cards}),
+        "commits": sorted({c["commit"] + ("-dirty" if c["dirty"] else "") for c in cards}),
+        "ball_boxes": {
+            "dir": str(cfg.ball_dir),
+            "variant": cfg.ball_variant,
+            "class_id": cfg.ball_class,
+            "conf_floor": cfg.ball_floor,
+        },
+    }
+    (REPO_ROOT / cfg.out_dir / "card.json").write_text(json.dumps(summary, indent=2))
+    print(
+        f"{n_frames} frames, {detect_s / max(n_frames, 1):.2f} s per frame; "
+        f"wrote: {cfg.out_dir}, {cfg.ball_dir}"
+    )
     return 0
 
 
@@ -4177,7 +4327,7 @@ def _eval(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
-    if "ball_box_cache" in raw:
+    if "ball_box_cache" in raw or "detection_cache" in raw:
         print(f"bfcv eval: {config} writes a box cache and has nothing to score", file=sys.stderr)
         return 1
     if "line_calib" in raw:

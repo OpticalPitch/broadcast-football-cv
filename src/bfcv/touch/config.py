@@ -14,11 +14,13 @@ import yaml
 
 from bfcv.calibration import TVCalibRunConfig
 from bfcv.detection import SoccanaWeights, YoloPredictConfig, YoloTrackConfig
+from bfcv.detection_cache import CachedDetectorConfig
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.team_embedding import EmbeddingTeamConfig
 from bfcv.touch.ball_track import ChainBallConfig
 from bfcv.touch.camera_motion import LkMotionConfig
 from bfcv.touch.tile_boxes import TileBoxConfig, TileRelinkConfig
+from bfcv.tracking import ByteTrackConfig
 
 # Keys of ``bfcv annotate`` that a body part cannot take.
 KEY_NEXT, KEY_PREV = "d", "a"
@@ -1875,9 +1877,13 @@ class PlayerBoxesRunConfig:
         windows: window file, relative to the repo root; only labelled clips run.
         touches: touch label file, for the labelled players the eval looks for.
         pad_frames: frames tracked before and after each window.
-        weights: detector weights.
+        weights: detector weights of the Ultralytics path; None with ``cached``.
         player_class: detector class id of players; other classes are dropped.
-        tracker: tracker arguments, as ``player_tracker`` of the pipeline configs.
+        tracker: tracker arguments of the Ultralytics path, as ``player_tracker`` of the
+            pipeline configs; None with ``cached``.
+        cached: the second source (ND): boxes from a detection cache
+            (``bfcv.detection_cache``) through the standalone ByteTrack; None for the
+            Ultralytics path, the default.
         parts_dir: ``<parts_dir>/<clip_id>.parquet`` per finished clip.
         output: box table (``bfcv.touch.player_boxes.PLAYER_BOX_COLUMNS``).
         pairs: pairs with the ground-truth boxes, written by ``eval``.
@@ -1893,19 +1899,29 @@ class PlayerBoxesRunConfig:
     windows: Path
     touches: Path
     pad_frames: int
-    weights: SoccanaWeights
+    weights: SoccanaWeights | None
     player_class: int
-    tracker: YoloTrackConfig
+    tracker: YoloTrackConfig | None
     parts_dir: Path
     output: Path
     pairs: Path
     min_iou: float
     loose_iou: float
     results_dir: Path
+    cached: CachedPlayersConfig | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PlayerBoxesRunConfig:
         boxes, score = d["player_boxes"], d["score"]
+        if "detections" in boxes:
+            if "weights" in d:
+                raise ValueError("player_boxes: a detection cache runs no weights; drop them")
+            cached = CachedPlayersConfig.from_dict(boxes["detections"], d["player_tracker"])
+            weights, tracker = None, None
+        else:
+            cached = None
+            weights = SoccanaWeights(**d["weights"])
+            tracker = YoloTrackConfig.from_dict(d["player_tracker"], str(d["device"]))
         return cls(
             name=name,
             seed=int(d["seed"]),
@@ -1914,16 +1930,131 @@ class PlayerBoxesRunConfig:
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
             pad_frames=int(boxes["pad_frames"]),
-            weights=SoccanaWeights(**d["weights"]),
+            weights=weights,
             player_class=int(d["player_class"]),
-            tracker=YoloTrackConfig.from_dict(d["player_tracker"], str(d["device"])),
+            tracker=tracker,
             parts_dir=Path(d["outputs"]["parts_dir"]),
             output=Path(d["outputs"]["player_boxes"]),
             pairs=Path(d["outputs"]["pairs"]),
             min_iou=float(score["min_iou"]),
             loose_iou=float(score["loose_iou"]),
             results_dir=Path(score["results_dir"]),
+            cached=cached,
         )
+
+
+@dataclass(frozen=True)
+class CachedPlayersConfig:
+    """Player boxes from a detection cache (ND step A), the second source of
+    ``player_boxes``.
+
+    Attributes:
+        parts_dir: directory of the cache files, ``<clip_id>.npz`` per clip, relative to
+            the repo root.
+        detector: classes, threshold and merge the cached boxes are read with.
+        tracker: standalone ByteTrack arguments.
+    """
+
+    parts_dir: Path
+    detector: CachedDetectorConfig
+    tracker: ByteTrackConfig
+
+    @classmethod
+    def from_dict(cls, parts_dir: str, tracker: Mapping[str, Any]) -> CachedPlayersConfig:
+        """Read ``player_boxes.detections`` and the ``player_tracker`` section:
+        ``classes``, ``conf``, ``agnostic_nms_iou`` and ``bytetrack``."""
+        nms_iou = tracker.get("agnostic_nms_iou")
+        cfg = cls(
+            parts_dir=Path(parts_dir),
+            detector=CachedDetectorConfig(
+                classes=tuple(int(c) for c in tracker["classes"]),
+                threshold=float(tracker["conf"]),
+                agnostic_nms_iou=None if nms_iou is None else float(nms_iou),
+            ),
+            tracker=ByteTrackConfig.from_dict(tracker["bytetrack"]),
+        )
+        if not 0 <= cfg.detector.threshold < 1:
+            raise ValueError("player_tracker.conf must be in [0, 1)")
+        return cfg
+
+
+@dataclass(frozen=True)
+class DetectionCacheRunConfig:
+    """ND step A: one RF-DETR pass over the padded touch label windows, every box of
+    every class from a score floor, one ``.npz`` per clip (``bfcv.detection_cache``), and
+    the ball class written out in the format of the B3 ball box cache.
+
+    Attributes:
+        name: config name.
+        seed: seed set before every clip.
+        splits, actions: the cohort, as in the pipeline configs.
+        windows: window file (``bfcv.touch.labels``), relative to the repo root.
+        pipeline_config: pipeline config YAML whose ``detector`` section (RF-DETR) gives
+            the weights, the resolution, the class map and ``num_threads``; relative to
+            the repo root.
+        device: torch device; None for the pipeline config's own.
+        clips: clip ids to run, None for every labelled clip (a timing run takes one).
+        pad_frames: frames run before and after each window.
+        conf_floor: boxes are kept from this score; thresholds come later.
+        out_dir: ``parts/<clip_id>.npz``, ``parts/<clip_id>.json`` and ``card.json``;
+            relative to the repo root, never under ``data/``. A part that exists is
+            kept, so the run resumes.
+        ball_dir: directory of the ball box files, ``<clip_id>__<ball_variant>.npz``.
+        ball_variant: variant name of those files.
+        ball_class: pipeline class id of the ball.
+        ball_floor: ball boxes are written from this score, the B3 cache's floor.
+    """
+
+    name: str
+    seed: int
+    splits: tuple[str, ...]
+    actions: tuple[str, ...]
+    windows: Path
+    pipeline_config: Path
+    device: str | None
+    clips: tuple[str, ...] | None
+    pad_frames: int
+    conf_floor: float
+    out_dir: Path
+    ball_dir: Path
+    ball_variant: str
+    ball_class: int
+    ball_floor: float
+
+    @property
+    def parts_dir(self) -> Path:
+        return self.out_dir / "parts"
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> DetectionCacheRunConfig:
+        s = d["detection_cache"]
+        ball = s["ball_boxes"]
+        clips = s.get("clips")
+        device = s.get("device")
+        cfg = cls(
+            name=name,
+            seed=int(d["seed"]),
+            splits=tuple(d["cohort"]["splits"]),
+            actions=tuple(d["cohort"]["actions"]),
+            windows=Path(d["touch_labels"]["windows"]),
+            pipeline_config=Path(s["pipeline_config"]),
+            device=None if device is None else str(device),
+            clips=None if clips is None else tuple(str(c) for c in clips),
+            pad_frames=int(s["pad_frames"]),
+            conf_floor=float(s["conf_floor"]),
+            out_dir=Path(s["out_dir"]),
+            ball_dir=Path(ball["dir"]),
+            ball_variant=str(ball["variant"]),
+            ball_class=int(ball["class_id"]),
+            ball_floor=float(ball["conf_floor"]),
+        )
+        if not 0.0 <= cfg.conf_floor < 1.0:
+            raise ValueError("detection_cache.conf_floor must be in [0, 1)")
+        if cfg.ball_floor < cfg.conf_floor:
+            raise ValueError("detection_cache.ball_boxes.conf_floor is under the cache's floor")
+        if cfg.pad_frames < 0:
+            raise ValueError("detection_cache.pad_frames must not be negative")
+        return cfg
 
 
 @dataclass(frozen=True)

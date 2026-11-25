@@ -60,9 +60,9 @@ Checked against `main` on 2026-11-25.
    - Window length *(proposed)*: **520 frames** (20.8 s), the mean of the 33 label windows.
    - Where a run kind reads `touches.csv` outside `bfcv eval`, the file becomes optional for `run` and stays required for `eval`.
 3. **Trained models to apply.** The stacked touch classifier (B5) and the attribution ranker are only scored out of fold on labelled clips. Nothing saves a model or applies one to a clip without labels.
-   - New: fit them on all 33 labelled clips, with the RF-DETR Keypoint pose features of the `nb_rfkp_*` chain, and save them under `weights/touch/` with a card (config, commit, training clips, feature columns).
-   - The touch and attribution configs get a `model:` key that loads the saved model and scores clips without labels.
-   - To check: whether the kick from the rest has a trained part.
+   - New: fit them on all 33 labelled clips, with the features of the chain E1 runs, and save them under `weights/touch/` with a card (config, commit, training clips, feature columns). That chain was `nb_rfkp_*` when this was drafted; since ND's fourth arm it is `ndt_rfkp_*` (RF-DETR players, Soccana tile ball, RF-DETR Keypoint pose).
+   - The touch and attribution configs get a `trained_model:` section (`save` or `apply`; `model:` is taken by the model settings) that loads the saved model and scores clips without labels.
+   - Checked 2026-11-25: the kick from the rest has no trained part (rule settings only, `RestKickConfig`).
 4. **Ball and player boxes on new frames.** The ball track reads cached boxes. E1 makes the player boxes with the detection pass of ND step A (Project 2 plan) and the ball boxes with the B3 ball box pass (Soccana on tiles, run kind `ball_box_cache`), both over the E1 windows. By ND step B, confirmed by its fourth arm (2026-11-25: F1 74.4, right player 82.2%, corner kicks 12 of 17 on Body7; 72.3, 81.0% and 12 of 17 on RF-DETR Keypoint, the combination E1 runs).
 5. **Calibration.** Live TVCalib on the key frames of each window, every 25th frame carried by the camera motion, as in NC2. It already runs over windows and gets the E1 windows through item 2. `bfcv click` stays the fallback for a set piece whose resting ball is not found. This uses `train_59.pt` (table above) until a later L1 calibration round passes.
 6. **One command.** A `match:` run kind runs the stages in the order of the chain. Each stage writes under `outputs/<config>/<stage>/`. The run can be resumed, and when it stops it names the stage that failed. At the end it writes `outputs/<config>/setpieces.parquet`.
@@ -113,9 +113,16 @@ Expectation, no rule:
 
 ## Tasks
 
-- [ ] Resampling to 25 fps at extraction, with tests on synthetic video
-- [ ] Windows file written from `setpieces.csv` and the shot table; `touches.csv` optional for `run`
-- [ ] Fit, save and apply for the touch classifier and the ranker, with tests on synthetic clips
+- [x] Resampling to 25 fps at extraction, with tests on synthetic video (2026-11-25: `videos.fps` in a video config; nearest frame of the file, the first frame of the range stays frame 1, `source.json` records `fps_out`; without the key nothing changes. Found on the way: the `source.json` check compared only the keys of the new card, so a clip cut at another rate counted as done; it now compares the whole card)
+- [x] Windows file written from `setpieces.csv` and the shot table; `touches.csv` optional for `run` (2026-11-25: `bfcv/match.py`; set pieces numbered by time as `<match>-sp01`, the dead-ball second becomes the anchor frame at the file's rate, the clip runs from it to the end of its main-camera shot through `plan_clips`, the window from frame 1 for the set length, cut at the end of the clip. `touches.csv` was already optional for `run`: a missing file reads as no touch)
+- [x] Fit, save and apply for the touch classifier and the ranker, with tests on synthetic clips (2026-11-25: `trained_model.save` and `.apply`, `bfcv/touch/saved_model.py`; the classifier's threshold is picked on inner folds over all groups, as a held-out group gets it; a model fitted with other features or settings is refused; configs `e1_fit_touch` and `e1_fit_attr`, fit below)
+
+Fit, 2026-11-25, CPU, M5 Pro (`weights/touch/e1_fit_touch/`, `weights/touch/e1_fit_attr/`, each with its card; logs in `outputs/e1_fit/`). The held-out run before the fit gives `ndt_rfkp_*` of ND's fourth arm exactly: the same frame scores and touches (detector alone F1 71.5 at ±5) and the same attribution (right player 213 of 263). Saving changes nothing in the run. The classifier is fitted on 17,234 window frames of 33 clips from 9 matches; its threshold, picked on 4 inner folds by match over all 9, is **0.75**. The ranker is fitted on 7,501 candidate rows. Both are fitted on SoccerNet clips and their labels: research only.
+
+Found while building tasks 1 to 3, for task 5 (not built here):
+
+- **Every run kind of the chain takes its clips from the SoccerNet cohort** (`_contact_clips`, `discover_setpiece_clips` under `SOCCERNET_LOCAL_DIR`) and several read the clip's `Labels-GameState.json` in `run`: the ball box pass, the ball track (it scores itself against the ground-truth ball as it runs), the pose, the kick from the rest, the teams over the window, the first contact and the pressure. A clip cut from a match file has neither. `trained_model.apply` already reads a clip without a label file; the clip source and the other run kinds are the larger part of task 5 and were not in the gap list above.
+- **A dead ball in a close-up.** The clip of a set piece is cut from the main-camera shot that holds its anchor frame. Broadcasts often show the taker in a close-up before a corner; a `time_s` written there gives no clip (`plan_clips` skips it with a message). Either the analyst writes the time on the main camera, or the clip starts at the next main-camera shot. That is a definition for the owner before the run.
 - [ ] Player boxes from the ND detection pass and ball boxes from the B3 ball box pass over the E1 windows
 - [ ] `match:` run kind, resumable, writing `setpieces.parquet`
 - [ ] Run on one match; coverage, run time and the hand check written here

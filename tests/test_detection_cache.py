@@ -112,7 +112,7 @@ def test_the_nd_configs_take_the_detector_and_tracker_of_l1_rfdetr_medium_a6() -
     a6 = _yaml("l1_rfdetr_medium_a6")
     cache = DetectionCacheRunConfig.from_dict("nd_detections", _yaml("nd_detections"))
     assert cache.pipeline_config == Path("configs/l1_rfdetr_medium_a6.yaml")
-    assert (cache.pad_frames, cache.conf_floor, cache.device, cache.clips) == (5, 0.01, None, None)
+    assert (cache.pad_frames, cache.conf_floor, cache.device, cache.clips) == (5, 0.01, "cpu", None)
     assert (cache.ball_variant, cache.ball_class, cache.ball_floor) == ("rfdetr1120", 1, 0.05)
     assert cache.ball_dir.parts[:2] == cache.out_dir.parts == ("outputs", "nd_detections")
     assert a6["detector"]["class_map"][3] == cache.ball_class

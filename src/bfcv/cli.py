@@ -10,6 +10,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, replace
 from functools import partial
@@ -21,6 +22,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from bfcv import soccertrack
 from bfcv.calibration import (
     TVCalibCache,
     add_to_cache,
@@ -163,6 +165,7 @@ from bfcv.shots import (
     load_or_detect,
     shot_thumbnails,
 )
+from bfcv.soccertrack import PanoramaDetectionConfig
 from bfcv.tiling import TileConfig, TiledDetector
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
@@ -477,6 +480,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "panorama_detection" in raw:
+        return _run_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "line_calib" in raw:
         return _run_line_calib(path.stem, raw)
     if "line_train" in raw:
@@ -4535,6 +4540,109 @@ def _eval_pressure(cfg: PressureRunConfig) -> int:
     return 0 if perfect else 1
 
 
+def _run_panorama_detection(cfg: PanoramaDetectionConfig) -> int:
+    """A5, SoccerTrack v2 step 1: align the MOT boxes to a half, then run the player
+    detector on the scored frames, on the full frame and on tiles."""
+    out = REPO_ROOT / cfg.out_dir
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    mot = soccertrack.load_mot(match / cfg.mot)
+    last = int(mot["mot_frame"].max()) + 1 + cfg.align_offsets[1]
+    print(f"config {cfg.name}  match {cfg.match_dir}  MOT boxes {len(mot)}", flush=True)
+    feet_of = {}
+    for half in cfg.halves:
+        feet_of[half.name] = soccertrack.gsr_feet(match / half.gsr, last)
+        print(f"  GSR {half.name}: {len(feet_of[half.name])} foot points to frame {last}",
+              flush=True)  # fmt: skip
+    found = soccertrack.align(mot, feet_of, cfg.align_offsets, cfg.align_every)
+    out.mkdir(parents=True, exist_ok=True)
+    (REPO_ROOT / cfg.alignment).write_text(
+        json.dumps(
+            {
+                "half": found.half,
+                "offset": found.offset,
+                "median_px": found.median_px,
+                "tried": found.tried,
+            },
+            indent=2,
+        )  # fmt: skip
+    )
+    print(
+        f"alignment: MOT frame m is video frame m + 1 + {found.offset} of the "
+        f"{found.half} half, median foot distance {found.median_px:.1f} px",
+        flush=True,
+    )
+    if found.median_px > cfg.align_max_px:
+        print(
+            f"bfcv run: no half and offset bring the MOT boxes within {cfg.align_max_px} px",
+            file=sys.stderr,
+        )
+        return 1
+    video = match / next(h.video for h in cfg.halves if h.name == found.half)
+    images = soccertrack.read_frames(video, [m + 1 + found.offset for m in cfg.frames])
+    by_mot = {m: images[m + 1 + found.offset] for m in cfg.frames}
+    pipeline = load_config(REPO_ROOT / cfg.pipeline_config)
+    backend = pipeline.detector
+    if backend is None:
+        print(f"bfcv run: {cfg.pipeline_config} has no detector section", file=sys.stderr)
+        return 1
+    try:
+        weights = resolve_rfdetr_weights(backend.weights, rfdetr_weights_root(REPO_ROOT / ".env"))
+    except (RuntimeError, FileNotFoundError, ValueError) as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    if pipeline.num_threads is not None:
+        set_num_threads(pipeline.num_threads)
+    set_deterministic(pipeline.seed)
+    detector = RFDetrDetector(load_rfdetr(weights, cfg.device, backend.resolution), backend.player)
+    tiled = TiledDetector(detector, cfg.tiles)
+    start = time.perf_counter()
+    table = soccertrack.run_arms(by_mot, {"full": detector.detect, "tiles": tiled.detect})
+    seconds = time.perf_counter() - start
+    table.to_parquet(REPO_ROOT / cfg.predictions, index=False)
+    print(
+        f"{len(by_mot)} frames, {len(table)} boxes in {seconds:.0f} s on {cfg.device}; "
+        f"wrote: {cfg.predictions}",
+        flush=True,
+    )
+    return 0
+
+
+def _eval_panorama_detection(cfg: PanoramaDetectionConfig) -> int:
+    """A5, SoccerTrack v2 step 1: score the player boxes of both arms on the MOT boxes."""
+    for path in (cfg.predictions, cfg.alignment):
+        if not (REPO_ROOT / path).is_file():
+            print(f"bfcv eval: missing input: {path}", file=sys.stderr)
+            return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    mot = soccertrack.load_mot(match / cfg.mot)
+    gt = mot[mot["mot_frame"].isin(cfg.frames)].rename(columns={"mot_frame": "image"})[
+        soccertrack.BOX_COLUMNS
+    ]
+    pred = pd.read_parquet(REPO_ROOT / cfg.predictions)
+    rows = soccertrack.score_rows(gt, pred, cfg.ious, cfg.player_class)
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    print(f"{gt['image'].nunique()} frames, {len(gt)} MOT boxes")
+    wide = df.pivot(index="metric", columns="variant", values="value")
+    print(wide.to_string(float_format=lambda v: f"{v:.3f}"))
+    print(f"results: {written}")
+    return 0
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
@@ -4544,6 +4652,8 @@ def _eval(config: str) -> int:
     if "ball_box_cache" in raw or "detection_cache" in raw:
         print(f"bfcv eval: {config} writes a box cache and has nothing to score", file=sys.stderr)
         return 1
+    if "panorama_detection" in raw:
+        return _eval_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "line_calib" in raw:
         return _eval_line_calib(path.stem, raw)
     if "line_train" in raw:

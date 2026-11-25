@@ -277,12 +277,15 @@ What it can and cannot say: the detector is A6's S2 (research only), trained on 
 
 Written here, then step 1 is fixed. Minutes, nothing trained.
 
-**Step 1: the detector on the panorama** *(proposed, fixed after step 0)*.
-- Frames *(proposed)*: 60 frames of the first half, one every 45 s from the kick-off, drawn before the run.
-- Frames, after step 0 *(proposed)*: 60 of the 5,976 frames with MOT boxes, one every 100 frames, drawn before the run; first a check that MOT frame 0 is video frame 1 of the half it belongs to (boxes against the GSR positions mapped into the image).
-- Arms: RF-DETR S2 as `l1_rfdetr_medium_a6` runs it (full frame resized to 1120 px), and the same on tiles of the panorama *(proposed, after step 0: 4 tiles of 1024 by 1080 across the width with 128 px overlap, merged with `bfcv.tiling`; the frame is four times as wide as high)*.
-- Scored against the MOT boxes of those frames: players found at IoU 0.5 *(proposed; and at 0.3, since a 46 px box moves little before IoU drops)*, boxes right, by box height in thirds, as `bfcv.eval.detection` does.
-- Expectation, no rule: the full frame finds few players (they are a few pixels tall at 1120 px); the tiles find most. A bound, if the owner wants one, is set before the run.
+**Step 1: the detector on the panorama.** Values proposed after step 0 and confirmed by the owner on 2026-11-25 ("mache alles was du vorgeschlagen hast und empfiehlst"), with one change made before the run and written here: `TiledDetector` cuts square tiles only, so the tiles are 1080 by 1080 with an overlap of 0.12 (at least 130 px), which gives 5 tiles across the 4096 px width in place of 4 of 1024 by 1080. Config `st2_detection`, run kind `panorama_detection` (`bfcv/soccertrack.py`).
+
+- **Alignment first.** MOT frame *m* is taken as video frame *m* + 1 + *d* of one half. *d* in -50 to 50 and the half are the pair whose MOT box bottom centres lie nearest the GSR `bbox_image` bottom centres (median over the boxes of every 500th MOT frame, each MOT box to its nearest GSR box). The GSR boxes are not person boxes, but their bottom centre is placed at the player's pitch position, which is what this check needs. The pair found and its median distance are reported; the run stops if that median is over 20 px.
+- **Frames:** MOT frames 0, 100, ..., 5,900 (60 frames), fixed by the config before the run.
+- **Arms:** the player detector of `l1_rfdetr_medium_a6` value for value (S2 weights pinned by sha256, 1120 px, classes player and referee, threshold 0.25, class-agnostic merge at IoU 0.7), on CPU:
+  - `full`: the 4096 by 1080 frame as the detector takes it (the model resizes it to its square input);
+  - `tiles`: the same detector on 1080 px tiles, overlap 0.12, boxes of overlapping tiles merged per class at IoU 0.7.
+- **Scored** against the MOT boxes of those frames, player-class predictions only (goalkeepers are merged into players; the referee class is left out, MOT has no referee): true and false boxes at IoU 0.5 and 0.3 (`bfcv.eval.detection.count_matches`), recall and precision; recall by ground-truth box height in thirds, the cut points taken from the 60 frames' boxes. Precision counts every unmatched player box as false, people off the pitch included, since no ignore regions are given.
+- **Expectation, no rule:** the full frame finds few players (the model's square input squeezes the frame to about a quarter of its width); the tiles find most.
 
 **Later steps, not drafted:** teams, positions and Pitch Control against the GSR positions; the ball; corners and free kicks from BAS. Each gets its own entry once step 1 is in.
 
@@ -313,7 +316,8 @@ Step 0, the annotations (2026-11-25; release v1.2 of the dataset per its `CHANGE
 
 - **The match** is Tsukuba University against its own B team (tracker XML, 2023-11-25). Two kits, one club: a team assignment by colour has it easier than in a league match, by kit design not harder.
 - **What step 0 says for step 1:** the detector can be scored on the 5,976 frames with MOT boxes, not on the whole match. Positions can be scored on every frame, after the detections are mapped to the pitch with the fixed calibration (fisheye undistortion, then a homography); which way the released maps and homography go is the first thing step 1 checks, against the 65 keypoints.
-- [ ] Step 1 definitions fixed by the owner, run, numbers written here
+- [x] Step 1 definitions fixed (owner, 2026-11-25)
+- [ ] Step 1 run, numbers written here
 
 ## A6: detector fine-tune on event clips (2026-11-16)
 

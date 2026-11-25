@@ -1,0 +1,89 @@
+# ND (Project 2), step B: `nb_attr_track` on the RF-DETR detector of ND step A, its boxes
+# (nd_player_boxes), ball track (nd_ball_track) and resting ball (l1_rfdetr_medium_a6);
+# paths moved, nothing else changed (tests/test_nd_chain_configs.py). The S2 weights
+# behind them are research only; SoccerNet numbers describe the research pipeline, not
+# a product. Definitions: docs/plans/project2-touch-detection-plan.md, ND.
+# The original's own comments follow.
+#
+# NB (Project 2), the chain without ground-truth boxes: `b5_attr_track_stacked` with the player
+# boxes taken from the pipeline (`pipeline_boxes`) and the paths moved; nothing else
+# changes (tests/test_nb_chain_configs.py). Comments below are those of the original.
+# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB.
+
+paths:
+  # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.
+  camera_motion: outputs/b3_camera_motion/camera_motion.parquet
+  # Written by `bfcv run nd_ball_track` (round 3 of the ball track).
+  ball_track: outputs/nd_ball_track/ball_track.parquet
+  # Written by `bfcv run b3_pose_track`: the 2 players nearest the track ball.
+  pose: outputs/nd_pose_track/pose.parquet
+  # Written by `bfcv run b5_touch_track_kick`: the touches to attribute; their frames are
+  # kept. A touch on a clip's kick frame is the kick from the rest and keeps its player
+  # (the resting ball is not in the track there).
+  input_touches: outputs/nd_touch_track_kick/touches.parquet
+  kicks: outputs/nd_touch_track_kick/kicks.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball:  # as b5_touch_track
+  source: track  # the round 3 ball track
+  pad_frames: 5
+  half_window: 5  # the ball's velocity after the frame, fitted over 5 frames
+  min_samples: 3
+  max_bridge: 10
+
+proximity:  # as b5_touch_track
+  min_keypoint_score: 0.3
+  height_ratio: [0.6, 1.6]
+
+attribution:  # all radii and offsets in frames
+  # Diagnosis: the labelled player is among the nearest 3 boxes in 98% of the matched
+  # touches, at first contact in 83%; 5 leaves room for the crowd at first contact.
+  n_candidates: 5
+  # A label trains on its own frame and 1 and 2 frames around it: a detection is rarely
+  # exactly on the label (the tighter eval radius).
+  train_offsets: [-2, -1, 0, 1, 2]
+  window_radius: 2  # box distance summarised over +-2 frames
+  trend_offset: 3  # box distance 3 frames before and after, as the touch features
+  pose_radius: 2  # smallest foot and head distance over +-2 frames
+  near_height: 0.5  # a candidate within half a box height counts as near the ball
+  ball_diameter_m: 0.22
+  player_height_m: 1.80
+  # All clips of a match are held out together (9 matches), as b5_touch_track.
+  fold_by: match
+  # The model and settings of b5_touch_track. No search over these values.
+  model:
+    max_iter: 200
+    learning_rate: 0.05
+    max_leaf_nodes: 8
+    min_samples_leaf: 20
+    l2_regularization: 1.0
+    class_weight: balanced
+    random_state: 0
+
+score:
+  touch_radii: [2, 5]
+  results_dir: outputs/eval
+  # Fixed by the user on 2026-10-06 before the first run, at +-5, both against the input
+  # touches scored in the same eval (nearest box, 83.6%): attribution at least 3 points
+  # higher, first contacts with the right player not fewer (13 of 21).
+  pass_rule: {radius: 5, min_gain: 0.03}
+
+outputs:
+  # The input touches with the learned track_id; every other column as it was.
+  touches: outputs/nd_attr_track/touches.parquet
+  # One row per candidate of a touch: split, clip_id, action_class, frame_idx, track_id,
+  # box_rank, score, picked.
+  candidates: outputs/nd_attr_track/candidates.parquet
+
+pipeline_boxes:  # NB: the pipeline's player boxes in place of the labels' boxes
+  table: outputs/nd_player_boxes/player_boxes.parquet  # written by `bfcv run nd_player_boxes`
+  # The labels name ground-truth track ids. A labelled player is the pipeline box paired
+  # with its ground-truth box on the touch frame (Hungarian on the IoU), from this IoU on.
+  label_min_iou: 0.5

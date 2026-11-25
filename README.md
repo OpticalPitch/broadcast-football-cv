@@ -129,7 +129,7 @@ tests/             synthetic clips and fake detectors; golden tests against the 
 ## Limits
 
 - One cohort of 33 clips, set pieces only, one broadcast style. No result here says how the pipeline does on other footage.
-- Project 2 is developed on the dataset's player boxes and teams. On the pipeline's own boxes, teams and calibration (NB, NC, L1 pose round 2) the touch F1 is 74.2 and the right player is named in 77.5% of touches, against 88.9% on ground-truth boxes; the applications run without any label in the input, with pass lists in which about a fifth of the passes are real (precision 21.5%). Measured on SoccerNet frames: research pipeline, not a product.
+- Project 2 is developed on the dataset's player boxes and teams. On the pipeline's own boxes, teams and calibration (NB, NC, L1 pose round 2) the touch F1 is 74.2 and the right player is named in 77.5% of touches, against 88.9% on ground-truth boxes; the applications run without any label in the input, with pass lists in which about a fifth of the passes are real (precision 21.5%). With the RF-DETR detector in place of the Soccana one (ND, research-only weights) the touch F1 is 77.0, the right player 83.0% and the pass precision 27.0%, but the corner kick is found in 6 of 17 clips against 12: the full-frame ball track misses the ball resting at the corner flag. Measured on SoccerNet frames: research pipeline, not a product.
 - The pitch is taken as 105 by 68 m, and frame-based settings assume 25 fps.
 - Cut detection exists (`bfcv.shots`), but a full match does not run end to end yet: there are no windows without labels, no saved touch models and no 25 fps resampling (planned, E1).
 

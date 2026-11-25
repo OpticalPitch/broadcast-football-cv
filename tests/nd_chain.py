@@ -30,3 +30,16 @@ def _arm(prefix: str, nb_prefix: str) -> dict[str, tuple[str, list[tuple[str, st
 # Body7 arm: the NB and NC chain; RF-DETR Keypoint arm: the chain of L1 pose round 2.
 CHAIN = _arm("nd_", "nb_") | _arm("nd_rfkp_", "nb_rfkp_")
 CHAIN["nd_window_teams"] = ("nc_window_teams", SHARED)
+
+# The fourth arm (ND step B, added by the owner on 2026-11-25): the RF-DETR players of ND
+# with the Soccana ball track of the reference, both poses. Each config is its ND config
+# with the ball track moved back and its own outputs.
+FOURTH_SHARED = [("nd_ball_track", "b3_ball_track_stab")]
+
+
+def _fourth(prefix: str, nd_prefix: str) -> dict[str, tuple[str, list[tuple[str, str]]]]:
+    moves = FOURTH_SHARED + [(f"{nd_prefix}{s}", f"{prefix}{s}") for s in STAGES + APPS]
+    return {f"{prefix}{s}": (f"{nd_prefix}{s}", moves) for s in STAGES + APPS}
+
+
+FOURTH = _fourth("ndt_", "nd_") | _fourth("ndt_rfkp_", "nd_rfkp_")

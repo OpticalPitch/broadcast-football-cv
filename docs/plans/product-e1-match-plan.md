@@ -63,7 +63,7 @@ Checked against `main` on 2026-11-25.
    - New: fit them on all 33 labelled clips, with the RF-DETR Keypoint pose features of the `nb_rfkp_*` chain, and save them under `weights/touch/` with a card (config, commit, training clips, feature columns).
    - The touch and attribution configs get a `model:` key that loads the saved model and scores clips without labels.
    - To check: whether the kick from the rest has a trained part.
-4. **Ball and player boxes on new frames.** The ball track reads cached boxes. E1 makes the player boxes with the detection pass of ND step A (Project 2 plan) and the ball boxes with the B3 ball box pass (Soccana on tiles, run kind `ball_box_cache`), both over the E1 windows. By ND step B, unless a fourth arm of ND (RF-DETR players with the Soccana ball, not run) says otherwise.
+4. **Ball and player boxes on new frames.** The ball track reads cached boxes. E1 makes the player boxes with the detection pass of ND step A (Project 2 plan) and the ball boxes with the B3 ball box pass (Soccana on tiles, run kind `ball_box_cache`), both over the E1 windows. By ND step B, confirmed by its fourth arm (2026-11-25: F1 74.4, right player 82.2%, corner kicks 12 of 17 on Body7; 72.3, 81.0% and 12 of 17 on RF-DETR Keypoint, the combination E1 runs).
 5. **Calibration.** Live TVCalib on the key frames of each window, every 25th frame carried by the camera motion, as in NC2. It already runs over windows and gets the E1 windows through item 2. `bfcv click` stays the fallback for a set piece whose resting ball is not found. This uses `train_59.pt` (table above) until a later L1 calibration round passes.
 6. **One command.** A `match:` run kind runs the stages in the order of the chain. Each stage writes under `outputs/<config>/<stage>/`. The run can be resumed, and when it stops it names the stage that failed. At the end it writes `outputs/<config>/setpieces.parquet`.
 
@@ -108,7 +108,7 @@ Expectation, no rule:
 - Resampling to 25 fps *(proposed)*
 - Window length of 520 frames *(proposed)*
 - The device, from the ND timing (ND ran on `cpu`, owner 2026-11-25)
-- The detector stages, from the ND result: by the rule fixed before ND step B, RF-DETR for the players and the Soccana tiles for the ball (2026-11-25); whether a fourth arm measures that combination first is open
+- The detector stages, from the ND result: by the rule fixed before ND step B, RF-DETR for the players and the Soccana tiles for the ball (2026-11-25), confirmed by the fourth arm of ND the same day
 - ~~Whether ND measures the RF-DETR detector with RF-DETR Keypoint pose first~~: measured as the third arm of ND step B (2026-11-25), F1 73.4 and right player 82.6% on the pipeline ball, so E1 runs on it
 
 ## Tasks

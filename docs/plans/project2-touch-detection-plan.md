@@ -2295,6 +2295,91 @@ Result (pose tables 11:29 to 15:11 on 2026-11-24, on `281dbe8` for `nb_mppose_po
 - **The diagnostic arm,** read as fixed beforehand although a candidate passed: Body7 reduced to COCO 17 loses 0.4 points of F1 and 0.6 of the detector alone, so the missing foot and head points cost little; RF-DETR loses 1.2 points more than that arm, so most of its loss is the model on small broadcast players (or its low head scores at the one floor), not the skeleton. For option (d) later: fine-tuning RF-DETR Keypoint on owned frames is the first thing to try, heel and toe are not the priority.
 - The NB attribution pass rule printed by each eval (ranker against the nearest box) is not part of this round.
 
+## ND: the chain on the RF-DETR detector (drafted 2026-11-23, updated 2026-11-25)
+
+**Status: draft.** Values marked *(proposed)* are the owner's to set before the run. ND measures with an expectation and no pass rule, as NB and NC did.
+
+NB and NC took every label out of the chain's input, with the Soccana detector. L1 chose RF-DETR on 2026-11-23 (A6, Project 1 plan). ND runs the same chain with RF-DETR for the players and the ball and measures what changes. Pipeline ball only, as in NC.
+
+What it can and cannot say: the RF-DETR weights of ND are A6's S2, fine-tuned on Soccana pseudo-labels, so they are **research only** (`docs/licensing.md`). ND measures what the RF-DETR detector does to the chain on SoccerNet frames, not product weights. Product weights need labels made on the footage in hand (owner decision of 2026-11-24, Project 1 plan). Numbers on SoccerNet frames describe the research pipeline, not a product.
+
+Pose: ND keeps **Body7** (owner decision), so that only the detector changes against the reference. The product pose is RF-DETR Keypoint since L1 pose round 2 (above); E1 runs on it (`docs/plans/product-e1-match-plan.md`).
+
+Why now: the chain is limited by two things a detector changes.
+
+- **Missing boxes.** NB lost about 10 points of right player against ground-truth boxes. In NB step A the toucher is covered in 89.3% of touches, the kick taker has no box at 9 of 31 kicks, and the first contact happens in the crowd.
+- **The ball.** On the Body7 chain the touch F1 is 74.2 on the pipeline ball against 86.1 on the ground-truth ball (L1 pose round 2). In R2 set 1, S2 found 10 points more of the balls than S0 on the full frame (0.646 against 0.546), about level with the Soccana tiles (0.654) of today's ball cache.
+
+Not in scope: new features, retuning the classifier or the ranker, changes to any application rule, the ground-truth ball variant, the goldens.
+
+### Step A: one detection pass over the windows
+
+- **Detector:** the one of `l1_rfdetr_medium_a6`, value for value: S2 weights pinned by sha256, 1120 px, its class map and its merge of a player and a goalkeeper box of one person.
+- **Frames:** every frame of the label windows, padded by 5 frames as in NB.
+- **One pass:** writes every box of every class from a score floor of 0.01 up, cached per clip under `outputs/nd_detections/parts/` with a card (weights sha256, resolution, device, threads, commit). Players and ball both read this cache, so the detector runs once over about 17,500 frames.
+- **Players:** a `CachedDetector` behind the `Detector` protocol hands the cached boxes of a frame to the standalone `ByteTrackTracker`, unchanged, with the tracker settings of `l1_rfdetr_medium_a6`. It writes `outputs/nd_player_boxes/player_boxes.parquet` in `PLAYER_BOX_COLUMNS`. The `player_boxes` run kind builds an `UltralyticsTracker` only today (`cli._run_player_boxes`); it gets the cache as a second source, and Ultralytics stays the default.
+  - Player threshold *(proposed)*: **0.25**, the same for `conf` and `track_activation_threshold`, as in set 2 of R2. In R2 the threshold picked by best F1 (0.74) bought precision with recall, and the chain needs the toucher's box more than a clean frame.
+- **Ball:** the cached ball boxes are written in the format of the B3 ball box cache (`<clip_id>__<variant>.npz`, keys as read by `bfcv.touch.ball_boxes`), variant `rfdetr1120`, full frame, no tiles, under `outputs/` (the frozen copy in `data/cache/b3_ball_boxes/` is not touched). `nd_ball_track` is `b3_ball_track_stab` with `ball_boxes.dir` and `variant` changed and nothing else.
+- **Device:** one clip timed on `cpu` and on `mps` first, the seconds per frame written here, then the owner picks. R2 took 37 minutes for S2 on 400 frames, tiles included; the full-frame cost alone is not on record. The goldens are not touched, so the run is not bound to bit reproducibility.
+
+Scored by the evals that exist, unchanged:
+
+- `bfcv eval nd_player_boxes`, the eval of NB step A: ground-truth boxes found, toucher covered, kick taker covered, identity over the window.
+- `bfcv eval nd_ball_track`, the B3 ball track eval.
+
+Expectation, no rule: the toucher covered in 89.3% or more (NB step A); the kick taker without a box at fewer than 9 of 31 kicks; ball track frame coverage at least that of `b3_ball_track_stab`.
+
+### Step B: the chain on the new inputs
+
+Each ND config is its NB or NC original with the input tables moved, held by a config test as `tests/test_nb_chain_configs.py` holds the NB chain:
+
+| Stage | Original | ND |
+|---|---|---|
+| Camera motion | `b3_camera_motion` | reused, no boxes in it |
+| Ball track | `b3_ball_track_stab` | `nd_ball_track` |
+| Pose (Body7) | `nb_pose_track` | `nd_pose_track` |
+| Touch detector | `nb_touch_track` | `nd_touch_track` |
+| Kick from the rest | `nb_touch_track_kick` | `nd_touch_track_kick` |
+| Attribution | `nb_attr_track` | `nd_attr_track` |
+| Teams over the window | `nc_window_teams` | `nd_window_teams` |
+| Homographies | `nc_window_calib` | reused, no boxes in it |
+| Applications | `nc_first_contact`, `nc_pass_reception`, `nc_pressure` | `nd_first_contact`, `nd_pass_reception`, `nd_pressure` |
+
+The classifier and the ranker are trained out of fold on the ND features, as in NB. Scored as NB step B and NC3: ±5 frames, pipeline ball, all 33 clips.
+
+**Reference, run again on ND's commit:** the `nb_*` and `nc_*` chain from its stored tables, as L1 pose round 2 did for Body7 (that run reproduced the first pose round exactly; NB step B itself was not reproduced exactly, 74.2 against 73.3). The numbers below are the last runs and are what the rerun should give.
+
+Expectation, no rule:
+
+| Line | Reference (Soccana, Body7) | ND, expected |
+|---|---|---|
+| Touch F1 | 74.2 (L1 pose round 2) | 74.2 or more |
+| Right player | 77.5% (220 of 284) | 77.5% or more |
+| Right player at the kick | 17 of 26 | more than 17 |
+| Right player at the first contact | 10 of 14 | 10 or more |
+| First contact found with the right player / side (NC3, L2) | 8 / 8 | 8 or more |
+| Pass precision / recall (NC3, L2) | 21.5% / 33.0% | level or higher |
+
+What follows, fixed beforehand:
+
+- **Level or better:** the ND detector is the detector of E1 and of the demo's `pipeline` variant.
+- **Worse:** the stage tables say where, and E1 takes RF-DETR only for the stage where it is better (players or ball).
+
+Not covered by ND and flagged for the owner: E1 runs the ND detector with RF-DETR Keypoint pose, a combination no round measures. An optional third arm of step B, `nd_rfkp_*` with the pose of `nb_rfkp_*`, would measure it; its pose costs what the RF-DETR arm of L1 pose round 2 cost, about 23 times Body7's CPU time per posed player *(proposed, the owner's to add or leave)*.
+
+### Tasks
+
+- [ ] `CachedDetector` and the detection pass (run kind and config `nd_detections`), with tests on `tests/fake_rfdetr.py`
+- [ ] `player_boxes` run kind reads the cache as a second source; Ultralytics stays the default, so `nb_player_boxes` gives what it gave
+- [ ] Ball boxes from the cache in the B3 cache format, under `outputs/`
+- [ ] Timing on one clip, `cpu` and `mps`, written here; device decided by the owner
+- [ ] Step A run, both evals, numbers written here
+- [ ] ND configs and their config test
+- [ ] Reference rerun on ND's commit, step B run, evals, numbers written here next to the reference
+- [ ] README Limits: add the ND numbers next to NB and NC
+
+Done when: the ND numbers stand next to the reference in this doc, and the detector of E1 is named.
+
 ## Milestones
 
 - [x] **P2-M1:** B1 to B3, first measured numbers. Reached 2026-10-06 (end of B3)

@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: step 0 and step 1 done (2026-11-25).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0, 1, 1b and 2 done (2026-11-25).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -340,6 +340,27 @@ Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc,
 
 **Step 1b, confirmed by the owner on 2026-11-25 ("ja, 1b und Schritt 2 wie vorgeschlagen"), not run yet:** the same round with *d* fixed by the detections in place of the GSR foot points. The tiles arm runs on MOT frames 50, 150, ..., 5,950 (60 frames, none of them scored) at the *d* of step 1; *d* is then corrected by the rounded slope of the horizontal gap on the MOT box speed, as above, and the round reruns on the 60 scored frames with that *d*, everything else as fixed. About 5 min on CPU. Step 1 stands as run either way.
 
+Step 1b as built, fixed before its run (config `st2_detection_1b`, the step 1 run kind with `alignment.by_detections`): the GSR alignment of step 1 runs first, unchanged, with its 20 px stop. Then each MOT box of the 60 calibration frames is paired with the nearest tiles player box by centre distance, if under 30 px; its speed is the horizontal centre speed of its MOT track between MOT frames *m* - 2 and *m* + 2. *d* becomes the GSR *d* minus the rounded slope of the least-squares line of the horizontal gap on that speed. The run stops if fewer than 100 pairs are found. The slope, both *d* and the pairs are written to `alignment.json`; both arms then run on the 60 scored frames at the new *d*.
+
+- [x] Step 1b run, numbers written here (2026-11-25)
+
+Step 1b, the result (run 2026-11-25 on the code of 2e45139, eval stamped 256b1d4, which adds step 2 only; `outputs/eval/st2_detection_1b__256b1d40c820.parquet`):
+
+- **Alignment:** the GSR foot points gave the 1st half and *d* = 4, as in step 1. On the 60 calibration frames, 1,289 pairs gave a slope of 3.38 frames, so *d* = 4 - 3 = 1: MOT frame *m* is video frame *m* + 2.
+- **Run:** 60 frames, 3,120 boxes of both arms in 140 s on CPU.
+
+| Player class against MOT | full, IoU 0.5 | full, IoU 0.3 | tiles, IoU 0.5 | tiles, IoU 0.3 |
+|---|---|---|---|---|
+| true, false, missed boxes | 725, 562, 595 | 1,066, 221, 254 | 1,223, 468, 97 | 1,261, 430, 59 |
+| recall | 0.549 | 0.808 | **0.927** | **0.955** |
+| precision | 0.563 | 0.828 | 0.723 | 0.746 |
+| recall, boxes under 41 px | 0.255 | 0.607 | 0.875 | 0.914 |
+| recall, 41 to 52 px | 0.530 | 0.834 | 0.939 | 0.955 |
+| recall, 52 px and over | 0.864 | 0.982 | 0.966 | 0.998 |
+
+- **Reading:** with the offset corrected, the tiles find 93% of the players at IoU 0.5, 88% of the smallest third; the full frame 55%, a quarter of the smallest third. The tiles' precision of 0.72 still counts people off the pitch (no ignore regions) as false. On a panorama of this kind, the S2 detector needs tiles.
+- **The offset is still a little off, read after the run, not a definition:** the same slope on the 60 scored frames at *d* = 1 is 0.96 (tiles) and 1.07 (full frame), where 3.38 - 3 = 0.38 was expected. Moving *d* by 3 frames moved the slope by about 2.3 frames, so the slope reads the lag about a quarter short, and *d* = 0 (MOT frame *m* is video frame *m* + 1, the plain reading of the file) is probably nearer still. Not rerun: the numbers above stand as the round was fixed, and they are a lower bound for this detector on these frames.
+
 **Before step 2: the released calibration, read 2026-11-25** (scripts outside the repo; `rvecs`, `tvecs` not loaded; nothing measured with the detector):
 
 - **Which way it goes:** `mapx`/`mapy` are OpenCV fixed-point remap maps (`CV_16SC2` and its interpolation table) from the video to an undistorted image with the camera matrix `Knew`: `cv2.fisheye.undistortPoints` with `K`, `D` and `P = Knew` puts video pixel (2280, 583) at (2047.8, 539.9), where the map takes it from. `homography.npy` maps the pitch in metres (corner origin) to that undistorted image, so a video pixel goes to the pitch by undistorting it, then the inverse homography.
@@ -358,7 +379,41 @@ Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc,
 - **Scored** per frame: detected feet inside the pitch plus 2 m are matched one to one to the GSR players and goalkeepers (Hungarian on pitch distance, no match over 3 m *(proposed)*). Reported per arm: the position error of the matched pairs (median and 90th percentile), the share of GSR players matched within 1, 2 and 3 m, unmatched detections as false, all also by pitch third in x.
 - **Expectation, no rule:** `released` about 1 m in the middle and on the right and several metres in the left third; `keypoints` about 1 m everywhere, with the GSR grid's 0.4 m as the floor.
 
-Step 3 (teams and Pitch Control against GSR) is drafted once step 2 is in.
+Step 2 as built, fixed before its run (config `st2_positions`, run kind `panorama_positions`, `bfcv/soccertrack_positions.py`):
+
+- A GSR position is the `bbox_pitch` bottom middle plus (52.5, 34) m, players and goalkeepers. The frames of a half are 1,000, 2,000, ... up to its last GSR frame minus 5.
+- The timing check runs on the `keypoints` arm's matched pairs. A GSR player's velocity comes from the player's positions at *f* - 5 and *f* + 5. The gap from GSR position to detection is projected on that velocity's direction, and the slope is that of its least-squares line on the speed, over the players faster than 0.05 m per frame. The slope is written to `timing.json` either way.
+- Pitch thirds in x cut at 35 and 70 m: a GSR player counts in the third of the player's GSR position, an unmatched detection in the third of its own position.
+
+- [x] Step 2 definitions fixed (owner, 2026-11-25, as proposed)
+- [x] Step 2 run, numbers written here (2026-11-25)
+
+Step 2, the result (run and eval 2026-11-25 on 256b1d4; `outputs/eval/st2_positions__256b1d40c820.parquet`). The numbers describe S2, research weights, and the released calibration of one rig, against GSR positions that are themselves rounded to 1.05 by 0.68 m.
+
+- **Run:** 137 frames (67 of the 1st half, 70 of the 2nd), 4,078 boxes in 526 s on CPU. Keypoints: `released` 1.79 m median, 12.65 m at worst; `keypoints` 0.00 m (in sample, as built).
+- **Timing:** 1,527 moving pairs of the `keypoints` arm give a slope of -0.44 frames, under the 2 frame stop: GSR frame *f* is video frame *f*.
+
+| Players against GSR, matched within 3 m | `released` | `keypoints` |
+|---|---|---|
+| GSR players, detections on the pitch | 3,014, 3,588 | 3,014, 3,573 |
+| matched, false | 2,235, 1,353 | 2,001, 1,572 |
+| precision | 0.623 | 0.560 |
+| recall within 1, 2, 3 m | 0.286, 0.617, **0.742** | 0.175, 0.390, 0.664 |
+| error of the matched, median and 90th percentile | 1.19 m, 2.32 m | 1.75 m, 2.72 m |
+| recall within 3 m, x under 35 m | 0.312 | **0.823** |
+| recall within 3 m, x 35 to 70 m | **0.975** | 0.705 |
+| recall within 3 m, x 70 m and over | **0.766** | 0.497 |
+| median error, the three thirds left to right | 1.86, 0.98, 1.57 m | 1.23, 2.01, 1.78 m |
+
+- **The expectation is met for `released` and not for `keypoints`.** The released calibration places 97.5% of the players in the middle third within 3 m (median 0.98 m) and fails on the left (31%), as read before the run. The keypoint correction mends the left (82%) but costs the middle (71%) and the right (50%).
+- **Why, read after the run with a script outside the repo:** in the middle third the correction moves every position about 1.8 to 2.0 m towards the near touch line (it follows the far touch line keypoints, which the released mapping puts about 2 m beyond the line), while the GSR positions there agree with the released mapping. So in the middle, the keypoints and the GSR positions disagree with each other by about 2 m, and this check cannot say which is right. Both arms also put the feet about 0.6 m nearer the camera than GSR in every third (median signed error in y +0.55 to +1.21 m for `released`); the detector's boxes end about 3 px below the MOT boxes (step 1), which is part of it.
+- **Precision** counts every detection on the pitch plus 2 m that is not matched within 3 m: people at the touch line, duplicates of a player, and players placed more than 3 m off.
+- **What it says for the product path:** on a fixed panoramic rig, a released calibration of this quality gives positions good to about a metre in the middle of the pitch and not near the left goal; positions for set pieces need a calibration that holds near both goals. That is a calibration task, not a detector one.
+
+**Next, proposed, the owner's to decide (not run):**
+- **Step 2b, one more calibration arm:** `released` corrected by a thin-plate spline fitted to MOT feet paired with GSR positions (MOT frames 0 to 5,975 at *d* = 1, i.e. the first 4 minutes of the 1st half), scored on the step 2 frames after video frame 6,000 only, so no fitted frame is scored. It learns the mapping into the GSR's frame, foot offset included, from data spread over the whole pitch rather than only the lines.
+- **Step 3, teams and Pitch Control** against GSR on the step 2 frames, with whichever arm the owner picks (`released` scores best overall today).
+
 
 ## A6: detector fine-tune on event clips (2026-11-16)
 

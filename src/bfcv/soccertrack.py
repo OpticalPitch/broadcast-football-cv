@@ -48,6 +48,33 @@ class Half:
 
 
 @dataclass(frozen=True)
+class Refinement:
+    """Step 1b: the offset corrected by the detections (``alignment.by_detections``).
+
+    Attributes:
+        frames: MOT frames the tiles arm runs on for the correction, none of them scored.
+        max_px: a MOT box is paired with the nearest player box by centre distance under this.
+        span: the MOT box speed is taken between MOT frames ``m - span`` and ``m + span``.
+        min_pairs: the run stops with fewer pairs.
+    """
+
+    frames: tuple[int, ...]
+    max_px: float
+    span: int
+    min_pairs: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> Refinement:
+        f = d["frames"]
+        return cls(
+            frames=tuple(range(int(f["first"]), int(f["last"]) + 1, int(f["every"]))),
+            max_px=float(d["max_px"]),
+            span=int(d["span"]),
+            min_pairs=int(d["min_pairs"]),
+        )
+
+
+@dataclass(frozen=True)
 class PanoramaDetectionConfig:
     """The ``panorama_detection`` section and its scoring.
 
@@ -67,6 +94,7 @@ class PanoramaDetectionConfig:
         ious: IoU thresholds of the scoring.
         player_class: pipeline class id scored against the MOT boxes.
         results_dir: directory of the eval results tables.
+        refine: step 1b, or None for the GSR alignment alone.
     """
 
     name: str
@@ -84,6 +112,7 @@ class PanoramaDetectionConfig:
     ious: tuple[float, ...]
     player_class: int
     results_dir: Path
+    refine: Refinement | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaDetectionConfig:
@@ -109,6 +138,11 @@ class PanoramaDetectionConfig:
             ious=tuple(float(v) for v in score["ious"]),
             player_class=int(score["player_class"]),
             results_dir=Path(score["results_dir"]),
+            refine=(
+                Refinement.from_dict(p["alignment"]["by_detections"])
+                if "by_detections" in p["alignment"]
+                else None
+            ),
         )
         if not cfg.frames or not cfg.halves or low > high or cfg.align_every < 1:
             raise ValueError("panorama_detection: frames, halves and alignment must be set")
@@ -121,6 +155,10 @@ class PanoramaDetectionConfig:
     @property
     def alignment(self) -> Path:
         return self.out_dir / "alignment.json"
+
+    @property
+    def refine_predictions(self) -> Path:
+        return self.out_dir / "refine_predictions.parquet"
 
 
 def load_mot(path: Path) -> pd.DataFrame:
@@ -200,6 +238,59 @@ def align(
         key=lambda t: (t[2], list(tried).index(t[0]), abs(t[1])),
     )
     return Alignment(best[0], best[1], best[2], tried)
+
+
+def timing_pairs(mot: pd.DataFrame, pred: pd.DataFrame, max_px: float, span: int) -> pd.DataFrame:
+    """``mot_frame, track_id, gap_px, speed_px``: each MOT box of the predicted frames
+    paired with the nearest predicted box by centre distance, if under ``max_px``.
+    ``gap_px`` is the horizontal centre of the predicted box minus that of the MOT box,
+    ``speed_px`` the horizontal centre speed of the MOT track in px per frame between MOT
+    frames ``m - span`` and ``m + span`` (boxes without both are left out).
+
+    Args:
+        pred: ``PRED_COLUMNS`` of one arm and class; ``image`` is the MOT frame.
+    """
+    cx = ((mot["x1_px"] + mot["x2_px"]) / 2).to_numpy()
+    centre = dict(zip(zip(mot["track_id"], mot["mot_frame"], strict=True), cx, strict=True))
+    rows = []
+    for m, own in pred.groupby("image"):
+        boxes = mot[mot["mot_frame"] == m]
+        if boxes.empty:
+            continue
+        p = np.stack(
+            [
+                (own["x1_px"] + own["x2_px"]).to_numpy() / 2,
+                (own["y1_px"] + own["y2_px"]).to_numpy() / 2,
+            ],
+            axis=1,
+        )
+        g = np.stack(
+            [
+                (boxes["x1_px"] + boxes["x2_px"]).to_numpy() / 2,
+                (boxes["y1_px"] + boxes["y2_px"]).to_numpy() / 2,
+            ],
+            axis=1,
+        )
+        d = np.linalg.norm(g[:, None, :] - p[None, :, :], axis=2)
+        nearest = d.argmin(axis=1)
+        for i, track in enumerate(boxes["track_id"].to_numpy()):
+            before = centre.get((track, int(m) - span))
+            after = centre.get((track, int(m) + span))
+            if d[i, nearest[i]] >= max_px or before is None or after is None:
+                continue
+            rows.append(
+                (int(m), int(track), p[nearest[i], 0] - g[i, 0], (after - before) / (2 * span))
+            )
+    return pd.DataFrame(rows, columns=["mot_frame", "track_id", "gap_px", "speed_px"])
+
+
+def timing_slope(pairs: pd.DataFrame, gap: str, speed: str) -> float:
+    """Slope in frames of the least-squares line of ``gap`` on ``speed``: how many frames
+    later the video shows the players than the reference; nan without spread in speed."""
+    x, y = pairs[speed].to_numpy(float), pairs[gap].to_numpy(float)
+    if len(x) < 2 or np.ptp(x) == 0:
+        return float("nan")
+    return float(np.polyfit(x, y, 1)[0])
 
 
 def read_frames(path: Path, frames: Iterable[int]) -> dict[int, Image]:

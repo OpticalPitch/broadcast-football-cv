@@ -10,7 +10,7 @@
 # research pipeline, not a product. Needs the dependency group: `uv sync --group rfdetr`.
 #
 # Definitions and expectation: docs/plans/project2-touch-detection-plan.md, ND.
-# The threshold is proposed and set by the owner before the run.
+# The threshold was set by the owner on 2026-11-25, before the run.
 seed: 10  # set before every clip
 
 cohort:
@@ -30,7 +30,7 @@ referee_class: 2
 
 player_tracker:
   classes: [0, 2]  # pipeline classes: players (goalkeepers merged into them) and referees
-  # Proposed 0.25, as in set 2 of R2 and as track_activation_threshold below; the owner's.
+  # 0.25, as in set 2 of R2 and as track_activation_threshold below (owner, 2026-11-25).
   conf: 0.25
   agnostic_nms_iou: 0.7  # l1_rfdetr_medium_a6: one person as player and goalkeeper
   bytetrack:  # l1_rfdetr_medium_a6 detector.tracker, value for value

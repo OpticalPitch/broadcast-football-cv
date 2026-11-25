@@ -22,7 +22,7 @@ touch_labels:
 
 detection_cache:
   pipeline_config: configs/l1_rfdetr_medium_a6.yaml  # weights, resolution, class map, threads
-  device: null  # null: the pipeline config's (cpu); set by the owner after the timing
+  device: cpu  # owner, 2026-11-25, after the timing: reproducible on one machine at 8 threads
   clips: null  # every labelled clip
   pad_frames: 5  # as nb_player_boxes and the B3 ball box cache
   conf_floor: 0.01  # every box from here; the thresholds come when the cache is read

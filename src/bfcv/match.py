@@ -7,7 +7,9 @@ frame of the file at its own rate on reading. Each set piece is one clip, cut by
 ``bfcv.video.plan_clips`` from its anchor frame (frame 1 of the clip) to the end of the
 main-camera shot that holds it, and one window in the format of the touch labels
 (``bfcv.touch.labels.WINDOW_COLUMNS``), so every run kind of the chain takes it as it
-takes a labelled clip.
+takes a labelled clip. A clip table (``CLIP_COLUMNS``) next to it names each clip's
+split and action class; a config whose ``cohort`` section names it (``clips`` and
+``frames_dir``) runs on these clips in place of the SoccerNet cohort.
 """
 
 from __future__ import annotations
@@ -19,10 +21,12 @@ from pathlib import Path
 
 import pandas as pd
 
+from bfcv.io import ClipInfo
 from bfcv.touch.labels import WINDOW_COLUMNS, TouchWindow
-from bfcv.video import VIDEO_SPLIT, VideoClip
+from bfcv.video import VIDEO_SPLIT, VideoClip, clip_info
 
 SETPIECE_COLUMNS = ("time_s", "action_class")
+CLIP_COLUMNS = ["split", "clip_id", "action_class"]
 SETPIECE_ACTIONS = ("Corner", "Direct free-kick")
 
 
@@ -124,3 +128,37 @@ def write_windows(path: Path, windows: Sequence[TouchWindow]) -> None:
         raise ValueError("a clip has two windows")
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([astuple(w) for w in rows], columns=WINDOW_COLUMNS).to_csv(path, index=False)
+
+
+def write_clip_table(path: Path, clips: Sequence[VideoClip]) -> None:
+    """Write the clips as a clip table (``CLIP_COLUMNS``), sorted by clip."""
+    rows = sorted(((c.split, c.clip_id, c.action_class) for c in clips), key=lambda r: r[:2])
+    if len({r[1] for r in rows}) != len(rows):
+        raise ValueError("a clip is named twice")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows, columns=CLIP_COLUMNS).to_csv(path, index=False)
+
+
+def load_clip_table(path: Path, frames_dir: Path) -> list[ClipInfo]:
+    """The clips of a clip table, their frames under ``<frames_dir>/<clip_id>``, sorted
+    by clip; frame 1 of each is its anchor (``bfcv.video.clip_info``).
+
+    Raises:
+        FileNotFoundError: if the table is missing.
+        ValueError: on a missing column or a clip named twice.
+    """
+    if not path.is_file():
+        raise FileNotFoundError(f"no clip table: {path}")
+    df = pd.read_csv(path, dtype=str)
+    missing = [c for c in CLIP_COLUMNS if c not in df.columns]
+    if missing:
+        raise ValueError(f"{path}: missing columns {missing}")
+    if df["clip_id"].duplicated().any():
+        raise ValueError(f"{path}: a clip is named twice")
+    return [
+        clip_info(
+            VideoClip(r.clip_id, Path(), 0.0, None, r.action_class, r.split),
+            frames_dir / r.clip_id,
+        )
+        for r in df.sort_values("clip_id").itertuples(index=False)
+    ]

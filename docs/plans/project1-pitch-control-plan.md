@@ -262,6 +262,59 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 - **The detector is not the limit here.** On frame 1 Soccana finds 4 players, the ball and the referee; on frames 100 and 200, 14 and 10 players. The pipeline keeps 1 to 5 players per frame (53 rows over 31 frames) and no ball, since everything that projects off the pitch through the wrong homography is dropped. So no Pitch Control.
 - What it says for A5: the first thing that breaks on amateur footage from a single zooming camera is the calibration of a narrow opening view, before detection. Matches recorded with a wide fixed or panoramic camera (Veo, Pixellot) would be the fairer test of the product; this clip is the hard case.
 
+### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
+
+**Status: draft.** Values marked *(proposed)* are the owner's to set before step 1 runs. A feasibility check with an expectation and no pass rule.
+
+SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
+
+What it can and cannot say: the detector is A6's S2 (research only), trained on broadcast frames. The check measures how far the broadcast chain carries to a panoramic view, not a product. Numbers are on one match of one camera system.
+
+**Step 0: inventory, no measurement.** On match 117093, first half:
+- the video as `bfcv.video.probe` reads it: size, frame rate, frame count, duration;
+- the annotation files of the match and their formats: GSR (per frame: track id, role, team side, jersey number, pitch x and y in metres; whether the ball is in it), MOT boxes (whether this match has them), BAS events (whether corners and free kicks are marked), the calibration under `raw/` (keypoints, `mapx`/`mapy`);
+- whether the annotation frames line up with the video frames (count and rate).
+
+Written here, then step 1 is fixed. Minutes, nothing trained.
+
+**Step 1: the detector on the panorama** *(proposed, fixed after step 0)*.
+- Frames *(proposed)*: 60 frames of the first half, one every 45 s from the kick-off, drawn before the run.
+- Frames, after step 0 *(proposed)*: 60 of the 5,976 frames with MOT boxes, one every 100 frames, drawn before the run; first a check that MOT frame 0 is video frame 1 of the half it belongs to (boxes against the GSR positions mapped into the image).
+- Arms: RF-DETR S2 as `l1_rfdetr_medium_a6` runs it (full frame resized to 1120 px), and the same on tiles of the panorama *(proposed, after step 0: 4 tiles of 1024 by 1080 across the width with 128 px overlap, merged with `bfcv.tiling`; the frame is four times as wide as high)*.
+- Scored against the MOT boxes of those frames: players found at IoU 0.5 *(proposed; and at 0.3, since a 46 px box moves little before IoU drops)*, boxes right, by box height in thirds, as `bfcv.eval.detection` does.
+- Expectation, no rule: the full frame finds few players (they are a few pixels tall at 1120 px); the tiles find most. A bound, if the owner wants one, is set before the run.
+
+**Later steps, not drafted:** teams, positions and Pitch Control against the GSR positions; the ball; corners and free kicks from BAS. Each gets its own entry once step 1 is in.
+
+- [x] Step 0 on match 117093, written here (2026-11-25; videos and annotations read, nothing measured)
+
+Step 0, the videos (2026-11-25; the owner's download in `~/Downloads/soccertrack-v2/`, two files, nothing else):
+
+| | 1st half | 2nd half |
+|---|---|---|
+| File | `117093_panorama_1st_half.mp4`, 3.35 GB | `117093_panorama_2nd_half.mp4`, 3.48 GB |
+| Size, codec | 4096 by 1080, H.264, yuv420p | same |
+| Frame rate | 25 fps (constant, as ffprobe and `bfcv.video.probe` read it) | same |
+| Frames, duration | 67,625, 45:05 | 70,475, 46:59 |
+
+- **25 fps**, the rate every frame setting of the chain is set for: no resampling needed.
+- **The picture is one stitched panorama, not a pinhole view.** The pitch lines are strongly curved (touch line and halfway line bend across the frame), the corners of the frame are black, and the near touch line runs a few metres in front of the camera. So a single homography per frame, which TVCalib and every stage of the chain assume, does not map this image to the pitch; the dataset's own calibration (`raw/`: keypoints, `mapx`/`mapy`) is needed, or the frame has to be unwarped first.
+- **Players are small.** Read by eye on frame 15,000 (10:00): about 30 px tall on the far side and up to about 90 px near the camera in the native frame; resized to 1120 px wide for RF-DETR, a quarter of that. The proposal of step 1 (full frame against tiles) stands.
+Step 0, the annotations (2026-11-25; release v1.2 of the dataset per its `CHANGES_v1_2.md`, in the same folder; read with scripts outside the repo, the pickled arrays of `raw/` not loaded):
+
+| File | What it holds | Usable for |
+|---|---|---|
+| `117093_1st-002.json`, `117093_2nd-001.json` (GSR, 2.7 and 2.8 GB) | SoccerNet GameState format (`Labels-GameState.json`, the format `bfcv.io` reads): every frame labelled (67,625 and 70,475), 20 to 22 objects per frame, players and goalkeepers only (no referee, no ball), each with track id, team side, jersey, `bbox_pitch` in metres with the origin at the centre spot, and a `bbox_image`; per frame the pitch lines in normalised image coordinates | positions, teams and identities as ground truth for every frame; the pitch lines for calibration |
+| GSR `bbox_image` | **not a person box**: its height is 43 px on every one of the 1.49 million boxes of the first half, its width 15 to 87 px; the release notes say boxes of one match were derived from the pitch positions, and these look made the same way | not for scoring a detector |
+| `mot/117093.txt` (MOT Challenge, 131,472 boxes) | real person boxes, 22 per frame, 22 ids, frames 0 to 5,975 (about 4 minutes), box height median 46 px (11 to 143), width median 21 px | **the detector's ground truth** (which half and the frame offset to the video are checked in step 1) |
+| `ball/117093_<half>_ball.npz` | one row per frame: ball x, y on the pitch in metres (centre origin), `status` 0 to 3 (not documented in the files read) | the ball in pitch space; no ball box in the image |
+| `117093_12_class_events.json` (BAS) | 2,252 events with frame and team: pass 951, drive 889, high pass 150, out 80, cross 45, throw-in 39, block 30, shot 23, tackle 20, **free kick 17**, goal 5, header 3. **No corner class** | free kicks as set pieces; corners only indirectly (out, then cross) |
+| `raw/`: `keypoints.json` (65 pitch points in metres with their image pixel), `camera_intrinsics.npz` (fisheye model: `K`, 4 distortion coefficients `D`, `Knew`, reprojection error 8.6 px; `rvecs`, `tvecs` are pickled and were not loaded), `mapx`/`mapy` (remap maps, 1080 by 4096), `homography.npy` (3 by 3), padding and tracker XML | the camera of a fixed rig: one calibration for the whole match | mapping detections to the pitch without TVCalib |
+
+- **The match** is Tsukuba University against its own B team (tracker XML, 2023-11-25). Two kits, one club: a team assignment by colour has it easier than in a league match, by kit design not harder.
+- **What step 0 says for step 1:** the detector can be scored on the 5,976 frames with MOT boxes, not on the whole match. Positions can be scored on every frame, after the detections are mapped to the pitch with the fixed calibration (fisheye undistortion, then a homography); which way the released maps and homography go is the first thing step 1 checks, against the 65 keypoints.
+- [ ] Step 1 definitions fixed by the owner, run, numbers written here
+
 ## A6: detector fine-tune on event clips (2026-11-16)
 
 Goal: a player, goalkeeper, referee and ball detector under Apache 2.0, fine-tuned on the Wyscout event clips of the owner decision of 2026-11-16 (L1), behind the existing `Detector` protocol, and measured against the current Soccana chain in one disclosed round (R2). Nothing changes for existing configs or goldens. This is option (b) of "Detection" in L1; `docs/plans/l1-detector-tracker-task.md` holds tasks T1 to T4 of the adapter.
@@ -1305,6 +1358,16 @@ Decided by the repo owner on 2026-11-24: "i can use the footage I have now. this
 - **What it lifts:** the rights to this footage as a blocker of the product path, for now. Work that waited for "owned or licensed footage" can start on it: one labelling plan for boxes, pitch lines and touches, retraining on own labels, and the measured error profile of A5.
 - **What it does not settle:** the rights in the footage were still not read. Its rows in `docs/licensing.md` (Table 3) keep the verdict UNVERIFIED, as the licence rules require without a primary source, and carry this decision next to it. It does not clean labels: anything derived from Soccana or SoccerNet (the A6 train pseudo-labels, the pre-labels the A6 corrections started from, the touch models trained on the SoccerNet touch labels) stays research only, so product weights need labels made on this footage. Footage from any other source still needs its own dated decision; customer footage still needs a written agreement; the lawyer's reading stays open.
 - **Handling:** as for the Wyscout clips above: nothing from it goes into the repository, the README, a landing page, a deck, sales material or a customer demo.
+
+### Owner decision, 2026-11-25: SoccerTrack v2 for the A5 feasibility check
+
+Decided by the repo owner on 2026-11-25, on finding the dataset ("I found soccertrack v2 which license allows commercial use ... I am downloading now one game to test") and choosing the feasibility check of A5 ("ja, mach (b)"). Recorded here, not reopened.
+
+- **Source:** SoccerTrack v2 ([repo](https://github.com/AtomScott/SoccerTrack-v2), arXiv:2508.01802): 10 full university-level amateur matches, recorded by the authors with fixed panoramic 4K cameras, with per-frame game state (pitch coordinates in metres, role, team side, jersey number), ball actions and, for some matches, MOT boxes. Fetched by the owner by hand, one folder per match under `$VIDEO_LOCAL_DIR/soccertrack_v2/<match>/`; the code downloads nothing.
+- **Licence, read at the primary source on 2026-11-25:** the dataset is CC BY 4.0 ("for any purpose, even commercially"), the code MIT. Attribution is required. The row in `docs/licensing.md` (Table 3) carries it.
+- **Use:** match 117093 for the A5 feasibility check below. Training on it, and the other matches, are not decided.
+- **What it does not settle:** whether the players' informed consent covers commercial use by third parties (not stated); the access terms of the Hugging Face and Google Drive copies (not read). The footage is panoramic, not broadcast, so it does not serve E1 as E1 is defined.
+- **Handling:** for now as the other footage: nothing from it is committed. CC BY would allow showing it with attribution; whether to use that is a later decision.
 
 ## Milestones
 

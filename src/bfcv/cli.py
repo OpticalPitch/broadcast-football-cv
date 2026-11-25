@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv import soccertrack
+from bfcv import soccertrack, soccertrack_positions
 from bfcv.calibration import (
     TVCalibCache,
     add_to_cache,
@@ -166,6 +166,7 @@ from bfcv.shots import (
     shot_thumbnails,
 )
 from bfcv.soccertrack import PanoramaDetectionConfig
+from bfcv.soccertrack_positions import PanoramaPositionsConfig
 from bfcv.tiling import TileConfig, TiledDetector
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
@@ -482,6 +483,8 @@ def _run(config: str) -> int:
         raw = yaml.safe_load(f)
     if "panorama_detection" in raw:
         return _run_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
+    if "panorama_positions" in raw:
+        return _run_panorama_positions(PanoramaPositionsConfig.from_dict(path.stem, raw))
     if "line_calib" in raw:
         return _run_line_calib(path.stem, raw)
     if "line_train" in raw:
@@ -4703,6 +4706,138 @@ def _eval_panorama_detection(cfg: PanoramaDetectionConfig) -> int:
     return 0
 
 
+def _positions_arms(cfg: PanoramaPositionsConfig, match: Path) -> dict:
+    """The calibration arms of step 2 from the released files of the match."""
+    return soccertrack_positions.calibration_arms(
+        match / cfg.intrinsics, match / cfg.homography, match / cfg.keypoints, cfg.smoothing
+    )
+
+
+def _position_pairs_of(
+    cfg: PanoramaPositionsConfig, arms: dict, feet: pd.DataFrame, gsr: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+    """Per arm, the player feet on the pitch matched to the GSR positions of the scored
+    frames."""
+    players = feet[feet["class_id"] == cfg.player_class]
+    scored = gsr.merge(feet[["half", "frame"]].drop_duplicates(), on=["half", "frame"])
+    return {
+        arm: soccertrack_positions.position_pairs(
+            soccertrack_positions.feet_on_pitch(players, to_pitch),
+            scored,
+            cfg.max_match_m,
+            cfg.margin_m,
+        )
+        for arm, to_pitch in arms.items()
+    }
+
+
+def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
+    """A5, SoccerTrack v2 step 2: the tiled player detector on every ``every``-th frame of
+    both halves, its feet taken to the pitch by both calibration arms, and the GSR timing
+    checked on the matched pairs."""
+    out = REPO_ROOT / cfg.out_dir
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    print(f"config {cfg.name}  match {cfg.match_dir}", flush=True)
+    arms = _positions_arms(cfg, match)
+    for arm, errors in soccertrack_positions.keypoint_errors(arms, match / cfg.keypoints).items():
+        print(f"  keypoints, {arm}: median {np.median(errors):.2f} m, max {errors.max():.2f} m")
+    gsr_parts, frames_of = [], {}
+    for half in cfg.halves:
+        labels = json.loads((match / half.gsr).read_text())
+        frames = soccertrack_positions.scored_frames(
+            soccertrack_positions.gsr_frame_count(labels), cfg.every, cfg.span
+        )
+        wanted = {f + s for f in frames for s in (-cfg.span, 0, cfg.span)}
+        gsr_parts.append(soccertrack_positions.gsr_positions(labels, half.name, wanted, cfg.roles))
+        frames_of[half.name] = frames
+        del labels
+        print(f"  GSR {half.name}: {len(frames)} frames, {frames[0]} to {frames[-1]}", flush=True)
+    gsr = pd.concat(gsr_parts, ignore_index=True)
+    out.mkdir(parents=True, exist_ok=True)
+    gsr.to_parquet(REPO_ROOT / cfg.gsr, index=False)
+    detectors = _panorama_detectors(cfg.pipeline_config, cfg.device, cfg.tiles)
+    if detectors is None:
+        return 1
+    _, tiled = detectors
+    parts = []
+    start = time.perf_counter()
+    for half in cfg.halves:
+        images = soccertrack.read_frames(match / half.video, frames_of[half.name])
+        for frame in frames_of[half.name]:
+            found = tiled.detect(images.pop(frame), frame)
+            parts.append(
+                soccertrack_positions.foot_rows(
+                    half.name, frame, found.bbox_xyxy_px, found.score, found.class_id
+                )
+            )
+    seconds = time.perf_counter() - start
+    feet = pd.concat(parts, ignore_index=True)
+    feet.to_parquet(REPO_ROOT / cfg.feet, index=False)
+    n_frames = sum(len(f) for f in frames_of.values())
+    print(f"{n_frames} frames, {len(feet)} boxes in {seconds:.0f} s on {cfg.device}", flush=True)
+    pairs = _position_pairs_of(cfg, {cfg.timing_arm: arms[cfg.timing_arm]}, feet, gsr)
+    keys = [(h, f) for h, frames in frames_of.items() for f in frames]
+    velocity = soccertrack_positions.gsr_velocity(gsr, keys, cfg.span)
+    gaps = soccertrack_positions.timing_gaps(pairs[cfg.timing_arm], velocity, cfg.min_speed_m)
+    slope = soccertrack.timing_slope(gaps, "gap_m", "speed_m")
+    ok = bool(np.isfinite(slope) and abs(slope) <= cfg.max_slope_frames)
+    (REPO_ROOT / cfg.timing).write_text(
+        json.dumps(
+            {"arm": cfg.timing_arm, "pairs": len(gaps), "slope_frames": slope, "ok": ok}, indent=2
+        )
+    )
+    print(
+        f"timing ({cfg.timing_arm} arm, {len(gaps)} moving pairs): the video shows the "
+        f"players {slope:.2f} frames after their GSR position",
+        flush=True,
+    )
+    if not ok:
+        print(
+            f"bfcv run: the GSR timing is off by more than {cfg.max_slope_frames} frames",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"wrote: {cfg.feet}, {cfg.gsr}, {cfg.timing}")
+    return 0
+
+
+def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
+    """A5, SoccerTrack v2 step 2: score both calibration arms against the GSR positions."""
+    for path in (cfg.feet, cfg.gsr, cfg.timing):
+        if not (REPO_ROOT / path).is_file():
+            print(f"bfcv eval: missing input: {path}", file=sys.stderr)
+            return 1
+    if not json.loads((REPO_ROOT / cfg.timing).read_text())["ok"]:
+        print(f"bfcv eval: the GSR timing check failed: {cfg.timing}", file=sys.stderr)
+        return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    feet = pd.read_parquet(REPO_ROOT / cfg.feet)
+    gsr = pd.read_parquet(REPO_ROOT / cfg.gsr)
+    pairs = _position_pairs_of(cfg, _positions_arms(cfg, match), feet, gsr)
+    rows = soccertrack_positions.position_score_rows(pairs, cfg.within_m, cfg.thirds_m)
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    print(f"{feet[['half', 'frame']].drop_duplicates().shape[0]} frames")
+    wide = df.pivot(index="metric", columns="variant", values="value")
+    print(wide.to_string(float_format=lambda v: f"{v:.3f}"))
+    print(f"results: {written}")
+    return 0
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
@@ -4714,6 +4849,8 @@ def _eval(config: str) -> int:
         return 1
     if "panorama_detection" in raw:
         return _eval_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
+    if "panorama_positions" in raw:
+        return _eval_panorama_positions(PanoramaPositionsConfig.from_dict(path.stem, raw))
     if "line_calib" in raw:
         return _eval_line_calib(path.stem, raw)
     if "line_train" in raw:

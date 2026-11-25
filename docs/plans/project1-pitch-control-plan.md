@@ -262,6 +262,32 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 - **The detector is not the limit here.** On frame 1 Soccana finds 4 players, the ball and the referee; on frames 100 and 200, 14 and 10 players. The pipeline keeps 1 to 5 players per frame (53 rows over 31 frames) and no ball, since everything that projects off the pitch through the wrong homography is dropped. So no Pitch Control.
 - What it says for A5: the first thing that breaks on amateur footage from a single zooming camera is the calibration of a narrow opening view, before detection. Matches recorded with a wide fixed or panoramic camera (Veo, Pixellot) would be the fairer test of the product; this clip is the hard case.
 
+### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
+
+**Status: draft.** Values marked *(proposed)* are the owner's to set before step 1 runs. A feasibility check with an expectation and no pass rule.
+
+SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
+
+What it can and cannot say: the detector is A6's S2 (research only), trained on broadcast frames. The check measures how far the broadcast chain carries to a panoramic view, not a product. Numbers are on one match of one camera system.
+
+**Step 0: inventory, no measurement.** On match 117093, first half:
+- the video as `bfcv.video.probe` reads it: size, frame rate, frame count, duration;
+- the annotation files of the match and their formats: GSR (per frame: track id, role, team side, jersey number, pitch x and y in metres; whether the ball is in it), MOT boxes (whether this match has them), BAS events (whether corners and free kicks are marked), the calibration under `raw/` (keypoints, `mapx`/`mapy`);
+- whether the annotation frames line up with the video frames (count and rate).
+
+Written here, then step 1 is fixed. Minutes, nothing trained.
+
+**Step 1: the detector on the panorama** *(proposed, fixed after step 0)*.
+- Frames *(proposed)*: 60 frames of the first half, one every 45 s from the kick-off, drawn before the run.
+- Arms: RF-DETR S2 as `l1_rfdetr_medium_a6` runs it (full frame resized to 1120 px), and the same on tiles of the panorama *(proposed: 2 by 2, with the merge of `bfcv.tiling`)*, since a player in a 4K panorama resized to 1120 px is only a few pixels tall.
+- Scored against the ground truth of those frames: with MOT boxes, players found at IoU 0.5 and boxes right, as `bfcv.eval.detection` does; without them, the detected boxes' foot points mapped to the pitch with the match's calibration, and ground-truth players found within *(proposed)* 1.0 m. Which of the two depends on step 0.
+- Expectation, no rule: the full frame finds few players (they are a few pixels tall at 1120 px); the tiles find most. A bound, if the owner wants one, is set before the run.
+
+**Later steps, not drafted:** teams, positions and Pitch Control against the GSR positions; the ball; corners and free kicks from BAS. Each gets its own entry once step 1 is in.
+
+- [ ] Step 0 on match 117093, written here
+- [ ] Step 1 definitions fixed by the owner, run, numbers written here
+
 ## A6: detector fine-tune on event clips (2026-11-16)
 
 Goal: a player, goalkeeper, referee and ball detector under Apache 2.0, fine-tuned on the Wyscout event clips of the owner decision of 2026-11-16 (L1), behind the existing `Detector` protocol, and measured against the current Soccana chain in one disclosed round (R2). Nothing changes for existing configs or goldens. This is option (b) of "Detection" in L1; `docs/plans/l1-detector-tracker-task.md` holds tasks T1 to T4 of the adapter.
@@ -1305,6 +1331,16 @@ Decided by the repo owner on 2026-11-24: "i can use the footage I have now. this
 - **What it lifts:** the rights to this footage as a blocker of the product path, for now. Work that waited for "owned or licensed footage" can start on it: one labelling plan for boxes, pitch lines and touches, retraining on own labels, and the measured error profile of A5.
 - **What it does not settle:** the rights in the footage were still not read. Its rows in `docs/licensing.md` (Table 3) keep the verdict UNVERIFIED, as the licence rules require without a primary source, and carry this decision next to it. It does not clean labels: anything derived from Soccana or SoccerNet (the A6 train pseudo-labels, the pre-labels the A6 corrections started from, the touch models trained on the SoccerNet touch labels) stays research only, so product weights need labels made on this footage. Footage from any other source still needs its own dated decision; customer footage still needs a written agreement; the lawyer's reading stays open.
 - **Handling:** as for the Wyscout clips above: nothing from it goes into the repository, the README, a landing page, a deck, sales material or a customer demo.
+
+### Owner decision, 2026-11-25: SoccerTrack v2 for the A5 feasibility check
+
+Decided by the repo owner on 2026-11-25, on finding the dataset ("I found soccertrack v2 which license allows commercial use ... I am downloading now one game to test") and choosing the feasibility check of A5 ("ja, mach (b)"). Recorded here, not reopened.
+
+- **Source:** SoccerTrack v2 ([repo](https://github.com/AtomScott/SoccerTrack-v2), arXiv:2508.01802): 10 full university-level amateur matches, recorded by the authors with fixed panoramic 4K cameras, with per-frame game state (pitch coordinates in metres, role, team side, jersey number), ball actions and, for some matches, MOT boxes. Fetched by the owner by hand, one folder per match under `$VIDEO_LOCAL_DIR/soccertrack_v2/<match>/`; the code downloads nothing.
+- **Licence, read at the primary source on 2026-11-25:** the dataset is CC BY 4.0 ("for any purpose, even commercially"), the code MIT. Attribution is required. The row in `docs/licensing.md` (Table 3) carries it.
+- **Use:** match 117093 for the A5 feasibility check below. Training on it, and the other matches, are not decided.
+- **What it does not settle:** whether the players' informed consent covers commercial use by third parties (not stated); the access terms of the Hugging Face and Google Drive copies (not read). The footage is panoramic, not broadcast, so it does not serve E1 as E1 is defined.
+- **Handling:** for now as the other footage: nothing from it is committed. CC BY would allow showing it with attribution; whether to use that is a later decision.
 
 ## Milestones
 

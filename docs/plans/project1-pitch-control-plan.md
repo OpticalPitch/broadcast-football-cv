@@ -285,7 +285,21 @@ Written here, then step 1 is fixed. Minutes, nothing trained.
 
 **Later steps, not drafted:** teams, positions and Pitch Control against the GSR positions; the ball; corners and free kicks from BAS. Each gets its own entry once step 1 is in.
 
-- [ ] Step 0 on match 117093, written here
+- [ ] Step 0 on match 117093, written here (videos read 2026-11-25; annotations not in hand yet)
+
+Step 0, the videos (2026-11-25; the owner's download in `~/Downloads/soccertrack-v2/`, two files, nothing else):
+
+| | 1st half | 2nd half |
+|---|---|---|
+| File | `117093_panorama_1st_half.mp4`, 3.35 GB | `117093_panorama_2nd_half.mp4`, 3.48 GB |
+| Size, codec | 4096 by 1080, H.264, yuv420p | same |
+| Frame rate | 25 fps (constant, as ffprobe and `bfcv.video.probe` read it) | same |
+| Frames, duration | 67,625, 45:05 | 70,475, 46:59 |
+
+- **25 fps**, the rate every frame setting of the chain is set for: no resampling needed.
+- **The picture is one stitched panorama, not a pinhole view.** The pitch lines are strongly curved (touch line and halfway line bend across the frame), the corners of the frame are black, and the near touch line runs a few metres in front of the camera. So a single homography per frame, which TVCalib and every stage of the chain assume, does not map this image to the pitch; the dataset's own calibration (`raw/`: keypoints, `mapx`/`mapy`) is needed, or the frame has to be unwarped first.
+- **Players are small.** Read by eye on frame 15,000 (10:00): about 30 px tall on the far side and up to about 90 px near the camera in the native frame; resized to 1120 px wide for RF-DETR, a quarter of that. The proposal of step 1 (full frame against tiles) stands.
+- **Missing:** the annotations of the match (GSR, BAS, MOT if any, `raw/` calibration). Without them step 1 cannot be scored and the frames cannot be mapped to the pitch. They are fetched next, from the same source, into the match folder.
 - [ ] Step 1 definitions fixed by the owner, run, numbers written here
 
 ## A6: detector fine-tune on event clips (2026-11-16)

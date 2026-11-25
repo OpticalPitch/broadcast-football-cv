@@ -2384,7 +2384,49 @@ Timing, 2026-11-25 (`nd_detections_timing_cpu`, `nd_detections_timing_mps`; card
 - **The cache gives the live detector's boxes on the real model.** On 10 frames of the CPU cache spread over the clip, read at the thresholds and merge of `l1_rfdetr_medium_a6`, players (205 boxes) and ball (9 boxes) are the live detector's exactly: the same boxes, classes and scores. So RF-DETR's boxes over a threshold do not depend on the threshold it is called with, as the design assumed (a scratch check, not a test: real inference stays out of the tests).
 - **The devices agree to within float noise.** At the live thresholds the CPU cache has 12,291 player boxes and the MPS cache 12,290, the same count on 612 of 613 frames; every CPU box has an MPS box at IoU over 0.9, scores differ by a median of 1e-7 (largest 0.01). Ball: 485 boxes on both, the same count on every frame.
 - Not bit-identical across devices; on CPU at a fixed thread count the run is reproducible on one machine, the rule of the research core (Project 1 plan, Step 0).
-- [ ] Step A run, both evals, numbers written here
+- [x] Step A run, both evals, numbers written here (2026-11-25; expectations: toucher met, kick taker and ball coverage not met)
+
+Step A, run 2026-11-25 09:54 to 11:57 on `fd9cffc` (clean tree), CPU, 8 threads, M5 Pro. `nd_detections`: 33 clips, 17,465 frames, 0.37 s per frame, 3,555,159 boxes from the floor; the run stopped once with the session after 16 clips and was resumed on the same commit (the card names one commit, one device, one machine). Then `nd_player_boxes`, `nd_ball_track` and `bfcv eval nd_player_boxes` (`outputs/eval/nd_player_boxes__fd9cffc3ffa2.parquet`). NB step A was scored again on the same commit to rebuild its pairs table (`outputs/eval/nb_player_boxes__fd9cffc3ffa2.parquet`) and gives its numbers of 2026-10-13 exactly. Numbers on SoccerNet frames describe the research pipeline, not a product; the S2 weights are research only.
+
+Player boxes, against NB step A (Soccana through the Ultralytics ByteTrack):
+
+| | NB (Soccana) | ND (RF-DETR S2) |
+|---|---|---|
+| Ground-truth boxes found (IoU 0.5) | 91.0% | **92.0%** |
+| Pipeline boxes right | 90.2% | **94.4%** |
+| Pipeline boxes (ground truth 263,642) | 266,044 | 256,975 |
+| Boxes without a track id | none | 15,232 (5.9%) |
+| **Toucher covered, of 373** | 89.3% | **91.4%** (Corner 88.5%, free kick 95.9%) |
+| Toucher covered at IoU 0.3 | 92.8% | 95.7% |
+| **Kick taker without a box, of 31** | 9 | **10** |
+| Player of the second touch without a box, of 28 | 8 | 8 |
+| Later touches without a box, of 314 | 23 | **14** |
+| Per ground-truth player: share on its main track, median and worst tenth | 0.56, 0.33 | **0.65, 0.39** |
+| Per ground-truth player: pipeline tracks, median and 90th percentile | 7, 17 | **4, 7** |
+| Per pipeline track: share on its main player, median and worst tenth | 1.00, 0.60 | 1.00, 0.59 |
+
+Ball track, against `b3_ball_track_stab` (round 3 above; Soccana tiles), Corner and free kick:
+
+| | `b3_ball_track_stab` | `nd_ball_track` |
+|---|---|---|
+| Frames tracked | 94.8%, 97.9% | **90.0%, 90.4%** |
+| Hit | 72.9%, 70.3% | 72.5%, **75.4%** |
+| Off the ball | 23.0%, 28.9% | **19.4%, 18.0%** |
+| Median error | 4.1 px, 4.7 px | 4.0 px, 3.8 px |
+| Hit, measured / bridged | 83.1% / 39.0%, 78.3% / 32.1% | 86.2% / 38.9%, 87.8% / 39.1% |
+| Frames in lost runs over 5 | 5.1%, 2.1% | **9.8%, 9.5%** |
+| Touches tracked before and after, ±5 | 97.4%, 97.5% | 93.1%, 95.6% |
+| Same with hits only, ±5 | 71.7%, 69.6% | **73.0%, 81.0%** |
+
+(1,206 tracklets, all stabilised, 416 static. The B3 pass rule, printed by the run, is not met for either action, as it was not for round 3; it is not ND's.)
+
+Against the expectation written before the run:
+
+- **Toucher covered: met,** 91.4% against 89.3%, and 95.7% at IoU 0.3. The gain is in the later touches (14 without a box against 23). Identity over the window holds much better: a ground-truth player is spread over a median of 4 tracks instead of 7.
+- **Kick taker: not met,** 10 of 31 without a box against 9. Read from the cache afterwards (post hoc, nothing rerun): in 5 of the 10, all corners (SNGS-103, 125, 145, 154, 167), the detector finds the taker at a score of 0.34 to 0.79 but as a **referee**, and `nd_player_boxes` keeps the player class only; in two of them (145, 167) a player box of the same person was there and the merge kept the referee box, which scored higher. A person at the corner flag reads as an assistant referee to S2. In SNGS-075 the taker's box has no track id; in the other 4 the detector's best box over the taker scores under 0.25.
+- **Ball track coverage: not met,** 90.0% and 90.4% of frames tracked against 94.8% and 97.9%, with twice the frames in long lost runs (most in SNGS-030, 071, 116 and 131). Where it tracks, it is on the ball more often: off the ball 19.4% and 18.0% against 23.0% and 28.9%, and the touches with a hit on both sides within ±5 rise to 73.0% and 81.0% from 71.7% and 69.6%. One detection per frame on the full frame finds a ball less often than the tiles did, and more of the balls it finds are right.
+
+What it means for step B, a reading and not a decision: the chain gets more of the touchers and cleaner tracks, a cleaner ball where there is one, and loses on the kick, which the kick from the rest and the first contact are built on. The referee confusion at the corner flag is a class question, not a threshold one; why S2 makes it was not looked into. It is for the labels of the product detector, and step B runs as defined.
 - [ ] ND configs and their config test
 - [ ] Reference rerun on ND's commit, step B run, evals, numbers written here next to the reference
 - [ ] README Limits: add the ND numbers next to NB and NC

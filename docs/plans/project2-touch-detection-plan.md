@@ -2365,7 +2365,23 @@ What follows, fixed beforehand:
 - **Level or better:** the ND detector is the detector of E1 and of the demo's `pipeline` variant.
 - **Worse:** the stage tables say where, and E1 takes RF-DETR only for the stage where it is better (players or ball).
 
-Not covered by ND and flagged for the owner: E1 runs the ND detector with RF-DETR Keypoint pose, a combination no round measures. An optional third arm of step B, `nd_rfkp_*` with the pose of `nb_rfkp_*`, would measure it; its pose costs what the RF-DETR arm of L1 pose round 2 cost, about 23 times Body7's CPU time per posed player *(proposed, the owner's to add or leave)*.
+Not covered by ND and flagged for the owner: E1 runs the ND detector with RF-DETR Keypoint pose, a combination no round measures. An optional third arm of step B, `nd_rfkp_*` with the pose of `nb_rfkp_*`, would measure it; its pose costs what the RF-DETR arm of L1 pose round 2 cost, about 23 times Body7's CPU time per posed player. **Added by the owner on 2026-11-25.**
+
+Fixed before the step B run (2026-11-25):
+
+- **Three arms and a 2 by 2, pipeline ball only, all on one commit:**
+
+  | | Body7 | RF-DETR Keypoint |
+  |---|---|---|
+  | Soccana (reference) | `nb_*`, `nc_*` | `nb_rfkp_*` (touch chain only) |
+  | RF-DETR S2 | `nd_*` | `nd_rfkp_*` |
+
+  The reference runs again from its stored pose tables (`nb_pose_track`, `nb_rfkp_pose_track`); the ND arms pose the players of `nd_player_boxes` anew. The applications run for `nc_*`, `nd_*` and `nd_rfkp_*`; `nb_rfkp_*` has none, as in L1 pose round 2.
+- **The third arm is reported, not gated.** It decides only whether E1 runs on that combination; it clears nothing for the product. Differences under about 0.5 points are read as noise (L1 pose round 2 measured 0.1 to 0.3 between two runs).
+- **Resting ball:** the kick from the rest takes the resting ball of `l1_rfdetr_medium_a6` (the A2 ball stage on the RF-DETR detector, the same click fallback) in place of `a2_ball_fallback`'s. The two lie a median 0.07 m apart over the 33 clips, at most 1.44 m; 29 and 28 clips are found without a click.
+- **The kick reads its box cache through `ball_track_config`,** so it points to `configs/nd_ball_track.yaml`; the frames of the ND ball cache equal those of the B3 cache on all 33 clips, so the lead-in camera motion (`b5_camera_motion_leadin`) is reused as it is.
+- **The NC tables are gone** from `outputs/` (the folders are empty), so `nc_window_calib` (live TVCalib on the key frames, about an hour) and `nc_window_teams` run again as part of the reference. `nc_window_calib` has no boxes in it and serves all arms; whether it reproduces NC2's numbers is reported.
+- Every ND config is its original with the paths moved and nothing else, held by `tests/test_nd_chain_configs.py` (the moves in `tests/nd_chain.py`).
 
 ### Tasks
 
@@ -2427,7 +2443,7 @@ Against the expectation written before the run:
 - **Ball track coverage: not met,** 90.0% and 90.4% of frames tracked against 94.8% and 97.9%, with twice the frames in long lost runs (most in SNGS-030, 071, 116 and 131). Where it tracks, it is on the ball more often: off the ball 19.4% and 18.0% against 23.0% and 28.9%, and the touches with a hit on both sides within ±5 rise to 73.0% and 81.0% from 71.7% and 69.6%. One detection per frame on the full frame finds a ball less often than the tiles did, and more of the balls it finds are right.
 
 What it means for step B, a reading and not a decision: the chain gets more of the touchers and cleaner tracks, a cleaner ball where there is one, and loses on the kick, which the kick from the rest and the first contact are built on. The referee confusion at the corner flag is a class question, not a threshold one; why S2 makes it was not looked into. It is for the labels of the product detector, and step B runs as defined.
-- [ ] ND configs and their config test
+- [x] ND configs and their config test (2026-11-25: 15 configs, `nd_*` and `nd_rfkp_*`, `tests/test_nd_chain_configs.py`)
 - [ ] Reference rerun on ND's commit, step B run, evals, numbers written here next to the reference
 - [ ] README Limits: add the ND numbers next to NB and NC
 

@@ -2372,7 +2372,18 @@ Not covered by ND and flagged for the owner: E1 runs the ND detector with RF-DET
 - [x] `CachedDetector` and the detection pass (run kind and config `nd_detections`), with tests on `tests/fake_rfdetr.py` (2026-11-25: `bfcv/detection_cache.py`, run kind `detection_cache`, `tests/test_detection_cache.py`; the cache is read back at the live detector's threshold and merge and gives the live detector's boxes on the fake, whose boxes over a threshold do not depend on the threshold, as DETR's top-k)
 - [x] `player_boxes` run kind reads the cache as a second source; Ultralytics stays the default, so `nb_player_boxes` gives what it gave (2026-11-25: `player_boxes.detections`, config `nd_player_boxes`; its tracker and merge are those of `l1_rfdetr_medium_a6`, held by a test, and the threshold 0.25 stays proposed)
 - [x] Ball boxes from the cache in the B3 cache format, under `outputs/` (2026-11-25: written by the same run, from score 0.05, the B3 cache's floor; `nd_ball_track` differs from `b3_ball_track_stab` in the box directory, the variant and the output path only, held by a test)
-- [ ] Timing on one clip, `cpu` and `mps`, written here; device decided by the owner
+- [ ] Timing on one clip, `cpu` and `mps`, written here; device decided by the owner. Timed 2026-11-25 on `065a89a`, M5 Pro, 8 threads, SNGS-066 (613 frames, the median window): see below; the device is open
+
+Timing, 2026-11-25 (`nd_detections_timing_cpu`, `nd_detections_timing_mps`; cards in `outputs/nd_detections_timing_*/`):
+
+| Device | Seconds per frame | 17,564 frames | Boxes from the floor |
+|---|---|---|---|
+| `cpu` | 0.39 | about 1.9 hours | 148,037 |
+| `mps` | 0.28 | about 1.4 hours | 148,048 |
+
+- **The cache gives the live detector's boxes on the real model.** On 10 frames of the CPU cache spread over the clip, read at the thresholds and merge of `l1_rfdetr_medium_a6`, players (205 boxes) and ball (9 boxes) are the live detector's exactly: the same boxes, classes and scores. So RF-DETR's boxes over a threshold do not depend on the threshold it is called with, as the design assumed (a scratch check, not a test: real inference stays out of the tests).
+- **The devices agree to within float noise.** At the live thresholds the CPU cache has 12,291 player boxes and the MPS cache 12,290, the same count on 612 of 613 frames; every CPU box has an MPS box at IoU over 0.9, scores differ by a median of 1e-7 (largest 0.01). Ball: 485 boxes on both, the same count on every frame.
+- Not bit-identical across devices; on CPU at a fixed thread count the run is reproducible on one machine, the rule of the research core (Project 1 plan, Step 0).
 - [ ] Step A run, both evals, numbers written here
 - [ ] ND configs and their config test
 - [ ] Reference rerun on ND's commit, step B run, evals, numbers written here next to the reference

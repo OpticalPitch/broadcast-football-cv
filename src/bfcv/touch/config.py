@@ -317,6 +317,7 @@ class PoseRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows: window file (``bfcv.touch.labels.WINDOW_COLUMNS``), relative to the
             repo root; pose runs on the frames inside the windows.
         ball_track: ball track table (``bfcv.touch.ball_track.TRACK_COLUMNS``) whose
@@ -345,6 +346,8 @@ class PoseRunConfig:
     output: Path
     pipeline_boxes: PipelineBoxes | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PoseRunConfig:
         p = d["pose"]
@@ -357,6 +360,7 @@ class PoseRunConfig:
             name=name,
             pipeline_boxes=PipelineBoxes.from_optional(d),
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             ball_track=None if ball_track is None else Path(ball_track),
@@ -460,6 +464,7 @@ class BallTrackRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         boxes_dir: directory of the cached boxes (``bfcv.touch.ball_boxes``), relative to the
             repo root or absolute, ``~`` expanded.
@@ -492,6 +497,8 @@ class BallTrackRunConfig:
     pass_rule: TrackPassRule
     output: Path
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> BallTrackRunConfig:
         boxes, score = d["ball_boxes"], d["score"]
@@ -503,6 +510,7 @@ class BallTrackRunConfig:
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -537,6 +545,7 @@ class CameraMotionRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows: window file, relative to the repo root; only labelled clips run.
         boxes_dir, variant, class_id: the cached ball boxes, whose detector frames are
             the frames the motion is estimated on.
@@ -559,6 +568,8 @@ class CameraMotionRunConfig:
     motion: LkMotionConfig
     output: Path
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> CameraMotionRunConfig:
         boxes = d["ball_boxes"]
@@ -566,6 +577,7 @@ class CameraMotionRunConfig:
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             boxes_dir=Path(str(boxes["dir"])).expanduser(),
@@ -1023,6 +1035,7 @@ class ClassifierRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         ball: ``gt`` for the ground-truth ball boxes, ``track`` for a ball track table.
         ball_track: the table (``bfcv.touch.ball_track.TRACK_COLUMNS``) if ``ball`` is
@@ -1076,6 +1089,8 @@ class ClassifierRunConfig:
     pipeline_boxes: PipelineBoxes | None = None
     trained_model: TrainedModel | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> ClassifierRunConfig:
         ball_cfg, paths = d["ball"], d["paths"]
@@ -1120,6 +1135,7 @@ class ClassifierRunConfig:
             pipeline_boxes=pipeline_boxes,
             trained_model=trained,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -1218,6 +1234,7 @@ class RestKickRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         ball: ``track``; printed by the eval.
         ball_track_config: a ball track run config whose box cache, tracklet settings
@@ -1261,6 +1278,8 @@ class RestKickRunConfig:
     kicks: Path
     pipeline_boxes: PipelineBoxes | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> RestKickRunConfig:
         paths, score = d["paths"], d["score"]
@@ -1272,6 +1291,7 @@ class RestKickRunConfig:
             name=name,
             pipeline_boxes=PipelineBoxes.from_optional(d),
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -1383,6 +1403,7 @@ class AttributionRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         ball, ball_track, camera_motion, pose, pad_frames: the ball, the camera motion
             and the poses the features are taken from, as in ``ClassifierRunConfig``.
@@ -1430,6 +1451,8 @@ class AttributionRunConfig:
     pipeline_boxes: PipelineBoxes | None = None
     trained_model: TrainedModel | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> AttributionRunConfig:
         ball_cfg, paths, score = d["ball"], d["paths"], d["score"]
@@ -1458,6 +1481,7 @@ class AttributionRunConfig:
             pipeline_boxes=pipeline_boxes,
             trained_model=trained,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -1687,6 +1711,7 @@ class FirstContactRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         input_touches: touch table (``TOUCH_COLUMNS``) the first contact is taken from,
             relative to the repo root.
@@ -1727,6 +1752,8 @@ class FirstContactRunConfig:
     pipeline_boxes: AppBoxes | None = None
     window: WindowHomographies | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> FirstContactRunConfig:
         paths, fc, pc = d["paths"], d["first_contact"], d["pitch_control"]
@@ -1761,6 +1788,7 @@ class FirstContactRunConfig:
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -1808,6 +1836,7 @@ class PassReceptionRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         input_touches: touch table (``TOUCH_COLUMNS``) the passes are taken from,
             relative to the repo root.
@@ -1837,6 +1866,8 @@ class PassReceptionRunConfig:
     pipeline_boxes: AppBoxes | None = None
     window: WindowHomographies | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PassReceptionRunConfig:
         pc, score = d["pitch_control"], d["score"]
@@ -1853,6 +1884,7 @@ class PassReceptionRunConfig:
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -1896,6 +1928,7 @@ class PressureRunConfig:
     Attributes:
         name: config name.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files (``bfcv.touch.labels``), relative to the repo root.
         passes: pass table (``PASS_COLUMNS``) of a pass reception run, relative to the
             repo root.
@@ -1926,6 +1959,8 @@ class PressureRunConfig:
     pipeline_boxes: AppBoxes | None = None
     window: WindowHomographies | None = None
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PressureRunConfig:
         p, score = d["pressure"], d["score"]
@@ -1941,6 +1976,7 @@ class PressureRunConfig:
         return cls(
             name=name,
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -2301,6 +2337,7 @@ class WindowTeamsRunConfig:
         name: config name.
         seed: seed set before every clip.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files; the touches for the eval.
         boxes: box table of ``bfcv run nb_player_boxes``, relative to the repo root.
         pairs: its pairs with the ground-truth boxes (``bfcv eval nb_player_boxes``).
@@ -2326,6 +2363,8 @@ class WindowTeamsRunConfig:
     lift_low: float
     results_dir: Path
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> WindowTeamsRunConfig:
         team = d["window_teams"]["team"]
@@ -2337,6 +2376,7 @@ class WindowTeamsRunConfig:
             name=name,
             seed=int(d["seed"]),
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             touches=Path(d["touch_labels"]["touches"]),
@@ -2358,6 +2398,7 @@ class WindowCalibRunConfig:
         name: config name.
         seed: seed set before every clip.
         splits, actions: the cohort, as in the pipeline configs.
+        clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows: window file; only labelled clips run.
         pad_frames: frames before and after each window, as the camera motion run pads.
         every: a key frame every this many frames from the first padded frame.
@@ -2388,6 +2429,8 @@ class WindowCalibRunConfig:
     far_m: float
     results_dir: Path
 
+    clip_table: ClipTable | None = None
+
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> WindowCalibRunConfig:
         calib, out, score = d["window_calib"], d["outputs"], d["score"]
@@ -2398,6 +2441,7 @@ class WindowCalibRunConfig:
             name=name,
             seed=int(d["seed"]),
             splits=tuple(d["cohort"]["splits"]),
+            clip_table=ClipTable.from_cohort(d["cohort"]),
             actions=tuple(d["cohort"]["actions"]),
             windows=Path(d["touch_labels"]["windows"]),
             pad_frames=int(calib["pad_frames"]),

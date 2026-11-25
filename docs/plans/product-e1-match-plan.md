@@ -28,9 +28,9 @@ Every trained part of the chain is research only or UNVERIFIED today, so E1 prov
 | Pose | RF-DETR Keypoint Preview (L1 pose round 2) | UNVERIFIED | COCO Keypoints images |
 | Touch classifier and attribution ranker | fitted on the 33 SoccerNet clips | research only | derived from SoccerNet video |
 
-Product weights follow from labels made on the footage in hand (Project 1 plan, the Training data item and the owner decision of 2026-11-24).
+Product weights follow from labels made on SoccerTrack v2 (Project 1 plan, the Training data item and the owner decision of 2026-11-25), a panoramic camera, not broadcast.
 
-**The footage:** the owner decided on 2026-11-24 that the footage in hand is usable for every model. Its rights are not read, and its licence rows stay UNVERIFIED. So nothing E1 writes (tables, frames, renderings) is committed, and none of it goes into the README, a landing page, a deck, sales material or a customer demo.
+**The footage:** the owner decided on 2026-11-24 that the footage in hand is usable for every model, and narrowed that on 2026-11-25: the Wyscout clips and the streams are research only, so E1 on a match from them is a research run. So nothing E1 writes (tables, frames, renderings) is committed, and none of it goes into the README, a landing page, a deck, sales material or a customer demo.
 
 ## Input
 

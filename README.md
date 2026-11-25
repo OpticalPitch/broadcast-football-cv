@@ -110,7 +110,7 @@ A detector for the product path: RF-DETR Medium (Apache 2.0) fine-tuned on Wysco
 
 - Implemented: shot segmentation, the dataset builder (2950 frames, split by match), pseudo-labels for train from two teachers with a hand-corrected audit, the RF-DETR adapter, the training entry point (two runs, 576 and 1120 px), the R2 run kind.
 - Measured: round R2, not met; the numbers, both sets apart, are in the Project 1 plan (A6, PR 6). The fine-tuned weights are research only.
-- Decided: RF-DETR (L1 option (b)) is the detector path for the product. Product weights still need labels of their own, not derived from Soccana, on the footage in hand (usable for every model by the owner's decision of 2026-11-24); planned, not started.
+- Decided: RF-DETR (L1 option (b)) is the detector path for the product. Product weights still need labels of their own, not derived from Soccana, on SoccerTrack v2 (CC BY 4.0), the product's footage by the owner's decision of 2026-11-25; the Wyscout clips and the streams are research only. Planned, not started.
 
 The licence state of the footage and of the fine-tuned weights is UNVERIFIED ([docs/licensing.md](docs/licensing.md)).
 

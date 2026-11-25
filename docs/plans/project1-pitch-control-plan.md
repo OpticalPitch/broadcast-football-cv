@@ -410,9 +410,24 @@ Step 2, the result (run and eval 2026-11-25 on 256b1d4; `outputs/eval/st2_positi
 - **Precision** counts every detection on the pitch plus 2 m that is not matched within 3 m: people at the touch line, duplicates of a player, and players placed more than 3 m off.
 - **What it says for the product path:** on a fixed panoramic rig, a released calibration of this quality gives positions good to about a metre in the middle of the pitch and not near the left goal; positions for set pieces need a calibration that holds near both goals. That is a calibration task, not a detector one.
 
-**Next, proposed, the owner's to decide (not run):**
+**Next, proposed, confirmed by the owner on 2026-11-25 ("danach mach 2b und Schritt 3 wie vorgeschlagen"):**
 - **Step 2b, one more calibration arm:** `released` corrected by a thin-plate spline fitted to MOT feet paired with GSR positions (MOT frames 0 to 5,975 at *d* = 1, i.e. the first 4 minutes of the 1st half), scored on the step 2 frames after video frame 6,000 only, so no fitted frame is scored. It learns the mapping into the GSR's frame, foot offset included, from data spread over the whole pitch rather than only the lines.
 - **Step 3, teams and Pitch Control** against GSR on the step 2 frames, with whichever arm the owner picks (`released` scores best overall today).
+
+**Step 2b as built, fixed before its run** (config `st2_positions_2b`, run kind `panorama_positions` with `calibration.gsr_fit`; the owner confirmed the proposal, the details below are the assistant's under that go):
+
+- **Pairs to fit on:** the MOT boxes of every 25th MOT frame (0, 25, ..., 5,975: 240 frames) at *d* = 1 of step 1b, so MOT frame *m* is video and GSR frame *m* + 2 of the 1st half. A MOT track is tied to a GSR track once for the whole 4 minutes: Hungarian on the median pitch distance of the two over those frames, MOT feet taken to the pitch by `released`. The foot of a MOT box is its bottom centre, as for detections.
+- **Arm `gsr_fit`:** `released` plus a thin-plate spline from the MOT foot pixel to the residual of `released` against the tied GSR position. Its smoothing is chosen from 0.1, 1, 10, 100 and 1,000 by 5-fold cross-validation over the 240 fit frames, the folds five contiguous blocks of 48 frames (about 48 s each, so a held-out frame has no near neighbour in the fit), on the median held-out distance; ties go to the larger smoothing. The choice and the cross-validation table are written to the run's outputs.
+- **Scored:** as step 2, all three arms, on the step 2 frames that no fit frame touches: frames 7,000 to 67,000 of the 1st half (61) and all 70 of the 2nd half, 131 frames.
+- **Expectation, no rule:** `gsr_fit` at least as good as `released` in every third, and better on the left. It is fitted to the GSR's own frame, so this measures how well the detections land where GSR puts the players, not the truth of either.
+
+**Step 3, teams and Pitch Control, as built, fixed before its run** (config `st2_pitch_control`, run kind `panorama_positions` with a `teams` section; details the assistant's under the same go):
+
+- **Frames, detector, arms:** those of step 2b (131 frames, tiles, `released`, `keypoints`, `gsr_fit`).
+- **Teams:** the team stage of `l1_rfdetr_medium_a6` (DINOv2-small embedding plus colour histogram, UMAP, KMeans with 2 clusters), fitted once per half on every tiles player box of that half's scored frames, each box its own track (the frames are 40 s apart, nothing to track). The two clusters are named after the GSR sides per half and arm by the majority over that arm's matched pairs.
+- **Team purity:** the share of matched pairs (within 3 m) whose named cluster is the GSR side of the player.
+- **Pitch Control:** the model of `l1_rfdetr_medium_a6` (grid 60 by 40, 5 m/s, reaction 0.7 s, sigma 0.45 s, players at rest), as the control of the GSR side `left` against `right`, so no attacking team is chosen. Reference: the GSR players with their sides. Candidate: the detected players on the pitch plus 2 m with their named cluster. Per frame: the mean absolute difference of the two surfaces over the whole grid, and over each penalty box; and the difference of the share of the pitch `left` controls. Reported per arm as median and 90th percentile over the frames.
+- **Expectation, no rule:** purity well above 0.5 although both teams are one club's two kits; Pitch Control closest with the arm that places players best, the surfaces' difference largest in the left box for `released`.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

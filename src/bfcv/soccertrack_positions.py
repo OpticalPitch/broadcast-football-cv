@@ -4,8 +4,11 @@ The match is filmed by one fixed stitched panorama per half. The dataset release
 calibration: a fisheye model (``K``, ``D``, ``Knew``) that undistorts the video, and a
 homography from the pitch to the undistorted image. That mapping is metres off on the
 left of the pitch, so a second arm corrects it with a thin-plate spline fitted to its
-residuals on the released keypoints. Both arms take the foot point of every detected
-player to the pitch, where the feet are matched one to one to the GSR positions.
+residuals on the released keypoints, and a third (step 2b) with one fitted to MOT feet
+against the GSR positions of the first minutes. Each arm takes the foot point of every
+detected player to the pitch, where the feet are matched one to one to the GSR positions.
+Step 3 adds teams to the detections and compares Pitch Control from the detections with
+Pitch Control from the GSR players.
 
 Pitch coordinates are metres with the origin at a pitch corner, 105 by 68 (the GSR files
 use the centre spot: ``CENTRE`` is added on reading). Frames are 1-based video frames.
@@ -25,14 +28,20 @@ import pandas as pd
 from scipy.interpolate import RBFInterpolator
 from scipy.optimize import linear_sum_assignment
 
+from bfcv.pitch_control import PitchControlConfig, PitchGrid, control_surface
 from bfcv.soccertrack import Half
 from bfcv.tiling import TileConfig
 
 PITCH_M = (105.0, 68.0)
 CENTRE_M = (52.5, 34.0)
-GSR_COLUMNS = ["half", "frame", "track_id", "role", "x_m", "y_m"]
-FEET_COLUMNS = ["half", "frame", "det_id", "x_px", "y_px", "score", "class_id"]
-PAIR_COLUMNS = ["kind", "half", "frame", "track_id", "gt_x_m", "gt_y_m", "x_m", "y_m", "error_m"]
+GSR_COLUMNS = ["half", "frame", "track_id", "role", "side", "x_m", "y_m"]
+FEET_COLUMNS = ["half", "frame", "det_id", "x_px", "y_px", "score", "class_id", "team"]
+PAIR_COLUMNS = [
+    "kind", "half", "frame", "track_id", "side", "team", "gt_x_m", "gt_y_m", "x_m", "y_m",
+    "error_m",
+]  # fmt: skip
+FIT_COLUMNS = ["mot_frame", "frame", "mot_track", "gsr_track", "x_px", "y_px", "gt_x_m", "gt_y_m"]
+SIDES = ("left", "right")
 
 # Image pixels (n, 2) to pitch metres (n, 2).
 ToPitch = Callable[[np.ndarray], np.ndarray]
@@ -88,8 +97,8 @@ def load_keypoints(path: Path) -> tuple[np.ndarray, np.ndarray]:
 
 
 @dataclass(frozen=True)
-class KeypointCorrected:
-    """A mapping corrected by a thin-plate spline fitted to its residuals on keypoints."""
+class SplineCorrected:
+    """A mapping corrected by a thin-plate spline fitted to its residuals on known points."""
 
     base: ToPitch
     correction: RBFInterpolator
@@ -104,13 +113,21 @@ class KeypointCorrected:
         return out
 
 
-def keypoint_corrected(
-    base: ToPitch, pitch: np.ndarray, px: np.ndarray, smoothing: float
-) -> KeypointCorrected:
-    """``base`` plus a thin-plate spline from the pixels to the keypoints' residuals."""
+def spline_corrected(
+    base: ToPitch, px: np.ndarray, pitch: np.ndarray, smoothing: float
+) -> SplineCorrected:
+    """``base`` plus a thin-plate spline from the (n, 2) pixels to the residuals of
+    ``base`` against their (n, 2) pitch points."""
     residual = pitch - base(px)
     spline = RBFInterpolator(px, residual, kernel="thin_plate_spline", smoothing=smoothing)
-    return KeypointCorrected(base, spline)
+    return SplineCorrected(base, spline)
+
+
+def keypoint_corrected(
+    base: ToPitch, pitch: np.ndarray, px: np.ndarray, smoothing: float
+) -> SplineCorrected:
+    """``base`` plus a thin-plate spline from the pixels to the keypoints' residuals."""
+    return spline_corrected(base, px, pitch, smoothing)
 
 
 def calibration_arms(
@@ -157,6 +174,7 @@ def gsr_positions(
                 frame,
                 int(a["track_id"]),
                 str(role),
+                str((a.get("attributes") or {}).get("team")),
                 float(pitch["x_bottom_middle"]) + CENTRE_M[0],
                 float(pitch["y_bottom_middle"]) + CENTRE_M[1],
             )
@@ -170,9 +188,15 @@ def scored_frames(last_frame: int, every: int, span: int) -> list[int]:
 
 
 def foot_rows(
-    half: str, frame: int, bbox: np.ndarray, score: np.ndarray, class_id: np.ndarray
+    half: str,
+    frame: int,
+    bbox: np.ndarray,
+    score: np.ndarray,
+    class_id: np.ndarray,
+    team: np.ndarray | None = None,
 ) -> pd.DataFrame:
-    """``FEET_COLUMNS``: the bottom centre of each box of one frame."""
+    """``FEET_COLUMNS``: the bottom centre of each box of one frame, with its team
+    cluster (-1 for none)."""
     bbox = np.asarray(bbox, dtype=np.float64).reshape(-1, 4)
     return pd.DataFrame(
         {
@@ -183,6 +207,7 @@ def foot_rows(
             "y_px": bbox[:, 3],
             "score": np.asarray(score, dtype=np.float64),
             "class_id": np.asarray(class_id, dtype=np.int64),
+            "team": -1 if team is None else np.asarray(team, dtype=np.int64),
         }
     )[FEET_COLUMNS]
 
@@ -234,22 +259,26 @@ def position_pairs(
     for key in sorted(set(gsr_by) | set(feet_by)):
         half, frame = key
         g = gsr_by.get(key, pd.DataFrame(columns=GSR_COLUMNS))
-        f = feet_by.get(key, pd.DataFrame(columns=["x_m", "y_m"]))
+        f = feet_by.get(key, pd.DataFrame(columns=["x_m", "y_m", "team"]))
         gt = g[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
         det = f[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
+        team = f["team"].to_numpy(np.int64) if "team" in f else np.full(len(f), -1)
         pairs = match_frame(det, gt, max_m)
         det_of = {c: (r, dist) for r, c, dist in pairs}
-        tracks = g["track_id"].to_numpy()
+        tracks, sides = g["track_id"].to_numpy(), g["side"].to_numpy()
         for j in range(len(gt)):
+            head = (half, frame, int(tracks[j]), sides[j])
             if j in det_of:
                 r, dist = det_of[j]
-                rows.append(("pair", half, frame, int(tracks[j]), *gt[j], *det[r], dist))
+                rows.append(("pair", *head, int(team[r]), *gt[j], *det[r], dist))
             else:
-                rows.append(("missed", half, frame, int(tracks[j]), *gt[j], np.nan, np.nan, np.nan))
+                rows.append(("missed", *head, -1, *gt[j], np.nan, np.nan, np.nan))
         taken = {r for r, _, _ in pairs}
         for r in range(len(det)):
             if r not in taken:
-                rows.append(("false", half, frame, -1, np.nan, np.nan, *det[r], np.nan))
+                rows.append(
+                    ("false", half, frame, -1, None, int(team[r]), np.nan, np.nan, *det[r], np.nan)
+                )
     return pd.DataFrame(rows, columns=PAIR_COLUMNS)
 
 
@@ -331,6 +360,224 @@ def position_score_rows(
     return rows
 
 
+def mot_feet(mot: pd.DataFrame, mot_frames: Iterable[int]) -> pd.DataFrame:
+    """``mot_frame, mot_track, x_px, y_px``: the bottom centre of each MOT box of the
+    given MOT frames."""
+    own = mot[mot["mot_frame"].isin(set(mot_frames))]
+    return pd.DataFrame(
+        {
+            "mot_frame": own["mot_frame"].to_numpy(),
+            "mot_track": own["track_id"].to_numpy(),
+            "x_px": ((own["x1_px"] + own["x2_px"]) / 2).to_numpy(),
+            "y_px": own["y2_px"].to_numpy(),
+        }
+    )
+
+
+def tie_tracks(feet: pd.DataFrame, gsr: pd.DataFrame) -> dict[int, int]:
+    """MOT track to GSR track, once for all frames: Hungarian on the median pitch
+    distance of the two tracks over the frames they share.
+
+    Args:
+        feet: ``frame, mot_track, x_m, y_m`` (``frame`` the GSR frame).
+        gsr: ``frame, track_id, x_m, y_m``.
+    """
+    both = feet.merge(gsr[["frame", "track_id", "x_m", "y_m"]], on="frame", suffixes=("", "_g"))
+    both["d"] = np.hypot(both["x_m"] - both["x_m_g"], both["y_m"] - both["y_m_g"])
+    median = both.groupby(["mot_track", "track_id"])["d"].median().unstack()
+    cost = median.to_numpy(float)
+    rows, cols = linear_sum_assignment(np.where(np.isfinite(cost), cost, 1e9))
+    return {
+        int(median.index[r]): int(median.columns[c])
+        for r, c in zip(rows, cols, strict=True)
+        if np.isfinite(cost[r, c])
+    }
+
+
+def fit_pairs(
+    mot: pd.DataFrame,
+    gsr: pd.DataFrame,
+    mot_frames: Iterable[int],
+    offset: int,
+    to_pitch: ToPitch,
+) -> tuple[pd.DataFrame, dict[int, int]]:
+    """``FIT_COLUMNS``: each MOT foot of the given MOT frames with the GSR position of its
+    tied GSR track at frame ``mot_frame + 1 + offset``, and the ties.
+
+    Args:
+        mot: ``bfcv.soccertrack.load_mot`` boxes.
+        gsr: ``GSR_COLUMNS`` of the half the MOT boxes belong to.
+        to_pitch: the mapping the tracks are tied by.
+    """
+    feet = mot_feet(mot, mot_frames)
+    feet["frame"] = feet["mot_frame"] + 1 + offset
+    xy = to_pitch(feet[["x_px", "y_px"]].to_numpy(float))
+    ties = tie_tracks(feet.assign(x_m=xy[:, 0], y_m=xy[:, 1]), gsr)
+    feet["gsr_track"] = feet["mot_track"].map(ties)
+    feet = feet.dropna(subset=["gsr_track"]).astype({"gsr_track": np.int64})
+    target = gsr[["frame", "track_id", "x_m", "y_m"]].rename(
+        columns={"track_id": "gsr_track", "x_m": "gt_x_m", "y_m": "gt_y_m"}
+    )
+    return feet.merge(target, on=["frame", "gsr_track"])[FIT_COLUMNS], ties
+
+
+def choose_smoothing(
+    pairs: pd.DataFrame, base: ToPitch, smoothings: Sequence[float], folds: int
+) -> tuple[float, pd.DataFrame]:
+    """The smoothing of the fitted spline with the least median held-out distance, ties to
+    the larger, by ``folds``-fold cross-validation over contiguous blocks of frames.
+
+    Returns:
+        the smoothing, and ``smoothing, fold, n, median_m`` per smoothing and fold, plus a
+        row with fold -1 for all held-out pairs of that smoothing.
+    """
+    frames = np.sort(pairs["frame"].unique())
+    blocks = np.array_split(frames, folds)
+    px = pairs[["x_px", "y_px"]].to_numpy(float)
+    pitch = pairs[["gt_x_m", "gt_y_m"]].to_numpy(float)
+    rows = []
+    for s in smoothings:
+        held: list[np.ndarray] = []
+        for k, block in enumerate(blocks):
+            test = pairs["frame"].isin(block).to_numpy()
+            fitted = spline_corrected(base, px[~test], pitch[~test], float(s))
+            d = np.linalg.norm(fitted.to_pitch(px[test]) - pitch[test], axis=1)
+            held.append(d)
+            rows.append((float(s), k, len(d), float(np.median(d))))
+        d = np.concatenate(held)
+        rows.append((float(s), -1, len(d), float(np.median(d))))
+    table = pd.DataFrame(rows, columns=["smoothing", "fold", "n", "median_m"])
+    overall = table[table["fold"] == -1]
+    best = overall[overall["median_m"] == overall["median_m"].min()]["smoothing"].max()
+    return float(best), table
+
+
+def name_teams(pairs: pd.DataFrame) -> dict[tuple[str, int], str]:
+    """Per half, the naming of clusters 0 and 1 after the GSR sides that agrees with more
+    of the matched pairs (cluster 0 is ``left`` on a tie)."""
+    names: dict[tuple[str, int], str] = {}
+    matched = pairs[(pairs["kind"] == "pair") & (pairs["team"] >= 0)]
+    for half in pairs["half"].unique():
+        own = matched[matched["half"] == half]
+        straight = int(((own["team"] == 0) == (own["side"] == SIDES[0])).sum())
+        flip = len(own) - straight
+        first, second = SIDES if straight >= flip else SIDES[::-1]
+        names[(str(half), 0)], names[(str(half), 1)] = first, second
+    return names
+
+
+def team_purity(pairs: pd.DataFrame, names: Mapping[tuple[str, int], str]) -> float:
+    """Share of matched pairs with a team whose named cluster is the player's GSR side."""
+    matched = pairs[(pairs["kind"] == "pair") & (pairs["team"] >= 0)]
+    named = [names[(str(h), int(t))] for h, t in zip(matched["half"], matched["team"], strict=True)]
+    return float(np.mean(np.array(named) == matched["side"].to_numpy())) if named else np.nan
+
+
+def pitch_control_rows(
+    feet: pd.DataFrame,
+    gsr: pd.DataFrame,
+    names: Mapping[tuple[str, int], str],
+    grid: PitchGrid,
+    cfg: PitchControlConfig,
+    margin_m: float,
+) -> pd.DataFrame:
+    """Per frame, the control of side ``left`` from the detections against the one from
+    the GSR players: ``half, frame, mae_grid, mae_box_left, mae_box_right, share_diff``
+    (absolute differences; the share is the mean control over the grid).
+
+    Args:
+        feet: one arm's detections with ``x_m``, ``y_m`` and ``team``; players only.
+        gsr: ``GSR_COLUMNS`` of the frames to score.
+    """
+    rows = []
+    feet = feet[
+        on_pitch(feet["x_m"].to_numpy(), feet["y_m"].to_numpy(), margin_m) & (feet["team"] >= 0)
+    ]
+    feet_by = {k: f for k, f in feet.groupby(["half", "frame"])}
+    for (half, frame), g in gsr.groupby(["half", "frame"]):
+        ref = control_surface(
+            g.loc[g["side"] == SIDES[0], ["x_m", "y_m"]].to_numpy(float),
+            g.loc[g["side"] == SIDES[1], ["x_m", "y_m"]].to_numpy(float),
+            grid,
+            cfg,
+        )
+        f = feet_by.get((half, frame), pd.DataFrame(columns=["x_m", "y_m", "team"]))
+        side = np.array([names[(str(half), int(t))] for t in f["team"]], dtype=object)
+        xy = f[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
+        own = control_surface(xy[side == SIDES[0]], xy[side == SIDES[1]], grid, cfg)
+        diff = np.abs(own - ref)
+        rows.append(
+            (
+                half,
+                int(frame),
+                float(diff.mean()),
+                float(diff[grid.box_left].mean()),
+                float(diff[grid.box_right].mean()),
+                float(abs(own.mean() - ref.mean())),
+            )
+        )
+    return pd.DataFrame(
+        rows, columns=["half", "frame", "mae_grid", "mae_box_left", "mae_box_right", "share_diff"]
+    )
+
+
+def team_score_rows(
+    purity_of: Mapping[str, float], control_of: Mapping[str, pd.DataFrame]
+) -> list[dict[str, object]]:
+    """Results rows per arm: team purity, and the median and 90th percentile over the
+    frames of each Pitch Control difference."""
+    rows: list[dict[str, object]] = []
+    for arm, purity in purity_of.items():
+        rows.append({"check": "teams", "variant": arm, "metric": "purity", "value": purity})
+        frames = control_of[arm]
+        for column in ("mae_grid", "mae_box_left", "mae_box_right", "share_diff"):
+            for label, q in (("median", 0.5), ("p90", 0.9)):
+                rows.append(
+                    {
+                        "check": "pitch_control",
+                        "variant": arm,
+                        "metric": f"pc_{column}_{label}",
+                        "value": float(frames[column].quantile(q)),
+                    }
+                )
+    return rows
+
+
+@dataclass(frozen=True)
+class GsrFit:
+    """Step 2b: a spline fitted to MOT feet against the GSR positions (``calibration.gsr_fit``).
+
+    Attributes:
+        mot: MOT file, relative to the match directory.
+        half: the half the MOT boxes belong to.
+        offset: MOT frame ``m`` is video and GSR frame ``m + 1 + offset`` (step 1b).
+        every: every this many MOT frames are fitted on.
+        smoothings: candidates of the cross-validation.
+        folds: contiguous blocks of fit frames held out in turn.
+        score_after_frame: frames of ``half`` up to this one are not scored.
+    """
+
+    mot: Path
+    half: str
+    offset: int
+    every: int
+    smoothings: tuple[float, ...]
+    folds: int
+    score_after_frame: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> GsrFit:
+        return cls(
+            mot=Path(d["mot"]),
+            half=str(d["half"]),
+            offset=int(d["offset"]),
+            every=int(d["every"]),
+            smoothings=tuple(float(s) for s in d["smoothings"]),
+            folds=int(d["folds"]),
+            score_after_frame=int(d["score_after_frame"]),
+        )
+
+
 @dataclass(frozen=True)
 class PanoramaPositionsConfig:
     """The ``panorama_positions`` section and its scoring.
@@ -359,6 +606,9 @@ class PanoramaPositionsConfig:
         within_m: recall is reported within each of these distances.
         thirds_m: the two cuts of the pitch thirds in x.
         results_dir: directory of the eval results tables.
+        gsr_fit: step 2b's arm, or None.
+        teams: step 3: teams of the detections and Pitch Control, by the team stage and
+            the Pitch Control model of ``pipeline_config``.
     """
 
     name: str
@@ -384,6 +634,8 @@ class PanoramaPositionsConfig:
     within_m: tuple[float, ...]
     thirds_m: tuple[float, float]
     results_dir: Path
+    gsr_fit: GsrFit | None = None
+    teams: bool = False
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaPositionsConfig:
@@ -416,6 +668,8 @@ class PanoramaPositionsConfig:
             within_m=tuple(float(v) for v in score["within_m"]),
             thirds_m=(low, high),
             results_dir=Path(score["results_dir"]),
+            gsr_fit=GsrFit.from_dict(c["gsr_fit"]) if "gsr_fit" in c else None,
+            teams=bool(p.get("teams", False)),
         )
         if not cfg.halves or cfg.every < 1 or cfg.span < 1 or low >= high:
             raise ValueError("panorama_positions: halves, frames, timing and thirds must be set")
@@ -434,3 +688,18 @@ class PanoramaPositionsConfig:
     @property
     def timing(self) -> Path:
         return self.out_dir / "timing.json"
+
+    @property
+    def fit_pairs(self) -> Path:
+        return self.out_dir / "gsr_fit_pairs.parquet"
+
+    @property
+    def fit_card(self) -> Path:
+        return self.out_dir / "gsr_fit.json"
+
+    def frames_of(self, half: str, last_frame: int) -> list[int]:
+        """The scored frames of a half."""
+        frames = scored_frames(last_frame, self.every, self.span)
+        if self.gsr_fit is not None and half == self.gsr_fit.half:
+            frames = [f for f in frames if f > self.gsr_fit.score_after_frame]
+        return frames

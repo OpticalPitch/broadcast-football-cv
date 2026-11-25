@@ -5,7 +5,9 @@ and onwards, 1-based. Nothing downstream knows whether a clip came from SoccerNe
 from a file. By default one config entry is one continuous camera shot. With a
 ``videos.shots`` section (A6) the file is cut into shots first (``bfcv.shots``) and an
 entry gives one clip per main-camera shot; ``anchor_frame`` names the dead-ball frame
-that becomes frame 1 of the clip.
+that becomes frame 1 of the clip. With ``videos.fps`` (E1) the frames are resampled to
+that rate on extraction, nearest frame, so the frame-based settings of the chain (set
+for 25 fps) hold for a file of any rate; frame 1 stays the first frame of the range.
 
 Video files stay outside the repo; their directory comes from ``VIDEO_LOCAL_DIR`` in
 ``.env``.
@@ -14,6 +16,7 @@ Video files stay outside the repo; their directory comes from ``VIDEO_LOCAL_DIR`
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -157,6 +160,9 @@ class VideoRunConfig:
         jpeg_quality: quality of the written frames, 1 to 100.
         calibration: settings of the live TVCalib run.
         shots: shot segmentation of every file, None for one shot per entry.
+        fps: frame rate the clips are written at, None for the rate of each file.
+            Ranges in the config (``start_s``, ``anchor_frame``, shots) stay in the
+            file's own seconds and frames.
     """
 
     clips: tuple[VideoClip, ...]
@@ -165,6 +171,7 @@ class VideoRunConfig:
     jpeg_quality: int
     calibration: TVCalibRunConfig
     shots: VideoShots | None = None
+    fps: float | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any], actions: Sequence[str]) -> VideoRunConfig:
@@ -177,6 +184,7 @@ class VideoRunConfig:
             jpeg_quality=int(v["jpeg_quality"]),
             calibration=TVCalibRunConfig.from_dict(d["calibration"]),
             shots=VideoShots.from_dict(v["shots"]) if "shots" in v else None,
+            fps=None if v.get("fps") is None else float(v["fps"]),
         )
         if not cfg.clips:
             raise ValueError("videos.clips must name at least one clip")
@@ -190,6 +198,8 @@ class VideoRunConfig:
                 raise ValueError(
                     f"{c.clip_id}: action_class must be one of {[*actions, NO_ACTION]}"
                 )
+        if cfg.fps is not None and cfg.fps <= 0:
+            raise ValueError("videos.fps must be positive")
         if not 1 <= cfg.jpeg_quality <= 100:
             raise ValueError("videos.jpeg_quality must be between 1 and 100")
         if cfg.shots is not None:
@@ -248,17 +258,40 @@ def frame_range(info: VideoInfo, start_s: float, end_s: float | None) -> tuple[i
     return first, last
 
 
+def resample_indices(first: int, last: int, fps_in: float, fps_out: float) -> list[int]:
+    """0-based frames of a file that make up ``[first, last)`` at another frame rate.
+
+    Output frame ``k`` (0-based) lies ``k / fps_out`` seconds after frame ``first`` and
+    takes the nearest frame of the file, ties to the later one. ``first`` is always the
+    first frame; at a higher output rate a frame of the file can repeat.
+
+    Args:
+        first, last: 0-based first frame and one past the last frame of the file.
+        fps_in: frame rate of the file.
+        fps_out: frame rate to write at.
+    """
+    if fps_in <= 0 or fps_out <= 0:
+        raise ValueError("frame rates must be positive")
+    ratio = fps_in / fps_out
+    picks: list[int] = []
+    k = 0
+    while (pick := first + math.floor(k * ratio + 0.5)) < last:
+        picks.append(pick)
+        k += 1
+    return picks
+
+
 def _write_frames(
     path: Path,
     clip_dir: Path,
-    first: int,
-    last: int,
+    picks: Sequence[int],
     source: dict[str, Any],
     jpeg_quality: int,
     empty: str,
 ) -> int:
-    """Write the 0-based frames ``first .. last - 1`` of a file as ``img1/000001.jpg``
-    and onwards, unless ``source`` says the directory already holds them.
+    """Write the 0-based frames ``picks`` of a file, ascending, as ``img1/000001.jpg``
+    and onwards, unless ``source`` says the directory already holds them. A frame named
+    twice is written twice.
 
     Frames are decoded in order from the start of the file, not by seeking, so the same
     file always gives the same frames.
@@ -269,7 +302,7 @@ def _write_frames(
     marker = clip_dir / SOURCE_FILE
     if marker.is_file():
         done = json.loads(marker.read_text())
-        if {k: done.get(k) for k in source} == source:
+        if {k: v for k, v in done.items() if k != "n_written"} == source:
             return int(done["n_written"])
 
     frames_dir = clip_dir / FRAMES_DIR
@@ -279,17 +312,18 @@ def _write_frames(
     marker.unlink(missing_ok=True)
     capture = cv2.VideoCapture(str(path))
     n_written = 0
+    i = 0
     try:
-        for index in range(last):
+        for index in range(picks[-1] + 1 if picks else 0):
             ok, image = capture.read()
             if not ok:
                 break
-            if index < first:
-                continue
-            n_written += 1
-            target = frame_path(clip_dir, n_written)
-            if not cv2.imwrite(str(target), image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality]):
-                raise ValueError(f"cannot write {target}")
+            while i < len(picks) and picks[i] == index:
+                n_written += 1
+                i += 1
+                target = frame_path(clip_dir, n_written)
+                if not cv2.imwrite(str(target), image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality]):
+                    raise ValueError(f"cannot write {target}")
     finally:
         capture.release()
     if n_written == 0:
@@ -298,8 +332,23 @@ def _write_frames(
     return n_written
 
 
+def _picks_and_source(
+    info: VideoInfo, first: int, last: int, fps: float | None
+) -> tuple[Sequence[int], dict[str, Any]]:
+    """The frames to write and what the card records about the rate; nothing is added
+    to the card without resampling, so clip directories written before stay valid."""
+    if fps is None:
+        return range(first, last), {}
+    return resample_indices(first, last, info.fps, fps), {"fps_out": fps}
+
+
 def extract_frames(
-    path: Path, clip_dir: Path, start_s: float, end_s: float | None, jpeg_quality: int
+    path: Path,
+    clip_dir: Path,
+    start_s: float,
+    end_s: float | None,
+    jpeg_quality: int,
+    fps: float | None = None,
 ) -> int:
     """Write the frames of ``[start_s, end_s)`` as ``img1/000001.jpg`` and onwards.
 
@@ -312,6 +361,7 @@ def extract_frames(
         clip_dir: directory of the clip; gets ``img1/`` and ``source.json``.
         start_s, end_s: the range in seconds; ``end_s`` None for the end of the file.
         jpeg_quality: 1 to 100.
+        fps: frame rate to write at (``resample_indices``), None for the file's own.
 
     Returns:
         Number of frames in the clip directory.
@@ -321,6 +371,7 @@ def extract_frames(
     """
     info = probe(path)
     first, last = frame_range(info, start_s, end_s)
+    picks, rate = _picks_and_source(info, first, last, fps)
     source = {
         "file": str(path),
         "bytes": path.stat().st_size,
@@ -328,13 +379,19 @@ def extract_frames(
         "end_s": end_s,
         "jpeg_quality": jpeg_quality,
         **asdict(info),
+        **rate,
     }
     empty = f"no frame between {start_s} s and {end_s} s in {path}"
-    return _write_frames(path, clip_dir, first, last, source, jpeg_quality, empty)
+    return _write_frames(path, clip_dir, picks, source, jpeg_quality, empty)
 
 
 def extract_frame_range(
-    path: Path, clip_dir: Path, first_frame: int, last_frame: int | None, jpeg_quality: int
+    path: Path,
+    clip_dir: Path,
+    first_frame: int,
+    last_frame: int | None,
+    jpeg_quality: int,
+    fps: float | None = None,
 ) -> int:
     """Write the frames ``first_frame .. last_frame`` of a file as ``img1/000001.jpg``
     and onwards, so ``first_frame`` becomes frame 1 of the clip.
@@ -348,6 +405,7 @@ def extract_frame_range(
         first_frame: 1-based first frame.
         last_frame: 1-based last frame, inclusive; None for the end of the file.
         jpeg_quality: 1 to 100.
+        fps: frame rate to write at (``resample_indices``), None for the file's own.
 
     Returns:
         Number of frames in the clip directory.
@@ -359,6 +417,7 @@ def extract_frame_range(
         raise ValueError("first_frame must be at least 1 and last_frame not before it")
     info = probe(path)
     last = info.n_frames if last_frame is None else min(info.n_frames, last_frame)
+    picks, rate = _picks_and_source(info, first_frame - 1, last, fps)
     source = {
         "file": str(path),
         "bytes": path.stat().st_size,
@@ -366,9 +425,10 @@ def extract_frame_range(
         "last_frame": last_frame,
         "jpeg_quality": jpeg_quality,
         **asdict(info),
+        **rate,
     }
     empty = f"no frame between frame {first_frame} and frame {last_frame} in {path}"
-    return _write_frames(path, clip_dir, first_frame - 1, last, source, jpeg_quality, empty)
+    return _write_frames(path, clip_dir, picks, source, jpeg_quality, empty)
 
 
 def plan_clips(clip: VideoClip, shots: Sequence[Shot] | None) -> tuple[list[ClipCut], list[str]]:

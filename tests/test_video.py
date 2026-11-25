@@ -38,6 +38,7 @@ from bfcv.video import (
     frame_range,
     plan_clips,
     probe,
+    resample_indices,
     video_root,
 )
 
@@ -460,3 +461,62 @@ def test_plan_clips_starts_an_anchored_clip_on_its_anchor() -> None:
         VideoClip("x", Path("a.mp4"), 0.0, None, "Corner", "video", 999), shots
     )
     assert cuts == [] and "past the last frame" in skipped[0]
+
+
+def _write_video_at(path: Path, n_frames: int, fps: float) -> None:
+    """Frame i has brightness 5 * i + 10, so up to 49 frames are told apart."""
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (WIDTH, HEIGHT))
+    assert writer.isOpened()
+    for i in range(n_frames):
+        writer.write(np.full((HEIGHT, WIDTH, 3), 5 * i + 10, dtype=np.uint8))
+    writer.release()
+
+
+def _file_frame(clip_dir: Path, frame: int) -> int:
+    """The 0-based frame of the file a clip frame was taken from, by its brightness."""
+    return round((cv2.imread(str(frame_path(clip_dir, frame))).mean() - 10) / 5)
+
+
+def test_resample_indices_takes_the_nearest_frame_from_the_first() -> None:
+    assert resample_indices(4, 14, 50.0, 25.0) == [4, 6, 8, 10, 12]
+    assert resample_indices(0, 8, 30.0, 25.0) == [0, 1, 2, 4, 5, 6, 7]
+    assert resample_indices(3, 9, 25.0, 25.0) == list(range(3, 9))
+    # A slower file than the output repeats a frame now and then.
+    assert resample_indices(0, 14, 24.0, 25.0) == list(range(13)) + [12, 13]
+    assert resample_indices(5, 5, 50.0, 25.0) == []
+    with pytest.raises(ValueError, match="positive"):
+        resample_indices(0, 5, 0.0, 25.0)
+
+
+def test_extract_frame_range_resamples_with_the_anchor_on_frame_one(tmp_path: Path) -> None:
+    video = tmp_path / "a.avi"
+    _write_video_at(video, 40, 50.0)
+    clip_dir = tmp_path / "clip"
+    # File frames 7 to 30 (1-based) at 50 fps, written at 25 fps: every second frame.
+    assert extract_frame_range(video, clip_dir, 7, 30, 95, fps=25.0) == 12
+    assert [_file_frame(clip_dir, k) for k in range(1, 13)] == list(range(6, 30, 2))
+    card = json.loads((clip_dir / "source.json").read_text())
+    assert card["fps_out"] == 25.0 and card["fps"] == pytest.approx(50.0)
+    # The same range at the file's own rate is another clip and rewrites the directory.
+    assert extract_frame_range(video, clip_dir, 7, 30, 95) == 24
+    assert "fps_out" not in json.loads((clip_dir / "source.json").read_text())
+
+
+def test_extract_frames_resamples_a_range_in_seconds(tmp_path: Path) -> None:
+    video = tmp_path / "a.avi"
+    _write_video_at(video, 30, 30.0)
+    clip_dir = tmp_path / "clip"
+    # 0.2 s to 0.6 s of a 30 fps file is frames 6 to 17; at 25 fps, 10 frames.
+    assert extract_frames(video, clip_dir, 0.2, 0.6, 95, fps=25.0) == 10
+    assert [_file_frame(clip_dir, k) for k in range(1, 11)] == [6, 7, 8, 10, 11, 12, 13, 14, 16, 17]
+
+
+def test_a_video_config_reads_and_checks_its_frame_rate() -> None:
+    clips = [{"clip_id": "a", "file": "a.mp4"}]
+    assert VideoRunConfig.from_dict(_video_sections(clips), ["Corner"]).fps is None
+    sections = _video_sections(clips)
+    sections["videos"]["fps"] = 25
+    assert VideoRunConfig.from_dict(sections, ["Corner"]).fps == 25.0
+    sections["videos"]["fps"] = 0
+    with pytest.raises(ValueError, match="videos.fps must be positive"):
+        VideoRunConfig.from_dict(sections, ["Corner"])

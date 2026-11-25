@@ -1615,7 +1615,12 @@ def _run_video(name: str, raw: Mapping[str, Any]) -> int:
             try:
                 if cut is None:
                     n_frames = extract_frames(
-                        root / v.file, clip_dir, v.start_s, v.end_s, video.jpeg_quality
+                        root / v.file,
+                        clip_dir,
+                        v.start_s,
+                        v.end_s,
+                        video.jpeg_quality,
+                        video.fps,
                     )
                 else:
                     n_frames = extract_frame_range(
@@ -1624,18 +1629,21 @@ def _run_video(name: str, raw: Mapping[str, Any]) -> int:
                         cut.first_frame,
                         cut.last_frame,
                         video.jpeg_quality,
+                        video.fps,
                     )
             except (OSError, ValueError) as e:
                 print(f"bfcv run: {v.clip_id}: {e}", file=sys.stderr)
                 return 1
             clip = video_clip_info(v, clip_dir)
             clips.append(clip)
+            fps = info.fps if video.fps is None else video.fps
+            resampled = "" if video.fps is None else f" (file {info.fps:.2f} fps)"
             print(
                 f"  {v.clip_id}: {n_frames} frames, {info.width_px}x{info.height_px}, "
-                f"{info.fps:.2f} fps, action {v.action_class}",
+                f"{fps:.2f} fps{resampled}, action {v.action_class}",
                 flush=True,
             )
-            if cfg.ball_track is not None and abs(info.fps - cfg.ball_track.fps) > 0.01:
+            if cfg.ball_track is not None and abs(fps - cfg.ball_track.fps) > 0.01:
                 print(
                     f"  {v.clip_id}: note, the ball track is set for {cfg.ball_track.fps} fps",
                     flush=True,

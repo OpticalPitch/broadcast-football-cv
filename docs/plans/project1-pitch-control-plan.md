@@ -514,9 +514,18 @@ Step 3b, the result (same 131 frames, 3,891 boxes, positions and timing as step 
 - **Pitch Control: the expectation fails** (0.25 per grid point against about 0.1 expected), and the reason is the 15% left, read after the run: with only the matched detections and their own clusters the difference is still 0.244, so it is not the false detections. About three of 22 players a frame on the wrong side turn the control around each of them. With every matched player on the right side it was 0.030 (step 3). Pitch Control needs teams near 100% right, not 85%.
 - **Why the frames alone cannot get there:** the scored frames are 40 s apart, so every box is clustered alone, on a torso band of about 10 by 12 px. The thesis and the pipeline label a player once per track, by the consensus of all its frames; that is what is missing here, not a better colour feature.
 
-**Next, proposed, the owner's to decide (not run):**
+**Next, proposed, confirmed by the owner on 2026-11-26 ("dann 3c wie vorgeschlagen"):**
 - **Step 3c, teams by track:** around each scored frame, track the tiled player boxes over a window (for example 2 s before and after, 101 frames, the standalone ByteTrack of `l1_rfdetr_medium_a6`), cluster with the `hsv` stage as in step 3b, and give each box of the scored frame the consensus label of its track. Everything else as in step 3b. Cost: about 100 times the detector calls of step 3b, unless the window is sampled (every 5th frame: 21 frames per scored frame, about 20 times, some hours on CPU).
 - **With it, or instead:** the per-frame purity and Pitch Control of step 3b are the honest number for a single still frame on this camera; a product that shows Pitch Control on live play would run on tracks anyway.
+
+**Step 3c as built, fixed before its run** (config `st2_teams_track`, run kind `panorama_positions` with `teams.by_track`; details the assistant's under the owner's go):
+
+- **Everything of step 3b's `hsv` arm** (frames, detector, the three calibration arms, the thesis torso band and KMeans with k = 3, majority naming, purity, Pitch Control) except how a box of a scored frame gets its cluster.
+- **Window:** for each scored frame *f*, the frames *f* - 50, *f* - 45, ..., *f* + 50 of its half (21 frames, 4 s). The tiled detector runs on each; the boxes of frame *f* are the same as in step 3b.
+- **Tracks:** a fresh standalone ByteTrack per window, the `detector.tracker` section of `l1_rfdetr_medium_a6` as it stands but `frame_rate: 5` (the sampled rate, so its lost-track buffer means the same time), frames in order. A box of frame *f* that ByteTrack leaves without a track is a track of its own.
+- **Teams:** per row of the player class in every window frame, the thesis torso HSV (`bfcv.team.jersey_hsv`); per half, `bfcv.team.fit_global_kmeans` on the mean HSV of every track (the thesis stage's own steps, with tracks now spanning the window); each box of frame *f* takes its track's cluster.
+- **Cost:** 2,751 frames through the tiled detector (21 times step 3b's), about 1.5 h on CPU.
+- **Expectation, no rule:** purity above step 3b's 0.85, and Pitch Control from `gsr_fit` nearer the 0.03 that right teams give than the 0.25 of step 3b.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: steps 0, 1, 1b, 2, 2b and 3 done (2026-11-25).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0 to 3b done, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -494,6 +494,29 @@ Step 3, the result (`outputs/eval/st2_pitch_control__04a77867ca18.parquet`; same
 - **Released GSR files declare 3840 by 1504 for every match** (132831's size); the pitch lines inside are normalised by it. The code here reads neither, but anything that does must rescale.
 - **The dataset's own split** (provisional in its baseline configs, "matches the SoccerTrack Challenge 2025 test split"): train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. Proposed for the labelling plan, the owner's to set: take it as it is, so numbers stay comparable with the dataset's baselines. Against it: one of the two test matches (132831) has a different camera geometry and labels made through a broken calibration, so its image-side numbers would test the labels, not the model. An alternative: test on 128057 and 132877 (both of the common geometry), 132831 left out until its GSR is regenerated.
 - **What step 0 still has to read per match once fetched:** frame counts and the alignment of MOT to GSR (step 1b found *d* = 1 on 117093, not the obvious 0), the team kits (step 3), the club names in the tracker XML (117093 is one club's two teams).
+- **Owner decision, 2026-11-26: the dataset's split is taken as it is** ("Split übernehmen wie vorgeschlagen"): train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. It is the split of the dataset's baseline configs and of the SoccerTrack Challenge 2025 test set, so numbers stay comparable with the dataset's own. Known with it, a reading and not a rule: 132831's released calibration is broken and its GSR image boxes were made through it, so numbers on its image side (boxes, anything scored in pixels) measure those labels as much as a model until the dataset regenerates them; its GSR pitch positions come from the tracking data and are not affected. The labelling plan and every training task use this split.
+
+- [x] Step 3b definitions fixed (owner's go of 2026-11-26, details the assistant's, written above before the runs)
+- [x] Step 3b run, numbers written here (2026-11-26, eval stamped a1154e9; `outputs/eval/st2_teams_hsv__a1154e906768.parquet`, `st2_teams_lab__a1154e906768.parquet`)
+- [x] Inventory of the other nine matches, written above (2026-11-26, from public metadata)
+
+Step 3b, the result (same 131 frames, 3,891 boxes, positions and timing as step 3; the fit chose smoothing 1,000 again):
+
+| | `hsv`, `gsr_fit` | `hsv`, `released` | `hsv`, `keypoints` | `lab`, `gsr_fit` | `lab`, `released` | step 3 (embedding), `gsr_fit` |
+|---|---|---|---|---|---|---|
+| team purity | **0.852** | **0.857** | 0.757 | 0.692 | 0.723 | 0.560 |
+| Pitch Control over the grid, median and 90th percentile | **0.254**, 0.481 | 0.265, 0.493 | 0.276, 0.499 | 0.498, 0.646 | 0.508, 0.652 | 0.437, 0.626 |
+| over the left box, median | 0.238 | 0.282 | 0.230 | 0.797 | 0.807 | 0.325 |
+| over the right box, median | **0.080** | 0.139 | 0.138 | 0.680 | 0.695 | 0.442 |
+| share of the pitch, absolute difference, median and 90th percentile | 0.186, 0.417 | 0.188, 0.425 | 0.188, 0.423 | 0.264, 0.511 | 0.255, 0.514 | 0.324, 0.487 |
+
+- **Purity: the expectation holds for `hsv`, not for `lab`.** The thesis HSV stage names 85% of the matched players right (step 3: 56%); the Lab arm 69 to 72%. Its three clusters split as k = 3 was meant to: per half two large clusters, one per side (1st half: 499 of 671 `left`, 451 of 488 `right`; 2nd half: 587 of 630 `left`, 517 of 595 `right`, for the `gsr_fit` arm's matched pairs), and a third, smaller one.
+- **Pitch Control: the expectation fails** (0.25 per grid point against about 0.1 expected), and the reason is the 15% left, read after the run: with only the matched detections and their own clusters the difference is still 0.244, so it is not the false detections. About three of 22 players a frame on the wrong side turn the control around each of them. With every matched player on the right side it was 0.030 (step 3). Pitch Control needs teams near 100% right, not 85%.
+- **Why the frames alone cannot get there:** the scored frames are 40 s apart, so every box is clustered alone, on a torso band of about 10 by 12 px. The thesis and the pipeline label a player once per track, by the consensus of all its frames; that is what is missing here, not a better colour feature.
+
+**Next, proposed, the owner's to decide (not run):**
+- **Step 3c, teams by track:** around each scored frame, track the tiled player boxes over a window (for example 2 s before and after, 101 frames, the standalone ByteTrack of `l1_rfdetr_medium_a6`), cluster with the `hsv` stage as in step 3b, and give each box of the scored frame the consensus label of its track. Everything else as in step 3b. Cost: about 100 times the detector calls of step 3b, unless the window is sampled (every 5th frame: 21 frames per scored frame, about 20 times, some hours on CPU).
+- **With it, or instead:** the per-frame purity and Pitch Control of step 3b are the honest number for a single still frame on this camera; a product that shows Pitch Control on live play would run on tracks anyway.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

@@ -718,3 +718,44 @@ def test_the_step_3e_config_is_step_3d_with_the_position_rule() -> None:
     assert cfg.teams is not None and cfg.teams.keeper_area is not None
     assert (cfg.teams.keeper_area.depth_m, cfg.teams.keeper_area.width_m) == (16.5, 40.32)
     assert area == {"depth_m": 16.5, "width_m": 40.32}
+
+
+def test_teams_from_gsr_give_each_matched_box_its_players_side() -> None:
+    from bfcv.soccertrack_positions import gsr_teams
+
+    feet = pd.DataFrame(
+        {
+            "half": "1st",
+            "frame": 1,
+            "x_m": [3.0, 104.0, 50.0],
+            "y_m": [34.0, 30.0, 34.0],
+            "team": [1, 1, 1],  # a team stage's clusters, replaced
+        }
+    )
+    pairs = pd.DataFrame(
+        {
+            "kind": ["pair", "pair", "false"],
+            "half": "1st",
+            "frame": 1,
+            "side": ["left", "right", None],
+            "x_m": [3.0, 104.0, 50.0],
+            "y_m": [34.0, 30.0, 34.0],
+        }
+    )
+    assert gsr_teams(feet, pairs)["team"].tolist() == [0, 1, -1]
+
+
+def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables() -> None:
+    from bfcv.soccertrack_positions import TeamStage
+
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
+    gk = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    assert raw["panorama_positions"].pop("teams") == {"stage": "gsr"}
+    gk["panorama_positions"].pop("teams")
+    assert raw == gk  # the same frames, boxes and tables
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
+    cfg = PanoramaPositionsConfig.from_dict("st2_teams_gsr", raw)
+    assert cfg.teams is not None and cfg.teams.stage == "gsr"
+    assert cli._run_panorama_positions(cfg) == 1  # refused before anything is read
+    with pytest.raises(ValueError, match="no other key"):
+        TeamStage.from_value({"stage": "gsr", "n_clusters": 2})

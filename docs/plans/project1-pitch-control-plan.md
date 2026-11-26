@@ -720,6 +720,16 @@ On the keypoints (in sample for the three keypoint arms, leave-one-out next to i
 - **Then step 4 on the train and val matches** once fetched, as fixed, to see whether the disagreement is this match's or the dataset's.
 - **`refit` is dropped** from later runs only by an owner decision; as fixed it stays in the train and val run.
 
+**The arbiter, confirmed by the owner on 2026-11-26 ("dann Klickwerkzeug einrichten"); as built, fixed before the clicks** (config `st2_marks_117093`, `bfcv click st2_marks_117093 117093` to click, `bfcv eval st2_marks_117093` to compare; `bfcv/soccertrack_marks.py`; details the assistant's under the owner's go):
+
+- **Marks:** 19 pitch marks the owner can see, each with its pitch point: the centre spot, the halfway line's ends and its two crossings with the centre circle, the four corners, the four penalty area corners on the pitch, the four goal area corners on the pitch, and both penalty spots. The penalty spots are not among the released keypoints: they test the arms on points no arm was fitted on.
+- **Clicking:** on frames 15,000, 30,000 and 45,000 of the 1st half (the rig is fixed, so a mark is the same pixel on every frame; another frame helps only where a player hides it). Frames are read by seeking, which can land a few frames off; for a fixed rig that does not move a mark. The whole frame is shown scaled, a click opens a magnified window around it, a click there places the mark to the pixel. **The released keypoints are not drawn**, so the clicks are independent of them. A mark the owner cannot see is skipped. The clicks go to `data/clicks/soccertrack_117093_marks.csv` (the owner's hand labels, gitignored, as the ball clicks).
+- **Compared:** for each mark among the keypoints, the pixel distance from the click to the released keypoint. For every mark, where each arm puts the click on the pitch against the mark's pitch point (distance and signed x and y): `released`, `keypoints`, `refit_tps` (as fitted in step 4) and `gsr_fit` (rebuilt from step 4's tables). Medians over all marks and by group (as in step 4, the penalty spots their own group).
+- **How it is read, fixed before the clicks:** if the clicks lie within a few pixels of the keypoints and `keypoints` puts the clicks within about 0.5 m, the keypoints are right in the image; `gsr_fit`'s distance on the clicks is then the disagreement of GSR with the picture, measured without the dataset's keypoints. If the clicks are far from the keypoints, the keypoints are the problem and step 4 is read again with the clicks in their place. No bound: this is a reading.
+
+- [ ] The marks clicked (owner)
+- [ ] The comparison, numbers written here
+
 
 ## A6: detector fine-tune on event clips (2026-11-16)
 

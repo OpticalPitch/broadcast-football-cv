@@ -1,0 +1,45 @@
+# A5, SoccerTrack v2 step 3b, arm hsv (Project 1 plan, A5, "SoccerTrack v2"): step 3 with
+# the team stage replaced by the thesis torso HSV KMeans (team section of
+# thesis_baseline), clusters named by majority. Confirmed by the
+# owner on 2026-11-26. SoccerTrack v2 is CC BY 4.0 (docs/licensing.md); the S2 weights are
+# research only. Nothing from the footage is committed.
+panorama_positions:
+  match_dir: soccertrack_v2/117093  # under VIDEO_LOCAL_DIR, as fetched by the owner
+  halves:
+    - {name: 1st, video: 117093_panorama_1st_half.mp4, gsr: 117093_1st-002.json}
+    - {name: 2nd, video: 117093_panorama_2nd_half.mp4, gsr: 117093_2nd-001.json}
+  roles: [player, goalkeeper]  # the GSR roles scored (the files hold no others)
+  frames: {every: 1000}  # as step 2, less the fit frames: 61 + 70
+  calibration:  # released files, relative to the match directory; rvecs/tvecs never loaded
+    intrinsics: raw/117093_camera_intrinsics.npz  # K, D, Knew read only
+    homography: raw/117093_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    keypoints: raw/117093_keypoints.json  # 65 pitch points with their video pixel
+    smoothing: 1.0  # thin-plate spline of the keypoints arm
+    gsr_fit:  # step 2b: arm gsr_fit
+      mot: mot/117093.txt  # MOT boxes, frames 0 to 5975
+      half: 1st  # the half the MOT boxes belong to (step 1)
+      offset: 1  # MOT frame m is video and GSR frame m + 1 + 1 (step 1b)
+      every: 25  # MOT frames 0, 25, ..., 5975: 240 fit frames
+      smoothings: [0.1, 1, 10, 100, 1000]  # chosen by cross-validation, ties to the larger
+      folds: 5  # contiguous blocks of fit frames
+      score_after_frame: 6000  # 1st half frames up to 6000 are not scored: 7000 to 67000
+  timing:  # GSR frame f is taken as video frame f; checked before scoring
+    arm: keypoints  # its matched pairs check the timing
+    span: 5  # GSR velocity between frames f - 5 and f + 5
+    min_speed_m: 0.05  # metres per frame; slower players are left out of the check
+    max_slope_frames: 2  # the run stops if the slope is larger in size
+  pipeline_config: configs/l1_rfdetr_medium_a6.yaml  # player detector and Pitch Control
+  teams:  # step 3b: teams per half, each box its own track; clusters named by majority
+    stage: hsv  # hsv_kmeans of team_config, as it stands
+    team_config: configs/thesis_baseline.yaml  # torso band x 0.25-0.75, y 0.15-0.45; k = 3, seed 42
+  device: cpu
+  tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}  # the tiles arm of step 1
+  player_class: 0  # goalkeepers are merged into players; referees left out
+  out_dir: outputs/st2_teams_hsv
+
+score:
+  pitch_margin_m: 2  # detections outside the pitch grown by this are left out
+  max_match_m: 3  # Hungarian on pitch distance, no pair over this
+  within_m: [1, 2, 3]
+  thirds_m: [35, 70]  # pitch thirds in x
+  results_dir: outputs/eval

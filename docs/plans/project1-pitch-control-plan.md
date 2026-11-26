@@ -462,9 +462,38 @@ Step 3, the result (`outputs/eval/st2_pitch_control__04a77867ca18.parquet`; same
 - **The kits themselves differ.** Read after the run on 5 frames of the 2nd half (torso band of the matched boxes, about 10 by 12 px): the `left` players' kits are light and pale (Lab L 154, HSV saturation 88), the `right` players' dark and saturated (L 106, saturation 168), about two standard deviations apart. So a plain colour feature could separate them; the embedding stage on crops this small does not.
 - **What the positions alone are worth, read after the run, not a result of the round:** with each matched detection given its player's GSR side (unmatched ones left out, which favours this read), Pitch Control from `gsr_fit` differs from GSR's by 0.030 per grid point (median; 0.055 at the 90th percentile), 0.000 and 0.001 in the boxes, and the share of the pitch by 0.007. `released`: 0.097, 0.149 in the left box, share 0.036. So on this rig, once teams are right, positions good to under a metre give Pitch Control close to the ground truth's; the team stage is what stands in the way.
 
-**Next, proposed, the owner's to decide (not run):**
+**Next, proposed, confirmed by the owner on 2026-11-26 ("dann 3b und Inventur wie vorgeschlagen"):**
 - **Step 3b, a team stage that sees colour on small crops:** the same round with the thesis team stage (`hsv_kmeans`, torso HSV and KMeans, already in `bfcv/team.py`) in place of the embedding stage, everything else as fixed for step 3. Optionally a third arm: KMeans on the mean Lab colour of the torso band.
 - **Inventory of the other nine matches** (step 0 for each), so the split by match for the labelling plan can be set.
+
+**Step 3b as built, fixed before its run** (configs `st2_teams_hsv` and `st2_teams_lab`, run kind `panorama_positions` with a `teams` section naming the stage; details the assistant's under the owner's go):
+
+- **Everything of step 3** (frames, detector, the three calibration arms, purity, Pitch Control and its model) except the team stage and how clusters are named.
+- **Arm `hsv`:** the team section of `configs/thesis_baseline.yaml` as it stands (`hsv_kmeans`: mean HSV of the torso band, x 0.25 to 0.75 and y 0.15 to 0.45 of the box; KMeans with k = 3, the thesis value, seed 42), each box its own track, fitted once per half.
+- **Arm `lab`:** the same torso band and KMeans settings, on the mean CIE Lab colour of the band (OpenCV's 8-bit Lab) in place of HSV. Own code in `bfcv/soccertrack_positions.py`, not a change to `bfcv/team.py`.
+- **Naming, for both arms:** each cluster is named after the GSR side most of its matched pairs (within 3 m) have, per half and calibration arm; a cluster with no matched pair is left out, and so are its boxes. With three clusters two can carry the same side; that is the point of k = 3 (a third cluster for goalkeepers and odd crops).
+- **Expectation, no rule:** purity of at least 0.8 for one of the two arms (the kits are about two standard deviations apart in lightness and saturation, read after step 3), and with it Pitch Control from `gsr_fit` within about 0.1 per grid point of GSR's.
+
+**Inventory of the other nine matches, read 2026-11-26.** From public metadata only: the dataset's GitHub repo at commit a752d29 (`docs/matches.json`, `docs/calibration-findings.md`, `docs/ground_truth_creation.md`, the baseline configs) and the file listing of the Hugging Face copy (file names and sizes; the files themselves are gated, the owner has no access, nothing was downloaded). Step 0 in full, which reads the files, is for the matches the owner fetches.
+
+| Match | Split in the dataset's baselines | Video, per half | Calibration RMS (repo, 2026-08) | MOT boxes (file size; 117093's 6.22 MB is 5,976 frames) | Notes |
+|---|---|---|---|---|---|
+| 117092 | train | 3840 by 1906 (from the map size), 6.7 GB | **30.6 px**, the worst | 6.25 MB | other camera geometry; its calibration is three times 117093's error |
+| 117093 | train | 4096 by 1080, 3.3 to 3.5 GB | 8.6 px | 6.22 MB | in hand, steps 0 to 3 |
+| 118575 | train | 4096 by 1080, 3.6 GB | 10.0 px | 6.12 MB | |
+| 118576 | train | 4096 by 1080, 3.6 GB | 9.9 px | 6.23 MB | |
+| 118577 | train | 4096 by 1080, 3.6 GB | 9.4 px | 6.25 MB | |
+| 118578 | val | 4096 by 1080, 3.5 GB | 9.7 px | **4.54 MB** | fewer MOT boxes than the others (about three quarters) |
+| 128057 | **test** (SoccerTrack Challenge 2025) | 4096 by 1080, 3.3 to 3.5 GB | 9.3 px | 6.22 MB | |
+| 128058 | train | 4096 by 1080, 3.3 to 3.4 GB | 9.4 px | 6.21 MB | |
+| 132831 | **test** (SoccerTrack Challenge 2025) | 3840 by 1504 (from the map size), 6.8 to 6.9 GB | **18.1 px after a fix** | 6.23 MB | two keypoint labels were swapped in the release; its released maps are broken and its GSR labels were made through them ("still need regenerating", per the repo); an 8-class event file too |
+| 132877 | train | 4096 by 1084 (from the map size), 3.3 to 3.4 GB | 9.8 px | 6.21 MB | an 8-class event file too |
+
+- **Every match has the same parts:** two half videos, GSR per half (2.7 to 2.9 GB each), BAS (12 classes), the ball per half, `raw/` (calibration, keypoints, tracker XML) and MOT boxes with a clip. So every match brings positions, teams and events for every frame and person boxes for about 4 minutes.
+- **Where GSR comes from, per the repo:** the pitch positions are the tracking provider's (BePro) raw data converted to the pitch; the image boxes are those positions projected through the released calibration. That is what step 2 found on 117093, and it means the GSR positions do not depend on the calibration, while the GSR image boxes inherit its errors.
+- **Released GSR files declare 3840 by 1504 for every match** (132831's size); the pitch lines inside are normalised by it. The code here reads neither, but anything that does must rescale.
+- **The dataset's own split** (provisional in its baseline configs, "matches the SoccerTrack Challenge 2025 test split"): train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. Proposed for the labelling plan, the owner's to set: take it as it is, so numbers stay comparable with the dataset's baselines. Against it: one of the two test matches (132831) has a different camera geometry and labels made through a broken calibration, so its image-side numbers would test the labels, not the model. An alternative: test on 128057 and 132877 (both of the common geometry), 132831 left out until its GSR is regenerated.
+- **What step 0 still has to read per match once fetched:** frame counts and the alignment of MOT to GSR (step 1b found *d* = 1 on 117093, not the obvious 0), the team kits (step 3), the club names in the tracker XML (117093 is one club's two teams).
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

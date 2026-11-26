@@ -424,3 +424,66 @@ def test_steps_2b_and_3_fit_the_arm_and_score_teams_and_pitch_control(
     assert set(results["variant"]) == {"released", "keypoints", "gsr_fit"}
     checks = results.groupby("check")["metric"].apply(set).to_dict()
     assert "purity" in checks["teams"] and "pc_mae_grid_median" in checks["pitch_control"]
+
+
+def test_majority_naming_names_each_cluster_and_drops_the_unmatched() -> None:
+    pairs = pd.DataFrame(
+        {
+            "kind": ["pair"] * 6 + ["false"],
+            "half": ["1st"] * 7,
+            "side": ["left", "left", "right", "right", "left", "right", None],
+            "team": [0, 0, 1, 1, 2, 2, 3],
+        }
+    )
+    names = name_teams(pairs, "majority")
+    # Cluster 2 is a tie (left on a tie); cluster 3 has only a false detection: no name.
+    assert names == {("1st", 0): "left", ("1st", 1): "right", ("1st", 2): "left"}
+    assert team_purity(pairs, names) == pytest.approx(5 / 6)
+    assert team_purity(pairs.assign(team=3), names) != team_purity(pairs.assign(team=3), names)
+    with pytest.raises(ValueError, match="naming"):
+        name_teams(pairs, "vote")
+
+
+def test_the_lab_stage_clusters_boxes_by_their_torso_colour() -> None:
+    from bfcv.interfaces import Detections
+    from bfcv.soccertrack_positions import LabKMeansTeams, TeamStage
+    from bfcv.team import HsvKMeansConfig
+
+    image = np.zeros((100, 200, 3), np.uint8)
+    image[:, :100] = (240, 240, 240)  # light kits on the left half of the frame
+    image[:, 100:] = (120, 20, 20)  # dark saturated kits on the right half
+    boxes = np.array([[x, 10.0, x + 20, 60.0] for x in (10, 40, 70, 110, 140, 170)])
+    tracks = Tracks(
+        Detections(np.ones(6, np.int64), boxes, np.full(6, 0.9), np.zeros(6, np.int64)),
+        np.arange(6, dtype=np.int64),
+    )
+    thesis = yaml.safe_load((REPO_ROOT / "configs" / "thesis_baseline.yaml").read_text())
+    team = HsvKMeansConfig.from_dict(
+        thesis["team"] | {"kmeans": thesis["team"]["kmeans"] | {"n_clusters": 2}}
+    )
+    stage = TeamStage.from_value({"stage": "lab", "team_config": "configs/thesis_baseline.yaml"})
+    assert stage is not None and stage.naming == "majority"
+    labels = stage.build(team).assign(tracks, {1: image})
+    assert isinstance(stage.build(team), LabKMeansTeams)
+    assert len(set(labels.team[:3])) == 1 and len(set(labels.team[3:])) == 1
+    assert labels.team[0] != labels.team[3]
+    assert TeamStage.from_value(True) == TeamStage("pipeline", None, "swap")
+    assert TeamStage.from_value(None) is None
+    with pytest.raises(ValueError, match="teams.stage"):
+        TeamStage.from_value({"stage": "jersey", "team_config": "x"})
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("st2_teams_hsv", "HsvKMeansTeamAssigner"), ("st2_teams_lab", "LabKMeansTeams")],
+)
+def test_the_step_3b_configs_build_their_team_stage(
+    name: str, kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
+    cfg = PanoramaPositionsConfig.from_dict(name, raw)
+    assert cfg.teams is not None and cfg.teams.naming == "majority"
+    assert cfg.gsr_fit is not None and cfg.gsr_fit.score_after_frame == 6000
+    monkeypatch.setattr(cli, "REPO_ROOT", REPO_ROOT)
+    assigner = cli._panorama_team_stage(cfg.teams, cfg.pipeline_config)
+    assert type(assigner).__name__ == kind

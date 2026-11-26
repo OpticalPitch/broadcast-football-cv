@@ -28,8 +28,10 @@ import pandas as pd
 from scipy.interpolate import RBFInterpolator
 from scipy.optimize import linear_sum_assignment
 
+from bfcv.interfaces import Image, TeamLabels, Tracks
 from bfcv.pitch_control import PitchControlConfig, PitchGrid, control_surface
 from bfcv.soccertrack import Half
+from bfcv.team import HsvCrop, HsvKMeansConfig, KMeansParams, thesis_xywh
 from bfcv.tiling import TileConfig
 
 PITCH_M = (105.0, 68.0)
@@ -452,11 +454,26 @@ def choose_smoothing(
     return float(best), table
 
 
-def name_teams(pairs: pd.DataFrame) -> dict[tuple[str, int], str]:
-    """Per half, the naming of clusters 0 and 1 after the GSR sides that agrees with more
-    of the matched pairs (cluster 0 is ``left`` on a tie)."""
+NAMINGS = ("swap", "majority")
+
+
+def name_teams(pairs: pd.DataFrame, naming: str = "swap") -> dict[tuple[str, int], str]:
+    """Per half, the GSR side each team cluster stands for.
+
+    ``swap`` (step 3, two clusters): the naming of clusters 0 and 1 that agrees with more
+    of the matched pairs (cluster 0 is ``left`` on a tie). ``majority`` (step 3b, any
+    number of clusters): each cluster after the side most of its matched pairs have
+    (``left`` on a tie); clusters without a matched pair get no name.
+    """
     names: dict[tuple[str, int], str] = {}
     matched = pairs[(pairs["kind"] == "pair") & (pairs["team"] >= 0)]
+    if naming == "majority":
+        for (half, team), own in matched.groupby(["half", "team"]):
+            left = int((own["side"] == SIDES[0]).sum())
+            names[(str(half), int(team))] = SIDES[0] if left >= len(own) - left else SIDES[1]
+        return names
+    if naming != "swap":
+        raise ValueError(f"naming must be one of {NAMINGS}: {naming!r}")
     for half in pairs["half"].unique():
         own = matched[matched["half"] == half]
         straight = int(((own["team"] == 0) == (own["side"] == SIDES[0])).sum())
@@ -469,8 +486,17 @@ def name_teams(pairs: pd.DataFrame) -> dict[tuple[str, int], str]:
 def team_purity(pairs: pd.DataFrame, names: Mapping[tuple[str, int], str]) -> float:
     """Share of matched pairs with a team whose named cluster is the player's GSR side."""
     matched = pairs[(pairs["kind"] == "pair") & (pairs["team"] >= 0)]
-    named = [names[(str(h), int(t))] for h, t in zip(matched["half"], matched["team"], strict=True)]
-    return float(np.mean(np.array(named) == matched["side"].to_numpy())) if named else np.nan
+    named = np.array(
+        [
+            names.get((str(h), int(t)))
+            for h, t in zip(matched["half"], matched["team"], strict=True)
+        ],
+        dtype=object,
+    )
+    keep = np.array([n is not None for n in named], dtype=bool)
+    if not keep.any():
+        return np.nan
+    return float(np.mean(named[keep] == matched["side"].to_numpy()[keep]))
 
 
 def pitch_control_rows(
@@ -502,7 +528,7 @@ def pitch_control_rows(
             cfg,
         )
         f = feet_by.get((half, frame), pd.DataFrame(columns=["x_m", "y_m", "team"]))
-        side = np.array([names[(str(half), int(t))] for t in f["team"]], dtype=object)
+        side = np.array([names.get((str(half), int(t))) for t in f["team"]], dtype=object)
         xy = f[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
         own = control_surface(xy[side == SIDES[0]], xy[side == SIDES[1]], grid, cfg)
         diff = np.abs(own - ref)
@@ -541,6 +567,85 @@ def team_score_rows(
                     }
                 )
     return rows
+
+
+def torso_lab(image_bgr: Image, bbox_xywh: np.ndarray, crop: HsvCrop) -> np.ndarray:
+    """(3,) mean CIE Lab (OpenCV 8-bit ranges) of a box's torso band, cut exactly as
+    ``bfcv.team.jersey_hsv`` cuts it; NaN if the band has no area."""
+    x, y, w, h = bbox_xywh
+    x1, x2 = int(x + crop.x_lo * w), int(x + crop.x_hi * w)
+    y1, y2 = int(y + crop.y_lo * h), int(y + crop.y_hi * h)
+    x1, y1 = max(0, x1), max(0, y1)
+    x2, y2 = min(image_bgr.shape[1] - 1, x2), min(image_bgr.shape[0] - 1, y2)
+    if x2 <= x1 or y2 <= y1:
+        return np.full(3, np.nan)
+    band = image_bgr[y1:y2, x1:x2]
+    return cv2.cvtColor(band, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(axis=0)
+
+
+class LabKMeansTeams:
+    """Step 3b's ``lab`` arm: KMeans on the mean Lab colour of each row's torso band.
+
+    Every row is clustered on its own (the rows of step 3b are one box per track); rows
+    without a band get -1.
+    """
+
+    def __init__(self, crop: HsvCrop, kmeans: KMeansParams) -> None:
+        self._crop = crop
+        self._kmeans = kmeans
+
+    def assign(self, tracks: Tracks, images: Mapping[int, Image]) -> TeamLabels:
+        xywh = thesis_xywh(tracks.detections.bbox_xyxy_px)
+        frames = tracks.detections.frame_idx
+        features = np.array(
+            [torso_lab(images[int(f)], xywh[k], self._crop) for k, f in enumerate(frames)]
+        ).reshape(-1, 3)
+        team = np.full(len(tracks), -1, dtype=np.int64)
+        valid = ~np.isnan(features).any(axis=1)
+        if valid.any():
+            km = self._kmeans.build(min(int(valid.sum()), self._kmeans.n_clusters))
+            team[valid] = km.fit_predict(features[valid])
+        return TeamLabels(team=team, features=features)
+
+
+TEAM_STAGES = ("pipeline", "hsv", "lab")
+
+
+@dataclass(frozen=True)
+class TeamStage:
+    """The ``teams`` section: which team stage labels the detections, and how its
+    clusters are named after the GSR sides.
+
+    Attributes:
+        stage: ``pipeline`` (step 3: the team section of ``pipeline_config``), ``hsv``
+            (step 3b: the team section of ``team_config``, an ``hsv_kmeans`` one) or
+            ``lab`` (step 3b: ``LabKMeansTeams`` with the crop and KMeans of
+            ``team_config``'s team section).
+        team_config: pipeline config whose team section is used; None for ``pipeline``.
+        naming: ``swap`` for ``pipeline``, ``majority`` otherwise (``name_teams``).
+    """
+
+    stage: str
+    team_config: Path | None
+    naming: str
+
+    @classmethod
+    def from_value(cls, value: Any) -> TeamStage | None:
+        """``false``/absent: no teams; ``true``: step 3; a mapping: step 3b."""
+        if value is None or value is False:
+            return None
+        if value is True:
+            return cls("pipeline", None, "swap")
+        stage = str(value["stage"])
+        if stage not in TEAM_STAGES[1:]:
+            raise ValueError(f"teams.stage must be one of {TEAM_STAGES[1:]}: {stage!r}")
+        return cls(stage, Path(value["team_config"]), "majority")
+
+    def build(self, team: HsvKMeansConfig | Any) -> Any:
+        """The assigner of the ``lab`` stage from an ``hsv_kmeans`` team section."""
+        if self.stage != "lab" or not isinstance(team, HsvKMeansConfig):
+            raise ValueError("the lab stage needs an hsv_kmeans team section")
+        return LabKMeansTeams(team.crop, team.kmeans)
 
 
 @dataclass(frozen=True)
@@ -607,8 +712,8 @@ class PanoramaPositionsConfig:
         thirds_m: the two cuts of the pitch thirds in x.
         results_dir: directory of the eval results tables.
         gsr_fit: step 2b's arm, or None.
-        teams: step 3: teams of the detections and Pitch Control, by the team stage and
-            the Pitch Control model of ``pipeline_config``.
+        teams: steps 3 and 3b: the team stage of the detections (``TeamStage``); with it,
+            team purity and Pitch Control by the model of ``pipeline_config``.
     """
 
     name: str
@@ -635,7 +740,7 @@ class PanoramaPositionsConfig:
     thirds_m: tuple[float, float]
     results_dir: Path
     gsr_fit: GsrFit | None = None
-    teams: bool = False
+    teams: TeamStage | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaPositionsConfig:
@@ -669,7 +774,7 @@ class PanoramaPositionsConfig:
             thirds_m=(low, high),
             results_dir=Path(score["results_dir"]),
             gsr_fit=GsrFit.from_dict(c["gsr_fit"]) if "gsr_fit" in c else None,
-            teams=bool(p.get("teams", False)),
+            teams=TeamStage.from_value(p.get("teams")),
         )
         if not cfg.halves or cfg.every < 1 or cfg.span < 1 or low >= high:
             raise ValueError("panorama_positions: halves, frames, timing and thirds must be set")

@@ -93,7 +93,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [ ] Phase 0: the nine matches fetched (owner)
 - [ ] Phase 0: step 0 for each match, written into the Project 1 plan (A5, SoccerTrack v2)
 - [ ] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks
-- [ ] Calibration: the A5 step drafted, values set by the owner, run
+- [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [ ] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d

@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: steps 0 to 3e done, teams from GSR scored (owner decision 2026-11-26), inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0 to 3e done, teams from GSR scored (owner decision 2026-11-26), step 4 (calibration from keypoints) drafted, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -645,6 +645,34 @@ Teams from GSR, the result (step 3d's 131 frames and 3,891 boxes):
 - **As expected.** The numbers are step 3's read to the third decimal (same boxes, same matching), now from a stamped run.
 - **Reading:** with right teams, `gsr_fit` positions give Pitch Control within 0.03 of GSR's on this rig. The calibration arms order as their positions do: `released` is off on the left (0.149), `keypoints` on the right (0.146). What is left between the detections and that bound is the team stage (0.228 with step 3d's colours), and that is now a labelling and training question (L1, Training data).
 - **Caveat:** the bound favours the detections. The players the detector misses are absent from the control, and so are the false detections; and 3 m matching gives a box its side even when it sits up to 3 m off.
+
+**Step 4: a calibration from the keypoints alone (drafted 2026-11-26; every value marked *(proposed)* is the owner's to set before it runs).** Decision 6 of the labelling plan (`docs/plans/labelling-plan-soccertrack.md`, owner 2026-11-26): the calibration is measured before any line labels. A fixed rig is calibrated once per installation, so what the product needs is a mapping from points an installer can click, not a live line segmenter. The only such points in the dataset are the 65 keypoints per match. The question: does an own camera model fitted on them alone place players as well as the arm fitted on GSR (step 2b), which the product cannot use?
+
+What the earlier steps already say, and what makes the step hard to read:
+- On 117093 the released calibration is 1.79 m off on the keypoints (median), 12.65 m at worst, all on the left. The thin-plate correction on its keypoint residuals (`keypoints` arm) mends the left and costs the middle.
+- **In the middle, the keypoints and GSR disagree by about 2 m** (step 2, read after the run): the far touch line keypoints lie about 2 m beyond where GSR's players put that line. A mapping that fits the keypoints exactly is then about 2 m off against GSR there, even if it is right. Scored only against GSR, the step cannot tell a wrong calibration from biased keypoints, or biased GSR. So the step reports that disagreement as a number of its own, before any bound is read.
+- The picture is a stitched panorama. Whether one fisheye model and one homography describe it at all is part of the question: the released model, fitted by the authors, is not good on the left.
+
+Definitions *(proposed)*:
+- **Matches:** the train and val matches once fetched (phase 0 of the labelling plan): 117093 now, the other seven train matches and 118578 after. The test matches (128057, 132831) are left for the end-to-end check (M4), so the choice of calibration does not look at them. 117092 (another camera geometry) is reported apart.
+- **Arms, each fitted per match on its 65 keypoints only:**
+  - `released` and `keypoints`: as in step 2 (references).
+  - `refit`, own code: the fisheye camera (`K`: fx, fy, cx, cy; `D`: k1 to k4) and the homography from the pitch to the undistorted image, fitted together on the keypoints by least squares on their reprojection error in video pixels (`scipy.optimize.least_squares`, robust loss `soft_l1`, started from the released values; `Knew` kept as released). 16 parameters on 130 equations.
+  - `refit_tps`: `refit` plus a thin-plate spline on its keypoint residuals, the smoothing chosen from 0.1, 1, 10, 100 and 1,000 by leave-one-out on the keypoints.
+  - `gsr_fit` (117093 only, a ceiling and not a candidate): step 2b's arm, with step 2b's held-out numbers.
+- **Scored, calibration only, no detector:** the MOT boxes of every 25th MOT frame (the labelling plan's frames), their foot point (bottom centre) taken to the pitch by each arm, against the GSR position of the tied track. Tracks are tied as in step 2b, by `released`; the MOT-to-video offset per match comes from that match's step 0. Reported per arm and match:
+  - error, median and 90th percentile; share within 1, 2 and 3 m; all by pitch third in x (cuts at 35 and 70 m);
+  - the **signed** error in x and y per third, so a shift (the 2 m in the middle, the 0.6 m towards the camera of step 2) shows as a shift and not as noise;
+  - on the keypoints: leave-one-out error of `refit` and `refit_tps`;
+  - **the disagreement**: how far `gsr_fit` puts the keypoints (117093 only), by group of keypoints (far touch line, near touch line, each goal area).
+- **Bound** *(proposed, the owner's to set)*: `refit` or `refit_tps` puts at least 90% of the MOT feet within 3 m of GSR in every third, on the median match. Met: the product calibration of a fixed rig is keypoints clicked once per installation, and no line labels are planned. Not met: the next options are more clicked points per match, another camera model (a cylindrical panorama), or first settling which of GSR and the keypoints is right in the middle; each is its own decision.
+- **Cost:** no detector; minutes per match on CPU. A new run kind (`panorama_calibration`, configs `st2_calib_*`) with the fit in `bfcv/soccertrack_positions.py`, OpenCV and SciPy only, no new dependency.
+- **Expectation, no rule:** `refit` about as good as `released` in the middle and better on the left; `refit_tps` best on the keypoints; neither better than about 2 m in the middle against GSR, if the disagreement is in the keypoints.
+
+Open before it runs (owner): the matches (train and val only, test left out), the arms, the bound and its value (90% within 3 m in every third, median match), and whether the step may start on 117093 alone, before phase 0, as a check of the code and of the disagreement.
+
+- [ ] Step 4 definitions and bound set (owner)
+- [ ] Step 4 run, numbers written here
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

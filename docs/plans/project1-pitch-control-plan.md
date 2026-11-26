@@ -757,6 +757,18 @@ The arbiter, the result:
 - **Step 4's bound against the clicks, not GSR:** the owner clicks the 19 marks on each train and val match once fetched (minutes per match). The bound is then read on marks held out of the fit, the penalty spots and each keypoint mark left out in turn, with a value the owner sets. The GSR numbers stay reported next to it. That changes a bound set before the run, so it is the owner's decision, and it would be written here before the train and val run.
 - **GSR used with its tolerance:** any later check scored against GSR positions (M4, Pitch Control) states the about 2.5 m disagreement in the middle of 117093 next to its numbers, until the other matches show whether it is general.
 
+**Owner decision, 2026-11-26 ("Vorschlag 2 wie vorgeschlagen"; value 1.0 m chosen the same day): step 4's bound is read against the owner's clicks, not GSR.** It replaces the bound set before the run of 2026-11-26 (90% of MOT feet within 3 m of GSR in every third), because the arbiter showed GSR about 2.5 m off the picture in the middle of 117093. The value was set before any held-out click distance was computed.
+
+- **The bound:** `keypoints` or `refit_tps` has a median distance of at most 1.0 m over the held-out clicked marks of a match, on the median train and val match.
+- **Held out:** a mark that is a keypoint is scored with the arm fitted on the other 64 keypoints, the arm's spline smoothing as chosen on all 65 (a detail of the assistant's); a mark that is not a keypoint (the penalty spots) with the arm fitted on all 65.
+- **Clicks per match:** the owner clicks the 19 marks on each train and val match once fetched (a `st2_marks_<match>` config each), and each match of the step 4 config names its clicks file.
+- **Reported next to it, not judged:** the GSR numbers of step 4 as before, the old bound line among them, and per mark group the held-out distances of every arm.
+- **Configs:** `st2_calib_117093` stays as run, with its GSR bound. The new bound comes in `st2_calib_clicks_117093` now (informative, one match) and in the train and val config later.
+- **117093's slip:** the left goal area's far corner is scored as clicked unless the owner clicks it again before the run.
+
+- [x] Bound against clicks, value 1.0 m (owner, 2026-11-26)
+- [ ] `st2_calib_clicks_117093` run, numbers written here
+
 
 ## A6: detector fine-tune on event clips (2026-11-16)
 

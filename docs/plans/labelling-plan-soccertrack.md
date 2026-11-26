@@ -1,0 +1,86 @@
+# Labelling plan on SoccerTrack v2 (draft, 2026-11-26)
+
+**Status: draft for the owner. Nothing in it is decided except where a dated owner decision is cited; every value marked *(proposed)* is the owner's to set. Nothing is built, labelled or run before that.**
+
+This is the "one labelling plan for all models" of L1 (Project 1 plan, L1, Training data), written for SoccerTrack v2 as the owner decided on 2026-11-25 (SoccerTrack v2 is the product's footage) and widened on 2026-11-26 (teams and goalkeepers, after step 3e of A5). It says which labels each product model needs, which of them the dataset already has, what is missing, where the missing ones come from, and in which order. It does not train anything. Every training task that uses these labels gets its own disclosed round, with definitions and pass rule set before it runs.
+
+What every number here rests on: one match in hand (117093), read in A5 steps 0 to 3e, and the public metadata of the other nine (A5, "Inventory of the other nine matches"). Counts for the other nine are extrapolated from 117093 and marked so.
+
+## The models and their labels
+
+| Model (product blocker) | Label it needs | In the dataset already | Missing | Source of the missing labels *(proposed)* |
+|---|---|---|---|---|
+| Person detector: player, goalkeeper, referee (A6 weights research only) | person boxes with class, on frames where every person is labelled | MOT boxes, about 22 per frame, players and goalkeepers, on about 6,000 frames (4 minutes) per match; role per box from GSR once the MOT tracks are tied to GSR tracks (step 2b's `tie_tracks` tied 22 of 22 on 117093) | referee boxes (MOT and GSR have none); regions to ignore (bench, crowd, people beyond the touch lines); any box outside the MOT minutes | by hand: referees and ignore regions on the sampled MOT frames; ignore regions once per match, since the camera does not move |
+| Ball detector (blocker 1: Soccana, AGPL base, SoccerNet in training) | ball boxes in the image | the ball's pitch position per frame, with a `status` 0 to 3 whose meaning is not documented | every ball box | by hand on the sampled frames, seeded by the ball's pitch position taken to the image through the match's calibration (right for a ball on the ground, off for a ball in the air) |
+| Team or kit classifier (new, owner 2026-11-26) | per person box, the team side; goalkeeper or not | all of it: GSR side and role per tied MOT box | nothing | derived, no hand work |
+| Calibration of a fixed rig (blocker 2: the line segmenter) | an image-to-pitch mapping per match | the released fisheye calibration and 65 keypoints per match; GSR pitch lines per frame | not known yet: whether a mapping from keypoints alone is good enough (step 2: the keypoints arm put 66% of players within 3 m, the released one 74%, the one fitted on GSR 94.5%) | a measurement first, not labels; see "Calibration" below |
+| Touch detector and ranker (blocker 3: trained on SoccerNet touch labels) | touches by frame, player and body part, exhaustive inside labelled windows (the B1 convention) | ball events (BAS) with frame and team: on 117093 2,252 events, pass 951, drive 889, free kick 17, no corner class; the ball and every player on the pitch per frame | every touch | by hand inside set-piece windows, seeded by the BAS events and the player nearest the ball at each event |
+| Pose (RF-DETR Keypoint Preview, UNVERIFIED for its COCO images) | body points | none | all | not in this plan *(proposed)*: the pose verdict is a licence question of the COCO start point, and a pose label set is the largest hand job of all |
+
+## Rules for the labels
+
+- **Seeds only from the dataset or from hand.** Pre-labels come from SoccerTrack v2's own annotations (MOT, GSR, ball, BAS, calibration) or are drawn by hand. No detector output seeds a label *(proposed)*: not S2 or Soccana (Soccana-derived, research only by the licence rules), and not COCO RF-DETR either (UNVERIFIED for its images), so the product labels carry no inherited verdict.
+- **Split by match**, as the owner set on 2026-11-26: train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. Val and test are labelled the same way as train. Test is scored once per round. 132831's image-side labels (anything in pixels made through its released calibration) are known to be off until the dataset regenerates them; its MOT boxes, ball positions and events are not made through it *(to check in its step 0)*.
+- **Frozen frame lists.** Each label set has a frame list fixed before labelling and never resampled, as in A6 (`bfcv/dataset.py`); changed settings need a new output folder.
+- **Where labels live.** Hand labels are the owner's work and go where the owner keeps them (under `data/labels/` or the CVAT exports, as in A6), never written by a run. Derived label sets (MOT boxes with GSR roles and sides, ball seeds) are written by runs under `outputs/`. Nothing from the footage or its labels is committed; checksums can be.
+- **Leakage.** GSR is used to make labels (roles, sides, ball seeds through a calibration). The product chain never reads GSR, and nothing fitted on GSR (such as the `gsr_fit` calibration arm) is used as a product part or scored as one.
+- **Licence.** CC BY 4.0 asks for attribution wherever the data or anything shown from it appears. The players' consent scope is UNVERIFIED (row in `docs/licensing.md`, Table 3); whether to ask the authors before training product weights is an open owner question (below).
+
+## Phases *(proposed)*
+
+### Phase 0: the other nine matches
+
+- The owner fetches the nine matches (the Hugging Face copy is gated; the owner has no access today). Without them there is one training match and no val or test match.
+- Step 0 for each, as for 117093: frame counts per half; the MOT window, its half and its offset to the video (step 1b found *d* = 1 on 117093, not the obvious 0); the kits; the values of the ball's `status`; 132831's broken calibration; 117092's and 132831's other camera geometry.
+- Code: none new. A run kind of step 0 per match would make the checks repeatable; that is a choice for the first task, not this plan.
+
+### Phase 1: labels the dataset already has (no hand work)
+
+- **Frames:** every 25th MOT frame of each match *(proposed)*: about 240 per match, about 2,400 over the ten (extrapolated). The rig does not move, so frames one second apart differ only by the players; a denser sample adds little.
+- **Person boxes:** the MOT boxes of those frames, each with the GSR role and side of its tied track: classes `player` and `goalkeeper`, side as an attribute. About 22 boxes per frame, about 53,000 in all (extrapolated).
+- **Team crops:** the same boxes as crops, with side and role, for the team or kit classifier.
+- **Checks written with the set:** the share of MOT tracks tied per match (22 of 22 on 117093), the median tie distance, and frames where MOT has fewer than 20 boxes.
+- **Output:** a COCO set per split in the A6 layout, so `bfcv/dataset.py`'s checks and the training refusals of `bfcv/training.py` apply unchanged. Referees and the ball are missing until phase 2, so the set is not complete for detector training before then.
+
+### Phase 2: referees, ignore regions and the ball by hand
+
+- **Frames:** phase 1's frames, so every person and the ball are labelled on the same frames.
+- **Referees:** one to three boxes per frame, in CVAT as in A6.
+- **Ignore regions:** drawn once per match (fixed camera) and checked per frame; label `ignore` as in A6 (no class, out of training, regions in the evaluation splits).
+- **Ball:** one box per frame where the ball is visible, seeded by the ball's pitch position taken to the image through the match's calibration. The seed is a starting point, not a label; the evaluation scores against the corrected boxes only.
+- **Effort, an estimate and not a measurement:** 20 to 30 seconds per frame to correct the seeds and add referees, so about 13 to 20 hours for 2,400 frames. A pilot of 50 frames on 117093 fixes the number before the rest.
+- **Not labelled in this phase:** boxes outside the MOT minutes. Whether the detector carries over the rest of the match is measured without boxes, from positions against GSR over every frame (as in step 2). Boxes outside the MOT minutes are labelled only if that measurement shows a gap.
+
+### Phase 3: touches
+
+- **Windows:** every set piece of each match *(proposed)*, from the kick until the ball is dead, out of view or 10 seconds have passed: free kicks from BAS (17 on 117093); corners from an `out` over the goal line followed by a `cross` (BAS has no corner class; the rule is checked by hand on 117093 first). Throw-ins are left out *(proposed)*.
+- **Labels:** the B1 convention unchanged (frame, player, body part, exhaustive inside the window).
+- **Seeds:** each BAS event inside a window, with the GSR player nearest the ball at its frame. Receptions are not BAS events, so the seeds cover part of the touches only.
+- **Tool:** `bfcv annotate` picks a player by clicking a GSR box, and SoccerTrack's GSR image boxes are not person boxes (step 0). The tool needs a panorama mode that draws each GSR player's position taken through the match calibration and snaps a click to the nearest one. That is a code change with its own entry when phase 3 starts.
+- **Volume, extrapolated:** on SoccerNet, 33 windows gave 391 touches (about 12 per window). With about 25 set pieces per match that would be about 250 windows and 3,000 touches over the ten. A pilot on 117093 (its set pieces only) fixes the count and the minutes per window before the rest.
+
+### Calibration: a measurement before any line labels
+
+- A fixed rig is calibrated once per installation, so the product may not need a live line segmenter on this camera at all. What it needs is a mapping good enough from what an installer can click.
+- Step 2's arms say the released calibration and a spline on its 65 keypoints are not good enough on 117093 (74% and 66% of players within 3 m, against 94.5% for the arm fitted on GSR, which the product cannot use).
+- *(proposed)* A disclosed A5 step before any line labels: refit the fisheye model and homography on the 65 keypoints with own code (OpenCV), and score it as step 2 scored the arms, on the matches fetched in phase 0. Line labels (or more clicked points per match) are planned only if that misses.
+
+## Order *(proposed)*
+
+1. Phase 0 (owner: fetch; assistant: step 0 per match).
+2. Phase 1 (code and a run; hours).
+3. The calibration step, alongside phases 1 and 2, since it needs no labels.
+4. Phase 2 pilot (50 frames), then phase 2 in full. With it the detector, ball included, can be trained: the first product weights, and blocker 1 measured.
+5. The team or kit classifier on phase 1's crops, scored against step 3d (the unsupervised baseline, 0.906 for field players and 0.654 for goalkeepers on `gsr_fit`).
+6. Phase 3 pilot, then phase 3, once the detector of step 4 exists (the touch chain reads its boxes).
+
+## Open decisions for the owner
+
+1. Phases and order as above, or another order.
+2. Frames: every 25th MOT frame (about 240 per match).
+3. Pre-labels from the dataset and by hand only, with no detector output, COCO RF-DETR included.
+4. Who labels phase 2 and 3, and whether the A6 CVAT setup is reused.
+5. Touch windows: free kicks and corners, throw-ins left out, 10 seconds at most.
+6. Calibration: the measurement first, no line labels for now.
+7. Pose left out of this plan.
+8. Whether to ask the dataset's authors about the players' consent scope before product weights are trained on it.

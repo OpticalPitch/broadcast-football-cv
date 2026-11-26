@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv import soccertrack, soccertrack_positions
+from bfcv import soccertrack, soccertrack_calibration, soccertrack_positions
 from bfcv.calibration import (
     TVCalibCache,
     add_to_cache,
@@ -168,6 +168,7 @@ from bfcv.shots import (
     shot_thumbnails,
 )
 from bfcv.soccertrack import PanoramaDetectionConfig
+from bfcv.soccertrack_calibration import PanoramaCalibrationConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
 from bfcv.team import HsvKMeansConfig, fit_global_kmeans
 from bfcv.tiling import TileConfig, TiledDetector
@@ -488,6 +489,8 @@ def _run(config: str) -> int:
         return _run_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:
         return _run_panorama_positions(PanoramaPositionsConfig.from_dict(path.stem, raw))
+    if "panorama_calibration" in raw:
+        return _run_panorama_calibration(PanoramaCalibrationConfig.from_dict(path.stem, raw))
     if "line_calib" in raw:
         return _run_line_calib(path.stem, raw)
     if "line_train" in raw:
@@ -5101,6 +5104,115 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     return 0
 
 
+def _run_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
+    """A5, SoccerTrack v2 step 4: per match, the keypoint arms fitted on its 65 keypoints,
+    and every arm's MOT feet next to the GSR positions of their tied tracks."""
+    out = REPO_ROOT / cfg.out_dir
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    try:
+        root = video_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    out.mkdir(parents=True, exist_ok=True)
+    print(f"config {cfg.name}  {len(cfg.matches)} match(es)", flush=True)
+    positions, keypoints, cards = [], [], {}
+    for m in cfg.matches:
+        match = root / m.match_dir
+        released = soccertrack_positions.load_released(match / m.intrinsics, match / m.homography)
+        pitch, px = soccertrack_positions.load_keypoints(match / m.keypoints)
+        start = time.perf_counter()
+        arms, loo, card = soccertrack_calibration.refit_arms(
+            released, pitch, px, cfg.refit, cfg.keypoint_smoothing, cfg.tps_smoothings
+        )
+        print(
+            f"  {m.name}: refit in {time.perf_counter() - start:.0f} s, reprojection "
+            f"{card['reprojection_px_median']:.1f} px median (released "
+            f"{card['released_reprojection_px_median']:.1f}); refit_tps smoothing "
+            f"{card['tps_smoothing']:g}",
+            flush=True,
+        )
+        mot = soccertrack.load_mot(match / m.mot)
+        mot_frames = sorted(int(f) for f in mot["mot_frame"].unique() if f % cfg.every == 0)
+        labels = json.loads((match / m.gsr).read_text())
+        gsr = soccertrack_positions.gsr_positions(
+            labels, m.half, {f + 1 + m.offset for f in mot_frames}, cfg.roles
+        )
+        del labels
+        pairs, ties = soccertrack_positions.fit_pairs(
+            mot, gsr, mot_frames, m.offset, arms["released"]
+        )
+        card |= {"mot_frames": len(mot_frames), "pairs": len(pairs), "tracks_tied": len(ties)}
+        scored = dict(arms)
+        fitted = dict(arms)
+        if m.gsr_fit:
+            smoothing, table = soccertrack_positions.choose_smoothing(
+                pairs, arms["released"], cfg.gsr_smoothings, cfg.gsr_folds
+            )
+            fitted["gsr_fit"] = soccertrack_positions.spline_corrected(
+                arms["released"],
+                pairs[["x_px", "y_px"]].to_numpy(float),
+                pairs[["gt_x_m", "gt_y_m"]].to_numpy(float),
+                smoothing,
+            ).to_pitch
+            overall = table[table["fold"] == -1].set_index("smoothing")["median_m"]
+            card |= {"gsr_fit_smoothing": smoothing, "gsr_fit_cv_median_m": overall.to_dict()}
+        positions.append(soccertrack_calibration.position_rows(m.name, scored, pairs))
+        keypoints.append(soccertrack_calibration.keypoint_rows(m.name, fitted, loo, pitch, px))
+        cards[m.name] = card
+        print(
+            f"  {m.name}: {len(mot_frames)} MOT frames, {len(ties)} tracks tied, {len(pairs)} feet",
+            flush=True,
+        )
+    pd.concat(positions, ignore_index=True).to_parquet(REPO_ROOT / cfg.positions, index=False)
+    pd.concat(keypoints, ignore_index=True).to_parquet(REPO_ROOT / cfg.keypoints, index=False)
+    (REPO_ROOT / cfg.card).write_text(json.dumps(cards, indent=2))
+    print(f"wrote: {cfg.positions}, {cfg.keypoints}, {cfg.card}")
+    return 0
+
+
+def _eval_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
+    """A5, SoccerTrack v2 step 4: positions and keypoints scored per match and arm, and
+    the bound line."""
+    for path in (cfg.positions, cfg.keypoints):
+        if not (REPO_ROOT / path).is_file():
+            print(f"bfcv eval: missing input: {path}", file=sys.stderr)
+            return 1
+    positions = pd.read_parquet(REPO_ROOT / cfg.positions)
+    keypoints = pd.read_parquet(REPO_ROOT / cfg.keypoints)
+    rows = soccertrack_calibration.position_score_rows(positions, cfg.within_m, cfg.thirds_m)
+    rows += soccertrack_calibration.keypoint_score_rows(keypoints)
+    bound = cfg.bound
+    worst = bound.worst_thirds(positions, cfg.thirds_m)
+    rows += [
+        {"check": "bound", "variant": arm, "metric": "worst_third_share_median", "value": v}
+        for arm, v in worst.items()
+    ]
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    with pd.option_context("display.width", 200, "display.max_rows", 500):
+        for check in ("positions", "keypoints"):
+            part = df[df["check"] == check]
+            wide = part.pivot(index="metric", columns="variant", values="value")
+            print(wide.to_string(float_format=lambda v: f"{v:.3f}"))
+    n = positions["match"].nunique()
+    met = bool((worst >= bound.share).any())
+    print(
+        f"bound ({bound.share:.0%} within {bound.within_m:g} m in every third, median over "
+        f"{n} match(es)): "
+        + ", ".join(f"{a} {v:.3f}" for a, v in worst.items())
+        + f" -> {'met' if met else 'not met'}"
+        + ("" if n > 1 else " (one match: informative only)")
+    )
+    print(f"results: {written}")
+    return 0
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
@@ -5114,6 +5226,8 @@ def _eval(config: str) -> int:
         return _eval_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:
         return _eval_panorama_positions(PanoramaPositionsConfig.from_dict(path.stem, raw))
+    if "panorama_calibration" in raw:
+        return _eval_panorama_calibration(PanoramaCalibrationConfig.from_dict(path.stem, raw))
     if "line_calib" in raw:
         return _eval_line_calib(path.stem, raw)
     if "line_train" in raw:

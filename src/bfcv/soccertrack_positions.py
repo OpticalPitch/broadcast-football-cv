@@ -648,6 +648,90 @@ def goalkeeper_clusters(
 
 
 @dataclass(frozen=True)
+class KeeperArea:
+    """Step 3e: the area in front of each goal where the rule looks for its goalkeeper.
+
+    Attributes:
+        depth_m: from the goal line into the pitch.
+        width_m: about the pitch's middle in y.
+    """
+
+    depth_m: float
+    width_m: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> KeeperArea:
+        area = cls(float(d["depth_m"]), float(d["width_m"]))
+        if not (0 < area.depth_m < PITCH_M[0] / 2 and 0 < area.width_m <= PITCH_M[1]):
+            raise ValueError(f"teams.goalkeepers.by_position out of the pitch: {area}")
+        return area
+
+
+def goalkeepers_by_position(feet: pd.DataFrame, area: KeeperArea, behind_m: float) -> pd.DataFrame:
+    """Step 3e: one arm's player boxes with each goal's goalkeeper given the cluster
+    defending that goal.
+
+    Per frame and goal, the box in the goal's ``area`` (its foot up to ``behind_m``
+    behind the goal line) nearest the goal line is the goalkeeper. Its cluster comes
+    from ``goalkeeper_clusters`` on pitch x, per half, with every box of the half that
+    has a cluster as the field boxes; where that gives none, the box keeps its own.
+
+    Args:
+        feet: ``half``, ``frame``, ``x_m``, ``y_m``, ``team`` (cluster, -1 for none).
+
+    Returns:
+        ``feet`` with ``team`` rewritten on the picked rows and ``keeper`` (bool) added.
+    """
+    x = feet["x_m"].to_numpy(float)
+    y = feet["y_m"].to_numpy(float)
+    team = feet["team"].to_numpy(np.int64).copy()
+    keeper = np.zeros(len(feet), dtype=bool)
+    in_y = np.abs(y - PITCH_M[1] / 2) <= area.width_m / 2
+    to_line = (x, PITCH_M[0] - x)  # the goal at x = 0, the goal at x = 105
+    for rows in feet.groupby("half", sort=False).indices.values():
+        picked = []
+        for idx in feet.iloc[rows].groupby("frame", sort=False).indices.values():
+            idx = rows[idx]
+            for d in to_line:
+                cand = idx[in_y[idx] & (d[idx] >= -behind_m) & (d[idx] <= area.depth_m)]
+                if len(cand):
+                    picked.append(int(cand[np.argmin(d[cand])]))
+        at = np.array(picked, dtype=np.int64)
+        cluster = goalkeeper_clusters(x[rows], team[rows], x[at], PITCH_M[0])
+        team[at] = np.where(cluster >= 0, cluster, team[at])
+        keeper[at] = True
+    return feet.assign(team=team, keeper=keeper)
+
+
+def keeper_score_rows(
+    arm: str, feet: pd.DataFrame, pairs: pd.DataFrame, roles: pd.DataFrame
+) -> list[dict[str, object]]:
+    """Results rows of step 3e's rule for one arm: boxes picked, the share of picked
+    boxes matched to a GSR player that are a goalkeeper, and the share of matched GSR
+    goalkeepers whose box was picked.
+
+    Args:
+        feet: the arm's boxes after ``goalkeepers_by_position``.
+        pairs: the arm's ``PAIR_COLUMNS`` from those boxes.
+        roles: ``half``, ``frame``, ``track_id``, ``role`` of the GSR players.
+    """
+    key = ["half", "frame", "x_m", "y_m"]
+    picked = feet.loc[feet["keeper"], key].assign(picked=True)
+    matched = pairs[pairs["kind"] == "pair"].merge(
+        roles, on=["half", "frame", "track_id"], how="left"
+    )
+    matched = matched.merge(picked, on=key, how="left", validate="many_to_one")
+    hit = matched["picked"].eq(True).to_numpy()
+    is_keeper = (matched["role"] == "goalkeeper").to_numpy()
+    values = {
+        "keeper_picked": float(len(picked)),
+        "keeper_precision": float(is_keeper[hit].mean()) if hit.any() else float("nan"),
+        "keeper_recall": float(hit[is_keeper].mean()) if is_keeper.any() else float("nan"),
+    }
+    return [{"check": "teams", "variant": arm, "metric": m, "value": v} for m, v in values.items()]
+
+
+@dataclass(frozen=True)
 class ByTrack:
     """Step 3c: teams by track over a window around each scored frame.
 
@@ -733,6 +817,8 @@ class TeamStage:
         n_clusters: k in place of ``team_config``'s, or None for its own.
         goalkeeper_model_class: step 3d: the detector's goalkeeper class, kept apart and
             given a cluster by ``goalkeeper_clusters``; None merges it into players.
+        keeper_area: step 3e: each goal's goalkeeper picked by position on the pitch
+            (``goalkeepers_by_position``) before scoring; None for no such rule.
     """
 
     stage: str
@@ -741,6 +827,7 @@ class TeamStage:
     by_track: ByTrack | None = None
     n_clusters: int | None = None
     goalkeeper_model_class: int | None = None
+    keeper_area: KeeperArea | None = None
 
     @classmethod
     def from_value(cls, value: Any) -> TeamStage | None:
@@ -765,7 +852,12 @@ class TeamStage:
             "majority",
             by_track,
             None if n_clusters is None else int(n_clusters),
-            None if keepers is None else int(keepers["model_class"]),
+            None
+            if keepers is None or "model_class" not in keepers
+            else int(keepers["model_class"]),
+            None
+            if keepers is None or "by_position" not in keepers
+            else KeeperArea.from_dict(keepers["by_position"]),
         )
 
     def build(self, team: HsvKMeansConfig | Any) -> Any:

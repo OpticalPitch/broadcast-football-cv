@@ -633,3 +633,88 @@ def test_step_3d_writes_goalkeepers_as_players_with_their_flag(
     # goalkeeper, written as a player; with no field players there is no side to take.
     assert feet["goalkeeper"].all() and (feet["class_id"] == 0).all()
     assert (feet["team"] == -1).all()
+
+
+def _keeper_feet() -> pd.DataFrame:
+    # Half 1st: over the half, cluster 0 stands left on average, cluster 1 right.
+    rows = [
+        (1, 30.0, 20.0, 0), (1, 70.0, 40.0, 1), (1, 28.0, 50.0, 0), (1, 72.0, 10.0, 1),
+        (1, 3.0, 34.0, 1),  # left goal, nearest its line: the goalkeeper, made cluster 0
+        (1, 10.0, 34.0, 1),  # in the area, farther from the line
+        (1, 2.0, 5.0, 1),  # near the line, outside the area's width
+        (1, 104.0, 30.0, 0),  # right goal: the goalkeeper, made cluster 1
+        (2, -1.5, 34.0, 1),  # behind the line within the margin: the goalkeeper
+        (2, -3.0, 34.0, 1),  # too far behind
+        (2, 5.0, 34.0, 1),
+        (2, 50.0, 34.0, 0),  # no box in the right area: no goalkeeper there
+    ] + [(3, 20.0, 34.0, 0)] * 6 + [(3, 85.0, 34.0, 1)] * 6  # fmt: skip
+    return pd.DataFrame(
+        [("1st", f, x, y, c) for f, x, y, c in rows],
+        columns=["half", "frame", "x_m", "y_m", "team"],
+    )
+
+
+def test_each_goals_goalkeeper_is_the_box_nearest_its_line_in_the_area() -> None:
+    from bfcv.soccertrack_positions import KeeperArea, goalkeepers_by_position
+
+    feet = _keeper_feet()
+    out = goalkeepers_by_position(feet, KeeperArea(16.5, 40.32), behind_m=2.0)
+    assert out["keeper"].tolist() == [
+        False, False, False, False, True, False, False, True, True, False, False, False,
+    ] + [False] * 12  # fmt: skip
+    assert out.loc[out["keeper"], "team"].tolist() == [0, 1, 0]
+    unpicked = ~out["keeper"]
+    assert out.loc[unpicked, "team"].tolist() == feet.loc[unpicked, "team"].tolist()
+    # A half without both clusters gives no side: the picked boxes keep their own.
+    one = goalkeepers_by_position(feet.assign(team=1), KeeperArea(16.5, 40.32), 2.0)
+    assert (one["team"] == 1).all() and one["keeper"].sum() == 3
+    with pytest.raises(ValueError, match="out of the pitch"):
+        KeeperArea.from_dict({"depth_m": 60, "width_m": 40})
+
+
+def test_the_keeper_rule_is_scored_against_the_gsr_roles() -> None:
+    from bfcv.soccertrack_positions import keeper_score_rows
+
+    feet = pd.DataFrame(
+        {
+            "half": "1st",
+            "frame": 1,
+            "x_m": [3.0, 104.0, 50.0, 60.0],
+            "y_m": [34.0, 30.0, 34.0, 20.0],
+            "keeper": [True, True, False, False],
+        }
+    )
+    pairs = pd.DataFrame(
+        {
+            "kind": ["pair", "pair", "pair", "missed"],
+            "half": "1st",
+            "frame": 1,
+            "track_id": [1, 2, 3, 4],
+            "x_m": [3.0, 104.0, 50.0, np.nan],
+            "y_m": [34.0, 30.0, 34.0, np.nan],
+        }
+    )
+    roles = pd.DataFrame(
+        {
+            "half": "1st",
+            "frame": 1,
+            "track_id": [1, 2, 3, 4],
+            "role": ["goalkeeper", "player", "goalkeeper", "goalkeeper"],
+        }
+    )
+    values = {r["metric"]: r["value"] for r in keeper_score_rows("a", feet, pairs, roles)}
+    # Picked: a goalkeeper and a field player; matched goalkeepers 1 and 3, one picked.
+    assert values == {"keeper_picked": 2.0, "keeper_precision": 0.5, "keeper_recall": 0.5}
+
+
+def test_the_step_3e_config_is_step_3d_with_the_position_rule() -> None:
+    gk = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    pos = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gkpos.yaml").read_text())
+    area = pos["panorama_positions"]["teams"]["goalkeepers"].pop("by_position")
+    assert pos == gk  # the same run and the same tables
+    cfg = PanoramaPositionsConfig.from_dict("st2_teams_gkpos", yaml.safe_load(
+        (REPO_ROOT / "configs" / "st2_teams_gkpos.yaml").read_text()
+    ))  # fmt: skip
+    assert cfg.teams is not None and cfg.teams.keeper_area is not None
+    assert (cfg.teams.keeper_area.depth_m, cfg.teams.keeper_area.width_m) == (16.5, 40.32)
+    assert area == {"depth_m": 16.5, "width_m": 40.32}

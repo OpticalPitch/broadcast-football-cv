@@ -4780,21 +4780,35 @@ def _fit_gsr_arm(
     return pairs
 
 
-def _position_pairs_of(
-    cfg: PanoramaPositionsConfig, arms: dict, feet: pd.DataFrame, gsr: pd.DataFrame
+def _arm_feet(
+    cfg: PanoramaPositionsConfig, arms: dict, feet: pd.DataFrame
 ) -> dict[str, pd.DataFrame]:
-    """Per arm, the player feet on the pitch matched to the GSR positions of the scored
-    frames."""
+    """Per arm, the player boxes with their feet on the pitch; with step 3e's rule, each
+    goal's goalkeeper picked and given its side's cluster."""
     players = feet[feet["class_id"] == cfg.player_class]
+    out = {}
+    for arm, to_pitch in arms.items():
+        on = soccertrack_positions.feet_on_pitch(players, to_pitch)
+        if cfg.teams is not None and cfg.teams.keeper_area is not None:
+            on = soccertrack_positions.goalkeepers_by_position(
+                on, cfg.teams.keeper_area, cfg.margin_m
+            )
+        out[arm] = on
+    return out
+
+
+def _position_pairs_of(
+    cfg: PanoramaPositionsConfig,
+    arm_feet: dict[str, pd.DataFrame],
+    feet: pd.DataFrame,
+    gsr: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+    """Per arm, its feet on the pitch (``_arm_feet``) matched to the GSR positions of the
+    scored frames (those of ``feet``)."""
     scored = gsr.merge(feet[["half", "frame"]].drop_duplicates(), on=["half", "frame"])
     return {
-        arm: soccertrack_positions.position_pairs(
-            soccertrack_positions.feet_on_pitch(players, to_pitch),
-            scored,
-            cfg.max_match_m,
-            cfg.margin_m,
-        )
-        for arm, to_pitch in arms.items()
+        arm: soccertrack_positions.position_pairs(on, scored, cfg.max_match_m, cfg.margin_m)
+        for arm, on in arm_feet.items()
     }
 
 
@@ -4865,7 +4879,8 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     feet.to_parquet(REPO_ROOT / cfg.feet, index=False)
     n_frames = sum(len(f) for f in frames_of.values())
     print(f"{n_frames} frames, {len(feet)} boxes in {seconds:.0f} s on {cfg.device}", flush=True)
-    pairs = _position_pairs_of(cfg, {cfg.timing_arm: arms[cfg.timing_arm]}, feet, gsr)
+    timing_feet = _arm_feet(cfg, {cfg.timing_arm: arms[cfg.timing_arm]}, feet)
+    pairs = _position_pairs_of(cfg, timing_feet, feet, gsr)
     keys = [(h, f) for h, frames in frames_of.items() for f in frames]
     velocity = soccertrack_positions.gsr_velocity(gsr, keys, cfg.span)
     gaps = soccertrack_positions.timing_gaps(pairs[cfg.timing_arm], velocity, cfg.min_speed_m)
@@ -5027,19 +5042,19 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     feet = pd.read_parquet(REPO_ROOT / cfg.feet)
     gsr = pd.read_parquet(REPO_ROOT / cfg.gsr)
     arms = _positions_arms(cfg, match)
-    pairs = _position_pairs_of(cfg, arms, feet, gsr)
+    arm_feet = _arm_feet(cfg, arms, feet)
+    pairs = _position_pairs_of(cfg, arm_feet, feet, gsr)
     rows = soccertrack_positions.position_score_rows(pairs, cfg.within_m, cfg.thirds_m)
     if cfg.teams is not None:
         pc = load_config(REPO_ROOT / cfg.pipeline_config).pitch_control
         grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
         scored = gsr.merge(feet[["half", "frame"]].drop_duplicates(), on=["half", "frame"])
-        players = feet[feet["class_id"] == cfg.player_class]
         purity, control = {}, {}
-        for arm, to_pitch in arms.items():
+        for arm in arms:
             names = soccertrack_positions.name_teams(pairs[arm], cfg.teams.naming)
             purity[arm] = soccertrack_positions.team_purity(pairs[arm], names)
             control[arm] = soccertrack_positions.pitch_control_rows(
-                soccertrack_positions.feet_on_pitch(players, to_pitch),
+                arm_feet[arm],
                 scored,
                 names,
                 grid,
@@ -5057,6 +5072,10 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
                 )
                 rows.append(
                     {"check": "teams", "variant": arm, "metric": f"purity_{role}", "value": value}
+                )
+            if cfg.teams.keeper_area is not None:
+                rows += soccertrack_positions.keeper_score_rows(
+                    arm, arm_feet[arm], pairs[arm], roles
                 )
     revision = git_revision(REPO_ROOT)
     df = results_table(rows, cfg.name, revision)

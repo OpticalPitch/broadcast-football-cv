@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: steps 0 to 3d done, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0 to 3d done, step 3e defined, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -581,9 +581,16 @@ Step 3d, the result (same 131 scored frames and 3,891 boxes as step 3c; 5,382 s 
 - **Goalkeepers, read after the run on `gsr_fit`** (matched goalkeepers by half and goal): 1st half, left goal 53 of 53 right, right goal 41 of 57 (72%); 2nd half, right goal 61 of 67 (91%), left goal 4 of 66 (6%). With two clusters a goalkeeper lands in the team whose kit is nearer to the goalkeeper's own, which is a coin per kit, not per side: three of the four goalkeeper halves come out mostly right, and the one that does not (2nd half, left goal) is the left box's error.
 - **Reading:** colour clusters with k = 2 bring the field players to about 90% and, on this match, Pitch Control in the right box to the level of right teams. The left box needs that goalkeeper right, and colour does not do it. A goalkeeper class needs goalkeeper labels in training (they exist in A6's val and test splits only, and SoccerTrack v2's GSR has the role on every frame); a rule by position needs no training.
 
-**Next, proposed, not decided:**
+**Next, proposed; step 3e confirmed by the owner on 2026-11-26 ("dann 3e wie vorgeschlagen"):**
 - **Step 3e, goalkeepers by position:** step 3d as run (k = 2), and per scored frame, for each goal, the detected player nearest that goal line on the pitch (by the arm's calibration), if inside the penalty area, takes the side defending that goal, read per half from the field clusters' mean pitch x. Only the run's rule changes; the boxes, tracks and clusters are step 3d's, per box of the scored frames, so it needs no new detector run: step 3d's feet table holds every box with its cluster, and the rule rewrites the label of at most two boxes per frame before scoring.
 - **Or stop here for teams on this footage** as proposed after step 3c: teams from GSR for Pitch Control on SoccerTrack v2, and goalkeepers as a class in the labelling plan (a detector trained with them).
+
+**Step 3e as built, fixed before its run** (config `st2_teams_gkpos`, run kind `panorama_positions` with `teams.goalkeepers.by_position`; details the assistant's under the owner's go):
+
+- **Everything of step 3d** (boxes, tracks, k = 2 clusters, the three calibration arms, majority naming, purity, Pitch Control). The config reads step 3d's tables (`out_dir: outputs/st2_teams_gk`) and is only scored, `bfcv eval st2_teams_gkpos`; its run section is step 3d's unchanged, so a `bfcv run` of it would redo step 3d.
+- **The rule, per calibration arm, applied before naming and scoring:** in each scored frame and for each goal, the player box whose foot on the pitch lies in that goal's penalty area (16.5 m from the goal line, 40.32 m wide about the pitch's middle in y; the foot may lie up to the score's pitch margin of 2 m behind the goal line) and nearest the goal line is that goal's goalkeeper; a frame with no box in an area has none there. It takes the cluster defending that goal, by `goalkeeper_clusters` on the pitch: per half, the cluster whose field boxes (every player box of the half with a cluster, before the rule) stand at the smaller mean pitch x defends the goal at x = 0.
+- **Reported in addition:** per arm, the boxes the rule picks (`keeper_picked`), the share of those matched to a GSR player that are a GSR goalkeeper (`keeper_precision`), and the share of matched GSR goalkeepers whose box the rule picks (`keeper_recall`).
+- **Expectation, no rule:** goalkeeper purity from `gsr_fit` well above step 3d's 0.654 (wrong only where a goalkeeper leaves the area or a player stands deeper); field players about step 3d's 0.906, a little lower where a field player is picked; Pitch Control from `gsr_fit` in the left box well below step 3d's 0.310, toward the right box's 0.033.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

@@ -767,7 +767,28 @@ The arbiter, the result:
 - **117093's slip:** the left goal area's far corner is scored as clicked unless the owner clicks it again before the run.
 
 - [x] Bound against clicks, value 1.0 m (owner, 2026-11-26)
-- [ ] `st2_calib_clicks_117093` run, numbers written here
+- [x] `st2_calib_clicks_117093` run, numbers written here (2026-11-26, eval stamped ec73a9b; `outputs/eval/st2_calib_clicks_117093__ec73a9bf843d.parquet`)
+
+`st2_calib_clicks_117093`, the result (one match, so informative; the 19 clicks as clicked, the slip included; 17 of the 19 marks are keypoints and held out, the penalty spots never fitted):
+
+| Median distance of the held-out clicked marks, m | `released` | `gsr_fit` | `keypoints` | `refit_tps` | `refit` |
+|---|---|---|---|---|---|
+| all 19 (the bound: at most 1.0) | 2.46 | 2.35 | **1.02** | 1.10 | 2.26 |
+| middle | 2.46 | 2.47 | 0.60 | **0.57** | 2.17 |
+| far touch line | 3.37 | 1.37 | 0.94 | **0.82** | 1.17 |
+| near touch line | 0.89 | 2.26 | **0.66** | 1.10 | 20.18 |
+| left goal | 5.30 | 1.97 | 2.30 | **1.51** | 5.94 |
+| right goal | **1.07** | 1.95 | 1.30 | 1.52 | 4.41 |
+| penalty spots | 3.25 | 3.01 | 1.50 | **1.14** | 1.25 |
+
+- **The bound line, informative:** `keypoints` 1.02 m, `refit_tps` 1.10 m against at most 1.0 m. Not met on 117093, by 2 cm. The train and val matches decide.
+- **Where it is lost, read after the run:**
+  - **The left goal area's far corner** (the likely slip) is 4.6 m off for `keypoints` and 4.9 m for `refit_tps`.
+  - **The left penalty area's far corner** is 3.3 m off for `keypoints`. Near the left goal `released` is 5 m off, so the spline carries large corrections there, and one keypoint less moves it a lot.
+  - **The middle is good** (0.6 m), and so is the far touch line (0.8 to 0.9 m), where step 4 against GSR looked 1.5 to 2 m off.
+- **`refit` held out is unstable** (20 m at the near touch line without its corner keypoint). That confirms step 4: the global camera model is the wrong one here.
+- **GSR against the clicks:** 2.35 m, unchanged (`gsr_fit` is not fitted on keypoints, so nothing is held out).
+- The 1.02 m stands as this run's number. Clicking the slip again changes one of the 19 values before the train and val run, not this result.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

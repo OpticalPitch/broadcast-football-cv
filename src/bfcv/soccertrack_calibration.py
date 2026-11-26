@@ -328,10 +328,114 @@ class Bound:
         return share.groupby(["arm", "match"]).min().groupby("arm").median()
 
 
+CLICK_ROW_COLUMNS = ["match", "arm", "mark", "group", "held_out", "error_m", "dx_m", "dy_m"]
+
+
+def mark_groups(pitch: np.ndarray) -> np.ndarray:
+    """(n,) group of each clicked mark: the keypoint groups, the penalty spots (11 m from
+    a goal line on y = 34) their own."""
+    pitch = np.asarray(pitch, dtype=np.float64).reshape(-1, 2)
+    spot = (np.abs(pitch[:, 1] - 34.0) < 0.01) & (
+        (np.abs(pitch[:, 0] - 11.0) < 0.01) | (np.abs(pitch[:, 0] - (PITCH_M[0] - 11.0)) < 0.01)
+    )
+    return np.where(spot, "penalty_spot", keypoint_groups(pitch))
+
+
+def held_out_arms(
+    released: FisheyeCalibration,
+    pitch: np.ndarray,
+    px: np.ndarray,
+    settings: Refit,
+    keypoint_smoothing: float,
+    tps_smoothing: float,
+) -> dict[str, list[ToPitch]]:
+    """Per keypoint arm, (n,) mappings: the arm fitted on every keypoint but the i-th.
+    ``refit_tps`` keeps the smoothing chosen on all keypoints."""
+    out: dict[str, list[ToPitch]] = {"keypoints": [], "refit": [], "refit_tps": []}
+    for i in range(len(pitch)):
+        keep = np.arange(len(pitch)) != i
+        p, q = pitch[keep], px[keep]
+        fitted = refit(released, p, q, settings)
+        out["keypoints"].append(
+            keypoint_corrected(released.to_pitch, p, q, keypoint_smoothing).to_pitch
+        )
+        out["refit"].append(fitted.to_pitch)
+        out["refit_tps"].append(keypoint_corrected(fitted.to_pitch, p, q, tps_smoothing).to_pitch)
+    return out
+
+
+def click_rows(
+    match: str,
+    clicks: pd.DataFrame,
+    keypoints_pitch: np.ndarray,
+    arms: Mapping[str, ToPitch],
+    held_out: Mapping[str, Sequence[ToPitch]],
+) -> pd.DataFrame:
+    """``CLICK_ROW_COLUMNS``: each clicked mark (``mark, x_m, y_m, x_px, y_px``) as each arm
+    puts it on the pitch. A mark that is a keypoint is taken by the arm fitted without
+    that keypoint where ``held_out`` has the arm; otherwise by the arm itself, and
+    ``held_out`` says which."""
+    pitch = clicks[["x_m", "y_m"]].to_numpy(float)
+    px = clicks[["x_px", "y_px"]].to_numpy(float)
+    groups = mark_groups(pitch)
+    index = []
+    for p in pitch:
+        same = np.flatnonzero(np.linalg.norm(keypoints_pitch - p, axis=1) < 0.02)
+        index.append(int(same[0]) if len(same) else -1)
+    rows = []
+    for arm, f in arms.items():
+        for k, (i, q) in enumerate(zip(index, px, strict=True)):
+            held = arm in held_out and i >= 0
+            xy = (held_out[arm][i] if held else f)(q.reshape(1, 2))[0]
+            d = xy - pitch[k]
+            rows.append(
+                (match, arm, clicks["mark"].iloc[k], groups[k], held, float(np.hypot(*d)), *d)
+            )
+    return pd.DataFrame(rows, columns=CLICK_ROW_COLUMNS)
+
+
+def click_score_rows(clicks: pd.DataFrame) -> list[dict[str, object]]:
+    """Results rows per match and arm, over all clicked marks and per group: the median
+    distance and signed errors."""
+    rows: list[dict[str, object]] = []
+    for (match, arm), g in clicks.groupby(["match", "arm"], sort=False):
+        for group, h in [("all", g), *list(g.groupby("group", sort=False))]:
+            for metric in ("error_m", "dx_m", "dy_m"):
+                rows.append(
+                    {
+                        "check": "clicks",
+                        "variant": f"{match}/{arm}",
+                        "metric": f"{metric}_median_{group}",
+                        "value": float(h[metric].median()),
+                    }
+                )
+    return rows
+
+
+@dataclass(frozen=True)
+class ClickBound:
+    """The step's bound against the owner's clicks (owner, 2026-11-26): an arm of ``arms``
+    has a median distance of at most ``max_median_m`` over the held-out clicked marks of a
+    match, on the median match."""
+
+    arms: tuple[str, ...]
+    max_median_m: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ClickBound:
+        return cls(tuple(str(a) for a in d["arms"]), float(d["max_median_m"]))
+
+    def medians(self, clicks: pd.DataFrame) -> pd.Series:
+        """Per arm of ``arms``: the median over matches of the match's median distance."""
+        c = clicks[clicks["arm"].isin(self.arms)]
+        return c.groupby(["arm", "match"])["error_m"].median().groupby("arm").median()
+
+
 @dataclass(frozen=True)
 class CalibrationMatch:
     """One match of step 4: its MOT minutes, GSR half and released calibration, relative
-    to its directory. ``gsr_fit`` also fits step 2b's arm (a ceiling, not a candidate)."""
+    to its directory. ``gsr_fit`` also fits step 2b's arm (a ceiling, not a candidate).
+    ``clicks``: the owner's clicked marks, relative to the repo root, or None."""
 
     match_dir: Path
     half: str
@@ -342,6 +446,7 @@ class CalibrationMatch:
     homography: Path
     keypoints: Path
     gsr_fit: bool
+    clicks: Path | None = None
 
     @property
     def name(self) -> str:
@@ -359,6 +464,7 @@ class CalibrationMatch:
             homography=Path(d["homography"]),
             keypoints=Path(d["keypoints"]),
             gsr_fit=bool(d.get("gsr_fit", False)),
+            clicks=Path(d["clicks"]) if d.get("clicks") else None,
         )
 
 
@@ -378,7 +484,8 @@ class PanoramaCalibrationConfig:
         out_dir: outputs, relative to the repo root.
         within_m: shares within each of these distances are reported.
         thirds_m: the two cuts of the pitch thirds in x.
-        bound: the step's bound.
+        bound: the bound against GSR (the step's until 2026-11-26; reported since).
+        click_bound: the step's bound against the owner's clicks, or None.
         results_dir: directory of the eval results tables.
     """
 
@@ -396,6 +503,7 @@ class PanoramaCalibrationConfig:
     thirds_m: tuple[float, float]
     bound: Bound
     results_dir: Path
+    click_bound: ClickBound | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaCalibrationConfig:
@@ -416,12 +524,20 @@ class PanoramaCalibrationConfig:
             thirds_m=(low, high),
             bound=Bound.from_dict(score["bound"]),
             results_dir=Path(score["results_dir"]),
+            click_bound=ClickBound.from_dict(score["click_bound"])
+            if "click_bound" in score
+            else None,
         )
         names = [m.name for m in cfg.matches]
         if not names or len(set(names)) != len(names):
             raise ValueError("panorama_calibration.matches: none, or a match twice")
         if any(a not in ARMS for a in cfg.bound.arms):
             raise ValueError(f"score.bound.arms must be among {ARMS}")
+        if cfg.click_bound is not None:
+            if any(a not in KEYPOINT_FITTED for a in cfg.click_bound.arms):
+                raise ValueError(f"score.click_bound.arms must be among {KEYPOINT_FITTED}")
+            if any(m.clicks is None for m in cfg.matches):
+                raise ValueError("score.click_bound needs a clicks file for every match")
         return cfg
 
     @property
@@ -431,6 +547,10 @@ class PanoramaCalibrationConfig:
     @property
     def keypoints(self) -> Path:
         return self.out_dir / "keypoints.parquet"
+
+    @property
+    def clicks(self) -> Path:
+        return self.out_dir / "clicks.parquet"
 
     @property
     def card(self) -> Path:

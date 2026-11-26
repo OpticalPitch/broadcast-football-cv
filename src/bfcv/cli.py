@@ -5126,7 +5126,7 @@ def _run_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
         return 1
     out.mkdir(parents=True, exist_ok=True)
     print(f"config {cfg.name}  {len(cfg.matches)} match(es)", flush=True)
-    positions, keypoints, cards = [], [], {}
+    positions, keypoints, cards, clicked = [], [], {}, []
     for m in cfg.matches:
         match = root / m.match_dir
         released = soccertrack_positions.load_released(match / m.intrinsics, match / m.homography)
@@ -5169,6 +5169,16 @@ def _run_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
             card |= {"gsr_fit_smoothing": smoothing, "gsr_fit_cv_median_m": overall.to_dict()}
         positions.append(soccertrack_calibration.position_rows(m.name, scored, pairs))
         keypoints.append(soccertrack_calibration.keypoint_rows(m.name, fitted, loo, pitch, px))
+        if m.clicks is not None:
+            own = _match_clicks(m.clicks, m.name)
+            if own is None:
+                print(f"bfcv run: no clicks of {m.name} in {m.clicks}", file=sys.stderr)
+                return 1
+            held = soccertrack_calibration.held_out_arms(
+                released, pitch, px, cfg.refit, cfg.keypoint_smoothing, card["tps_smoothing"]
+            )
+            clicked.append(soccertrack_calibration.click_rows(m.name, own, pitch, fitted, held))
+            card["clicks"] = len(own)
         cards[m.name] = card
         print(
             f"  {m.name}: {len(mot_frames)} MOT frames, {len(ties)} tracks tied, {len(pairs)} feet",
@@ -5177,8 +5187,24 @@ def _run_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
     pd.concat(positions, ignore_index=True).to_parquet(REPO_ROOT / cfg.positions, index=False)
     pd.concat(keypoints, ignore_index=True).to_parquet(REPO_ROOT / cfg.keypoints, index=False)
     (REPO_ROOT / cfg.card).write_text(json.dumps(cards, indent=2))
-    print(f"wrote: {cfg.positions}, {cfg.keypoints}, {cfg.card}")
+    if clicked:
+        pd.concat(clicked, ignore_index=True).to_parquet(REPO_ROOT / cfg.clicks, index=False)
+    print(
+        f"wrote: {cfg.positions}, {cfg.keypoints}, {cfg.card}"
+        + (f", {cfg.clicks}" if clicked else "")
+    )
     return 0
+
+
+def _match_clicks(path: Path, match: str) -> pd.DataFrame | None:
+    """The owner's clicked marks of a match (``soccertrack_marks.CLICK_COLUMNS``), or None
+    if the file has none."""
+    full = REPO_ROOT / path
+    if not full.is_file():
+        return None
+    clicks = pd.read_csv(full)
+    own = clicks[clicks["match"].astype(str) == match].reset_index(drop=True)
+    return own if len(own) else None
 
 
 def _eval_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
@@ -5192,6 +5218,18 @@ def _eval_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
     keypoints = pd.read_parquet(REPO_ROOT / cfg.keypoints)
     rows = soccertrack_calibration.position_score_rows(positions, cfg.within_m, cfg.thirds_m)
     rows += soccertrack_calibration.keypoint_score_rows(keypoints)
+    clicks = None
+    if cfg.click_bound is not None:
+        if not (REPO_ROOT / cfg.clicks).is_file():
+            print(f"bfcv eval: missing input: {cfg.clicks}", file=sys.stderr)
+            return 1
+        clicks = pd.read_parquet(REPO_ROOT / cfg.clicks)
+        rows += soccertrack_calibration.click_score_rows(clicks)
+        by_arm = cfg.click_bound.medians(clicks)
+        rows += [
+            {"check": "click_bound", "variant": arm, "metric": "median_m_median", "value": v}
+            for arm, v in by_arm.items()
+        ]
     bound = cfg.bound
     worst = bound.worst_thirds(positions, cfg.thirds_m)
     rows += [
@@ -5204,8 +5242,10 @@ def _eval_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
     dirty = " (dirty)" if revision.dirty else ""
     print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
     with pd.option_context("display.width", 200, "display.max_rows", 500):
-        for check in ("positions", "keypoints"):
+        for check in ("positions", "keypoints", "clicks"):
             part = df[df["check"] == check]
+            if part.empty:
+                continue
             wide = part.pivot(index="metric", columns="variant", values="value")
             print(wide.to_string(float_format=lambda v: f"{v:.3f}"))
     n = positions["match"].nunique()
@@ -5216,7 +5256,20 @@ def _eval_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
         + ", ".join(f"{a} {v:.3f}" for a, v in worst.items())
         + f" -> {'met' if met else 'not met'}"
         + ("" if n > 1 else " (one match: informative only)")
+        + (" [reported; the step's bound is against the clicks]" if clicks is not None else "")
     )
+    if clicks is not None:
+        cb = cfg.click_bound
+        assert cb is not None
+        held = clicks[clicks["arm"].isin(cb.arms)]
+        print(
+            f"click bound (median of the held-out clicked marks at most {cb.max_median_m:g} m, "
+            f"median over {n} match(es)): "
+            + ", ".join(f"{a} {v:.2f} m" for a, v in by_arm.items())
+            + f" -> {'met' if bool((by_arm <= cb.max_median_m).any()) else 'not met'}"
+            + ("" if n > 1 else " (one match: informative only)")
+            + f"; {int(held['held_out'].sum())} of {len(held)} arm-mark rows held out"
+        )
     print(f"results: {written}")
     return 0
 

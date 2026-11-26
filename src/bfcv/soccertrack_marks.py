@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from bfcv.interfaces import Image
-from bfcv.soccertrack_calibration import keypoint_groups
+from bfcv.soccertrack_calibration import mark_groups as calibration_mark_groups
 from bfcv.soccertrack_positions import ToPitch
 
 CLICK_COLUMNS = ["match", "frame", "mark", "x_m", "y_m", "x_px", "y_px"]
@@ -311,13 +311,8 @@ def run_marks_window(session: MarkSession, load: Callable[[int], Image], display
 
 
 def mark_groups(clicks: pd.DataFrame) -> np.ndarray:
-    """(n,) group of each clicked mark: step 4's keypoint groups, the penalty spots
-    (at 11 m from a goal line on y = 34) their own."""
-    pitch = clicks[["x_m", "y_m"]].to_numpy(float)
-    spot = (np.abs(pitch[:, 1] - 34.0) < 0.01) & (
-        (np.abs(pitch[:, 0] - 11.0) < 0.01) | (np.abs(pitch[:, 0] - 94.0) < 0.01)
-    )
-    return np.where(spot, "penalty_spot", keypoint_groups(pitch))
+    """(n,) group of each clicked mark (``soccertrack_calibration.mark_groups``)."""
+    return calibration_mark_groups(clicks[["x_m", "y_m"]].to_numpy(float))
 
 
 def compare_rows(

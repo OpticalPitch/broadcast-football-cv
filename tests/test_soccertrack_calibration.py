@@ -197,3 +197,77 @@ def test_run_and_eval_on_a_synthetic_match(
     assert "(one match: informative only)" in out
     results = pd.read_parquet(tmp_path / "out" / "eval" / f"st2_calib__{'c' * 12}.parquet")
     assert {"positions", "keypoints", "bound"} <= set(results["check"])
+
+
+def test_clicked_marks_are_scored_by_the_arm_fitted_without_them() -> None:
+    from bfcv.soccertrack_calibration import ClickBound, click_rows, held_out_arms
+
+    # Keypoints sit 1 m right of the truth, except one 5 m off: held out, it is scored
+    # by arms that never saw it.
+    truth = _true()
+    pitch = GRID.copy()
+    shown = pitch - [1.0, 0.0]
+    shown[10] -= [4.0, 0.0]
+    px = _video_px(shown)
+    held = held_out_arms(truth, pitch, px, SETTINGS, 0.0, 1000.0)
+    assert {k: len(v) for k, v in held.items()} == {
+        "keypoints": len(pitch), "refit": len(pitch), "refit_tps": len(pitch),
+    }  # fmt: skip
+    arms, _, _ = refit_arms(truth, pitch, px, SETTINGS, 0.0, (1000.0,))
+    clicks = pd.DataFrame(
+        {
+            "mark": ["k10", "spot"],
+            "x_m": [pitch[10, 0], 11.0],
+            "y_m": [pitch[10, 1], 34.0],
+            # The owner clicks the true marks: 1 m right of where the keypoints sit.
+            "x_px": _video_px([pitch[10] - [1.0, 0.0], [10.0, 34.0]])[:, 0],
+            "y_px": _video_px([pitch[10] - [1.0, 0.0], [10.0, 34.0]])[:, 1],
+        }
+    )
+    rows = click_rows("m", clicks, pitch, arms, held)
+    k = rows[rows["arm"] == "keypoints"].set_index("mark")
+    assert k.loc["k10", "held_out"] and not k.loc["spot", "held_out"]
+    assert k.loc["spot", "group"] == "penalty_spot"
+    # In sample the spline would follow the 5 m slip; held out it puts the click near
+    # the truth.
+    assert k.loc["k10", "error_m"] < 1.0
+    assert rows[rows["arm"] == "released"]["held_out"].sum() == 0
+    bound = ClickBound(("keypoints",), 1.0)
+    assert bound.medians(rows)["keypoints"] == pytest.approx(k["error_m"].median())
+
+
+def test_the_click_bound_needs_clicks_for_every_match() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_clicks_117093.yaml").read_text())
+    cfg = PanoramaCalibrationConfig.from_dict("st2_calib_clicks_117093", raw)
+    assert cfg.click_bound is not None and cfg.click_bound.max_median_m == 1.0
+    assert cfg.matches[0].clicks == Path("data/clicks/soccertrack_117093_marks.csv")
+    del raw["panorama_calibration"]["matches"][0]["clicks"]
+    with pytest.raises(ValueError, match="needs a clicks file"):
+        PanoramaCalibrationConfig.from_dict("x", raw)
+
+
+def test_run_and_eval_score_the_clicks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bfcv.soccertrack_marks import save_clicks
+
+    raw = _step4_match(tmp_path, monkeypatch)
+    raw["panorama_calibration"]["matches"][0]["clicks"] = "clicks.csv"
+    raw["score"]["click_bound"] = {"arms": ["keypoints", "refit_tps"], "max_median_m": 1.0}
+    cfg = PanoramaCalibrationConfig.from_dict("st2_calib", raw)
+    assert cli._run_panorama_calibration(cfg) == 1  # the clicks file has no rows yet
+    assert "no clicks of 117093" in capsys.readouterr().err
+    # Two clicks where the true camera draws a keypoint and a penalty spot.
+    rows = [
+        {"match": "117093", "frame": 1, "mark": name, "x_m": x, "y_m": y,
+         "x_px": _video_px([x, y])[0, 0], "y_px": _video_px([x, y])[0, 1]}
+        for name, x, y in (("corner", 0.0, 0.0), ("spot", 11.0, 34.0))
+    ]  # fmt: skip
+    save_clicks(tmp_path / "clicks.csv", "117093", rows)
+    assert cli._run_panorama_calibration(cfg) == 0
+    clicks = pd.read_parquet(tmp_path / "out" / "calib" / "clicks.parquet")
+    assert len(clicks) == 2 * 5 and clicks["held_out"].sum() == 3  # the corner, 3 arms
+    assert cli._eval_panorama_calibration(cfg) == 0
+    out = capsys.readouterr().out
+    assert "[reported; the step's bound is against the clicks]" in out
+    assert "click bound (median of the held-out clicked marks at most 1 m" in out

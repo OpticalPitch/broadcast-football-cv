@@ -615,7 +615,7 @@ class LabKMeansTeams:
         return TeamLabels(team=team, features=features)
 
 
-TEAM_STAGES = ("pipeline", "hsv", "lab")
+TEAM_STAGES = ("pipeline", "hsv", "lab", "gsr")
 
 
 def goalkeeper_clusters(
@@ -701,6 +701,21 @@ def goalkeepers_by_position(feet: pd.DataFrame, area: KeeperArea, behind_m: floa
         team[at] = np.where(cluster >= 0, cluster, team[at])
         keeper[at] = True
     return feet.assign(team=team, keeper=keeper)
+
+
+def gsr_teams(feet: pd.DataFrame, pairs: pd.DataFrame) -> pd.DataFrame:
+    """Teams from GSR: one arm's boxes with ``team`` the index in ``SIDES`` of the side of
+    the GSR player each is matched to, -1 for a box with no match.
+
+    Args:
+        feet: the arm's boxes with ``x_m``, ``y_m``.
+        pairs: the arm's ``PAIR_COLUMNS`` from those boxes.
+    """
+    key = ["half", "frame", "x_m", "y_m"]
+    matched = pairs.loc[pairs["kind"] == "pair", [*key, "side"]]
+    side = feet[key].merge(matched, on=key, how="left", validate="many_to_one")["side"]
+    team = np.array([SIDES.index(s) if s in SIDES else -1 for s in side], dtype=np.int64)
+    return feet.assign(team=team)
 
 
 def keeper_score_rows(
@@ -808,10 +823,12 @@ class TeamStage:
 
     Attributes:
         stage: ``pipeline`` (step 3: the team section of ``pipeline_config``), ``hsv``
-            (step 3b: the team section of ``team_config``, an ``hsv_kmeans`` one) or
+            (step 3b: the team section of ``team_config``, an ``hsv_kmeans`` one),
             ``lab`` (step 3b: ``LabKMeansTeams`` with the crop and KMeans of
-            ``team_config``'s team section).
-        team_config: pipeline config whose team section is used; None for ``pipeline``.
+            ``team_config``'s team section) or ``gsr`` (scored only: each matched
+            detection takes its GSR player's side, ``gsr_teams``).
+        team_config: pipeline config whose team section is used; None for ``pipeline``
+            and ``gsr``.
         naming: ``swap`` for ``pipeline``, ``majority`` otherwise (``name_teams``).
         by_track: step 3c, or None for one box per track (steps 3 and 3b).
         n_clusters: k in place of ``team_config``'s, or None for its own.
@@ -839,6 +856,10 @@ class TeamStage:
         stage = str(value["stage"])
         if stage not in TEAM_STAGES[1:]:
             raise ValueError(f"teams.stage must be one of {TEAM_STAGES[1:]}: {stage!r}")
+        if stage == "gsr":
+            if set(value) != {"stage"}:
+                raise ValueError("teams.stage gsr takes no other key")
+            return cls("gsr", None, "majority")
         by_track = ByTrack.from_dict(value["by_track"]) if "by_track" in value else None
         if by_track is not None and stage != "hsv":
             raise ValueError("teams.by_track needs stage hsv")

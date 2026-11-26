@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: steps 0 to 3e done, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0 to 3e done, teams from GSR scored (owner decision 2026-11-26), inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -617,9 +617,34 @@ Step 3e, the result (step 3d's 131 frames and boxes):
   - **The side is what goes wrong.** In the 1st half every picked goalkeeper is right (50 of 50). In the 2nd half every one is wrong (0 of 65). The clusters' mean pitch x there is 54.6 m and 57.9 m, the wrong way round. GSR's own sides are 12 m apart in both halves (49 and 62 m). Field boxes 8% wrong, a few false boxes on the pitch, and a goalkeeper in the wrong cluster are enough to flip a 3 m gap. The rule then makes the right goalkeeper, who was right by colour (91%), wrong, and leaves the left one wrong.
 - **Reading:** where a goalkeeper stands tells who it is, not whose it is. Its side needs the teams first, and a mean over noisy clusters does not give that on this match. Steps 3b to 3e stay between 85% and 89% team purity; the best Pitch Control is step 3d's (0.228 over the grid, right box at the level of right teams, left box 0.31).
 
-**Next, proposed, not decided:**
+**Next, proposed; the first item decided by the owner on 2026-11-26 ("Teams aus GSR wie vorgeschlagen"):**
 - **Stop the team variants here.** For Pitch Control on SoccerTrack v2, take the teams from GSR (a Pitch Control MAE of 0.03 in step 3). Put teams and goalkeepers into the one labelling plan: a goalkeeper class in the detector's labels, and a team or kit classifier trained on SoccerTrack's own boxes with GSR's sides. Step 3d's k = 2 by track stays the best unsupervised baseline to beat.
 - A further rule variant (for example the goal side by the cluster with more boxes in each third, or by tracks across frames) is possible, but steps 3c to 3e show each rule moving one error to another place.
+
+**Owner decision, 2026-11-26: teams from GSR, as proposed.** The team variants stop with step 3e. Pitch Control on SoccerTrack v2 takes each detection's team from GSR. Teams and goalkeepers go into the one labelling plan (L1, Training data): a goalkeeper class in the detector's labels, and a team or kit classifier trained on SoccerTrack's own boxes with GSR's sides. Step 3d stays the unsupervised baseline the classifier must beat.
+
+**Teams from GSR as built, fixed before scoring** (config `st2_teams_gsr`, run kind `panorama_positions` with `teams.stage: gsr`; details the assistant's under the owner's go). It makes step 3's read after the run ("what the positions alone are worth") a stamped number of its own:
+
+- **Everything of step 3d** (frames, boxes, the three calibration arms, matching, Pitch Control), read from step 3d's tables (`out_dir: outputs/st2_teams_gk`). The config is only scored; `bfcv run` refuses `teams.stage: gsr`, so step 3d's tables cannot be overwritten through it.
+- **Teams:** per arm, each detection matched to a GSR player (Hungarian, 3 m, as for the positions) takes that player's side. A detection with no match (false, or more than 3 m off) has no team and is left out of Pitch Control. Goalkeepers are players like every other.
+- **What it measures:** Pitch Control from detected positions with right teams, the bound a team stage can reach on this rig. It favours the arm: the missed GSR players are absent from its control, but the false detections are left out as well. Purity is 1 by construction and not reported.
+- **Expectation, no rule:** `gsr_fit` near step 3's read, 0.030 per grid point (median) and about 0.00 in the boxes.
+
+- [x] Teams from GSR definitions fixed (owner decision of 2026-11-26, details the assistant's, written above before scoring)
+- [x] Teams from GSR scored, numbers written here (2026-11-26, eval stamped 61f17dc; `outputs/eval/st2_teams_gsr__61f17dcda4a6.parquet`)
+
+Teams from GSR, the result (step 3d's 131 frames and 3,891 boxes):
+
+| Pitch Control difference, median (90th percentile) | `gsr_fit` | `released` | `keypoints` | step 3d, `gsr_fit` |
+|---|---|---|---|---|
+| over the grid | **0.030** (0.055) | 0.097 (0.198) | 0.153 (0.283) | 0.228 (0.460) |
+| over the left box | **0.000** (0.084) | 0.149 (0.650) | 0.001 (0.178) | 0.310 |
+| over the right box | **0.001** (0.098) | 0.039 (0.351) | 0.146 (0.641) | 0.033 |
+| share of the pitch, absolute difference | **0.007** (0.029) | 0.036 (0.140) | 0.054 (0.212) | 0.147 |
+
+- **As expected.** The numbers are step 3's read to the third decimal (same boxes, same matching), now from a stamped run.
+- **Reading:** with right teams, `gsr_fit` positions give Pitch Control within 0.03 of GSR's on this rig. The calibration arms order as their positions do: `released` is off on the left (0.149), `keypoints` on the right (0.146). What is left between the detections and that bound is the team stage (0.228 with step 3d's colours), and that is now a labelling and training question (L1, Training data).
+- **Caveat:** the bound favours the detections. The players the detector misses are absent from the control, and so are the false detections; and 3 m matching gives a box its side even when it sits up to 3 m off.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)
@@ -1478,7 +1503,7 @@ What follows for this plan:
 - [ ] Touch models retrained on touches labelled by hand on the footage in hand (owner decision 2026-11-24, below); on SoccerTrack v2 since 2026-11-25 (owner decision, below)
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
-- [ ] Training data: one labelling plan for all models (boxes, pitch lines, touches) on the footage in hand, usable for every model by the owner decision of 2026-11-24 (below). Sources beyond it still need their own dated decision. Since 2026-11-25: on SoccerTrack v2; Wyscout and the streams are research only (owner decision, below).
+- [ ] Training data: one labelling plan for all models (boxes, pitch lines, touches) on the footage in hand, usable for every model by the owner decision of 2026-11-24 (below). Sources beyond it still need their own dated decision. Since 2026-11-25: on SoccerTrack v2; Wyscout and the streams are research only (owner decision, below). Since 2026-11-26 it also covers teams and goalkeepers (A5, SoccerTrack v2, owner decision after step 3e).
 
 ### L1 calibration round: own line segmenter on synthetic frames (drafted 2026-11-24)
 

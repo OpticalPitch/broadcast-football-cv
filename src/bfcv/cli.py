@@ -4816,6 +4816,13 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     """A5, SoccerTrack v2 step 2: the tiled player detector on every ``every``-th frame of
     both halves, its feet taken to the pitch by both calibration arms, and the GSR timing
     checked on the matched pairs."""
+    if cfg.teams is not None and cfg.teams.stage == "gsr":
+        print(
+            f"bfcv run: {cfg.name}: teams.stage gsr is scored only, on the tables of "
+            f"{cfg.out_dir}; run `bfcv eval {cfg.name}`",
+            file=sys.stderr,
+        )
+        return 1
     out = REPO_ROOT / cfg.out_dir
     if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
         print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
@@ -5045,6 +5052,10 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     arm_feet = _arm_feet(cfg, arms, feet)
     pairs = _position_pairs_of(cfg, arm_feet, feet, gsr)
     rows = soccertrack_positions.position_score_rows(pairs, cfg.within_m, cfg.thirds_m)
+    by_gsr = cfg.teams is not None and cfg.teams.stage == "gsr"
+    if by_gsr:  # matching is by position only, so the pairs stay the same but for team
+        arm_feet = {a: soccertrack_positions.gsr_teams(f, pairs[a]) for a, f in arm_feet.items()}
+        pairs = _position_pairs_of(cfg, arm_feet, feet, gsr)
     if cfg.teams is not None:
         pc = load_config(REPO_ROOT / cfg.pipeline_config).pitch_control
         grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
@@ -5061,12 +5072,13 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
                 pc,
                 cfg.margin_m,
             )
-        rows += soccertrack_positions.team_score_rows(purity, control)
+        team_rows = soccertrack_positions.team_score_rows(purity, control)
+        rows += [r for r in team_rows if not (by_gsr and r["metric"] == "purity")]
         roles = scored[["half", "frame", "track_id", "role"]]
         for arm in arms:
             names = soccertrack_positions.name_teams(pairs[arm], cfg.teams.naming)
             with_role = pairs[arm].merge(roles, on=["half", "frame", "track_id"], how="left")
-            for role in ("player", "goalkeeper"):
+            for role in () if by_gsr else ("player", "goalkeeper"):
                 value = soccertrack_positions.team_purity(
                     with_role[with_role["role"] == role], names
                 )

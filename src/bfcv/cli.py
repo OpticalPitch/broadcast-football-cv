@@ -4817,9 +4817,8 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
         return 1
     _, tiled = detectors
     assigner = None
-    if cfg.teams:
-        pipeline = load_config(REPO_ROOT / cfg.pipeline_config)
-        assigner = team_assigner(pipeline.team, local_files_only=True)
+    if cfg.teams is not None:
+        assigner = _panorama_team_stage(cfg.teams, cfg.pipeline_config)
     parts = []
     start = time.perf_counter()
     for half in cfg.halves:
@@ -4867,6 +4866,17 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     return 0
 
 
+def _panorama_team_stage(stage: soccertrack_positions.TeamStage, pipeline_config: Path) -> Any:
+    """The team assigner of a ``teams`` section."""
+    if stage.stage == "pipeline":
+        return team_assigner(load_config(REPO_ROOT / pipeline_config).team, local_files_only=True)
+    assert stage.team_config is not None
+    team = load_config(REPO_ROOT / stage.team_config).team
+    if stage.stage == "hsv":
+        return team_assigner(team, local_files_only=True)
+    return stage.build(team)
+
+
 def _panorama_teams(
     assigner: TeamAssigner, found: dict[int, Detections], images: dict[int, Any], player_class: int
 ) -> dict[int, np.ndarray]:
@@ -4912,14 +4922,14 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     arms = _positions_arms(cfg, match)
     pairs = _position_pairs_of(cfg, arms, feet, gsr)
     rows = soccertrack_positions.position_score_rows(pairs, cfg.within_m, cfg.thirds_m)
-    if cfg.teams:
+    if cfg.teams is not None:
         pc = load_config(REPO_ROOT / cfg.pipeline_config).pitch_control
         grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
         scored = gsr.merge(feet[["half", "frame"]].drop_duplicates(), on=["half", "frame"])
         players = feet[feet["class_id"] == cfg.player_class]
         purity, control = {}, {}
         for arm, to_pitch in arms.items():
-            names = soccertrack_positions.name_teams(pairs[arm])
+            names = soccertrack_positions.name_teams(pairs[arm], cfg.teams.naming)
             purity[arm] = soccertrack_positions.team_purity(pairs[arm], names)
             control[arm] = soccertrack_positions.pitch_control_rows(
                 soccertrack_positions.feet_on_pitch(players, to_pitch),

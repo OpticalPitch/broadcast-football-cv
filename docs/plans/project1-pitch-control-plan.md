@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: steps 0, 1, 1b and 2 done (2026-11-25).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0, 1, 1b, 2, 2b and 3 done (2026-11-25).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -428,6 +428,43 @@ Step 2, the result (run and eval 2026-11-25 on 256b1d4; `outputs/eval/st2_positi
 - **Team purity:** the share of matched pairs (within 3 m) whose named cluster is the GSR side of the player.
 - **Pitch Control:** the model of `l1_rfdetr_medium_a6` (grid 60 by 40, 5 m/s, reaction 0.7 s, sigma 0.45 s, players at rest), as the control of the GSR side `left` against `right`, so no attacking team is chosen. Reference: the GSR players with their sides. Candidate: the detected players on the pitch plus 2 m with their named cluster. Per frame: the mean absolute difference of the two surfaces over the whole grid, and over each penalty box; and the difference of the share of the pitch `left` controls. Reported per arm as median and 90th percentile over the frames.
 - **Expectation, no rule:** purity well above 0.5 although both teams are one club's two kits; Pitch Control closest with the arm that places players best, the surfaces' difference largest in the left box for `released`.
+
+- [x] Step 2b and step 3 definitions fixed (owner's go of 2026-11-25, details the assistant's, written above before the runs)
+- [x] Step 2b and step 3 run, numbers written here (2026-11-25, eval stamped 04a7786, which became bb070e2 when the branch was rebased onto main with #135, docs only)
+
+Step 2b, the result (`outputs/eval/st2_positions_2b__04a77867ca18.parquet`; 131 frames, 3,891 boxes in 482 s on CPU; the GSR timing holds, -0.58 frames):
+
+- **The fit:** 22 of 22 MOT tracks tied to GSR tracks, 5,280 pairs. Held-out median by smoothing: 0.647 m (0.1), 0.632 (1), 0.595 (10), 0.549 (100), 0.508 (1,000). The largest candidate won, so the grid did not bracket the best value; a larger smoothing might do a little better. Not tried: the candidates were fixed before the run.
+
+| Players against GSR, matched within 3 m | `gsr_fit` | `released` | `keypoints` |
+|---|---|---|---|
+| matched, false (of 2,882 GSR players) | 2,723, 718 | 2,146, 1,284 | 1,910, 1,508 |
+| precision | **0.791** | 0.626 | 0.559 |
+| recall within 1, 2, 3 m | **0.611, 0.900, 0.945** | 0.291, 0.619, 0.745 | 0.175, 0.391, 0.663 |
+| error of the matched, median and 90th percentile | **0.79 m, 1.65 m** | 1.18 m, 2.32 m | 1.74 m, 2.72 m |
+| recall within 3 m, thirds left to right | 0.900, 0.976, 0.938 | 0.304, 0.976, 0.767 | 0.818, 0.708, 0.493 |
+| median error, thirds left to right | 0.86, 0.69, 0.91 m | 1.96, 0.97, 1.54 m | 1.23, 2.01, 1.73 m |
+
+- **The expectation holds:** `gsr_fit` is at least as good as `released` in every third and far better on the left (90% within 3 m against 30%). It holds on the 2nd half too, which no fit frame comes from: the rig did not move.
+- **What it measures:** how well detections land where GSR puts the players, after a spline fitted on 4 minutes of the same match's MOT boxes against its GSR positions. It does not say which of GSR and the keypoints is right in the middle (step 2). For another match of the same rig, the fit needs MOT boxes or other pairs of that match, or the same rig position.
+
+Step 3, the result (`outputs/eval/st2_pitch_control__04a77867ca18.parquet`; same frames and positions as step 2b; teams fitted on 1,966 and 1,925 player boxes per half):
+
+| | `gsr_fit` | `released` | `keypoints` |
+|---|---|---|---|
+| team purity | 0.560 | 0.551 | 0.555 |
+| Pitch Control, mean absolute difference over the grid, median and 90th percentile | 0.437, 0.626 | 0.450, 0.637 | 0.446, 0.635 |
+| over the left box | 0.325, 1.000 | 0.325, 1.000 | 0.326, 1.000 |
+| over the right box | 0.442, 1.000 | 0.428, 1.000 | 0.430, 1.000 |
+| share of the pitch `left` controls, absolute difference | 0.324, 0.487 | 0.317, 0.493 | 0.320, 0.489 |
+
+- **The expectation fails: the team stage does not split the two teams on this footage.** Purity 0.55 to 0.56 is barely above a coin. Read after the run: the two clusters are not the teams. Nearly every box falls into one cluster (1st half 1,055 against 210, 2nd half 1,390 against 68 of the `gsr_fit` arm's matched pairs), and the small one is an outlier group. The Pitch Control numbers follow from that: with half the players on the wrong side, the surfaces differ by about 0.44 per grid point.
+- **The kits themselves differ.** Read after the run on 5 frames of the 2nd half (torso band of the matched boxes, about 10 by 12 px): the `left` players' kits are light and pale (Lab L 154, HSV saturation 88), the `right` players' dark and saturated (L 106, saturation 168), about two standard deviations apart. So a plain colour feature could separate them; the embedding stage on crops this small does not.
+- **What the positions alone are worth, read after the run, not a result of the round:** with each matched detection given its player's GSR side (unmatched ones left out, which favours this read), Pitch Control from `gsr_fit` differs from GSR's by 0.030 per grid point (median; 0.055 at the 90th percentile), 0.000 and 0.001 in the boxes, and the share of the pitch by 0.007. `released`: 0.097, 0.149 in the left box, share 0.036. So on this rig, once teams are right, positions good to under a metre give Pitch Control close to the ground truth's; the team stage is what stands in the way.
+
+**Next, proposed, the owner's to decide (not run):**
+- **Step 3b, a team stage that sees colour on small crops:** the same round with the thesis team stage (`hsv_kmeans`, torso HSV and KMeans, already in `bfcv/team.py`) in place of the embedding stage, everything else as fixed for step 3. Optionally a third arm: KMeans on the mean Lab colour of the torso band.
+- **Inventory of the other nine matches** (step 0 for each), so the split by match for the labelling plan can be set.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

@@ -1,6 +1,6 @@
-# Labelling plan on SoccerTrack v2 (draft, 2026-11-26)
+# Labelling plan on SoccerTrack v2 (2026-11-26)
 
-**Status: draft for the owner. Nothing in it is decided except where a dated owner decision is cited; every value marked *(proposed)* is the owner's to set. Nothing is built, labelled or run before that.**
+**Status: decided by the owner on 2026-11-26 ("Owner decisions", at the end). Every value marked *(proposed)* in the text was confirmed as written, except the question to the authors (decision 8). Nothing is built, labelled or run yet; the first step is the owner's (phase 0).**
 
 This is the "one labelling plan for all models" of L1 (Project 1 plan, L1, Training data), written for SoccerTrack v2 as the owner decided on 2026-11-25 (SoccerTrack v2 is the product's footage) and widened on 2026-11-26 (teams and goalkeepers, after step 3e of A5). It says which labels each product model needs, which of them the dataset already has, what is missing, where the missing ones come from, and in which order. It does not train anything. Every training task that uses these labels gets its own disclosed round, with definitions and pass rule set before it runs.
 
@@ -74,13 +74,27 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 5. The team or kit classifier on phase 1's crops, scored against step 3d (the unsupervised baseline, 0.906 for field players and 0.654 for goalkeepers on `gsr_fit`).
 6. Phase 3 pilot, then phase 3, once the detector of step 4 exists (the touch chain reads its boxes).
 
-## Open decisions for the owner
+## Owner decisions, 2026-11-26
 
-1. Phases and order as above, or another order.
-2. Frames: every 25th MOT frame (about 240 per match).
-3. Pre-labels from the dataset and by hand only, with no detector output, COCO RF-DETR included.
-4. Who labels phase 2 and 3, and whether the A6 CVAT setup is reused.
-5. Touch windows: free kicks and corners, throw-ins left out, 10 seconds at most.
-6. Calibration: the measurement first, no line labels for now.
-7. Pose left out of this plan.
-8. Whether to ask the dataset's authors about the players' consent scope before product weights are trained on it.
+Asked one by one on 2026-11-26 after the draft was merged (#143), and answered by the owner the same day. Recorded here, not reopened.
+
+1. **Phases and order:** as proposed (phase 0, phase 1, the calibration measurement alongside, the phase 2 pilot and then phase 2, the team or kit classifier, then phase 3).
+2. **Frames:** every 25th MOT frame, about 240 per match.
+3. **Pre-labels:** from the dataset and by hand only. No detector output seeds a label, COCO RF-DETR included.
+4. **Who labels:** the owner, in CVAT as in A6 (a new CVAT project for SoccerTrack v2, run from its own checkout outside the repo).
+5. **Touch windows:** free kicks and corners, from the kick until the ball is dead or out of view, 10 seconds at most; throw-ins left out.
+6. **Calibration:** the measurement first, as a disclosed A5 step whose values the owner sets before it runs; no line labels for now.
+7. **Pose:** left out of this plan.
+8. **The authors are not asked about the players' consent scope for now.** The consent scope stays UNVERIFIED in `docs/licensing.md` (Table 3). What follows, a reading and not a decision: product weights trained on these labels carry that UNVERIFIED with them, as the RF-DETR weights carry the COCO image risk, until the question is asked or settled otherwise.
+9. **Phase 0, the owner's:** the owner fetches all nine other matches into `$VIDEO_LOCAL_DIR/soccertrack_v2/<match>/`.
+
+What comes next: step 0 for each match once it lies there; then phase 1 (code and a run, a task with its checkbox below); then the calibration step, drafted in the Project 1 plan (A5) with its values for the owner.
+
+- [ ] Phase 0: the nine matches fetched (owner)
+- [ ] Phase 0: step 0 for each match, written into the Project 1 plan (A5, SoccerTrack v2)
+- [ ] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks
+- [ ] Calibration: the A5 step drafted, values set by the owner, run
+- [ ] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here
+- [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
+- [ ] Team or kit classifier: a disclosed round against step 3d
+- [ ] Phase 3: pilot on 117093, then every match

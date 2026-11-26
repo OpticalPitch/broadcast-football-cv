@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-26 (SoccerTrack v2 steps 1 to 3e run, split and teams from GSR decided, labelling plan drafted), on `main` after `2fcada7`, with the branches `feat/soccertrack-step-2b-3`, `-3b`, `-3c`, `-3d`, `-3e` and `feat/soccertrack-gsr-teams`.
+Updated 2026-11-26 (SoccerTrack v2 steps 1 to 3e run, split and teams from GSR decided, labelling plan decided), on `main` after `2fcada7`, with the branches `feat/soccertrack-step-2b-3`, `-3b`, `-3c`, `-3d`, `-3e` and `feat/soccertrack-gsr-teams`.
 
 This page only points. The plans hold every definition, number and decision: `docs/plans/project1-pitch-control-plan.md` (P1 below), `docs/plans/project2-touch-detection-plan.md` (P2), `docs/plans/product-e1-match-plan.md` (E1 plan), and the licence inventory `docs/licensing.md`. If this page and a plan disagree, the plan is right and this page is out of date.
 
@@ -48,7 +48,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 
 ## Waiting for the owner
 
-- SoccerTrack v2: the labelling plan's open decisions (`docs/plans/labelling-plan-soccertrack.md`), first fetching the other nine matches; the follow-cam clips (use not decided); whether to ask the authors about the consent scope.
+- SoccerTrack v2: fetching the other nine matches (labelling plan, phase 0); the follow-cam clips (use not decided); the consent scope stays UNVERIFIED, the authors not asked for now (owner, 2026-11-26).
 - Whether broadcast stays a product goal at all, given that it has no training source now.
 - E1: which match; 25 fps and 520 frames *(proposed)*; the rule for a dead ball in a close-up (blocks task 5 part 2).
 - L1 calibration, next arm: definitions and bounds of the round on real drawn lines.
@@ -59,7 +59,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 
 1. ~~Settle the training footage~~: done 2026-11-25, SoccerTrack v2.
 2. ~~Run SoccerTrack v2 step 1~~: steps 1 to 3b run, inventory read and the dataset's split taken (2026-11-26). Step 3c (teams by track) run: no better. Step 3d run: k = 2 helps, the goalkeeper rule never fired (no trained goalkeeper class). Step 3e (goalkeepers by position) worse. Decided 2026-11-26: teams from GSR for Pitch Control (0.030 per grid point); teams and goalkeepers go into the labelling plan.
-3. Write the one labelling plan on SoccerTrack v2 (drafted 2026-11-26, `docs/plans/labelling-plan-soccertrack.md`, values open): what exists, what is missing (ball boxes, person boxes outside the MOT frames, a goalkeeper class, team or kit labels from GSR's sides, touches), the split by match.
+3. ~~Write the one labelling plan on SoccerTrack v2~~: decided 2026-11-26, `docs/plans/labelling-plan-soccertrack.md`. Next: the owner fetches the nine matches (phase 0). It covered what exists, what is missing (ball boxes, person boxes outside the MOT frames, a goalkeeper class, team or kit labels from GSR's sides, touches), the split by match.
 4. Label what is missing, then retrain in this order: detector with the ball, touch models; calibration measured on the fixed rig before a segmenter is retrained.
 5. The chain end to end on a held-out SoccerTrack v2 match against its ground truth (M4).
 

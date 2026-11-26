@@ -169,6 +169,7 @@ from bfcv.shots import (
 )
 from bfcv.soccertrack import PanoramaDetectionConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
+from bfcv.team import HsvKMeansConfig, fit_global_kmeans
 from bfcv.tiling import TileConfig, TiledDetector
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
@@ -4799,10 +4800,11 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     for arm, errors in soccertrack_positions.keypoint_errors(arms, match / cfg.keypoints).items():
         print(f"  keypoints, {arm}: median {np.median(errors):.2f} m, max {errors.max():.2f} m")
     out.mkdir(parents=True, exist_ok=True)
-    gsr_parts, frames_of = [], {}
+    gsr_parts, frames_of, last_of = [], {}, {}
     for half in cfg.halves:
         labels = json.loads((match / half.gsr).read_text())
-        frames = cfg.frames_of(half.name, soccertrack_positions.gsr_frame_count(labels))
+        last_of[half.name] = soccertrack_positions.gsr_frame_count(labels)
+        frames = cfg.frames_of(half.name, last_of[half.name])
         wanted = {f + s for f in frames for s in (-cfg.span, 0, cfg.span)}
         gsr_parts.append(soccertrack_positions.gsr_positions(labels, half.name, wanted, cfg.roles))
         frames_of[half.name] = frames
@@ -4822,6 +4824,12 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     parts = []
     start = time.perf_counter()
     for half in cfg.halves:
+        if cfg.teams is not None and cfg.teams.by_track is not None:
+            parts += _panorama_track_teams(
+                cfg, match / half.video, half.name, frames_of[half.name], last_of[half.name], tiled
+            )
+            print(f"  teams by track {half.name}: {len(frames_of[half.name])} windows", flush=True)
+            continue
         images = soccertrack.read_frames(match / half.video, frames_of[half.name])
         found = {frame: tiled.detect(images[frame], frame) for frame in frames_of[half.name]}
         teams = {frame: None for frame in found}
@@ -4875,6 +4883,63 @@ def _panorama_team_stage(stage: soccertrack_positions.TeamStage, pipeline_config
     if stage.stage == "hsv":
         return team_assigner(team, local_files_only=True)
     return stage.build(team)
+
+
+def _panorama_track_teams(
+    cfg: PanoramaPositionsConfig,
+    video: Path,
+    half: str,
+    frames: list[int],
+    last_frame: int,
+    tiled: TiledDetector,
+) -> list[pd.DataFrame]:
+    """Step 3c: the tiled boxes of each scored frame with the team of their track, tracked
+    over a window around the frame and clustered once per half on the tracks' mean torso
+    HSV. Frames are decoded once, in order; one window is held at a time."""
+    assert cfg.teams is not None and cfg.teams.by_track is not None
+    assert cfg.teams.team_config is not None
+    by = cfg.teams.by_track
+    backend = load_config(REPO_ROOT / cfg.pipeline_config).detector
+    assert backend is not None
+    tracker = ByteTrackTracker(tiled, replace(backend.tracker, frame_rate=by.frame_rate))
+    team = load_config(REPO_ROOT / cfg.teams.team_config).team
+    if not isinstance(team, HsvKMeansConfig):
+        raise ValueError(f"{cfg.teams.team_config}: teams by track need an hsv_kmeans section")
+    windows = {f: by.frames(f, last_frame) for f in frames}
+    owner = {w: f for f, ws in windows.items() for w in ws}
+    if len(owner) != sum(len(ws) for ws in windows.values()):
+        raise ValueError("teams.by_track: the windows of two scored frames overlap")
+    samples: dict[int, list[np.ndarray]] = {}
+    scored: dict[int, tuple[Tracks, np.ndarray]] = {}
+    buffer: dict[int, Any] = {}
+    next_uid = 0
+    for frame, image in soccertrack.iter_frames(video, owner):
+        buffer[frame] = image
+        f = owner[frame]
+        if frame != windows[f][-1]:
+            continue
+        tracker.reset()
+        tracked = [(w, tracker.update(buffer[w], w)) for w in windows[f]]
+        own, rows, uids, next_uid = soccertrack_positions.window_samples(
+            tracked, buffer, team.crop, cfg.player_class, f, next_uid
+        )
+        samples |= own
+        scored[f] = (rows, uids)
+        buffer.clear()
+    _, label_map = fit_global_kmeans(samples, team.kmeans)
+    parts = []
+    for f in frames:
+        rows, uids = scored[f]
+        players = rows.detections.class_id == cfg.player_class
+        labels = np.array(
+            [label_map.get(int(u), -1) if p else -1 for u, p in zip(uids, players, strict=True)],
+            dtype=np.int64,
+        )
+        d = rows.detections
+        parts.append(
+            soccertrack_positions.foot_rows(half, f, d.bbox_xyxy_px, d.score, d.class_id, labels)
+        )
+    return parts
 
 
 def _panorama_teams(

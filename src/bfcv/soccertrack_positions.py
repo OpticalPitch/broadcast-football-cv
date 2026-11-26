@@ -31,7 +31,7 @@ from scipy.optimize import linear_sum_assignment
 from bfcv.interfaces import Image, TeamLabels, Tracks
 from bfcv.pitch_control import PitchControlConfig, PitchGrid, control_surface
 from bfcv.soccertrack import Half
-from bfcv.team import HsvCrop, HsvKMeansConfig, KMeansParams, thesis_xywh
+from bfcv.team import HsvCrop, HsvKMeansConfig, KMeansParams, jersey_hsv, thesis_xywh
 from bfcv.tiling import TileConfig
 
 PITCH_M = (105.0, 68.0)
@@ -612,6 +612,76 @@ TEAM_STAGES = ("pipeline", "hsv", "lab")
 
 
 @dataclass(frozen=True)
+class ByTrack:
+    """Step 3c: teams by track over a window around each scored frame.
+
+    Attributes:
+        half_window: the window runs from ``f - half_window`` to ``f + half_window``.
+        step: every this many frames of the window are detected and tracked.
+        frame_rate: ByteTrack's ``frame_rate`` for the sampled frames.
+    """
+
+    half_window: int
+    step: int
+    frame_rate: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ByTrack:
+        out = cls(int(d["half_window"]), int(d["step"]), float(d["frame_rate"]))
+        if out.step < 1 or out.half_window < 0 or out.half_window % out.step:
+            raise ValueError("teams.by_track: half_window must be a multiple of step")
+        return out
+
+    def frames(self, frame: int, last_frame: int) -> list[int]:
+        """The window frames of a scored frame that lie in the half, ascending."""
+        lo, hi = frame - self.half_window, frame + self.half_window
+        return [f for f in range(lo, hi + 1, self.step) if 1 <= f <= last_frame]
+
+
+def window_samples(
+    tracked: Sequence[tuple[int, Tracks]],
+    images: Mapping[int, Image],
+    crop: HsvCrop,
+    player_class: int,
+    scored_frame: int,
+    first_uid: int,
+) -> tuple[dict[int, list[np.ndarray]], Tracks, np.ndarray, int]:
+    """One window's torso HSV samples per track, and the scored frame's rows.
+
+    Track ids of the window are renumbered from ``first_uid`` so they stay unique over a
+    half; a row without a track (-1) is a track of its own. Only rows of
+    ``player_class`` give samples.
+
+    Returns:
+        samples (uid -> HSV samples in frame order), the scored frame's ``Tracks``, (n,)
+        uid per row of it, and the next free uid.
+    """
+    uid_of: dict[int, int] = {}
+    samples: dict[int, list[np.ndarray]] = {}
+    scored: tuple[Tracks, np.ndarray] | None = None
+    next_uid = first_uid
+    for frame, tracks in tracked:
+        uids = np.empty(len(tracks), dtype=np.int64)
+        for k, tid in enumerate(tracks.track_id.tolist()):
+            if tid < 0:
+                uids[k], next_uid = next_uid, next_uid + 1
+            else:
+                if tid not in uid_of:
+                    uid_of[tid], next_uid = next_uid, next_uid + 1
+                uids[k] = uid_of[tid]
+        xywh = thesis_xywh(tracks.detections.bbox_xyxy_px)
+        for k in np.flatnonzero(tracks.detections.class_id == player_class):
+            hsv = jersey_hsv(images[frame], xywh[k], crop)
+            if not np.isnan(hsv).any():
+                samples.setdefault(int(uids[k]), []).append(hsv)
+        if frame == scored_frame:
+            scored = (tracks, uids)
+    if scored is None:
+        raise ValueError(f"frame {scored_frame} is not in its window")
+    return samples, scored[0], scored[1], next_uid
+
+
+@dataclass(frozen=True)
 class TeamStage:
     """The ``teams`` section: which team stage labels the detections, and how its
     clusters are named after the GSR sides.
@@ -623,11 +693,13 @@ class TeamStage:
             ``team_config``'s team section).
         team_config: pipeline config whose team section is used; None for ``pipeline``.
         naming: ``swap`` for ``pipeline``, ``majority`` otherwise (``name_teams``).
+        by_track: step 3c, or None for one box per track (steps 3 and 3b).
     """
 
     stage: str
     team_config: Path | None
     naming: str
+    by_track: ByTrack | None = None
 
     @classmethod
     def from_value(cls, value: Any) -> TeamStage | None:
@@ -639,7 +711,10 @@ class TeamStage:
         stage = str(value["stage"])
         if stage not in TEAM_STAGES[1:]:
             raise ValueError(f"teams.stage must be one of {TEAM_STAGES[1:]}: {stage!r}")
-        return cls(stage, Path(value["team_config"]), "majority")
+        by_track = ByTrack.from_dict(value["by_track"]) if "by_track" in value else None
+        if by_track is not None and stage != "hsv":
+            raise ValueError("teams.by_track needs stage hsv")
+        return cls(stage, Path(value["team_config"]), "majority", by_track)
 
     def build(self, team: HsvKMeansConfig | Any) -> Any:
         """The assigner of the ``lab`` stage from an ``hsv_kmeans`` team section."""

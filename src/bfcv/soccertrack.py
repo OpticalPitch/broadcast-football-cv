@@ -14,7 +14,7 @@ is video frame ``m + 1 + offset`` of its half.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -293,24 +293,32 @@ def timing_slope(pairs: pd.DataFrame, gap: str, speed: str) -> float:
     return float(np.polyfit(x, y, 1)[0])
 
 
-def read_frames(path: Path, frames: Iterable[int]) -> dict[int, Image]:
-    """The given 1-based frames of a video, decoded in order from the start."""
+def iter_frames(path: Path, frames: Iterable[int]) -> Iterator[tuple[int, Image]]:
+    """The given 1-based frames of a video in ascending order, decoded in order from the
+    start, one at a time; raises if the video ends before the last one."""
     wanted = sorted(set(frames))
-    out: dict[int, Image] = {}
+    if not wanted:
+        return
+    targets = set(wanted)
+    found = 0
     capture = cv2.VideoCapture(str(path))
     try:
-        for index in range(1, wanted[-1] + 1 if wanted else 1):
+        for index in range(1, wanted[-1] + 1):
             ok, image = capture.read()
             if not ok:
                 break
-            if index in wanted:
-                out[index] = image
+            if index in targets:
+                found += 1
+                yield index, image
     finally:
         capture.release()
-    missing = sorted(set(wanted) - set(out))
-    if missing:
-        raise ValueError(f"{path}: frames not in the video: {missing[:5]}")
-    return out
+    if found < len(wanted):
+        raise ValueError(f"{path}: frames not in the video: {wanted[found:][:5]}")
+
+
+def read_frames(path: Path, frames: Iterable[int]) -> dict[int, Image]:
+    """The given 1-based frames of a video, decoded in order from the start."""
+    return dict(iter_frames(path, frames))
 
 
 def prediction_rows(arm: str, mot_frame: int, found: Detections) -> pd.DataFrame:

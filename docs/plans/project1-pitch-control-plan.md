@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: steps 0 to 3b done, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0 to 3c done, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -514,9 +514,39 @@ Step 3b, the result (same 131 frames, 3,891 boxes, positions and timing as step 
 - **Pitch Control: the expectation fails** (0.25 per grid point against about 0.1 expected), and the reason is the 15% left, read after the run: with only the matched detections and their own clusters the difference is still 0.244, so it is not the false detections. About three of 22 players a frame on the wrong side turn the control around each of them. With every matched player on the right side it was 0.030 (step 3). Pitch Control needs teams near 100% right, not 85%.
 - **Why the frames alone cannot get there:** the scored frames are 40 s apart, so every box is clustered alone, on a torso band of about 10 by 12 px. The thesis and the pipeline label a player once per track, by the consensus of all its frames; that is what is missing here, not a better colour feature.
 
-**Next, proposed, the owner's to decide (not run):**
+**Next, proposed, confirmed by the owner on 2026-11-26 ("dann 3c wie vorgeschlagen"):**
 - **Step 3c, teams by track:** around each scored frame, track the tiled player boxes over a window (for example 2 s before and after, 101 frames, the standalone ByteTrack of `l1_rfdetr_medium_a6`), cluster with the `hsv` stage as in step 3b, and give each box of the scored frame the consensus label of its track. Everything else as in step 3b. Cost: about 100 times the detector calls of step 3b, unless the window is sampled (every 5th frame: 21 frames per scored frame, about 20 times, some hours on CPU).
 - **With it, or instead:** the per-frame purity and Pitch Control of step 3b are the honest number for a single still frame on this camera; a product that shows Pitch Control on live play would run on tracks anyway.
+
+**Step 3c as built, fixed before its run** (config `st2_teams_track`, run kind `panorama_positions` with `teams.by_track`; details the assistant's under the owner's go):
+
+- **Everything of step 3b's `hsv` arm** (frames, detector, the three calibration arms, the thesis torso band and KMeans with k = 3, majority naming, purity, Pitch Control) except how a box of a scored frame gets its cluster.
+- **Window:** for each scored frame *f*, the frames *f* - 50, *f* - 45, ..., *f* + 50 of its half (21 frames, 4 s). The tiled detector runs on each; the boxes of frame *f* are the same as in step 3b.
+- **Tracks:** a fresh standalone ByteTrack per window, the `detector.tracker` section of `l1_rfdetr_medium_a6` as it stands but `frame_rate: 5` (the sampled rate, so its lost-track buffer means the same time), frames in order. A box of frame *f* that ByteTrack leaves without a track is a track of its own.
+- **Teams:** per row of the player class in every window frame, the thesis torso HSV (`bfcv.team.jersey_hsv`); per half, `bfcv.team.fit_global_kmeans` on the mean HSV of every track (the thesis stage's own steps, with tracks now spanning the window); each box of frame *f* takes its track's cluster.
+- **Cost:** 2,751 frames through the tiled detector (21 times step 3b's), about 1.5 h on CPU.
+- **Expectation, no rule:** purity above step 3b's 0.85, and Pitch Control from `gsr_fit` nearer the 0.03 that right teams give than the 0.25 of step 3b.
+
+- [x] Step 3c definitions fixed (owner's go of 2026-11-26, details the assistant's, written above before the run)
+- [x] Step 3c run, numbers written here (2026-11-26, eval stamped 535cf90; `outputs/eval/st2_teams_track__535cf9078f2c.parquet`)
+
+Step 3c, the result (same 131 scored frames and 3,891 boxes as step 3b; 2,751 window frames through the tiled detector and ByteTrack in 5,416 s on CPU):
+
+| | `gsr_fit` | `released` | `keypoints` | step 3b `hsv`, `gsr_fit` |
+|---|---|---|---|---|
+| team purity | 0.863 | **0.883** | 0.766 | 0.852 |
+| Pitch Control over the grid, median and 90th percentile | 0.285, 0.480 | 0.294, 0.497 | 0.311, 0.490 | 0.254, 0.481 |
+| over the left box, median | 0.416 | 0.506 | 0.434 | 0.238 |
+| over the right box, median | **0.074** | 0.109 | 0.126 | 0.080 |
+| share of the pitch, absolute difference, median | 0.234 | 0.237 | 0.235 | 0.186 |
+
+- **The expectation fails.** Tracks lift purity by one to three points (0.852 to 0.863 on `gsr_fit`); wrong players per frame fall from 3 to 2 (median), but only 4% of the frames have none wrong, and Pitch Control does not improve (0.285 against 0.254; worse in the left box, about the same in the right).
+- **Where the wrong ones are, read after the run:** goalkeepers are wrong 44% of the time (243 matched), field players 11% (2,480). One goalkeeper track in the 2nd half is wrong in 65 of 66 frames. A goalkeeper's kit is neither team's, so with k = 3 and naming by majority it lands in whichever cluster is nearest, and it stands exactly where the box metrics look: the left box difference rises with it. Among field players the error does not depend on depth (far 10%, middle 16%, near 11%).
+- **Reading:** colour clustering of tiny torso crops, per frame or per short track, reaches about 85 to 88% and stops there on this camera. Pitch Control needs every player right, the goalkeepers above all. The detector has a goalkeeper class (`class_map` merges it into players), and the side of a goalkeeper follows from the goal in front of which the goalkeeper stands.
+
+**Next, proposed, the owner's to decide (not run):**
+- **Step 3d, goalkeepers apart:** step 3c's tracks and clusters for field players with k = 2 (no third cluster), and every box of the detector's goalkeeper class given the side of the nearer goal's defending team, that side read from the field players' clusters (the team whose players stand deeper on that half in that frame). It needs the goalkeeper class kept apart in the run (its model id before `class_map`), which is a change to how boxes are read, not to the detector.
+- **Or stop here for teams on this footage** and take teams from labels for Pitch Control on SoccerTrack v2 (GSR has them for every frame), since the product question of teams on a panoramic rig is a labelling and training question (a team or jersey classifier trained on SoccerTrack's own boxes), not one more clustering variant.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

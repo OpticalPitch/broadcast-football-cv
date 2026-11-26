@@ -487,3 +487,98 @@ def test_the_step_3b_configs_build_their_team_stage(
     monkeypatch.setattr(cli, "REPO_ROOT", REPO_ROOT)
     assigner = cli._panorama_team_stage(cfg.teams, cfg.pipeline_config)
     assert type(assigner).__name__ == kind
+
+
+def test_a_window_runs_around_its_frame_inside_the_half() -> None:
+    from bfcv.soccertrack_positions import ByTrack
+
+    by = ByTrack.from_dict({"half_window": 50, "step": 5, "frame_rate": 5})
+    assert by.frames(1000, 70_000) == list(range(950, 1051, 5)) and len(by.frames(1000, 9**9)) == 21
+    assert by.frames(30, 60) == list(range(5, 61, 5))  # clipped to frames 1 to 60
+    with pytest.raises(ValueError, match="multiple of step"):
+        ByTrack.from_dict({"half_window": 52, "step": 5, "frame_rate": 5})
+
+
+def test_iter_frames_decodes_once_in_order(tmp_path: Path) -> None:
+    from bfcv.soccertrack import iter_frames
+
+    _write_video_at(tmp_path / "v.avi", 12, 25.0)
+    assert [f for f, _ in iter_frames(tmp_path / "v.avi", [9, 2, 5, 2])] == [2, 5, 9]
+    with pytest.raises(ValueError, match="frames not in the video"):
+        list(iter_frames(tmp_path / "v.avi", [3, 40]))
+
+
+def _tracks(frame: int, rows: list[tuple[int, int, float]]) -> Tracks:
+    """Tracks of one frame from ``(track id, class, x1)``; boxes 20 by 50 px."""
+    from bfcv.interfaces import Detections
+
+    boxes = np.array([[x, 10.0, x + 20, 60.0] for _, _, x in rows]).reshape(-1, 4)
+    return Tracks(
+        Detections(
+            np.full(len(rows), frame, np.int64),
+            boxes,
+            np.full(len(rows), 0.9),
+            np.array([c for _, c, _ in rows], np.int64),
+        ),
+        np.array([t for t, _, _ in rows], np.int64),
+    )
+
+
+def test_window_samples_give_each_track_its_samples_and_the_scored_rows_their_ids() -> None:
+    from bfcv.soccertrack_positions import window_samples
+    from bfcv.team import HsvCrop
+
+    image = np.zeros((100, 200, 3), np.uint8)
+    image[:, :100] = (240, 240, 240)
+    image[:, 100:] = (120, 20, 20)
+    tracked = [
+        (5, _tracks(5, [(7, 0, 10.0), (8, 0, 120.0)])),
+        (10, _tracks(10, [(7, 0, 12.0), (8, 0, 122.0), (-1, 0, 150.0), (9, 2, 60.0)])),
+        (15, _tracks(15, [(7, 0, 14.0)])),
+    ]
+    crop = HsvCrop(0.25, 0.75, 0.15, 0.45)
+    samples, rows, uids, nxt = window_samples(
+        tracked, {5: image, 10: image, 15: image}, crop, 0, 10, 100
+    )
+    # Tracks 7 and 8 become 100 and 101; the untracked box 102; the referee 103 with no sample.
+    assert uids.tolist() == [100, 101, 102, 103] and nxt == 104
+    assert {u: len(s) for u, s in samples.items()} == {100: 3, 101: 2, 102: 1}
+    assert rows.detections.frame_idx.tolist() == [10] * 4
+    with pytest.raises(ValueError, match="not in its window"):
+        window_samples(tracked, {5: image, 10: image, 15: image}, crop, 0, 11, 0)
+
+
+def test_step_3c_takes_the_team_of_each_boxs_track(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from test_tracking_bytetrack import _Boxes, _InnerStub
+
+    from bfcv.tracking import ByteTrackTracker
+
+    raw = _synthetic_match(tmp_path, monkeypatch)
+    (tmp_path / "configs" / "thesis_baseline.yaml").write_text(
+        (REPO_ROOT / "configs" / "thesis_baseline.yaml").read_text()
+    )
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_track.yaml").read_text())
+    teams = shipped["panorama_positions"]["teams"]
+    assert teams["by_track"] == {"half_window": 50, "step": 5, "frame_rate": 5}
+    raw["panorama_positions"]["teams"] = teams | {
+        "by_track": {"half_window": 4, "step": 2, "frame_rate": 5}
+    }
+    rates: list[float] = []
+
+    def stubbed(detector: Any, config: Any) -> ByteTrackTracker:
+        rates.append(config.frame_rate)
+        return ByteTrackTracker(detector, config, new_tracker=_InnerStub, new_detections=_Boxes)
+
+    monkeypatch.setattr(cli, "ByteTrackTracker", stubbed)
+    cfg = PanoramaPositionsConfig.from_dict("st2_track", raw)
+    assert cfg.teams is not None and cfg.teams.by_track is not None
+    assert cli._run_panorama_positions(cfg) == 1  # the timing, as above
+    assert "teams by track 1st: 2 windows" in capsys.readouterr().out
+    assert rates == [5.0, 5.0]  # one tracker per half, at the sampled rate
+    feet = pd.read_parquet(tmp_path / "out" / "st2" / "feet.parquet")
+    assert sorted(set(zip(feet["half"], feet["frame"], strict=True))) == [
+        ("1st", 10), ("1st", 20), ("2nd", 10), ("2nd", 20),
+    ]  # fmt: skip
+    assert (feet.loc[feet["class_id"] == 0, "team"] >= 0).all()

@@ -544,9 +544,18 @@ Step 3c, the result (same 131 scored frames and 3,891 boxes as step 3b; 2,751 wi
 - **Where the wrong ones are, read after the run:** goalkeepers are wrong 44% of the time (243 matched), field players 11% (2,480). One goalkeeper track in the 2nd half is wrong in 65 of 66 frames. A goalkeeper's kit is neither team's, so with k = 3 and naming by majority it lands in whichever cluster is nearest, and it stands exactly where the box metrics look: the left box difference rises with it. Among field players the error does not depend on depth (far 10%, middle 16%, near 11%).
 - **Reading:** colour clustering of tiny torso crops, per frame or per short track, reaches about 85 to 88% and stops there on this camera. Pitch Control needs every player right, the goalkeepers above all. The detector has a goalkeeper class (`class_map` merges it into players), and the side of a goalkeeper follows from the goal in front of which the goalkeeper stands.
 
-**Next, proposed, the owner's to decide (not run):**
+**Next, proposed; step 3d confirmed by the owner on 2026-11-26 ("mach 3d"):**
 - **Step 3d, goalkeepers apart:** step 3c's tracks and clusters for field players with k = 2 (no third cluster), and every box of the detector's goalkeeper class given the side of the nearer goal's defending team, that side read from the field players' clusters (the team whose players stand deeper on that half in that frame). It needs the goalkeeper class kept apart in the run (its model id before `class_map`), which is a change to how boxes are read, not to the detector.
 - **Or stop here for teams on this footage** and take teams from labels for Pitch Control on SoccerTrack v2 (GSR has them for every frame), since the product question of teams on a panoramic rig is a labelling and training question (a team or jersey classifier trained on SoccerTrack's own boxes), not one more clustering variant.
+
+**Step 3d as built, fixed before its run** (config `st2_teams_gk`, run kind `panorama_positions` with `teams.goalkeepers` and `teams.n_clusters`; details the assistant's under the owner's go):
+
+- **Everything of step 3c** (frames, windows, detector weights and thresholds, tracker, torso HSV, the three calibration arms, majority naming, purity, Pitch Control) except the goalkeepers and k.
+- **Goalkeepers kept apart:** the detector's goalkeeper class (model class 1) is mapped to a class of its own in place of the player class. The merge of overlapping boxes is across classes already, so the boxes are exactly step 3c's; only the label of some changes. Goalkeeper boxes are players for positions and Pitch Control, as before, but give no colour samples.
+- **Field players:** step 3c's tracks and thesis torso HSV, KMeans with k = 2 (no third cluster for goalkeepers and odd crops), once per half.
+- **A goalkeeper's cluster:** per half, the cluster whose field players stand farther left in the image on average (mean image x of the box bottom centre over the half's scored frames) defends the left goal, since the pitch's x = 0 end is on the left of the panorama. A goalkeeper box whose bottom centre lies in the left half of the image (x under half the frame width) takes that cluster, otherwise the other one.
+- **Reported in addition, for this and later runs of the run kind:** purity split by the GSR role of the matched player (`purity_player`, `purity_goalkeeper`).
+- **Expectation, no rule:** goalkeeper purity near 1 (from 0.56 in step 3c); field players about as in step 3c (0.89) or a little better with k = 2; Pitch Control from `gsr_fit` clearly better in the boxes than step 3c's 0.42 (left) and 0.07 (right), the rest of the gap to 0.03 then the field players' share.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

@@ -4547,9 +4547,11 @@ def _eval_pressure(cfg: PressureRunConfig) -> int:
 
 
 def _panorama_detectors(
-    pipeline_config: Path, device: str, tiles: TileConfig
+    pipeline_config: Path, device: str, tiles: TileConfig, goalkeeper_model_class: int | None = None
 ) -> tuple[RFDetrDetector, TiledDetector] | None:
-    """The player detector of a pipeline config, on the whole frame and on tiles."""
+    """The player detector of a pipeline config, on the whole frame and on tiles; with
+    ``goalkeeper_model_class``, that model class keeps a class of its own
+    (``soccertrack_positions.GOALKEEPER_CLASS``) in place of the one ``class_map`` gives."""
     pipeline = load_config(REPO_ROOT / pipeline_config)
     backend = pipeline.detector
     if backend is None:
@@ -4563,8 +4565,22 @@ def _panorama_detectors(
     if pipeline.num_threads is not None:
         set_num_threads(pipeline.num_threads)
     set_deterministic(pipeline.seed)
-    detector = RFDetrDetector(load_rfdetr(weights, device, backend.resolution), backend.player)
-    return detector, TiledDetector(detector, tiles)
+    player = backend.player
+    if goalkeeper_model_class is not None:
+        keeper = soccertrack_positions.GOALKEEPER_CLASS
+        player = replace(
+            player,
+            class_map={**player.class_map, goalkeeper_model_class: keeper},
+            classes=(*player.classes, keeper),
+        )
+    detector = RFDetrDetector(load_rfdetr(weights, device, backend.resolution), player)
+    merge_as = None
+    if goalkeeper_model_class is not None:
+        # Tiles merge a goalkeeper box with player boxes, as when both were players.
+        merge_as = {
+            soccertrack_positions.GOALKEEPER_CLASS: backend.player.class_map[goalkeeper_model_class]
+        }
+    return detector, TiledDetector(detector, tiles, merge_as)
 
 
 def _refine_offset(
@@ -4814,7 +4830,8 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
         print(f"  GSR {half.name}: {len(frames)} frames, {frames[0]} to {frames[-1]}", flush=True)
     gsr = pd.concat(gsr_parts, ignore_index=True)
     gsr.to_parquet(REPO_ROOT / cfg.gsr, index=False)
-    detectors = _panorama_detectors(cfg.pipeline_config, cfg.device, cfg.tiles)
+    keepers = None if cfg.teams is None else cfg.teams.goalkeeper_model_class
+    detectors = _panorama_detectors(cfg.pipeline_config, cfg.device, cfg.tiles, keepers)
     if detectors is None:
         return 1
     _, tiled = detectors
@@ -4905,6 +4922,9 @@ def _panorama_track_teams(
     team = load_config(REPO_ROOT / cfg.teams.team_config).team
     if not isinstance(team, HsvKMeansConfig):
         raise ValueError(f"{cfg.teams.team_config}: teams by track need an hsv_kmeans section")
+    kmeans = team.kmeans
+    if cfg.teams.n_clusters is not None:
+        kmeans = replace(kmeans, n_clusters=cfg.teams.n_clusters)
     windows = {f: by.frames(f, last_frame) for f in frames}
     owner = {w: f for f, ws in windows.items() for w in ws}
     if len(owner) != sum(len(ws) for ws in windows.values()):
@@ -4913,8 +4933,10 @@ def _panorama_track_teams(
     scored: dict[int, tuple[Tracks, np.ndarray]] = {}
     buffer: dict[int, Any] = {}
     next_uid = 0
+    width = 0.0
     for frame, image in soccertrack.iter_frames(video, owner):
         buffer[frame] = image
+        width = float(image.shape[1])
         f = owner[frame]
         if frame != windows[f][-1]:
             continue
@@ -4926,18 +4948,38 @@ def _panorama_track_teams(
         samples |= own
         scored[f] = (rows, uids)
         buffer.clear()
-    _, label_map = fit_global_kmeans(samples, team.kmeans)
-    parts = []
+    _, label_map = fit_global_kmeans(samples, kmeans)
+    keeper = soccertrack_positions.GOALKEEPER_CLASS
+    labels_of, field_x, field_team, keeper_x = {}, [], [], []
     for f in frames:
         rows, uids = scored[f]
         players = rows.detections.class_id == cfg.player_class
-        labels = np.array(
+        labels_of[f] = np.array(
             [label_map.get(int(u), -1) if p else -1 for u, p in zip(uids, players, strict=True)],
             dtype=np.int64,
         )
-        d = rows.detections
+        foot_x = rows.detections.bbox_xyxy_px[:, [0, 2]].mean(axis=1)
+        field_x.append(foot_x[players])
+        field_team.append(labels_of[f][players])
+        keeper_x.append(foot_x[rows.detections.class_id == keeper])
+    if cfg.teams.goalkeeper_model_class is not None:
+        keeper_team = soccertrack_positions.goalkeeper_clusters(
+            np.concatenate(field_x), np.concatenate(field_team), np.concatenate(keeper_x), width
+        )
+        at = 0
+        for f in frames:
+            is_keeper = scored[f][0].detections.class_id == keeper
+            labels_of[f][is_keeper] = keeper_team[at : at + int(is_keeper.sum())]
+            at += int(is_keeper.sum())
+    parts = []
+    for f in frames:
+        d = scored[f][0].detections
+        is_keeper = d.class_id == keeper
+        class_id = np.where(is_keeper, cfg.player_class, d.class_id)
         parts.append(
-            soccertrack_positions.foot_rows(half, f, d.bbox_xyxy_px, d.score, d.class_id, labels)
+            soccertrack_positions.foot_rows(
+                half, f, d.bbox_xyxy_px, d.score, class_id, labels_of[f], is_keeper
+            )
         )
     return parts
 
@@ -5005,6 +5047,17 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
                 cfg.margin_m,
             )
         rows += soccertrack_positions.team_score_rows(purity, control)
+        roles = scored[["half", "frame", "track_id", "role"]]
+        for arm in arms:
+            names = soccertrack_positions.name_teams(pairs[arm], cfg.teams.naming)
+            with_role = pairs[arm].merge(roles, on=["half", "frame", "track_id"], how="left")
+            for role in ("player", "goalkeeper"):
+                value = soccertrack_positions.team_purity(
+                    with_role[with_role["role"] == role], names
+                )
+                rows.append(
+                    {"check": "teams", "variant": arm, "metric": f"purity_{role}", "value": value}
+                )
     revision = git_revision(REPO_ROOT)
     df = results_table(rows, cfg.name, revision)
     written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)

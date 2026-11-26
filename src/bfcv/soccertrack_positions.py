@@ -37,7 +37,12 @@ from bfcv.tiling import TileConfig
 PITCH_M = (105.0, 68.0)
 CENTRE_M = (52.5, 34.0)
 GSR_COLUMNS = ["half", "frame", "track_id", "role", "side", "x_m", "y_m"]
-FEET_COLUMNS = ["half", "frame", "det_id", "x_px", "y_px", "score", "class_id", "team"]
+FEET_COLUMNS = [
+    "half", "frame", "det_id", "x_px", "y_px", "score", "class_id", "team", "goalkeeper",
+]  # fmt: skip
+# Step 3d: the class the detector's goalkeepers get while they are kept apart; their rows
+# are written as players with ``goalkeeper`` set.
+GOALKEEPER_CLASS = 4
 PAIR_COLUMNS = [
     "kind", "half", "frame", "track_id", "side", "team", "gt_x_m", "gt_y_m", "x_m", "y_m",
     "error_m",
@@ -196,9 +201,10 @@ def foot_rows(
     score: np.ndarray,
     class_id: np.ndarray,
     team: np.ndarray | None = None,
+    goalkeeper: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """``FEET_COLUMNS``: the bottom centre of each box of one frame, with its team
-    cluster (-1 for none)."""
+    cluster (-1 for none) and whether the detector called it a goalkeeper."""
     bbox = np.asarray(bbox, dtype=np.float64).reshape(-1, 4)
     return pd.DataFrame(
         {
@@ -210,6 +216,7 @@ def foot_rows(
             "score": np.asarray(score, dtype=np.float64),
             "class_id": np.asarray(class_id, dtype=np.int64),
             "team": -1 if team is None else np.asarray(team, dtype=np.int64),
+            "goalkeeper": False if goalkeeper is None else np.asarray(goalkeeper, dtype=bool),
         }
     )[FEET_COLUMNS]
 
@@ -611,6 +618,35 @@ class LabKMeansTeams:
 TEAM_STAGES = ("pipeline", "hsv", "lab")
 
 
+def goalkeeper_clusters(
+    field_x: np.ndarray, field_team: np.ndarray, keeper_x: np.ndarray, width: float
+) -> np.ndarray:
+    """Step 3d: the cluster of each goalkeeper box of a half.
+
+    The cluster whose field players stand farther left in the image on average defends
+    the left goal; a goalkeeper whose foot is in the left half of the image takes it,
+    any other the other cluster.
+
+    Args:
+        field_x: (n,) image x of the field players' feet over the half's scored frames.
+        field_team: (n,) their clusters, 0 or 1 (-1 rows are left out).
+        keeper_x: (m,) image x of the goalkeepers' feet.
+        width: frame width in pixels.
+
+    Returns:
+        (m,) cluster per goalkeeper; -1 if the half has not both clusters.
+    """
+    known = field_team >= 0
+    means = {
+        int(c): float(field_x[known & (field_team == c)].mean())
+        for c in np.unique(field_team[known])
+    }
+    if sorted(means) != [0, 1]:
+        return np.full(len(keeper_x), -1, dtype=np.int64)
+    left = min(means, key=lambda c: means[c])
+    return np.where(np.asarray(keeper_x) < width / 2, left, 1 - left).astype(np.int64)
+
+
 @dataclass(frozen=True)
 class ByTrack:
     """Step 3c: teams by track over a window around each scored frame.
@@ -694,12 +730,17 @@ class TeamStage:
         team_config: pipeline config whose team section is used; None for ``pipeline``.
         naming: ``swap`` for ``pipeline``, ``majority`` otherwise (``name_teams``).
         by_track: step 3c, or None for one box per track (steps 3 and 3b).
+        n_clusters: k in place of ``team_config``'s, or None for its own.
+        goalkeeper_model_class: step 3d: the detector's goalkeeper class, kept apart and
+            given a cluster by ``goalkeeper_clusters``; None merges it into players.
     """
 
     stage: str
     team_config: Path | None
     naming: str
     by_track: ByTrack | None = None
+    n_clusters: int | None = None
+    goalkeeper_model_class: int | None = None
 
     @classmethod
     def from_value(cls, value: Any) -> TeamStage | None:
@@ -714,7 +755,18 @@ class TeamStage:
         by_track = ByTrack.from_dict(value["by_track"]) if "by_track" in value else None
         if by_track is not None and stage != "hsv":
             raise ValueError("teams.by_track needs stage hsv")
-        return cls(stage, Path(value["team_config"]), "majority", by_track)
+        keepers = value.get("goalkeepers")
+        n_clusters = value.get("n_clusters")
+        if keepers is not None and (by_track is None or n_clusters != 2):
+            raise ValueError("teams.goalkeepers needs by_track and n_clusters 2")
+        return cls(
+            stage,
+            Path(value["team_config"]),
+            "majority",
+            by_track,
+            None if n_clusters is None else int(n_clusters),
+            None if keepers is None else int(keepers["model_class"]),
+        )
 
     def build(self, team: HsvKMeansConfig | Any) -> Any:
         """The assigner of the ``lab`` stage from an ``hsv_kmeans`` team section."""

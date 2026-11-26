@@ -97,3 +97,21 @@ def test_tiled_detector_without_boxes() -> None:
     dets = TiledDetector(_BlobDetector(), TILES).detect(np.zeros((1080, 1920, 3), np.uint8), 1)
     assert len(dets) == 0
     assert dets.bbox_xyxy_px.shape == (0, 4)
+
+
+def test_merge_as_merges_two_classes_across_tiles() -> None:
+    class _FirstTileOther(_BlobDetector):
+        """The blob detector, but its boxes on the first tile are of class 4."""
+
+        def detect(self, image: np.ndarray, frame_idx: int) -> Detections:
+            dets = super().detect(image, frame_idx)
+            cls = 4 if len(self.shapes) == 1 else int(dets.class_id[0]) if len(dets) else 1
+            return Detections(dets.frame_idx, dets.bbox_xyxy_px, dets.score,
+                              np.full(len(dets), cls, np.int64))  # fmt: skip
+
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    image[295:305, 595:605] = 128  # in tiles x=0 and x=512 of the top row
+    apart = TiledDetector(_FirstTileOther(), TILES).detect(image, 1)
+    assert sorted(apart.class_id.tolist()) == [1, 4]  # one person, two boxes
+    merged = TiledDetector(_FirstTileOther(), TILES, merge_as={4: 1}).detect(image, 1)
+    assert len(merged) == 1 and merged.class_id.tolist() == [4]  # the first, equal score

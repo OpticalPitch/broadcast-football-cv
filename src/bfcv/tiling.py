@@ -89,11 +89,21 @@ def nms(
 
 
 class TiledDetector:
-    """``Detector`` that runs an inner detector on overlapping tiles of the frame."""
+    """``Detector`` that runs an inner detector on overlapping tiles of the frame.
 
-    def __init__(self, inner: Detector, config: TileConfig) -> None:
+    Args:
+        inner: the detector run on each tile.
+        config: tile layout and merge IoU.
+        merge_as: class id to the class whose boxes it is merged with; classes not named
+            merge on their own. None (the default) merges every class on its own.
+    """
+
+    def __init__(
+        self, inner: Detector, config: TileConfig, merge_as: Mapping[int, int] | None = None
+    ) -> None:
         self._inner = inner
         self._config = config
+        self._merge_as = dict(merge_as or {})
 
     def detect(self, image: Image, frame_idx: int) -> Detections:
         """Boxes in frame pixels, duplicates from overlapping tiles merged per class."""
@@ -116,9 +126,10 @@ class TiledDetector:
         bbox = np.concatenate([p.bbox_xyxy_px for p in parts]).reshape(-1, 4)
         score = np.concatenate([p.score for p in parts])
         class_id = np.concatenate([p.class_id for p in parts]).astype(np.int64)
+        group = np.array([self._merge_as.get(int(c), int(c)) for c in class_id], dtype=np.int64)
         kept = [np.zeros(0, dtype=np.int64)]
-        for c in np.unique(class_id):
-            idx = np.flatnonzero(class_id == c)
+        for c in np.unique(group):
+            idx = np.flatnonzero(group == c)
             kept.append(idx[nms(bbox[idx], score[idx], cfg.nms_iou)])
         keep = np.concatenate(kept)
         keep = keep[np.argsort(-score[keep], kind="stable")]

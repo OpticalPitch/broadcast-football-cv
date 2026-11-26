@@ -582,3 +582,54 @@ def test_step_3c_takes_the_team_of_each_boxs_track(
         ("1st", 10), ("1st", 20), ("2nd", 10), ("2nd", 20),
     ]  # fmt: skip
     assert (feet.loc[feet["class_id"] == 0, "team"] >= 0).all()
+
+
+def test_a_goalkeeper_takes_the_cluster_defending_its_end() -> None:
+    from bfcv.soccertrack_positions import goalkeeper_clusters
+
+    field_x = np.array([100.0, 900.0, 1200.0, 3000.0, 3500.0, 2600.0])
+    field_team = np.array([1, 1, 1, 0, 0, -1])  # cluster 1 stands left on average
+    assert goalkeeper_clusters(field_x, field_team, np.array([50.0, 4000.0]), 4096).tolist() == [
+        1, 0,
+    ]  # fmt: skip
+    assert goalkeeper_clusters(field_x, np.full(6, 0), np.array([50.0]), 4096).tolist() == [-1]
+
+
+def test_the_step_3d_config_keeps_the_goalkeepers_apart() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    cfg = PanoramaPositionsConfig.from_dict("st2_teams_gk", raw)
+    assert cfg.teams is not None and cfg.teams.by_track is not None
+    assert (cfg.teams.n_clusters, cfg.teams.goalkeeper_model_class) == (2, 1)
+    from bfcv.soccertrack_positions import TeamStage
+
+    with pytest.raises(ValueError, match="goalkeepers needs"):
+        TeamStage.from_value(raw["panorama_positions"]["teams"] | {"n_clusters": 3})
+
+
+def test_step_3d_writes_goalkeepers_as_players_with_their_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_tracking_bytetrack import _Boxes, _InnerStub
+
+    from bfcv.tracking import ByteTrackTracker
+
+    raw = _synthetic_match(tmp_path, monkeypatch)
+    (tmp_path / "configs" / "thesis_baseline.yaml").write_text(
+        (REPO_ROOT / "configs" / "thesis_baseline.yaml").read_text()
+    )
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    raw["panorama_positions"]["teams"] = shipped["panorama_positions"]["teams"] | {
+        "by_track": {"half_window": 4, "step": 2, "frame_rate": 5}
+    }
+    monkeypatch.setattr(
+        cli,
+        "ByteTrackTracker",
+        lambda d, c: ByteTrackTracker(d, c, new_tracker=_InnerStub, new_detections=_Boxes),
+    )
+    cfg = PanoramaPositionsConfig.from_dict("st2_gk", raw)
+    assert cli._run_panorama_positions(cfg) == 1  # the timing, as above
+    feet = pd.read_parquet(tmp_path / "out" / "st2" / "feet.parquet")
+    # The fake model answers with class 1, the goalkeeper class: every box is a
+    # goalkeeper, written as a player; with no field players there is no side to take.
+    assert feet["goalkeeper"].all() and (feet["class_id"] == 0).all()
+    assert (feet["team"] == -1).all()

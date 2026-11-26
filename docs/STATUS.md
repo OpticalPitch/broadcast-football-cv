@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-26 (SoccerTrack v2 steps 1 to 3c run, split decided), on `main` after `2fcada7`, with the branches `feat/soccertrack-step-2b-3`, `-3b` and `-3c`.
+Updated 2026-11-26 (SoccerTrack v2 steps 1 to 3d run, split decided), on `main` after `2fcada7`, with the branches `feat/soccertrack-step-2b-3`, `-3b`, `-3c` and `-3d`.
 
 This page only points. The plans hold every definition, number and decision: `docs/plans/project1-pitch-control-plan.md` (P1 below), `docs/plans/project2-touch-detection-plan.md` (P2), `docs/plans/product-e1-match-plan.md` (E1 plan), and the licence inventory `docs/licensing.md`. If this page and a plan disagree, the plan is right and this page is out of date.
 
@@ -26,7 +26,7 @@ The research pipeline is built and measured: pitch control, touch detection and 
 | Pose | RF-DETR Keypoint Preview | UNVERIFIED (COCO images) | L1 pose round 2 passed: F1 −1.6, right player +0.8 against Body7 | P2, L1 pose round 2 |
 | Line segmenter | TVCalib `train_59.pt` | **blocker** | own synthetic-only segmenter not met: median 5.00 m against 0.66 m, 50% of frames failed | P1, L1 calibration round |
 | E1, one full match | tasks 1 to 4 and task 5 part 1 done | research only (as its parts, and a broadcast match from footage that is research only) | `match:` run kind, the run and the demo open | E1 plan, Tasks |
-| SoccerTrack v2 | the product's footage (owner, 2026-11-25); A5 check steps 0 to 3c run on match 117093; split: the dataset's (owner, 2026-11-26) | CC BY 4.0, consent scope UNVERIFIED | tiles find 93% of players (IoU 0.5); a calibration fitted on GSR puts 94.5% within 3 m (median 0.79 m); colour teams 85 to 88% right (goalkeepers 44% wrong), not enough for Pitch Control (0.25 to 0.29 per grid point; 0.03 with right teams) | P1, A5, SoccerTrack v2; L1 owner decision 2026-11-25 |
+| SoccerTrack v2 | the product's footage (owner, 2026-11-25); A5 check steps 0 to 3d run on match 117093; split: the dataset's (owner, 2026-11-26) | CC BY 4.0, consent scope UNVERIFIED | tiles find 93% of players (IoU 0.5); a calibration fitted on GSR puts 94.5% within 3 m (median 0.79 m); colour teams with k = 2: field players 91% right, goalkeepers 65%; Pitch Control 0.23 per grid point, right box 0.03 (as with right teams), left box 0.31 (one goalkeeper wrong). The A6 detector has no trained goalkeeper class | P1, A5, SoccerTrack v2; L1 owner decision 2026-11-25 |
 
 ## Blockers of the product path
 
@@ -48,7 +48,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 
 ## Waiting for the owner
 
-- SoccerTrack v2: step 3d (goalkeepers apart) or teams from labels; the follow-cam clips (use not decided); whether to ask the authors about the consent scope.
+- SoccerTrack v2: step 3e (goalkeepers by position, no new detector run) or teams from labels; the follow-cam clips (use not decided); whether to ask the authors about the consent scope.
 - Whether broadcast stays a product goal at all, given that it has no training source now.
 - E1: which match; 25 fps and 520 frames *(proposed)*; the rule for a dead ball in a close-up (blocks task 5 part 2).
 - L1 calibration, next arm: definitions and bounds of the round on real drawn lines.
@@ -58,7 +58,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 ## Proposed critical path (proposal, not decided)
 
 1. ~~Settle the training footage~~: done 2026-11-25, SoccerTrack v2.
-2. ~~Run SoccerTrack v2 step 1~~: steps 1 to 3b run, inventory read and the dataset's split taken (2026-11-26). Step 3c (teams by track) run: no better. Next, proposed: goalkeepers apart (step 3d) or teams from labels.
+2. ~~Run SoccerTrack v2 step 1~~: steps 1 to 3b run, inventory read and the dataset's split taken (2026-11-26). Step 3c (teams by track) run: no better. Step 3d run: k = 2 helps, the goalkeeper rule never fired (no trained goalkeeper class). Next, proposed: goalkeepers by position (step 3e) or teams from labels.
 3. Write the one labelling plan on SoccerTrack v2: what exists, what is missing (ball boxes, person boxes outside the MOT frames, touches), the split by match.
 4. Label what is missing, then retrain in this order: detector with the ball, touch models; calibration measured on the fixed rig before a segmenter is retrained.
 5. The chain end to end on a held-out SoccerTrack v2 match against its ground truth (M4).

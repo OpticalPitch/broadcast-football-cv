@@ -264,7 +264,7 @@ A smoke test, no labels and no rule. Config `a5_pixabay`: `a5_roundtrip` with on
 
 ### SoccerTrack v2: panoramic footage with ground truth (drafted 2026-11-25)
 
-**Status: steps 0 to 3c done, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+**Status: steps 0 to 3d done, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
 
 SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
 
@@ -542,7 +542,7 @@ Step 3c, the result (same 131 scored frames and 3,891 boxes as step 3b; 2,751 wi
 
 - **The expectation fails.** Tracks lift purity by one to three points (0.852 to 0.863 on `gsr_fit`); wrong players per frame fall from 3 to 2 (median), but only 4% of the frames have none wrong, and Pitch Control does not improve (0.285 against 0.254; worse in the left box, about the same in the right).
 - **Where the wrong ones are, read after the run:** goalkeepers are wrong 44% of the time (243 matched), field players 11% (2,480). One goalkeeper track in the 2nd half is wrong in 65 of 66 frames. A goalkeeper's kit is neither team's, so with k = 3 and naming by majority it lands in whichever cluster is nearest, and it stands exactly where the box metrics look: the left box difference rises with it. Among field players the error does not depend on depth (far 10%, middle 16%, near 11%).
-- **Reading:** colour clustering of tiny torso crops, per frame or per short track, reaches about 85 to 88% and stops there on this camera. Pitch Control needs every player right, the goalkeepers above all. The detector has a goalkeeper class (`class_map` merges it into players), and the side of a goalkeeper follows from the goal in front of which the goalkeeper stands.
+- **Reading:** colour clustering of tiny torso crops, per frame or per short track, reaches about 85 to 88% and stops there on this camera. Pitch Control needs every player right, the goalkeepers above all. The detector has a goalkeeper class (`class_map` merges it into players), and the side of a goalkeeper follows from the goal in front of which the goalkeeper stands. *(Correction after step 3d's run: the A6 weights have the class id but never learned it, since their train labels merge goalkeepers into `player`; R2 measured S2's goalkeeper AP50 at 0.000. See step 3d.)*
 
 **Next, proposed; step 3d confirmed by the owner on 2026-11-26 ("mach 3d"):**
 - **Step 3d, goalkeepers apart:** step 3c's tracks and clusters for field players with k = 2 (no third cluster), and every box of the detector's goalkeeper class given the side of the nearer goal's defending team, that side read from the field players' clusters (the team whose players stand deeper on that half in that frame). It needs the goalkeeper class kept apart in the run (its model id before `class_map`), which is a change to how boxes are read, not to the detector.
@@ -556,6 +556,34 @@ Step 3c, the result (same 131 scored frames and 3,891 boxes as step 3b; 2,751 wi
 - **A goalkeeper's cluster:** per half, the cluster whose field players stand farther left in the image on average (mean image x of the box bottom centre over the half's scored frames) defends the left goal, since the pitch's x = 0 end is on the left of the panorama. A goalkeeper box whose bottom centre lies in the left half of the image (x under half the frame width) takes that cluster, otherwise the other one.
 - **Reported in addition, for this and later runs of the run kind:** purity split by the GSR role of the matched player (`purity_player`, `purity_goalkeeper`).
 - **Expectation, no rule:** goalkeeper purity near 1 (from 0.56 in step 3c); field players about as in step 3c (0.89) or a little better with k = 2; Pitch Control from `gsr_fit` clearly better in the boxes than step 3c's 0.42 (left) and 0.07 (right), the rest of the gap to 0.03 then the field players' share.
+
+- [x] Step 3d definitions fixed (owner's go of 2026-11-26, details the assistant's, written above before the run)
+- [x] Step 3d run, numbers written here (2026-11-26, eval stamped 6305726; `outputs/eval/st2_teams_gk__63057261f09a.parquet`)
+
+Step 3d, the result (same 131 scored frames and 3,891 boxes as step 3c; 5,382 s on CPU):
+
+- **The goalkeeper rule never fired.** Not one box of the run came back in the goalkeeper class: the detector's model class 1 is never predicted on this footage, not on the tiles and not on the full frame, not even from a score of 0.05 (checked after the run on frames 7,000 and 30,000 of the 1st half: classes 0, 2 and 3 only). The cause is in A6, not here: the train labels merge goalkeepers into `player` (A6, PR 8, below), so the class id exists and has no training behind it; R2 reported S2's goalkeeper AP50 as 0.000. Step 3c's reading and step 3d's definition missed that; the error is the assistant's.
+- **What step 3d measures, then:** step 3c with k = 2 in place of k = 3, nothing else. Goalkeepers are clustered with the field players by kit colour, as in step 3c.
+
+| | `gsr_fit` | `released` | `keypoints` | step 3c, `gsr_fit` |
+|---|---|---|---|---|
+| team purity | 0.884 | **0.890** | 0.802 | 0.863 |
+| field players (GSR role `player`) | **0.906** | 0.895 | 0.819 | 0.89 |
+| goalkeepers (GSR role `goalkeeper`) | 0.654 | **0.714** | 0.565 | 0.56 |
+| Pitch Control over the grid, median and 90th percentile | **0.228**, 0.460 | 0.237, 0.475 | 0.246, 0.491 | 0.285, 0.480 |
+| over the left box, median | 0.310 | 0.370 | **0.302** | 0.416 |
+| over the right box, median | **0.033** | 0.054 | 0.052 | 0.074 |
+| share of the pitch, absolute difference, median | **0.147** | 0.156 | 0.153 | 0.234 |
+
+(Step 3c's split by role was read after its run on 2,480 field players and 243 goalkeepers, as 89% and 56% right.)
+
+- **k = 2 helps.** Field players 0.89 to 0.906; Pitch Control from `gsr_fit` 0.285 to 0.228 over the grid, the best of steps 3 to 3d (step 3b 0.254), the right box 0.074 to 0.033, which is the 0.03 that right teams give, and the share difference 0.234 to 0.147. The left box stays off (0.310).
+- **Goalkeepers, read after the run on `gsr_fit`** (matched goalkeepers by half and goal): 1st half, left goal 53 of 53 right, right goal 41 of 57 (72%); 2nd half, right goal 61 of 67 (91%), left goal 4 of 66 (6%). With two clusters a goalkeeper lands in the team whose kit is nearer to the goalkeeper's own, which is a coin per kit, not per side: three of the four goalkeeper halves come out mostly right, and the one that does not (2nd half, left goal) is the left box's error.
+- **Reading:** colour clusters with k = 2 bring the field players to about 90% and, on this match, Pitch Control in the right box to the level of right teams. The left box needs that goalkeeper right, and colour does not do it. A goalkeeper class needs goalkeeper labels in training (they exist in A6's val and test splits only, and SoccerTrack v2's GSR has the role on every frame); a rule by position needs no training.
+
+**Next, proposed, not decided:**
+- **Step 3e, goalkeepers by position:** step 3d as run (k = 2), and per scored frame, for each goal, the detected player nearest that goal line on the pitch (by the arm's calibration), if inside the penalty area, takes the side defending that goal, read per half from the field clusters' mean pitch x. Only the run's rule changes; the boxes, tracks and clusters are step 3d's, per box of the scored frames, so it needs no new detector run: step 3d's feet table holds every box with its cluster, and the rule rewrites the label of at most two boxes per frame before scoring.
+- **Or stop here for teams on this footage** as proposed after step 3c: teams from GSR for Pitch Control on SoccerTrack v2, and goalkeepers as a class in the labelling plan (a detector trained with them).
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

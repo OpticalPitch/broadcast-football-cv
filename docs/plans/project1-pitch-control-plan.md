@@ -1503,7 +1503,7 @@ What follows for this plan:
 - [ ] Touch models retrained on touches labelled by hand on the footage in hand (owner decision 2026-11-24, below); on SoccerTrack v2 since 2026-11-25 (owner decision, below)
 - [x] SoccerNet NDA and the SoccerNet team's answers read (2026-10-16): research only, the video's copyright is the leagues', the GSR labels are open, the NDA ends 2028-04-26 but the copyright does not
 - [ ] A lawyer's reading of the NDA and the answers before any commercial use
-- [ ] Training data: one labelling plan for all models (boxes, pitch lines, touches) on the footage in hand, usable for every model by the owner decision of 2026-11-24 (below). Sources beyond it still need their own dated decision. Since 2026-11-25: on SoccerTrack v2; Wyscout and the streams are research only (owner decision, below). Since 2026-11-26 it also covers teams and goalkeepers (A5, SoccerTrack v2, owner decision after step 3e).
+- [ ] Training data: one labelling plan for all models (boxes, pitch lines, touches) on the footage in hand, usable for every model by the owner decision of 2026-11-24 (below). Sources beyond it still need their own dated decision. Since 2026-11-25: on SoccerTrack v2; Wyscout and the streams are research only (owner decision, below). Since 2026-11-26 it also covers teams and goalkeepers (A5, SoccerTrack v2, owner decision after step 3e). Drafted 2026-11-26 in `docs/plans/labelling-plan-soccertrack.md`, its values open for the owner.
 
 ### L1 calibration round: own line segmenter on synthetic frames (drafted 2026-11-24)
 

@@ -727,8 +727,35 @@ On the keypoints (in sample for the three keypoint arms, leave-one-out next to i
 - **Compared:** for each mark among the keypoints, the pixel distance from the click to the released keypoint. For every mark, where each arm puts the click on the pitch against the mark's pitch point (distance and signed x and y): `released`, `keypoints`, `refit_tps` (as fitted in step 4) and `gsr_fit` (rebuilt from step 4's tables). Medians over all marks and by group (as in step 4, the penalty spots their own group).
 - **How it is read, fixed before the clicks:** if the clicks lie within a few pixels of the keypoints and `keypoints` puts the clicks within about 0.5 m, the keypoints are right in the image; `gsr_fit`'s distance on the clicks is then the disagreement of GSR with the picture, measured without the dataset's keypoints. If the clicks are far from the keypoints, the keypoints are the problem and step 4 is read again with the clicks in their place. No bound: this is a reading.
 
-- [ ] The marks clicked (owner)
-- [ ] The comparison, numbers written here
+- [x] The marks clicked (owner, 2026-11-26: 19 of 19, all on frame 15,000)
+- [x] The comparison, numbers written here (2026-11-26, eval stamped 0141f6f; `outputs/eval/st2_marks_117093__0141f6f2a70f.parquet`)
+
+The arbiter, the result:
+
+| Median distance of the clicks on the pitch, m (signed y) | `released` | `gsr_fit` | `keypoints` | `refit_tps` |
+|---|---|---|---|---|
+| all 19 marks | 2.46 | 2.35 (-1.30) | 0.84 | **0.78** |
+| middle (centre spot, both circle crossings) | 2.46 | 2.47 (**-2.47**) | **0.47** | **0.47** |
+| near touch line | 0.89 | 2.26 | 0.20 | **0.13** |
+| far touch line | 3.37 | **1.37** | 1.56 | 1.51 |
+| left goal | 5.30 | 1.97 | **0.77** | 0.79 |
+| right goal | 1.06 | 1.95 | 0.95 | **0.93** |
+| penalty spots (no arm fitted on them) | 3.25 | 3.01 (-2.16) | 1.50 | **1.14** |
+
+- **The clicks agree with the keypoints.** 18 of the 18 marks that are keypoints lie within 7.3 px of them (median 2.6 px over the 19). The 19th, the left goal area's far corner, is 71 px off. Read after the comparison: a spline through the other 18 clicks puts that mark 7.7 px from the keypoint and 64 px from the click, so the click is the likely slip, not the keypoint. It is left in the numbers above as clicked; it counts in the left goal group and in "all" only.
+- **By the reading fixed before the clicks:** the clicks lie within a few pixels of the keypoints. `keypoints` puts them within about 0.5 m in the middle (0.47 m) and at the near touch line (0.20 m), where the disagreement was. It does not do so at the far touch line and at the goals (0.8 to 1.6 m), where one pixel is worth up to a metre. **So in the middle the keypoints are right in the image.**
+- **GSR is off there.** The arm fitted on GSR puts the owner's centre spot and circle crossings 2.47 m towards the far touch line (signed y), and the penalty spots 2.16 m. Two references made independently in the image (the owner's clicks and the dataset's keypoints, 2.6 px apart) agree, and GSR differs from both by about 2.5 m in y in the middle.
+  - That is about 12 px in the picture there (the centre circle's 18.3 m along the halfway line span 87 px), far more than the about 3 px by which the detector's boxes and the MOT boxes differ (step 1). So it is not the MOT feet the arm was fitted on.
+  - Most likely it is GSR's own positions: the tracking provider's data converted to the pitch, not made in this picture.
+- **What it means:**
+  - **Step 4's bound measures GSR as much as the calibration.** Measured on the clicks, a calibration from the keypoints alone (`refit_tps`) is good to about 0.8 m over the pitch, 0.5 m in the middle and 1.1 m on the penalty spots it was not fitted on. Against GSR it looked 1.5 to 2 m off in the middle and on the right.
+  - **Steps 2b and 3 hold as agreement with GSR, not with the picture.** `gsr_fit`'s 94.5% within 3 m and Pitch Control's 0.03 with GSR teams measure that agreement.
+  - **GSR's positions are not a metre-level ground truth in the middle of 117093.** Whether that holds on the other matches is open.
+
+**Next, proposed, not decided:**
+- **The left goal area's far corner clicked again** (owner, one mark, `bfcv click st2_marks_117093 117093`; the other 18 are kept).
+- **Step 4's bound against the clicks, not GSR:** the owner clicks the 19 marks on each train and val match once fetched (minutes per match). The bound is then read on marks held out of the fit, the penalty spots and each keypoint mark left out in turn, with a value the owner sets. The GSR numbers stay reported next to it. That changes a bound set before the run, so it is the owner's decision, and it would be written here before the train and val run.
+- **GSR used with its tolerance:** any later check scored against GSR positions (M4, Pitch Control) states the about 2.5 m disagreement in the middle of 117093 next to its numbers, until the other matches show whether it is general.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

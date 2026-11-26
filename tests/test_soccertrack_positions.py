@@ -9,12 +9,22 @@ import cv2
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
+from fake_rfdetr import PERSON, FakeRfDetr
+from test_video import _write_video_at
 
+from bfcv import cli
+from bfcv.eval.results import Revision
+from bfcv.interfaces import TeamLabels, Tracks
+from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.soccertrack import timing_slope
 from bfcv.soccertrack_positions import (
     GSR_COLUMNS,
     FisheyeCalibration,
+    PanoramaPositionsConfig,
     calibration_arms,
+    choose_smoothing,
+    fit_pairs,
     gsr_frame_count,
     gsr_positions,
     gsr_velocity,
@@ -23,9 +33,13 @@ from bfcv.soccertrack_positions import (
     load_keypoints,
     load_released,
     match_frame,
+    name_teams,
+    pitch_control_rows,
     position_pairs,
     position_score_rows,
     scored_frames,
+    spline_corrected,
+    team_purity,
     third_labels,
     timing_gaps,
 )
@@ -100,7 +114,7 @@ def _labels(n_frames: int) -> dict[str, Any]:
         ):
             annotations.append(
                 {"image_id": image_id, "supercategory": "object", "track_id": track,
-                 "attributes": {"role": role},
+                 "attributes": {"role": role, "team": "left" if track == 1 else "right"},
                  "bbox_pitch": {"x_bottom_middle": x, "y_bottom_middle": -34.0 + f}}
             )  # fmt: skip
         annotations.append({"image_id": image_id, "supercategory": "pitch", "lines": {}})
@@ -113,10 +127,10 @@ def test_gsr_positions_move_to_the_corner_origin() -> None:
     gsr = gsr_positions(labels, "1st", [2, 5], ("player", "goalkeeper"))
     assert list(gsr.columns) == GSR_COLUMNS
     assert gsr.values.tolist() == [
-        ["1st", 2, 1, "player", 2.0, 2.0],
-        ["1st", 2, 2, "goalkeeper", 102.5, 2.0],
-        ["1st", 5, 1, "player", 5.0, 5.0],
-        ["1st", 5, 2, "goalkeeper", 102.5, 5.0],
+        ["1st", 2, 1, "player", "left", 2.0, 2.0],
+        ["1st", 2, 2, "goalkeeper", "right", 102.5, 2.0],
+        ["1st", 5, 1, "player", "left", 5.0, 5.0],
+        ["1st", 5, 2, "goalkeeper", "right", 102.5, 5.0],
     ]
     assert scored_frames(67_625, 1000, 5) == list(range(1000, 67_001, 1000))
     assert len(scored_frames(70_475, 1000, 5)) == 70
@@ -134,7 +148,9 @@ def test_matching_is_one_to_one_and_drops_far_pairs() -> None:
 
 
 def _gsr(rows: list[tuple]) -> pd.DataFrame:
-    return pd.DataFrame(rows, columns=GSR_COLUMNS)
+    """GSR rows; rows without a side get ``left``."""
+    full = [r if len(r) == 7 else (*r[:4], "left", *r[4:]) for r in rows]
+    return pd.DataFrame(full, columns=GSR_COLUMNS)
 
 
 def test_position_pairs_and_their_scores() -> None:
@@ -193,22 +209,101 @@ def test_the_timing_gap_follows_the_gsr_velocity() -> None:
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+PC = PitchControlConfig("t", 21, 14, 5.0, 0.7, 0.45)
 
 
-def test_run_and_eval_on_a_synthetic_match(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    import yaml
-    from fake_rfdetr import PERSON, FakeRfDetr
-    from test_video import _write_video_at
+def _mot_from_gsr(gsr: pd.DataFrame, offset: int, shift_m: float) -> pd.DataFrame:
+    """MOT boxes of the GSR players, MOT frame m at GSR frame m + 1 + offset, with track
+    ids 10 + the GSR id, their feet drawn ``shift_m`` metres to the left of the player."""
+    rows = []
+    for _, r in gsr.iterrows():
+        u, v = _video_px([r["x_m"] - shift_m, r["y_m"]])[0]
+        rows.append(
+            (int(r["frame"]) - 1 - offset, 10 + int(r["track_id"]), u - 4, v - 20, u + 4, v)
+        )
+    return pd.DataFrame(rows, columns=["mot_frame", "track_id", "x1_px", "y1_px", "x2_px", "y2_px"])
 
-    from bfcv import cli
-    from bfcv.eval.results import Revision
-    from bfcv.soccertrack_positions import PanoramaPositionsConfig
 
+def test_the_gsr_fit_ties_the_tracks_and_learns_the_shift(tmp_path: Path) -> None:
+    intrinsics, homography, _ = _calibration(tmp_path)
+    released = load_released(intrinsics, homography).to_pitch
+    rows = [
+        ("1st", f, k, "player", 10.0 + 8 * k + 0.3 * f, 5.0 + 7 * k + 0.1 * (f % 7))
+        for f in range(2, 102)
+        for k in range(1, 7)
+    ]
+    gsr = _gsr(rows)
+    mot = _mot_from_gsr(gsr, 1, 1.0)
+    pairs, ties = fit_pairs(mot, gsr, range(0, 100, 5), 1, released)
+    assert ties == {10 + k: k for k in range(1, 7)}
+    assert len(pairs) == 20 * 6 and (pairs["frame"] == pairs["mot_frame"] + 2).all()
+    smoothing, table = choose_smoothing(pairs, released, (0.1, 1000.0), 4)
+    assert set(table["fold"]) == {-1, 0, 1, 2, 3} and smoothing in (0.1, 1000.0)
+    px = pairs[["x_px", "y_px"]].to_numpy(float)
+    fitted = spline_corrected(released, px, pairs[["gt_x_m", "gt_y_m"]].to_numpy(float), smoothing)
+    # The foot of a player at (30, 20), between the fitted ones, is drawn at (29, 20): the
+    # fitted arm adds the metre back, the released one does not.
+    probe = _video_px([[29.0, 20.0]])
+    np.testing.assert_allclose(released(probe), [[29.0, 20.0]], atol=1e-6)
+    np.testing.assert_allclose(fitted.to_pitch(probe), [[30.0, 20.0]], atol=0.05)
+
+
+def test_teams_are_named_after_the_sides_by_majority() -> None:
+    pairs = pd.DataFrame(
+        {
+            "kind": ["pair", "pair", "pair", "pair", "missed", "pair", "pair"],
+            "half": ["1st", "1st", "1st", "1st", "1st", "2nd", "2nd"],
+            "side": ["left", "right", "left", "left", "left", "left", "right"],
+            "team": [1, 0, 1, 0, -1, 0, 1],
+        }
+    )
+    names = name_teams(pairs)
+    assert names == {
+        ("1st", 1): "left",
+        ("1st", 0): "right",
+        ("2nd", 0): "left",
+        ("2nd", 1): "right",
+    }
+    assert team_purity(pairs, names) == pytest.approx(5 / 6)
+
+
+def test_pitch_control_from_the_detections_against_the_gsr_players() -> None:
+    gsr = _gsr(
+        [
+            ("1st", 7, 1, "player", "left", 20.0, 30.0),
+            ("1st", 7, 2, "player", "right", 80.0, 30.0),
+            ("1st", 8, 1, "player", "left", 20.0, 30.0),
+            ("1st", 8, 2, "player", "right", 80.0, 30.0),
+        ]
+    )
+    feet = pd.DataFrame(
+        {
+            "half": ["1st"] * 5,
+            "frame": [7, 7, 8, 8, 8],
+            "x_m": [20.0, 80.0, 20.0, 80.0, 50.0],
+            "y_m": [30.0, 30.0, 30.0, 30.0, 90.0],  # the last is off the pitch
+            "team": [0, 1, 1, 0, 0],  # frame 8 has the teams swapped
+        }
+    )
+    grid = PitchGrid.build(PC.grid_nx, PC.grid_ny)
+    rows = pitch_control_rows(feet, gsr, {("1st", 0): "left", ("1st", 1): "right"}, grid, PC, 2.0)
+    assert rows["frame"].tolist() == [7, 8]
+    assert rows.loc[0, ["mae_grid", "mae_box_left", "share_diff"]].tolist() == [0.0, 0.0, 0.0]
+    assert rows.loc[1, "mae_grid"] > 0.5 and rows.loc[1, "mae_box_left"] > 0.9
+
+
+class _SidesByX:
+    """A team stage that puts every box left of x = 32 px in cluster 1."""
+
+    def assign(self, tracks: Tracks, images: Any) -> TeamLabels:
+        x = tracks.detections.bbox_xyxy_px[:, 0]
+        return TeamLabels(np.where(x < 32, 1, 0).astype(np.int64), np.zeros((len(x), 0)))
+
+
+def _synthetic_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     match = tmp_path / "videos" / "soccertrack_v2" / "117093"
     (match / "raw").mkdir(parents=True)
-    intrinsics, homography, keypoints = _calibration(match / "raw")
+    _calibration(match / "raw")
     for half in ("a", "b"):
         (match / f"{half}.json").write_text(json.dumps(_labels(30)))
         _write_video_at(match / f"{half}.avi", 30, 25.0)
@@ -243,7 +338,19 @@ def test_run_and_eval_on_a_synthetic_match(
     p["tiles"] = {"tile_px": 32, "overlap": 0.12, "nms_iou": 0.7}
     p["out_dir"] = "out/st2"
     raw["score"]["results_dir"] = "out/eval"
-    cfg = PanoramaPositionsConfig.from_dict("st2_pos", raw)
+    return raw
+
+
+def _pass_timing(tmp_path: Path) -> None:
+    timing = tmp_path / "out" / "st2" / "timing.json"
+    timing.write_text(json.dumps(json.loads(timing.read_text()) | {"ok": True}))
+
+
+def test_run_and_eval_on_a_synthetic_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg = PanoramaPositionsConfig.from_dict("st2_pos", _synthetic_match(tmp_path, monkeypatch))
+    assert cfg.gsr_fit is None and not cfg.teams
 
     assert cli._eval_panorama_positions(cfg) == 1  # nothing to score yet
     # Nobody moves in the image, so no pair is ever near a moving GSR player: no slope.
@@ -256,14 +363,64 @@ def test_run_and_eval_on_a_synthetic_match(
     assert sorted(set(zip(feet["half"], feet["frame"], strict=True))) == [
         ("1st", 10), ("1st", 20), ("2nd", 10), ("2nd", 20),
     ]  # fmt: skip
+    assert (feet["team"] == -1).all()
     assert cli._eval_panorama_positions(cfg) == 1
     assert "the GSR timing check failed" in capsys.readouterr().err
 
-    timing = tmp_path / "out" / "st2" / "timing.json"
-    timing.write_text(json.dumps(json.loads(timing.read_text()) | {"ok": True}))
+    _pass_timing(tmp_path)
     assert cli._eval_panorama_positions(cfg) == 0
     assert "4 frames" in capsys.readouterr().out
     results = pd.read_parquet(tmp_path / "out" / "eval" / f"st2_pos__{'c' * 12}.parquet")
     assert set(results["variant"]) == {"released", "keypoints"}
     value = results.set_index(["variant", "metric"])["value"]
     assert value[("keypoints", "gsr_players")] == 8  # two GSR players on each of 4 frames
+
+
+def test_steps_2b_and_3_fit_the_arm_and_score_teams_and_pitch_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = _synthetic_match(tmp_path, monkeypatch)
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_pitch_control.yaml").read_text())
+    p = raw["panorama_positions"]
+    p["calibration"]["gsr_fit"] = shipped["panorama_positions"]["calibration"]["gsr_fit"] | {
+        "mot": "mot.txt",
+        "every": 2,
+        "smoothings": [1.0, 10.0],
+        "folds": 2,
+        "score_after_frame": 10,
+    }
+    p["teams"] = shipped["panorama_positions"]["teams"]
+    match = tmp_path / "videos" / "soccertrack_v2" / "117093"
+    labels = json.loads((match / "a.json").read_text())
+    gsr = gsr_positions(labels, "1st", range(2, 31), ("player", "goalkeeper"))
+    mot = _mot_from_gsr(gsr, 1, 0.5)
+    (match / "mot.txt").write_text(
+        "\n".join(
+            f"{r.mot_frame},{r.track_id},{r.x1_px:.3f},{r.y1_px:.3f},"
+            f"{r.x2_px - r.x1_px:.3f},{r.y2_px - r.y1_px:.3f},-1,-1,-1,-1"
+            for r in mot.itertuples()
+        )
+        + "\n"
+    )
+    monkeypatch.setattr(cli, "team_assigner", lambda team, local_files_only: _SidesByX())
+    cfg = PanoramaPositionsConfig.from_dict("st2_pc", raw)
+    assert cfg.gsr_fit is not None and cfg.teams
+
+    assert cli._run_panorama_positions(cfg) == 1  # the timing, as above
+    out = capsys.readouterr().out
+    assert "2 tracks tied" in out and "chose" in out
+    card = json.loads((tmp_path / "out" / "st2" / "gsr_fit.json").read_text())
+    assert card["ties"] == {"11": 1, "12": 2} and card["smoothing"] in (1.0, 10.0)
+    feet = pd.read_parquet(tmp_path / "out" / "st2" / "feet.parquet")
+    # Frames of the fitted half up to 10 are not scored.
+    assert sorted(set(zip(feet["half"], feet["frame"], strict=True))) == [
+        ("1st", 20), ("2nd", 10), ("2nd", 20),
+    ]  # fmt: skip
+    assert set(feet.loc[feet["class_id"] == 0, "team"]) <= {0, 1}
+
+    _pass_timing(tmp_path)
+    assert cli._eval_panorama_positions(cfg) == 0
+    results = pd.read_parquet(tmp_path / "out" / "eval" / f"st2_pc__{'c' * 12}.parquet")
+    assert set(results["variant"]) == {"released", "keypoints", "gsr_fit"}
+    checks = results.groupby("check")["metric"].apply(set).to_dict()
+    assert "purity" in checks["teams"] and "pc_mae_grid_median" in checks["pitch_control"]

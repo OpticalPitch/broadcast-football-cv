@@ -108,12 +108,14 @@ from bfcv.eval.results import (
 )
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
 from bfcv.interfaces import (
+    Detections,
     Detector,
     FrameClassifier,
     FrameMotion,
     PoseEstimator,
     TeamAssigner,
     Tracker,
+    Tracks,
 )
 from bfcv.io import (
     FRAMES_DIR,
@@ -4706,11 +4708,59 @@ def _eval_panorama_detection(cfg: PanoramaDetectionConfig) -> int:
     return 0
 
 
-def _positions_arms(cfg: PanoramaPositionsConfig, match: Path) -> dict:
-    """The calibration arms of step 2 from the released files of the match."""
-    return soccertrack_positions.calibration_arms(
+def _positions_arms(cfg: PanoramaPositionsConfig, match: Path, with_fit: bool = True) -> dict:
+    """The calibration arms of step 2 from the released files of the match, and step 2b's
+    arm from the run's fit pairs when the config has one and ``with_fit``."""
+    arms = soccertrack_positions.calibration_arms(
         match / cfg.intrinsics, match / cfg.homography, match / cfg.keypoints, cfg.smoothing
     )
+    if cfg.gsr_fit is not None and with_fit:
+        pairs = pd.read_parquet(REPO_ROOT / cfg.fit_pairs)
+        smoothing = json.loads((REPO_ROOT / cfg.fit_card).read_text())["smoothing"]
+        arms["gsr_fit"] = soccertrack_positions.spline_corrected(
+            arms["released"],
+            pairs[["x_px", "y_px"]].to_numpy(float),
+            pairs[["gt_x_m", "gt_y_m"]].to_numpy(float),
+            float(smoothing),
+        ).to_pitch
+    return arms
+
+
+def _fit_gsr_arm(
+    cfg: PanoramaPositionsConfig, match: Path, labels: dict, released: Callable
+) -> pd.DataFrame:
+    """Step 2b: tie the MOT tracks to GSR tracks, choose the spline's smoothing by
+    cross-validation and write the fit pairs and their card."""
+    fit = cfg.gsr_fit
+    assert fit is not None
+    mot = soccertrack.load_mot(match / fit.mot)
+    mot_frames = sorted(int(m) for m in mot["mot_frame"].unique() if m % fit.every == 0)
+    frames = {m + 1 + fit.offset for m in mot_frames}
+    gsr = soccertrack_positions.gsr_positions(labels, fit.half, frames, cfg.roles)
+    pairs, ties = soccertrack_positions.fit_pairs(mot, gsr, mot_frames, fit.offset, released)
+    smoothing, table = soccertrack_positions.choose_smoothing(
+        pairs, released, fit.smoothings, fit.folds
+    )
+    pairs.to_parquet(REPO_ROOT / cfg.fit_pairs, index=False)
+    overall = table[table["fold"] == -1].set_index("smoothing")["median_m"]
+    (REPO_ROOT / cfg.fit_card).write_text(
+        json.dumps(
+            {
+                "smoothing": smoothing,
+                "mot_frames": len(mot_frames),
+                "pairs": len(pairs),
+                "ties": {str(k): v for k, v in ties.items()},
+                "cv": table.to_dict(orient="records"),
+            },
+            indent=2,
+        )
+    )
+    print(
+        f"  gsr_fit: {len(mot_frames)} MOT frames, {len(ties)} tracks tied, {len(pairs)} pairs; "
+        f"held-out median by smoothing {overall.round(3).to_dict()}: chose {smoothing:g}",
+        flush=True,
+    )
+    return pairs
 
 
 def _position_pairs_of(
@@ -4745,36 +4795,45 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
         print(f"bfcv run: {e}", file=sys.stderr)
         return 1
     print(f"config {cfg.name}  match {cfg.match_dir}", flush=True)
-    arms = _positions_arms(cfg, match)
+    arms = _positions_arms(cfg, match, with_fit=False)
     for arm, errors in soccertrack_positions.keypoint_errors(arms, match / cfg.keypoints).items():
         print(f"  keypoints, {arm}: median {np.median(errors):.2f} m, max {errors.max():.2f} m")
+    out.mkdir(parents=True, exist_ok=True)
     gsr_parts, frames_of = [], {}
     for half in cfg.halves:
         labels = json.loads((match / half.gsr).read_text())
-        frames = soccertrack_positions.scored_frames(
-            soccertrack_positions.gsr_frame_count(labels), cfg.every, cfg.span
-        )
+        frames = cfg.frames_of(half.name, soccertrack_positions.gsr_frame_count(labels))
         wanted = {f + s for f in frames for s in (-cfg.span, 0, cfg.span)}
         gsr_parts.append(soccertrack_positions.gsr_positions(labels, half.name, wanted, cfg.roles))
         frames_of[half.name] = frames
+        if cfg.gsr_fit is not None and half.name == cfg.gsr_fit.half:
+            _fit_gsr_arm(cfg, match, labels, arms["released"])
         del labels
         print(f"  GSR {half.name}: {len(frames)} frames, {frames[0]} to {frames[-1]}", flush=True)
     gsr = pd.concat(gsr_parts, ignore_index=True)
-    out.mkdir(parents=True, exist_ok=True)
     gsr.to_parquet(REPO_ROOT / cfg.gsr, index=False)
     detectors = _panorama_detectors(cfg.pipeline_config, cfg.device, cfg.tiles)
     if detectors is None:
         return 1
     _, tiled = detectors
+    assigner = None
+    if cfg.teams:
+        pipeline = load_config(REPO_ROOT / cfg.pipeline_config)
+        assigner = team_assigner(pipeline.team, local_files_only=True)
     parts = []
     start = time.perf_counter()
     for half in cfg.halves:
         images = soccertrack.read_frames(match / half.video, frames_of[half.name])
-        for frame in frames_of[half.name]:
-            found = tiled.detect(images.pop(frame), frame)
+        found = {frame: tiled.detect(images[frame], frame) for frame in frames_of[half.name]}
+        teams = {frame: None for frame in found}
+        if assigner is not None:
+            teams = _panorama_teams(assigner, found, images, cfg.player_class)
+            print(f"  teams {half.name}: {sum(len(v) for v in found.values())} boxes", flush=True)
+        del images
+        for frame, boxes in found.items():
             parts.append(
                 soccertrack_positions.foot_rows(
-                    half.name, frame, found.bbox_xyxy_px, found.score, found.class_id
+                    half.name, frame, boxes.bbox_xyxy_px, boxes.score, boxes.class_id, teams[frame]
                 )
             )
     seconds = time.perf_counter() - start
@@ -4808,6 +4867,29 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     return 0
 
 
+def _panorama_teams(
+    assigner: TeamAssigner, found: dict[int, Detections], images: dict[int, Any], player_class: int
+) -> dict[int, np.ndarray]:
+    """Step 3: one team fit over every player box of a half's frames, each box its own
+    track; per frame, (n,) cluster per box, -1 for boxes of other classes."""
+    frame_idx = np.concatenate([np.full(len(d), f) for f, d in found.items()]).astype(np.int64)
+    boxes = np.concatenate([d.bbox_xyxy_px for d in found.values()]).reshape(-1, 4)
+    score = np.concatenate([d.score for d in found.values()])
+    class_id = np.concatenate([d.class_id for d in found.values()]).astype(np.int64)
+    players = class_id == player_class
+    tracks = Tracks(
+        Detections(frame_idx[players], boxes[players], score[players], class_id[players]),
+        np.arange(int(players.sum()), dtype=np.int64),
+    )
+    team = np.full(len(class_id), -1, dtype=np.int64)
+    team[players] = assigner.assign(tracks, images).team
+    out, at = {}, 0
+    for f, d in found.items():
+        out[f] = team[at : at + len(d)]
+        at += len(d)
+    return out
+
+
 def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     """A5, SoccerTrack v2 step 2: score both calibration arms against the GSR positions."""
     for path in (cfg.feet, cfg.gsr, cfg.timing):
@@ -4822,10 +4904,32 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     except RuntimeError as e:
         print(f"bfcv eval: {e}", file=sys.stderr)
         return 1
+    if cfg.gsr_fit is not None and not (REPO_ROOT / cfg.fit_card).is_file():
+        print(f"bfcv eval: missing input: {cfg.fit_card}", file=sys.stderr)
+        return 1
     feet = pd.read_parquet(REPO_ROOT / cfg.feet)
     gsr = pd.read_parquet(REPO_ROOT / cfg.gsr)
-    pairs = _position_pairs_of(cfg, _positions_arms(cfg, match), feet, gsr)
+    arms = _positions_arms(cfg, match)
+    pairs = _position_pairs_of(cfg, arms, feet, gsr)
     rows = soccertrack_positions.position_score_rows(pairs, cfg.within_m, cfg.thirds_m)
+    if cfg.teams:
+        pc = load_config(REPO_ROOT / cfg.pipeline_config).pitch_control
+        grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
+        scored = gsr.merge(feet[["half", "frame"]].drop_duplicates(), on=["half", "frame"])
+        players = feet[feet["class_id"] == cfg.player_class]
+        purity, control = {}, {}
+        for arm, to_pitch in arms.items():
+            names = soccertrack_positions.name_teams(pairs[arm])
+            purity[arm] = soccertrack_positions.team_purity(pairs[arm], names)
+            control[arm] = soccertrack_positions.pitch_control_rows(
+                soccertrack_positions.feet_on_pitch(players, to_pitch),
+                scored,
+                names,
+                grid,
+                pc,
+                cfg.margin_m,
+            )
+        rows += soccertrack_positions.team_score_rows(purity, control)
     revision = git_revision(REPO_ROOT)
     df = results_table(rows, cfg.name, revision)
     written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)

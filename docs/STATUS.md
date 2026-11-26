@@ -48,7 +48,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 
 ## Waiting for the owner
 
-- SoccerTrack v2: fetching the other nine matches (labelling plan, phase 0); step 4, calibration from the keypoints alone: matches, arms and bound (P1, A5, drafted 2026-11-26); the follow-cam clips (use not decided); the consent scope stays UNVERIFIED, the authors not asked for now (owner, 2026-11-26).
+- SoccerTrack v2: fetching the other nine matches (labelling plan, phase 0); step 4 on 117093 run (2026-11-26): no keypoint-only calibration reaches the bound against GSR, and keypoints and GSR disagree by 1.5 to 2 m in the middle; proposed: an arbiter by hand clicks before the train and val run; the follow-cam clips (use not decided); the consent scope stays UNVERIFIED, the authors not asked for now (owner, 2026-11-26).
 - Whether broadcast stays a product goal at all, given that it has no training source now.
 - E1: which match; 25 fps and 520 frames *(proposed)*; the rule for a dead ball in a close-up (blocks task 5 part 2).
 - L1 calibration, next arm: definitions and bounds of the round on real drawn lines.

@@ -684,8 +684,41 @@ Open before it runs (owner): the matches (train and val only, test left out), th
 - **Expectation for 117093, no rule:** `refit` at least as good as `released` on the left; `gsr_fit` about 2 m off on the far touch line keypoints, with the signed error pointing beyond the line.
 
 - [x] Step 4 definitions and bound set (owner, 2026-11-26, as proposed)
-- [ ] Step 4 on 117093, numbers written here
+- [x] Step 4 on 117093, numbers written here (2026-11-26, eval stamped 897908b; `outputs/eval/st2_calib_117093__897908be2b45.parquet`)
 - [ ] Step 4 on the train and val matches, the bound read
+
+Step 4 on 117093, the result (240 MOT frames, 22 of 22 tracks tied, 5,280 feet; no detector; the fit took 1 s, the run a few minutes, most of it reading GSR). One match only, so the bound line is informative, not the step's result.
+
+MOT feet against the tied GSR positions:
+
+| | `released` | `keypoints` | `refit` | `refit_tps` |
+|---|---|---|---|---|
+| within 3 m, all | 0.792 | **0.797** | 0.783 | 0.743 |
+| within 3 m, thirds left to right | 0.399, 0.986, **0.879** | **0.978**, 0.823, 0.665 | 0.764, **0.997**, 0.622 | 0.870, 0.807, 0.614 |
+| error median, thirds left to right | 3.58, 0.80, **1.61** m | **1.12**, 2.01, 2.41 m | 1.38, 0.81, 2.15 m | 1.42, 2.01, 2.60 m |
+| signed error in y, median, thirds left to right | +3.01, +0.08, +0.67 m | +0.23, +1.77, +1.50 m | +0.64, +0.09, +1.22 m | +0.80, +1.85, +1.44 m |
+| bound line: worst third within 3 m | | | 0.622 | 0.614 |
+
+On the keypoints (in sample for the three keypoint arms, leave-one-out next to it; `released` and `gsr_fit` out of sample):
+
+| median distance, m | `released` | `gsr_fit` | `keypoints` (leave-one-out) | `refit` (leave-one-out) | `refit_tps` (leave-one-out) |
+|---|---|---|---|---|---|
+| all 65 | 1.79 | 1.39 | 0.00 (0.42) | 2.73 (3.15) | 0.00 (0.46) |
+| far touch line | 2.87 | 1.81 | (0.32) | 1.93 (2.00) | (0.28) |
+| near touch line | 0.42 | 1.08 | (0.41) | 3.76 (3.83) | (0.71) |
+| left goal | 8.06 | 1.89 | (0.90) | 5.61 (6.61) | (0.74) |
+| right goal | 0.99 | 0.77 | (0.44) | 6.74 (6.81) | (0.91) |
+| middle (3 points on the halfway line) | 1.97 | 2.13 | (0.14) | 1.17 (1.45) | (0.24) |
+
+- **`refit` does not help.** Its reprojection error is the released one's (6.4 px median both): one fisheye model and one homography cannot get under about 6 px on this stitched panorama, and the released values were already at that floor. The robust fit only moves the error around: better in the middle third, worse on the right, and 3.15 m off on held-out keypoints. A global camera model of this form is the wrong model for this picture.
+- **The flexible arms fit the keypoints and miss GSR.** `keypoints` and `refit_tps` predict held-out keypoints to 0.42 and 0.46 m, and put 98% and 87% of the left third within 3 m, but in the middle and the right third their feet lie 1.5 to 1.9 m nearer the camera than GSR (signed y), and fewer than 82% and 67% are within 3 m.
+- **The disagreement, measured:** the arm fitted on GSR (`gsr_fit`) misses the keypoints by 1.39 m median, 2.13 m on the three halfway-line points (signed y -2.12 m: towards the far side) and 1.81 m on the far touch line (signed y +0.80 m: into the pitch, not beyond it as expected). Read after the run with a script outside the repo: an affine map from the keypoints to where `gsr_fit` puts them takes the median only from 1.39 to 1.26 m, so the two do not differ by a pitch model (scale or shift), which would be one fix; the rest is local. Part of it is `gsr_fit` extrapolating to lines and corners where few players stand; the halfway-line points are where players do stand.
+- **Reading:** on 117093, no calibration from the keypoints alone reaches the bound against GSR, and with the keypoints and GSR about 1.5 to 2 m apart in the middle and on the right, none is likely to: a mapping that follows the keypoints is scored as wrong where GSR differs. Which of the two is right there, this step cannot say. That matters for every number scored against GSR, the bound of this step included.
+
+**Next, proposed, not decided:**
+- **An arbiter first:** the owner clicks a handful of pitch marks by hand on one frame of 117093 (centre spot, both penalty spots, the halfway line's ends, the penalty area corners), and the clicks are compared with the released keypoints. If they agree, the keypoints are right in the image and GSR carries the 1.5 to 2 m; the bound would then have to be read against something else than GSR in the middle. If they do not, the keypoints are the problem. Minutes of clicking, no new code beyond reading the clicks.
+- **Then step 4 on the train and val matches** once fetched, as fixed, to see whether the disagreement is this match's or the dataset's.
+- **`refit` is dropped** from later runs only by an owner decision; as fixed it stays in the train and val run.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

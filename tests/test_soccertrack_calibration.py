@@ -129,9 +129,8 @@ def test_the_shipped_config_reads() -> None:
         PanoramaCalibrationConfig.from_dict("x", raw)
 
 
-def test_run_and_eval_on_a_synthetic_match(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _step4_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """A synthetic match with MOT boxes and GSR, and step 4's config on it."""
     match = tmp_path / "videos" / "soccertrack_v2" / "117093"
     (match / "raw").mkdir(parents=True)
     _calibration(match / "raw")
@@ -172,6 +171,13 @@ def test_run_and_eval_on_a_synthetic_match(
     }
     raw["panorama_calibration"]["out_dir"] = "out/calib"
     raw["score"]["results_dir"] = "out/eval"
+    return raw
+
+
+def test_run_and_eval_on_a_synthetic_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = _step4_match(tmp_path, monkeypatch)
     cfg = PanoramaCalibrationConfig.from_dict("st2_calib", raw)
     assert cli._eval_panorama_calibration(cfg) == 1  # nothing to score yet
     assert cli._run_panorama_calibration(cfg) == 0

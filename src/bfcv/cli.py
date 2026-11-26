@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv import soccertrack, soccertrack_calibration, soccertrack_positions
+from bfcv import soccertrack, soccertrack_calibration, soccertrack_marks, soccertrack_positions
 from bfcv.calibration import (
     TVCalibCache,
     add_to_cache,
@@ -169,6 +169,7 @@ from bfcv.shots import (
 )
 from bfcv.soccertrack import PanoramaDetectionConfig
 from bfcv.soccertrack_calibration import PanoramaCalibrationConfig
+from bfcv.soccertrack_marks import PanoramaMarksConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
 from bfcv.team import HsvKMeansConfig, fit_global_kmeans
 from bfcv.tiling import TileConfig, TiledDetector
@@ -491,6 +492,13 @@ def _run(config: str) -> int:
         return _run_panorama_positions(PanoramaPositionsConfig.from_dict(path.stem, raw))
     if "panorama_calibration" in raw:
         return _run_panorama_calibration(PanoramaCalibrationConfig.from_dict(path.stem, raw))
+    if "panorama_marks" in raw:
+        print(
+            f"bfcv run: {config} is clicked with `bfcv click {config} <match>` and compared "
+            f"with `bfcv eval {config}`",
+            file=sys.stderr,
+        )
+        return 1
     if "line_calib" in raw:
         return _run_line_calib(path.stem, raw)
     if "line_train" in raw:
@@ -5213,6 +5221,102 @@ def _eval_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
     return 0
 
 
+def _marks_match(
+    cfg: PanoramaMarksConfig,
+) -> tuple[PanoramaCalibrationConfig, soccertrack_calibration.CalibrationMatch]:
+    """The step 4 config of a marks config and its entry for the marks' match."""
+    with open(REPO_ROOT / cfg.calibration_config) as f:
+        calib = PanoramaCalibrationConfig.from_dict(cfg.calibration_config.stem, yaml.safe_load(f))
+    entry = [m for m in calib.matches if m.name == cfg.match]
+    if not entry:
+        raise ValueError(f"{cfg.calibration_config} has no match {cfg.match}")
+    return calib, entry[0]
+
+
+def _click_marks(cfg: PanoramaMarksConfig, match_name: str) -> int:
+    """The arbiter of step 4: pitch marks clicked by hand on a frame of the match."""
+    if match_name != cfg.match:
+        print(f"bfcv click: {cfg.name} clicks match {cfg.match}, not {match_name}", file=sys.stderr)
+        return 1
+    try:
+        _, entry = _marks_match(cfg)
+        video = video_root(REPO_ROOT / ".env") / entry.match_dir / cfg.video
+    except (RuntimeError, ValueError) as e:
+        print(f"bfcv click: {e}", file=sys.stderr)
+        return 1
+    clicks_path = REPO_ROOT / cfg.clicks
+    session = soccertrack_marks.MarkSession(
+        cfg.match, cfg.marks, cfg.frames, soccertrack_marks.load_clicks(clicks_path, cfg.match)
+    )
+    print(f"{cfg.match}: {len(session.clicks)} of {len(cfg.marks)} marks clicked so far")
+    written = soccertrack_marks.run_marks_window(
+        session, lambda f: soccertrack_marks.seek_frame(video, f), cfg.display
+    )
+    if not written:
+        print(f"{cfg.match}: not written")
+        return 0
+    soccertrack_marks.save_clicks(clicks_path, cfg.match, session.rows())
+    print(f"{cfg.match}: {len(session.clicks)} of {len(cfg.marks)} marks -> {clicks_path}")
+    return 0
+
+
+def _eval_panorama_marks(cfg: PanoramaMarksConfig) -> int:
+    """The arbiter of step 4: the clicked marks against the keypoints, and where each
+    calibration arm puts them on the pitch."""
+    clicks = pd.read_csv(REPO_ROOT / cfg.clicks) if (REPO_ROOT / cfg.clicks).is_file() else None
+    if clicks is None or not (clicks["match"].astype(str) == cfg.match).any():
+        print(f"bfcv eval: no clicks of {cfg.match} in {cfg.clicks}", file=sys.stderr)
+        return 1
+    clicks = clicks[clicks["match"].astype(str) == cfg.match]
+    try:
+        calib, entry = _marks_match(cfg)
+        match = video_root(REPO_ROOT / ".env") / entry.match_dir
+    except (RuntimeError, ValueError) as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    for path in (calib.positions, calib.card):
+        if not (REPO_ROOT / path).is_file():
+            print(f"bfcv eval: missing input of step 4: {path}", file=sys.stderr)
+            return 1
+    released = soccertrack_positions.load_released(
+        match / entry.intrinsics, match / entry.homography
+    )
+    pitch, px = soccertrack_positions.load_keypoints(match / entry.keypoints)
+    arms, _, _ = soccertrack_calibration.refit_arms(
+        released, pitch, px, calib.refit, calib.keypoint_smoothing, calib.tps_smoothings
+    )
+    arms = {a: arms[a] for a in ("released", "keypoints", "refit_tps")}
+    card = json.loads((REPO_ROOT / calib.card).read_text())[cfg.match]
+    if "gsr_fit_smoothing" in card:
+        feet = pd.read_parquet(REPO_ROOT / calib.positions)
+        feet = feet[(feet["match"] == cfg.match) & (feet["arm"] == "released")]
+        arms["gsr_fit"] = soccertrack_positions.spline_corrected(
+            released.to_pitch,
+            feet[["x_px", "y_px"]].to_numpy(float),
+            feet[["gt_x_m", "gt_y_m"]].to_numpy(float),
+            float(card["gsr_fit_smoothing"]),
+        ).to_pitch
+    compared = soccertrack_marks.compare_rows(clicks, pitch, px, arms)
+    rows = soccertrack_marks.compare_score_rows(compared)
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    print(f"{len(clicks)} of {len(cfg.marks)} marks clicked")
+    with pd.option_context("display.width", 200, "display.max_rows", 200):
+        # The penalty spots have no keypoint: -1 px in the table.
+        shown = compared.assign(keypoint_px=compared["keypoint_px"].round(1).fillna(-1.0))
+        per_mark = shown.pivot_table(
+            index=["group", "mark", "keypoint_px"], columns="arm", values="error_m"
+        )
+        print(per_mark.to_string(float_format=lambda v: f"{v:.2f}"))
+        wide = df.pivot(index="metric", columns="variant", values="value")
+        print(wide.to_string(float_format=lambda v: f"{v:.2f}"))
+    print(f"results: {written}")
+    return 0
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
@@ -5228,6 +5332,8 @@ def _eval(config: str) -> int:
         return _eval_panorama_positions(PanoramaPositionsConfig.from_dict(path.stem, raw))
     if "panorama_calibration" in raw:
         return _eval_panorama_calibration(PanoramaCalibrationConfig.from_dict(path.stem, raw))
+    if "panorama_marks" in raw:
+        return _eval_panorama_marks(PanoramaMarksConfig.from_dict(path.stem, raw))
     if "line_calib" in raw:
         return _eval_line_calib(path.stem, raw)
     if "line_train" in raw:
@@ -5288,7 +5394,10 @@ def _click(config: str, clip_id: str, frame: int | None) -> int:
     if path is None:
         return 1
     with open(path) as f:
-        cfg = PipelineConfig.from_dict(path.stem, yaml.safe_load(f))
+        raw = yaml.safe_load(f)
+    if "panorama_marks" in raw:
+        return _click_marks(PanoramaMarksConfig.from_dict(path.stem, raw), clip_id)
+    cfg = PipelineConfig.from_dict(path.stem, raw)
     if cfg.ball_fallback is None:
         print(f"bfcv click: config {config} has no ball_fallback section", file=sys.stderr)
         return 1

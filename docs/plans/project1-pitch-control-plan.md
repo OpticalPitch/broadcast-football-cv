@@ -822,6 +822,13 @@ The arbiter, the result:
 
 - [x] Step 0 for the ten matches, written here (2026-11-27)
 
+**Step 4 on the train and val matches, as built** (2026-11-27, configs only, nothing run; the step's definitions and bound as the owner set them on 2026-11-26):
+
+- **`st2_calib_trainval`:** step 4 as fixed, on 117093, 118575, 118576, 118577, 128058, 132877 (train) and 118578 (val), each with the half and *d* of step 0 for the ten matches (117093 at *d* = 0, owner decision 2026-11-27), `gsr_fit` on 117093 only as before, and the bound against the clicks (held-out marks, median at most 1.0 m on the median match) read over these seven. The test matches are left out.
+- **`st2_calib_117092`:** the same on 117092 alone, so it is reported apart as decided (another camera geometry, a floodlit night match stitched from two cameras) and does not enter the median match.
+- **`st2_marks_<match>`** for the seven matches not clicked yet (117092, 118575, 118576, 118577, 128058, 132877, 118578): the 19 marks of `st2_marks_117093` (every match has the same 65 keypoints on a 105 by 68 m pitch), clicked on frames 15,000, 30,000 and 45,000 of the MOT half's video, into `data/clicks/soccertrack_<match>_marks.csv`. 117093 keeps its clicks; clicking its slip (`goal_area_left_far`) again with `st2_marks_117093` updates the file `st2_calib_trainval` reads.
+- **Order:** the owner clicks each match (`bfcv click st2_marks_<match> <match>`), then `bfcv run` and `bfcv eval` of `st2_calib_trainval` and `st2_calib_117092`; a match listed with clicks but without any stops the run. Then `bfcv eval st2_marks_<match>` for the per-mark comparison.
+
 
 ## A6: detector fine-tune on event clips (2026-11-16)
 

@@ -1,6 +1,6 @@
 # Labelling plan on SoccerTrack v2 (2026-11-26)
 
-**Status: decided by the owner on 2026-11-26 ("Owner decisions", at the end). Every value marked *(proposed)* in the text was confirmed as written, except the question to the authors (decision 8). Phase 0 done on 2026-11-27 (the nine matches fetched by the owner, step 0 for all ten in the Project 1 plan, A5, "Step 0 for the ten matches"); nothing is built or labelled yet. Next: phase 1.**
+**Status: decided by the owner on 2026-11-26 ("Owner decisions", at the end). Every value marked *(proposed)* in the text was confirmed as written, except the question to the authors (decision 8). Phase 0 done on 2026-11-27 (the nine matches fetched by the owner, step 0 for all ten in the Project 1 plan, A5, "Step 0 for the ten matches"); phase 1 run on 2026-11-27 (`st2_labels`); the phase 2 pilot labelled on 2026-11-27 (about 56 seconds per frame, about twice the estimate). Next: the owner's decision on how phase 2 goes on.**
 
 This is the "one labelling plan for all models" of L1 (Project 1 plan, L1, Training data), written for SoccerTrack v2 as the owner decided on 2026-11-25 (SoccerTrack v2 is the product's footage) and widened on 2026-11-26 (teams and goalkeepers, after step 3e of A5). It says which labels each product model needs, which of them the dataset already has, what is missing, where the missing ones come from, and in which order. It does not train anything. Every training task that uses these labels gets its own disclosed round, with definitions and pass rule set before it runs.
 
@@ -88,6 +88,14 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 
 **Phase 2 pilot, prepared** (run 2026-11-27 on the commit above, frames kept; eval `outputs/eval/st2_labels__<commit>.parquet`): a ball seed on every labelled frame (2,398; the ball files have a position on every frame and it falls in the image). The same mapping puts the tied GSR players 12.6 to 18.1 px from their MOT feet (median) in eight matches, 26.6 px in 118578 and 29.8 px in 117092: a seed of a ball on the ground is typically a few ball diameters off. Looked at on six pilot frames, not measured: with `status` 1 the seed lies at or next to the ball near the player who has it; on dead balls (`status` 0 and 3) it can lie far away (a corner: the ball at the flag, the seed at the penalty area), as the release says the ball is interpolated between events. The pilot's counts (`ball_kept`, `ball_moved`, `ball_removed`, `ball_added`) measure what the seeds are worth. Pilot: 50 frames, 1,150 boxes (1,100 persons, 50 seeds) in `outputs/st2_labels/pilot/`.
 
+**Phase 2 pilot, the result** (2026-11-27: corrected by the owner in CVAT and exported to `pilot/corrected.json`; eval on 38fcd0e, `outputs/eval/st2_labels__38fcd0eaff4b.parquet`, variant `pilot`; 50 frames, 1,297 boxes):
+
+- **Minutes:** about 47 for the 50 frames, as the owner noted them, so about 56 seconds per frame. That is about twice the estimate's upper end of 30 seconds. At this rate phase 2 on all 2,398 frames takes about 37 hours, against the estimate of 13 to 20. The pilot's frames lie about 5 seconds apart, so nothing could be carried from one frame to the next; in the full phase 2 the frames of a match lie 1 second apart.
+- **Players and goalkeepers:** 999 of 1,000 player boxes and all 100 goalkeeper boxes kept (IoU 0.9 or more), none moved, none reclassified, one player box replaced (removed and added: under IoU 0.5 to its MOT box). No player was missing. The MOT boxes with GSR's roles need next to no correction.
+- **Referees:** 150 added, three on every frame (the referee and two assistants). By count the largest part of the work.
+- **Ball:** 47 boxes on 50 frames; on three frames no ball is to be seen. None of the 50 seeds survived as a box (0 kept, 0 moved, 50 removed, 47 added): the hand boxes are about 6 px wide (median; 4 to 27 px), the seeds land beside them, so no pair reaches IoU 0.5. Measured afterwards outside the eval: from the centre of the seed to the centre of the hand box 40 px in the median, 117 px at the 90th percentile; 32 of 47 within 50 px, 41 within 100 px. The ball's `status` does not separate them (medians 37 to 49 px for status 0, 1 and 2); the one frame with status 3 is 769 px off. The seed is a search hint near the ball on most frames, not a box. The counts cannot tell a moved seed from a redrawn ball.
+- **Open:** how phase 2 goes on at this rate is the owner's decision.
+
 ### Phase 3: touches
 
 - **Windows:** every set piece of each match *(proposed)*, from the kick until the ball is dead, out of view or 10 seconds have passed: free kicks from BAS (17 on 117093); corners from an `out` over the goal line followed by a `cross` (BAS has no corner class; the rule is checked by hand on 117093 first, and against the `CORNER KICK` events of the extra 8-class files of 132831 and 132877, step 0). Throw-ins are left out *(proposed)*.
@@ -131,7 +139,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 0: step 0 for each match, written into the Project 1 plan (A5, SoccerTrack v2, "Step 0 for the ten matches", 2026-11-27)
 - [x] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks (2026-11-27, config `st2_labels`, results above)
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
-- [ ] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here
+- [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

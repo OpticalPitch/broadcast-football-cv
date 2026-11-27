@@ -1,0 +1,41 @@
+# D1 (Project 1 plan, decided 2026-11-27, owner: "D1 wie vorgeschlagen, bau die
+# Vorfuehrung"): a demo on SoccerTrack v2, Pitch Control from the ground truth on the set
+# pieces of one half. Positions and teams are the dataset's annotations (GSR), not our
+# detection. Not a measurement; `bfcv eval` refuses it.
+#
+#   uv run bfcv run st2_demo
+#
+# Writes outputs/st2_demo/: index.html and topview/ (no person shown: the ones to send),
+# live/ (the panorama with the players: show live only, consent scope UNVERIFIED),
+# set_pieces.csv, control.parquet, run.json.
+panorama_demo:
+  match: "132877"
+  match_dir: soccertrack_v2/132877  # under VIDEO_LOCAL_DIR
+  half: 1st
+  video: 132877_panorama_1st_half.mp4
+  gsr: 132877_1st.json
+  ball: ball/132877_1st_ball.npz  # x, y from the centre as GSR; interpolated between events
+  intrinsics: raw/132877_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+  homography: raw/132877_homography.npy
+  events: 132877_12_class_events.json  # BAS: FREE KICK with its team, ms from the half's start
+  corners:
+    file: raw/132877_8_class_events.json  # CORNER KICK, no team
+    # Its clock runs 1.2 s behind the 12-class one in the 1st half: all ten free kicks
+    # both files hold differ by exactly 1,200 ms (read 2026-11-27). The run checks it again.
+    offset_ms: 1200
+    tolerance_frames: 2  # the 12-class event giving a corner's team lies this close
+  kinds: [free_kick, corner]
+  window_s: 10  # from the kick, as phase 3's windows of the labelling plan
+  velocity_span: 12  # frames before and after: direction of travel over about 1 s
+  pitch_control:  # the model of l1_rfdetr_medium_a6, as in A5 step 3
+    track: gsr
+    grid_nx: 60
+    grid_ny: 40
+    max_speed: 5.0
+    reaction_time: 0.7
+    sigma: 0.45
+    attack_team: frame  # not used: the side taking the set piece attacks
+  numbers: true  # the taking side's share of the attacked box, marked "not validated"
+  width_px: 1280
+  attribution: "SoccerTrack v2, Scott et al. (github.com/AtomScott/SoccerTrack-v2), CC BY 4.0 (creativecommons.org/licenses/by/4.0). Changed: Pitch Control and boxes drawn."
+  out_dir: outputs/st2_demo

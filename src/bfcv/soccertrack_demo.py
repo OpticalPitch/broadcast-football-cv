@@ -1,0 +1,699 @@
+"""D1, a demo on SoccerTrack v2: Pitch Control from the ground truth on set pieces.
+
+Project 1 plan, D1. Positions and teams are the dataset's annotations (GSR), not this
+repo's detection, calibration or team stage; Pitch Control is the repo's own model
+(``bfcv.pitch_control``) on them. Nothing here is a measurement of the pipeline.
+
+Per set piece of one half (free kicks from the dataset's 12-class events, corners from
+its 8-class events), from the kick's frame to ``window_s`` seconds later, the run writes
+a top view (players, direction of travel, the ball, the taking side's control surface)
+as a video and a still, and a second video with the panorama cut to the attacked half
+above the top view. The top view shows no person, so it is the one to send; the
+panorama video is for showing live only (consent scope UNVERIFIED, ``docs/licensing.md``).
+
+Frames are 1-based video frames; pitch coordinates are metres, origin at a corner.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import pandas as pd
+
+from bfcv.interfaces import Image
+from bfcv.pitch_control import PitchControlConfig, PitchGrid, control_surface
+from bfcv.soccertrack_calibration import to_video
+from bfcv.soccertrack_positions import CENTRE_M, PITCH_M, SIDES, FisheyeCalibration
+
+KINDS = ("free_kick", "corner")
+KIND_NAMES = {"free_kick": "Free kick", "corner": "Corner"}
+HALVES = {"1st": "1", "2nd": "2"}
+ROLES = ("player", "goalkeeper")
+OBJECT_COLUMNS = [
+    "frame", "track_id", "role", "side", "x_m", "y_m", "x1_px", "y1_px", "x2_px", "y2_px",
+]  # fmt: skip
+SET_PIECE_COLUMNS = [
+    "set_piece", "kind", "frame", "end_frame", "game_time", "team", "source",
+    "attacked_goal", "box_share_kick", "box_share_min", "box_share_max", "box_share_end",
+]  # fmt: skip
+
+# BGR, 0 to 255; the side colours of the Streamlit demo (``bfcv.demo.draw.TEAM_RGB``).
+SIDE_BGR = {"left": (201, 110, 38), "right": (65, 69, 214)}
+SIDE_NAMES = {"left": "blue", "right": "red"}
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+TURF_BGR = (79, 125, 47)
+BAR_BGR = (32, 32, 32)
+KEEPER_BGR = (0, 215, 255)
+
+BOX_DEPTH_M = 16.5
+BOX_WIDTH_M = 40.32
+SIX_DEPTH_M = 5.5
+SIX_WIDTH_M = 18.32
+SPOT_M = 11.0
+CIRCLE_M = 9.15
+
+FRAMING = "Positions and teams: SoccerTrack v2 annotations, not our detection."
+MODEL_NOTE = "Pitch Control: own model on those positions."
+NOT_VALIDATED = "not validated"
+
+
+@dataclass(frozen=True)
+class CornerSource:
+    """Corners from the 8-class event file, whose clock runs ``offset_ms`` behind the
+    12-class one in the half (checked on the free kicks both files hold).
+
+    Attributes:
+        file: the 8-class file, relative to the match folder.
+        offset_ms: milliseconds to subtract from its positions.
+        tolerance_frames: how far a 12-class event may lie from the shifted time.
+    """
+
+    file: str
+    offset_ms: float
+    tolerance_frames: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> CornerSource:
+        c = cls(str(d["file"]), float(d["offset_ms"]), int(d["tolerance_frames"]))
+        if c.tolerance_frames < 0:
+            raise ValueError("corners.tolerance_frames must be at least 0")
+        return c
+
+
+@dataclass(frozen=True)
+class PanoramaDemoConfig:
+    """A ``panorama_demo:`` run (Project 1 plan, D1).
+
+    Attributes:
+        name: config name (file stem).
+        match: the match id.
+        match_dir: the match folder, relative to ``VIDEO_LOCAL_DIR``.
+        half: ``1st`` or ``2nd``.
+        video, gsr, ball, intrinsics, homography, events: files of the half, relative
+            to the match folder (``events`` is the 12-class file).
+        corners: where corners come from; None for none.
+        kinds: the set pieces shown, of ``KINDS``.
+        window_s: seconds shown from the kick on.
+        velocity_span: frames before and after for the direction of travel.
+        pitch_control: the model's settings (``attack_team`` is not used: the side
+            taking the set piece attacks).
+        numbers: show the taking side's share of the attacked box (not validated).
+        width_px: width of the videos.
+        attribution: the CC BY 4.0 attribution written on every video and the page.
+        out_dir: where the run writes, relative to the repo root.
+    """
+
+    name: str
+    match: str
+    match_dir: Path
+    half: str
+    video: str
+    gsr: str
+    ball: str
+    intrinsics: str
+    homography: str
+    events: str
+    corners: CornerSource | None
+    kinds: tuple[str, ...]
+    window_s: float
+    velocity_span: int
+    pitch_control: PitchControlConfig
+    numbers: bool
+    width_px: int
+    attribution: str
+    out_dir: Path
+
+    @classmethod
+    def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaDemoConfig:
+        s = d["panorama_demo"]
+        corners = s.get("corners")
+        cfg = cls(
+            name=name,
+            match=str(s["match"]),
+            match_dir=Path(s["match_dir"]),
+            half=str(s["half"]),
+            video=str(s["video"]),
+            gsr=str(s["gsr"]),
+            ball=str(s["ball"]),
+            intrinsics=str(s["intrinsics"]),
+            homography=str(s["homography"]),
+            events=str(s["events"]),
+            corners=None if corners is None else CornerSource.from_dict(corners),
+            kinds=tuple(str(k) for k in s["kinds"]),
+            window_s=float(s["window_s"]),
+            velocity_span=int(s["velocity_span"]),
+            pitch_control=PitchControlConfig.from_dict(s["pitch_control"]),
+            numbers=bool(s["numbers"]),
+            width_px=int(s["width_px"]),
+            attribution=str(s["attribution"]),
+            out_dir=Path(s["out_dir"]),
+        )
+        if cfg.half not in HALVES:
+            raise ValueError(f"panorama_demo.half must be one of {tuple(HALVES)}")
+        if not cfg.kinds or set(cfg.kinds) - set(KINDS):
+            raise ValueError(f"panorama_demo.kinds: one or more of {KINDS}")
+        if "corner" in cfg.kinds and cfg.corners is None:
+            raise ValueError("panorama_demo: corners need a corners section")
+        if cfg.window_s <= 0 or cfg.velocity_span < 1:
+            raise ValueError("panorama_demo: window_s over 0, velocity_span at least 1")
+        if cfg.width_px < 320 or cfg.width_px % 2:
+            raise ValueError("panorama_demo.width_px: even, at least 320")
+        if not cfg.attribution.strip():
+            raise ValueError("panorama_demo.attribution: CC BY 4.0 needs one")
+        return cfg
+
+
+@dataclass(frozen=True)
+class SetPiece:
+    """One set piece of the half.
+
+    Attributes:
+        set_piece: its id, number in frame order and kind (``03_corner``).
+        kind: one of ``KINDS``.
+        frame: 1-based video frame of the kick.
+        team: the side taking it, ``left`` or ``right`` (GSR's sides).
+        source: where frame and team come from.
+    """
+
+    set_piece: str
+    kind: str
+    frame: int
+    team: str
+    source: str
+
+
+def _half_events(actions: Iterable[Mapping[str, Any]], half: str) -> list[Mapping[str, Any]]:
+    """The events whose ``gameTime`` starts with the half's number (``1 - 12:38``)."""
+    prefix = f"{HALVES[half]} - "
+    return [a for a in actions if str(a.get("gameTime", "")).startswith(prefix)]
+
+
+def ms_to_frame(ms: float, fps: float) -> int:
+    """1-based video frame of a time in milliseconds from the half's first frame."""
+    return int(round(ms * fps / 1000.0)) + 1
+
+
+def free_kicks(bas: Mapping[str, Any], half: str) -> list[tuple[int, str]]:
+    """``(frame, team)`` of every ``FREE KICK`` of the half in the 12-class file."""
+    return [
+        (int(a["frame"]), str(a["team"]))
+        for a in _half_events(bas["actions"], half)
+        if a["label"] == "FREE KICK"
+    ]
+
+
+def check_corner_clock(
+    bas: Mapping[str, Any],
+    eight: Mapping[str, Any],
+    half: str,
+    corners: CornerSource,
+    fps: float,
+) -> int:
+    """How many of the half's free kicks in the 8-class file have a 12-class free kick
+    within the tolerance once shifted by ``offset_ms``.
+
+    Raises:
+        ValueError: if the 8-class file has no free kick in the half, or one of them has
+            no partner: the offset does not hold for this half.
+    """
+    frames = np.array([f for f, _ in free_kicks(bas, half)], dtype=np.int64)
+    shifted = [
+        ms_to_frame(float(a["position"]) - corners.offset_ms, fps)
+        for a in _half_events(eight["annotations"], half)
+        if a["label"] == "FREE KICK"
+    ]
+    if not shifted:
+        raise ValueError(f"{corners.file}: no free kick in the {half} half to check the clock")
+    lost = [
+        f
+        for f in shifted
+        if len(frames) == 0 or np.abs(frames - f).min() > corners.tolerance_frames
+    ]
+    if lost:
+        raise ValueError(
+            f"{corners.file}: {len(lost)} of {len(shifted)} free kicks have no 12-class "
+            f"partner at offset {corners.offset_ms:g} ms (first at frame {lost[0]})"
+        )
+    return len(shifted)
+
+
+def corner_kicks(
+    bas: Mapping[str, Any],
+    eight: Mapping[str, Any],
+    half: str,
+    corners: CornerSource,
+    fps: float,
+) -> list[tuple[int, str, str]]:
+    """``(frame, team, label)`` of every ``CORNER KICK`` of the half in the 8-class file:
+    its frame from the shifted time, its team from the nearest 12-class event within the
+    tolerance (that event's label is returned with it).
+
+    Raises:
+        ValueError: if a corner has no 12-class event within the tolerance.
+    """
+    events = _half_events(bas["actions"], half)
+    frames = np.array([int(a["frame"]) for a in events], dtype=np.int64)
+    out = []
+    for a in _half_events(eight["annotations"], half):
+        if a["label"] != "CORNER KICK":
+            continue
+        frame = ms_to_frame(float(a["position"]) - corners.offset_ms, fps)
+        gap = np.abs(frames - frame) if len(frames) else np.array([])
+        if len(gap) == 0 or gap.min() > corners.tolerance_frames:
+            raise ValueError(f"corner at {a['gameTime']}: no 12-class event near frame {frame}")
+        nearest = events[int(gap.argmin())]
+        out.append((int(nearest["frame"]), str(nearest["team"]), str(nearest["label"])))
+    return out
+
+
+def set_pieces(
+    bas: Mapping[str, Any],
+    eight: Mapping[str, Any] | None,
+    half: str,
+    kinds: Sequence[str],
+    corners: CornerSource | None,
+    fps: float,
+) -> list[SetPiece]:
+    """The half's set pieces of the given kinds, in frame order, numbered from 1.
+
+    Raises:
+        ValueError: if a set piece's team is not one of GSR's sides.
+    """
+    found: list[tuple[int, str, str, str]] = []
+    if "free_kick" in kinds:
+        found += [(f, t, "free_kick", "12-class FREE KICK") for f, t in free_kicks(bas, half)]
+    if "corner" in kinds:
+        assert eight is not None and corners is not None
+        found += [
+            (f, t, "corner", f"8-class CORNER KICK, team from 12-class {label}")
+            for f, t, label in corner_kicks(bas, eight, half, corners, fps)
+        ]
+    found.sort()
+    out = []
+    for i, (frame, team, kind, source) in enumerate(found, start=1):
+        if team not in SIDES:
+            raise ValueError(f"set piece at frame {frame}: team {team!r} is not one of {SIDES}")
+        out.append(SetPiece(f"{i:02d}_{kind}", kind, frame, team, source))
+    return out
+
+
+def gsr_objects(labels: Mapping[str, Any], frames: Iterable[int]) -> pd.DataFrame:
+    """``OBJECT_COLUMNS``: players and goalkeepers of a GSR file on the given frames, the
+    pitch position (bottom middle of ``bbox_pitch``, moved to the corner origin) and the
+    image box (``bbox_image``, pixels)."""
+    wanted = set(frames)
+    frame_of = {img["image_id"]: int(Path(img["file_name"]).stem) for img in labels["images"]}
+    rows = []
+    for a in labels["annotations"]:
+        if a.get("supercategory") != "object":
+            continue
+        frame = frame_of.get(a["image_id"])
+        attrs = a.get("attributes") or {}
+        pitch, box = a.get("bbox_pitch"), a.get("bbox_image")
+        if frame not in wanted or attrs.get("role") not in ROLES or not pitch or not box:
+            continue
+        x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
+        rows.append(
+            (
+                frame,
+                int(a["track_id"]),
+                str(attrs["role"]),
+                str(attrs.get("team")),
+                float(pitch["x_bottom_middle"]) + CENTRE_M[0],
+                float(pitch["y_bottom_middle"]) + CENTRE_M[1],
+                x,
+                y,
+                x + w,
+                y + h,
+            )
+        )
+    return pd.DataFrame(rows, columns=OBJECT_COLUMNS).sort_values(["frame", "track_id"])
+
+
+def with_velocity(objects: pd.DataFrame, span: int, fps: float) -> pd.DataFrame:
+    """``objects`` with ``vx_mps, vy_mps``: each track's displacement from ``span`` frames
+    before to ``span`` after, over that time; at a track's ends the frames it has."""
+    parts = []
+    for _, g in objects.groupby("track_id", sort=False):
+        g = g.sort_values("frame")
+        frames = g["frame"].to_numpy()
+        xy = g[["x_m", "y_m"]].to_numpy(float)
+        lo = np.searchsorted(frames, frames - span, side="left")
+        hi = np.searchsorted(frames, frames + span, side="right") - 1
+        dt = np.maximum(frames[hi] - frames[lo], 1) / fps
+        v = (xy[hi] - xy[lo]) / dt[:, None]
+        parts.append(g.assign(vx_mps=v[:, 0], vy_mps=v[:, 1]))
+    if not parts:
+        return objects.assign(vx_mps=pd.Series(dtype=float), vy_mps=pd.Series(dtype=float))
+    return pd.concat(parts).sort_values(["frame", "track_id"]).reset_index(drop=True)
+
+
+def defended_goals(objects: pd.DataFrame) -> dict[str, str]:
+    """Which goal each side defends in the half, ``left`` (x = 0) or ``right`` (x = 105):
+    by the median x of its goalkeeper, or of all its players if both sides do not have
+    one.
+
+    Raises:
+        ValueError: if a side is missing or both stand on the same median x.
+    """
+    keepers = objects[objects["role"] == "goalkeeper"]
+    use = keepers if set(keepers["side"]) >= set(SIDES) else objects
+    median = use.groupby("side")["x_m"].median()
+    if not set(median.index) >= set(SIDES) or median[SIDES[0]] == median[SIDES[1]]:
+        raise ValueError("cannot tell which goal each side defends")
+    low = SIDES[0] if median[SIDES[0]] < median[SIDES[1]] else SIDES[1]
+    return {low: "left", next(s for s in SIDES if s != low): "right"}
+
+
+def attacked_goal(team: str, defended: Mapping[str, str]) -> str:
+    """The goal ``team`` attacks: the one it does not defend."""
+    return "right" if defended[team] == "left" else "left"
+
+
+def box_share(surface: np.ndarray, grid: PitchGrid, goal: str) -> float:
+    """Mean control of the attacking side over the grid points of the penalty box at
+    ``goal``."""
+    mask = grid.box_left if goal == "left" else grid.box_right
+    return float(surface[mask].mean())
+
+
+def frame_surface(
+    frame_objects: pd.DataFrame, team: str, grid: PitchGrid, cfg: PitchControlConfig
+) -> np.ndarray:
+    """(ny, nx) control of ``team`` against the other side on one frame."""
+    xy = frame_objects[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
+    side = frame_objects["side"].to_numpy()
+    return control_surface(xy[side == team], xy[(side != team) & np.isin(side, SIDES)], grid, cfg)
+
+
+@dataclass(frozen=True)
+class TopView:
+    """A drawn pitch seen from above, turned to match the panorama.
+
+    Attributes:
+        width_px: image width.
+        flip_x: x = 105 drawn on the left.
+        flip_y: y = 68 drawn at the top.
+        margin_px: turf around the lines.
+    """
+
+    width_px: int
+    flip_x: bool
+    flip_y: bool
+    margin_px: int = 24
+
+    @property
+    def scale(self) -> float:
+        """Pixels per metre."""
+        return (self.width_px - 2 * self.margin_px) / PITCH_M[0]
+
+    @property
+    def height_px(self) -> int:
+        h = int(round(PITCH_M[1] * self.scale)) + 2 * self.margin_px
+        return h + h % 2
+
+    def to_px(self, xy: np.ndarray) -> np.ndarray:
+        """(n, 2) pitch metres to (n, 2) image pixels."""
+        p = np.asarray(xy, dtype=np.float64).reshape(-1, 2).copy()
+        if self.flip_x:
+            p[:, 0] = PITCH_M[0] - p[:, 0]
+        if self.flip_y:
+            p[:, 1] = PITCH_M[1] - p[:, 1]
+        return self.margin_px + p * self.scale
+
+
+def view_for(cal: FisheyeCalibration, width_px: int) -> TopView:
+    """The top view as the camera sees the pitch: the goal on the image's left drawn on
+    the left, the touch line nearer the camera (lower in the image) at the bottom."""
+    left, right, far, near = to_video(cal, np.array([[0.0, 34.0], [105.0, 34.0], [52.5, 0.0],
+                                                     [52.5, 68.0]]))  # fmt: skip
+    return TopView(width_px, flip_x=bool(left[0] > right[0]), flip_y=bool(far[1] > near[1]))
+
+
+def _polyline(img: Image, view: TopView, xy: np.ndarray, closed: bool = False) -> None:
+    pts = np.round(view.to_px(xy)).astype(np.int32).reshape(-1, 1, 2)
+    cv2.polylines(img, [pts], closed, WHITE, 2, cv2.LINE_AA)
+
+
+def _rect(x0: float, y0: float, x1: float, y1: float) -> np.ndarray:
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+
+
+def _circle(cx: float, cy: float, r: float, n: int = 72) -> np.ndarray:
+    t = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    return np.c_[cx + r * np.cos(t), cy + r * np.sin(t)]
+
+
+def draw_lines(img: Image, view: TopView) -> None:
+    """The markings of a 105 by 68 m pitch."""
+    length, width = PITCH_M
+    mid = width / 2
+    _polyline(img, view, _rect(0, 0, length, width), closed=True)
+    _polyline(img, view, np.array([[length / 2, 0], [length / 2, width]]))
+    _polyline(img, view, _circle(length / 2, mid, CIRCLE_M), closed=True)
+    for x0, sign in ((0.0, 1.0), (length, -1.0)):
+        for depth, w in ((BOX_DEPTH_M, BOX_WIDTH_M), (SIX_DEPTH_M, SIX_WIDTH_M)):
+            _polyline(img, view, _rect(x0, mid - w / 2, x0 + sign * depth, mid + w / 2), True)
+        spot = x0 + sign * SPOT_M
+        arc = _circle(spot, mid, CIRCLE_M, 144)
+        outside = sign * (arc[:, 0] - x0) > BOX_DEPTH_M
+        arc = arc[outside]
+        arc = arc[np.argsort(arc[:, 1])]
+        _polyline(img, view, arc)
+        u, v = np.round(view.to_px([[spot, mid]])[0]).astype(int)
+        cv2.circle(img, (u, v), 2, WHITE, -1, cv2.LINE_AA)
+
+
+def _blend(low: tuple[int, int, int], high: tuple[int, int, int], v: np.ndarray) -> np.ndarray:
+    """(h, w, 3) colours from ``low`` (v = 0) through white (0.5) to ``high`` (1)."""
+    lo, hi, white = (np.array(c, dtype=np.float64) for c in (low, high, WHITE))
+    t = v[..., None]
+    below = lo + (white - lo) * (2 * t)
+    above = white + (hi - white) * (2 * t - 1)
+    return np.where(t < 0.5, below, above)
+
+
+def draw_top(
+    view: TopView,
+    frame_objects: pd.DataFrame,
+    ball_xy: tuple[float, float] | None,
+    surface: np.ndarray | None,
+    team: str,
+    alpha: float = 0.55,
+) -> Image:
+    """The top view of one frame: the taking side's control surface, the markings, the
+    players with their direction of travel over the next second, and the ball.
+
+    Args:
+        view: the view.
+        frame_objects: ``OBJECT_COLUMNS`` with ``vx_mps, vy_mps`` of the frame.
+        ball_xy: the ball in pitch metres, None if the dataset has none.
+        surface: (ny, nx) control of ``team``, None for none.
+        team: the side taking the set piece.
+
+    Returns:
+        (H, W, 3) uint8 BGR image.
+    """
+    img = np.zeros((view.height_px, view.width_px, 3), np.uint8)
+    img[:] = TURF_BGR
+    if surface is not None:
+        s = surface
+        if view.flip_x:
+            s = s[:, ::-1]
+        if view.flip_y:
+            s = s[::-1, :]
+        (x0, y0), (x1, y1) = np.round(view.to_px([[0, 0], [PITCH_M[0], PITCH_M[1]]])).astype(int)
+        x0, x1 = sorted((x0, x1))
+        y0, y1 = sorted((y0, y1))
+        big = cv2.resize(s.astype(np.float64), (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
+        other = next(x for x in SIDES if x != team)
+        colour = _blend(SIDE_BGR[other], SIDE_BGR[team], np.clip(big, 0, 1))
+        patch = img[y0:y1, x0:x1].astype(np.float64)
+        img[y0:y1, x0:x1] = np.round((1 - alpha) * patch + alpha * colour).astype(np.uint8)
+    draw_lines(img, view)
+    r = max(int(round(0.9 * view.scale)), 4)
+    for p in frame_objects.itertuples(index=False):
+        (u, v) = view.to_px([[p.x_m, p.y_m]])[0]
+        (u2, v2) = view.to_px([[p.x_m + p.vx_mps, p.y_m + p.vy_mps]])[0]
+        c = (int(round(u)), int(round(v)))
+        if np.hypot(u2 - u, v2 - v) > r:
+            cv2.arrowedLine(img, c, (int(round(u2)), int(round(v2))), WHITE, 1, cv2.LINE_AA,
+                            tipLength=0.25)  # fmt: skip
+        cv2.circle(img, c, r, SIDE_BGR.get(p.side, (150, 150, 150)), -1, cv2.LINE_AA)
+        edge = KEEPER_BGR if p.role == "goalkeeper" else WHITE
+        cv2.circle(img, c, r, edge, 2, cv2.LINE_AA)
+    if ball_xy is not None and np.isfinite(ball_xy).all():
+        u, v = np.round(view.to_px([ball_xy])[0]).astype(int)
+        cv2.circle(img, (int(u), int(v)), max(r // 2, 3), WHITE, -1, cv2.LINE_AA)
+        cv2.circle(img, (int(u), int(v)), max(r // 2, 3), BLACK, 1, cv2.LINE_AA)
+    return img
+
+
+def _text(img: Image, text: str, org: tuple[int, int], scale: float, colour=WHITE) -> None:
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
+
+
+def game_time(frame: int, fps: float) -> str:
+    """``mm:ss`` of a 1-based frame from the half's first frame."""
+    s = int((frame - 1) / fps)
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
+def header(width: int, sp: SetPiece, frame: int, fps: float, share: float | None) -> Image:
+    """The bar above the top view: what is shown, when, and the number if shown."""
+    bar = np.zeros((84, width, 3), np.uint8)
+    bar[:] = BAR_BGR
+    t = (frame - sp.frame) / fps
+    title = (
+        f"{KIND_NAMES[sp.kind]} at {game_time(sp.frame, fps)} of the half, taken by "
+        f"{sp.team} ({SIDE_NAMES[sp.team]})    t = +{t:.1f} s"
+    )
+    _text(bar, title, (12, 26), 0.7)
+    shade = f"Shade: Pitch Control of {sp.team} ({SIDE_NAMES[sp.team]}) against the other side"
+    if share is not None:
+        shade += f"    box control: {100 * share:.0f}% ({NOT_VALIDATED})"
+    _text(bar, shade, (12, 52), 0.55)
+    _text(bar, f"{FRAMING} {MODEL_NOTE}", (12, 74), 0.45, (200, 200, 200))
+    return bar
+
+
+def footer(width: int, attribution: str) -> Image:
+    """The bar below: the CC BY 4.0 attribution."""
+    bar = np.zeros((28, width, 3), np.uint8)
+    bar[:] = BAR_BGR
+    _text(bar, attribution, (12, 19), 0.42, (200, 200, 200))
+    return bar
+
+
+def panorama_crop(
+    cal: FisheyeCalibration, goal: str, size: tuple[int, int], pad_px: int = 40
+) -> tuple[int, int, int, int]:
+    """``(x1, y1, x2, y2)``: the part of the video that shows the attacked half."""
+    x0, x1 = (0.0, PITCH_M[0] / 2) if goal == "left" else (PITCH_M[0] / 2, PITCH_M[0])
+    edge = np.r_[
+        np.c_[np.linspace(x0, x1, 20), np.zeros(20)],
+        np.c_[np.linspace(x0, x1, 20), np.full(20, PITCH_M[1])],
+        np.c_[np.full(20, x0), np.linspace(0, PITCH_M[1], 20)],
+        np.c_[np.full(20, x1), np.linspace(0, PITCH_M[1], 20)],
+    ]
+    px = to_video(cal, edge)
+    w, h = size
+    left = int(max(0, np.floor(px[:, 0].min()) - pad_px))
+    top = int(max(0, np.floor(px[:, 1].min()) - pad_px))
+    right = int(min(w, np.ceil(px[:, 0].max()) + pad_px))
+    bottom = int(min(h, np.ceil(px[:, 1].max()) + pad_px))
+    if right - left < 2 or bottom - top < 2:
+        return 0, 0, w, h
+    return left, top, right, bottom
+
+
+def draw_panorama(
+    image: Image,
+    frame_objects: pd.DataFrame,
+    ball_px: tuple[float, float] | None,
+    crop: tuple[int, int, int, int],
+    width_px: int,
+) -> Image:
+    """The video frame with GSR's image boxes in the side colours and the ball, cut to
+    ``crop`` and scaled to ``width_px`` (even height). ``image`` is not modified."""
+    out = image.copy()
+    for p in frame_objects.itertuples(index=False):
+        p1 = (int(round(p.x1_px)), int(round(p.y1_px)))
+        p2 = (int(round(p.x2_px)), int(round(p.y2_px)))
+        edge = KEEPER_BGR if p.role == "goalkeeper" else SIDE_BGR.get(p.side, (150, 150, 150))
+        cv2.rectangle(out, p1, p2, edge, 2)
+    if ball_px is not None and np.isfinite(ball_px).all():
+        cv2.circle(out, (int(round(ball_px[0])), int(round(ball_px[1]))), 9, WHITE, 2)
+    x1, y1, x2, y2 = crop
+    cut = out[y1:y2, x1:x2]
+    h = int(round(cut.shape[0] * width_px / cut.shape[1]))
+    return cv2.resize(cut, (width_px, h + h % 2), interpolation=cv2.INTER_AREA)
+
+
+def open_writer(path: Path, fps: float, size: tuple[int, int]) -> cv2.VideoWriter:
+    """An MP4 writer: H.264 where OpenCV has it (plays in a browser), else MPEG-4."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for code in ("avc1", "mp4v"):
+        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*code), fps, size)
+        if writer.isOpened():
+            return writer
+        writer.release()
+    raise RuntimeError(f"cannot open a video writer for {path}")
+
+
+def page(cfg: PanoramaDemoConfig, table: pd.DataFrame, fps: float) -> str:
+    """The page to send: the top view of every set piece, no video frames."""
+    rows = []
+    for r in table.itertuples(index=False):
+        number = (
+            f"<td>{100 * r.box_share_kick:.0f}% at the kick, {100 * r.box_share_min:.0f} to "
+            f"{100 * r.box_share_max:.0f}% over the window ({NOT_VALIDATED})</td>"
+            if cfg.numbers
+            else ""
+        )
+        rows.append(
+            "<tr>"
+            f"<td>{html.escape(KIND_NAMES[r.kind])}<br>{r.game_time} of the {cfg.half} half</td>"
+            f"<td>{html.escape(r.team)} ({SIDE_NAMES[r.team]})</td>"
+            f"{number}"
+            f'<td><video controls preload="none" width="640" poster="topview/{r.set_piece}.png" '
+            f'src="topview/{r.set_piece}.mp4"></video></td>'
+            "</tr>"
+        )
+    number_head = "<th>Taking side's control of the attacked box</th>" if cfg.numbers else ""
+    seconds = f"{cfg.window_s:g}"
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set pieces, Pitch Control: SoccerTrack v2 {html.escape(cfg.match)}</title>
+<style>
+body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #222; max-width: 1100px; }}
+table {{ border-collapse: collapse; }} td, th {{ border-bottom: 1px solid #ddd; padding: .6rem;
+text-align: left; vertical-align: top; }} .note {{ background: #f4f4f4; padding: .8rem 1rem; }}
+</style></head><body>
+<h1>Set pieces with Pitch Control</h1>
+<p class="note"><b>What this shows.</b> {html.escape(FRAMING)} {html.escape(MODEL_NOTE)}
+Each video runs {seconds} s from the kick. The shade is the share of the pitch the taking
+side would reach first. Arrows: each player's direction of travel over the next second.
+Goalkeepers have a yellow edge. Numbers, where shown, are {NOT_VALIDATED}: they are not
+checked against outcomes, and no set piece is rated good or bad.</p>
+<table><tr><th>Set piece</th><th>Taken by</th>{number_head}<th>Top view</th></tr>
+{chr(10).join(rows)}
+</table>
+<p><small>{html.escape(cfg.attribution)}</small></p>
+</body></html>
+"""
+
+
+def live_note(cfg: PanoramaDemoConfig) -> str:
+    """The note beside the panorama videos."""
+    return (
+        "These videos show the panorama with the players. Show them live only, do not "
+        "hand them out: whether the players' consent covers showing them to third "
+        "parties is not stated (docs/licensing.md, SoccerTrack v2, consent scope "
+        "UNVERIFIED; Project 1 plan, D1).\n"
+        f"{cfg.attribution}\n"
+    )
+
+
+def summary(shares: Sequence[float]) -> dict[str, float]:
+    """Kick, smallest, largest and last value of a window's box shares."""
+    a = np.asarray(shares, dtype=np.float64)
+    return {
+        "box_share_kick": float(a[0]),
+        "box_share_min": float(a.min()),
+        "box_share_max": float(a.max()),
+        "box_share_end": float(a[-1]),
+    }
+
+
+def write_json(path: Path, data: Mapping[str, Any]) -> None:
+    path.write_text(json.dumps(data, indent=2))

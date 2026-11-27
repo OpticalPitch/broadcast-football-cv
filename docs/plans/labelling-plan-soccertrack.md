@@ -141,6 +141,8 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Ball:** 12 of the 80 seeds good enough (11 kept, 1 moved), 68 dragged onto the ball: on this match the ball seeds help less than on the pilots.
 - **Players and goalkeepers:** 1,599 of 1,600 and 160 of 160 kept.
 - **CVAT's COCO export carries no track information:** tracks arrive as single boxes per frame, so keyframes cannot be counted.
+- **Fixed and the second task** (eval on 9633538, `outputs/eval/st2_labels__9633538abe21.parquet`): `ref_118577` re-exported with the four slips fixed (77 frames with three officials, 3 with two, no overlapping referee boxes). `ref_128058` in about 15 minutes as well (owner): 162 referee seeds kept, 79 drawn, none deleted; 1,600 players and 160 goalkeepers kept; 77 balls (19 seeds kept, 58 dragged); again 3 frames with a track laid over a seed (two `referee` boxes on one official).
+- **Overlapping referee boxes are merged when the training set is built** (the assistant's rule, so the owner need not fix them): two `referee` boxes on one frame with IoU over 0.3 become one, the one not identical to a seed kept (the hand-drawn track box). Applied in the step that builds the training set, written into its entry; the CVAT exports stay as they are.
 
 ### Enough for a first detector: what is labelled, and what not (2026-11-27)
 
@@ -208,7 +210,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
 - [x] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames (2026-11-27, results above)
-- [ ] Phase 2, with seeds: the five `ref_<match>` tasks labelled, the minutes per task written here
+- [ ] Phase 2, with seeds: the five `ref_<match>` tasks labelled, the minutes per task written here (118577 and 128058 done 2026-11-27, about 15 minutes each)
 - [ ] Phase 2, val and test: every 2nd frame of 118578, 128057 and 132831 labelled with ignore regions, the minutes written here
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d

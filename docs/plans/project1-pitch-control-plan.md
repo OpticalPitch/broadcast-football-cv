@@ -1900,7 +1900,7 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 ## D1: demo on SoccerTrack v2, Pitch Control from the ground truth (proposed 2026-11-27)
 
-**Status: proposed, not decided, nothing built.** The owner asked on 2026-11-27 how far a first MVP for a test pilot is, and then: "ja, schreib die Vorführung in den Plan". Every value marked *(proposed)* waits for the owner.
+**Status: decided by the owner on 2026-11-27 ("D1 wie vorgeschlagen, bau die Vorführung"), built and run ("As built" below).** The owner asked on 2026-11-27 how far a first MVP for a test pilot is, and then: "ja, schreib die Vorführung in den Plan". Every value marked *(proposed)* was taken as written; for the numbers, offered as two options, the assistant took the first (shown, marked "not validated"; `numbers: false` drops them). The demand check's values (who, how many, the questions, the signal) are still the owner's to set.
 
 **Why:** to check demand before the labelling hours go in (phase 2 of the labelling plan about 20 to 37 hours by the first pilot, phase 3 not measured), and before the open value questions (A4 ranking not passed, first contact below its baseline) are settled. The demo shows prospective users what the output looks like on set pieces and asks what they would use it for. It is not a measurement of the pipeline and makes no product claim.
 
@@ -1929,11 +1929,29 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 **The demand check** *(owner)*: who is shown it (for example coaches or analysts of clubs with a fixed camera), how many conversations, the questions (would you use this on set pieces, what is missing, which camera do you have, what would it be worth), and what counts as a signal to go on with the labelling. The values are the owner's; the result, including "no signal", is written here.
 
+**As built** (2026-11-27; config `st2_demo`, run kind `panorama_demo`, `bfcv/soccertrack_demo.py`; the details are the assistant's):
+
+- **Set pieces:** the `FREE KICK` events of the half in the 12-class file (frame and team as given), and the `CORNER KICK` events of the half in the 8-class file. The 8-class file has no team and its own clock: in 132877's 1st half all ten free kicks both files hold lie exactly 1,200 ms later in the 8-class file, so a corner's frame is its time less 1,200 ms, and its team is that of the 12-class event within 2 frames (both corners: a `CROSS` on that frame). The run checks the offset on the free kicks again and refuses if one has no partner. Read with it: of the file's 9 corners only 2 fall in the 1st half; 2 fall in the 2nd half (its clock there is the match clock from 45:00, not checked), and 5 lie beyond the end of the released 2nd half video. So the demo shows 10 free kicks and 2 corners.
+- **Per frame of a window** (the kick and 250 frames, 10 s at 25 fps): GSR's players and goalkeepers (`bbox_pitch` bottom middle, `bbox_image`), the direction of travel from 12 frames before to 12 after, the ball from the ball file, and the control of the taking side against the other (60 by 40 grid, 5 m/s, 0.7 s, 0.45 s). Which goal a side defends: the median x of its goalkeeper over the windows. The number: the taking side's mean control over the grid points of the box it attacks, at the kick and as smallest, largest and last value over the window.
+- **The number only in the attacking third** (changed after the first run, before the owner saw anything): eight of the ten free kicks are taken from deep, where the box share is near 0 and says nothing. The number is shown only where the ball at the kick lies within 35 m (a third of the length) of the attacked goal line; elsewhere the header says "no box number: ball not in the attacking third". The shading is drawn at 0.75 instead of 0.55, as red on turf read as brown.
+- **Written** under `outputs/st2_demo/`: `topview/<set piece>.mp4` and `.png` (the top view with a header and the attribution, no person shown), `index.html` over the top views only, `live/<set piece>.mp4` (the panorama cut to the attacked half with GSR's boxes, above the same top view) with a note to show them live only, `set_pieces.csv`, `control.parquet`, `run.json` (commit, defended goals). H.264 through OpenCV where it has it. Every header says "Positions and teams: SoccerTrack v2 annotations, not our detection."
+
+**The run** (2026-11-27 on 1b40f96, 4 minutes 50 on CPU, 37 MB under `outputs/st2_demo/`, nothing committed): 12 set pieces of 251 frames each, every one written as top view (video and still) and live video. The clock check held on 10 of 10 free kicks. Which goal each side defends, by the goalkeepers: left defends x = 0. Looked at, not measured: on the two corners and free kick 11 the ball sits at the flag or the free kick spot, the taker beside it, the players in and around the box; in the live video GSR's boxes sit on the players and the panorama cut shows the attacked half.
+
+| Set piece | Time | Taken by | Ball x at the kick (m) | Box number | Box control at the kick, smallest to largest over 10 s |
+|---|---|---|---|---|---|
+| 03, corner | 12:36 | right | 0.0 | shown | 44%, 11 to 58% |
+| 09, corner | 35:26 | right | 0.0 | shown | 49%, 26 to 54% |
+| 11, free kick | 40:14 | left | 80.9 | shown | 56%, 40 to 62% |
+| 01, 02, 04 to 08, 10, 12, free kicks | | | 7.4 to 64.1 | none, from deep | |
+
+**What the run says about the demo, a reading and no result:** one half of 132877 gives three set pieces near a box, two of them corners. That is thin for a conversation about set pieces. More would come from the 2nd half (2 corners, its 8-class clock is the match clock and not checked) and from the other train matches (free kicks from BAS only, no corner events; corners would need phase 3's rule). Whether that is needed is the owner's call after looking at the page.
+
 **Tasks:**
 
-- [ ] D1: owner decisions (match and half, numbers shown, form, showing outside, the demand check)
-- [ ] D1: built and run on the decided match, looked at by the owner
-- [ ] D1: conversations held, the result written here
+- [x] D1: owner decisions (match and half, numbers shown, form, showing outside, the demand check): decided 2026-11-27 as proposed, the demand check's values still open
+- [ ] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner
+- [ ] D1: the demand check's values set by the owner, conversations held, the result written here
 
 ## Milestones
 

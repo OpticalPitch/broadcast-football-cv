@@ -25,6 +25,7 @@ import yaml
 from bfcv import (
     soccertrack,
     soccertrack_calibration,
+    soccertrack_demo,
     soccertrack_labels,
     soccertrack_marks,
     soccertrack_positions,
@@ -175,6 +176,7 @@ from bfcv.shots import (
 )
 from bfcv.soccertrack import PanoramaDetectionConfig
 from bfcv.soccertrack_calibration import PanoramaCalibrationConfig
+from bfcv.soccertrack_demo import PanoramaDemoConfig
 from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 from bfcv.soccertrack_marks import PanoramaMarksConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
@@ -495,6 +497,8 @@ def _run(config: str) -> int:
         raw = yaml.safe_load(f)
     if "soccertrack_labels" in raw:
         return _run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
+    if "panorama_demo" in raw:
+        return _run_panorama_demo(PanoramaDemoConfig.from_dict(path.stem, raw))
     if "panorama_detection" in raw:
         return _run_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:
@@ -5633,6 +5637,152 @@ def _write_pilot(
     )
 
 
+def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
+    """D1 (Project 1 plan): for every set piece of one SoccerTrack v2 half, the top view
+    with the taking side's Pitch Control on GSR's positions and teams (``topview/``, to
+    send), the same under the panorama cut to the attacked half (``live/``, to show live
+    only), a table of the set pieces and a page over the top views."""
+    sd = soccertrack_demo
+    out = REPO_ROOT / cfg.out_dir
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    video = match / cfg.video
+    info = probe(video)
+    fps = info.fps
+    print(f"config {cfg.name}  match {cfg.match}, {cfg.half} half", flush=True)
+    bas = json.loads((match / cfg.events).read_text())
+    eight = None if cfg.corners is None else json.loads((match / cfg.corners.file).read_text())
+    try:
+        if "corner" in cfg.kinds:
+            assert cfg.corners is not None and eight is not None
+            n = sd.check_corner_clock(bas, eight, cfg.half, cfg.corners, fps)
+            print(f"  corner clock: {n} of {n} 8-class free kicks meet a 12-class one", flush=True)
+        pieces = sd.set_pieces(bas, eight, cfg.half, cfg.kinds, cfg.corners, fps)
+    except ValueError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    if not pieces:
+        print(f"bfcv run: no set piece of {cfg.kinds} in the {cfg.half} half", file=sys.stderr)
+        return 1
+    last = {
+        sp.set_piece: min(sp.frame + int(round(cfg.window_s * fps)), info.n_frames) for sp in pieces
+    }
+    span = cfg.velocity_span
+    needed = {f for sp in pieces for f in range(sp.frame - span, last[sp.set_piece] + span + 1)}
+    print(f"  {len(pieces)} set pieces; reading GSR {cfg.gsr}", flush=True)
+    objects = sd.gsr_objects(json.loads((match / cfg.gsr).read_text()), needed)
+    objects = sd.with_velocity(objects, span, fps)
+    try:
+        defended = sd.defended_goals(objects)
+    except ValueError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    by_frame = {int(f): g for f, g in objects.groupby("frame")}
+    ball = soccertrack_labels.load_ball(match / cfg.ball).set_index("frame_idx")
+    cal = soccertrack_positions.load_released(match / cfg.intrinsics, match / cfg.homography)
+    view = sd.view_for(cal, cfg.width_px)
+    grid = PitchGrid.build(cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny)
+    goal = {sp.set_piece: sd.attacked_goal(sp.team, defended) for sp in pieces}
+    crops = {
+        sp.set_piece: sd.panorama_crop(cal, goal[sp.set_piece], (info.width_px, info.height_px))
+        for sp in pieces
+    }
+    ball_x = {
+        sp.set_piece: float(ball.loc[sp.frame, "ball_x_m"]) if sp.frame in ball.index else np.nan
+        for sp in pieces
+    }
+    third = {k: sd.in_attacking_third(ball_x[k], goal[k]) for k in goal}
+    for sp in pieces:
+        where = "in the attacking third" if third[sp.set_piece] else "not in the attacking third"
+        print(
+            f"  {sp.set_piece}: frame {sp.frame} ({sd.game_time(sp.frame, fps)}), {sp.team} "
+            f"attacks the {goal[sp.set_piece]} goal, ball {where}; {sp.source}",
+            flush=True,
+        )
+
+    empty = objects.iloc[:0]
+    writers: dict[tuple[str, str], cv2.VideoWriter] = {}
+    shares: dict[str, list[float]] = {sp.set_piece: [] for sp in pieces}
+    control_rows = []
+    footer = sd.footer(cfg.width_px, cfg.attribution)
+    frames = sorted({f for sp in pieces for f in range(sp.frame, last[sp.set_piece] + 1)})
+    for frame, image in soccertrack.iter_frames(video, frames):
+        here = by_frame.get(frame, empty)
+        b = ball.loc[frame] if frame in ball.index else None
+        ball_xy = None if b is None else (float(b["ball_x_m"]), float(b["ball_y_m"]))
+        ball_px = None
+        if ball_xy is not None and np.isfinite(ball_xy).all():
+            ball_px = tuple(soccertrack_calibration.to_video(cal, np.array([ball_xy]))[0])
+        for sp in pieces:
+            key = sp.set_piece
+            if not sp.frame <= frame <= last[key]:
+                continue
+            surface = sd.frame_surface(here, sp.team, grid, cfg.pitch_control)
+            share = sd.box_share(surface, grid, goal[key])
+            shares[key].append(share)
+            control_rows.append((key, frame, share))
+            top = sd.draw_top(view, here, ball_xy, surface, sp.team)
+            shown = share if cfg.numbers and third[key] else None
+            head = sd.header(
+                cfg.width_px, sp, frame, fps, shown, deep=cfg.numbers and not third[key]
+            )
+            send = np.vstack([head, top, footer])
+            pano = sd.draw_panorama(image, here, ball_px, crops[key], cfg.width_px)
+            live = np.vstack([head, pano, top, footer])
+            for kind, img in (("topview", send), ("live", live)):
+                if (key, kind) not in writers:
+                    path = out / kind / f"{key}.mp4"
+                    writers[key, kind] = sd.open_writer(path, fps, (img.shape[1], img.shape[0]))
+                writers[key, kind].write(img)
+            if frame == sp.frame:
+                cv2.imwrite(str(out / "topview" / f"{key}.png"), send)
+            if frame == last[key]:
+                for kind in ("topview", "live"):
+                    writers.pop((key, kind)).release()
+                print(f"  {key}: {frame - sp.frame + 1} frames written", flush=True)
+    for w in writers.values():
+        w.release()
+
+    rows = []
+    for sp in pieces:
+        rows.append(
+            {
+                "set_piece": sp.set_piece,
+                "kind": sp.kind,
+                "frame": sp.frame,
+                "end_frame": last[sp.set_piece],
+                "game_time": sd.game_time(sp.frame, fps),
+                "team": sp.team,
+                "source": sp.source,
+                "attacked_goal": goal[sp.set_piece],
+                "ball_x_kick_m": ball_x[sp.set_piece],
+                "attacking_third": third[sp.set_piece],
+                **sd.summary(shares[sp.set_piece]),
+            }
+        )
+    table = pd.DataFrame(rows, columns=sd.SET_PIECE_COLUMNS)
+    table.to_csv(out / "set_pieces.csv", index=False)
+    pd.DataFrame(control_rows, columns=["set_piece", "frame", "box_share"]).to_parquet(
+        out / "control.parquet", engine="pyarrow", index=False
+    )
+    (out / "index.html").write_text(sd.page(cfg, table, fps))
+    (out / "live" / "README.txt").write_text(sd.live_note(cfg))
+    revision = git_revision(REPO_ROOT)
+    sd.write_json(
+        out / "run.json",
+        {"config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
+         "defended_goals": defended, "fps": fps},
+    )  # fmt: skip
+    print(f"wrote: {out / 'index.html'} (top views, to send) and {out / 'live'} (live only)")
+    return 0
+
+
 def _eval_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
     """Labelling plan on SoccerTrack v2, phase 1: the frames checked against the frozen
     list, and the checks of every match as a results table."""
@@ -5719,6 +5869,11 @@ def _eval(config: str) -> int:
         return 1
     if "soccertrack_labels" in raw:
         return _eval_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
+    if "panorama_demo" in raw:
+        print(
+            f"bfcv eval: {config} is a demo (Project 1 plan, D1); nothing to score", file=sys.stderr
+        )
+        return 1
     if "panorama_detection" in raw:
         return _eval_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:

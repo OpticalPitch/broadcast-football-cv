@@ -20,11 +20,15 @@ train:
     sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
   out_dir: weights/st2/st2_train_rfdetr_medium
   # 1120 px on 1080 px tiles: the ball keeps its 5 to 9 px (576 px would halve it).
-  # The rest as a6_train_rfdetr_medium_1120.
+  # The rest as a6_train_rfdetr_medium_1120: batch 1 with accumulation 4 (an optimizer step
+  # over 4 tiles). Batch 4 runs out of memory at 1120 px (tried 2026-11-27: 29.2 GB at the
+  # first step, cap 36.3 GB at PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.7). Run it as
+  #   PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.7 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.6 \
+  #     uv run --group rfdetr bfcv run st2_train_rfdetr_medium
   resolution: 1120
   epochs: 50  # a cap; early stopping ends the run before it
-  batch_size: 4
-  grad_accum_steps: 1
+  batch_size: 1
+  grad_accum_steps: 4
   lr: 1.0e-4
   lr_encoder: 1.5e-4
   num_workers: 2

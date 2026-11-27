@@ -41,7 +41,8 @@ OBJECT_COLUMNS = [
 ]  # fmt: skip
 SET_PIECE_COLUMNS = [
     "set_piece", "kind", "frame", "end_frame", "game_time", "team", "source",
-    "attacked_goal", "box_share_kick", "box_share_min", "box_share_max", "box_share_end",
+    "attacked_goal", "ball_x_kick_m", "attacking_third", "box_share_kick", "box_share_min",
+    "box_share_max", "box_share_end",
 ]  # fmt: skip
 
 # BGR, 0 to 255; the side colours of the Streamlit demo (``bfcv.demo.draw.TEAM_RGB``).
@@ -487,7 +488,7 @@ def draw_top(
     ball_xy: tuple[float, float] | None,
     surface: np.ndarray | None,
     team: str,
-    alpha: float = 0.55,
+    alpha: float = 0.75,
 ) -> Image:
     """The top view of one frame: the taking side's control surface, the markings, the
     players with their direction of travel over the next second, and the ball.
@@ -547,8 +548,20 @@ def game_time(frame: int, fps: float) -> str:
     return f"{s // 60:02d}:{s % 60:02d}"
 
 
-def header(width: int, sp: SetPiece, frame: int, fps: float, share: float | None) -> Image:
-    """The bar above the top view: what is shown, when, and the number if shown."""
+def in_attacking_third(ball_x_m: float, goal: str) -> bool:
+    """Whether the ball lies within a third of the pitch length of the attacked goal
+    line; False without a ball position."""
+    if not np.isfinite(ball_x_m):
+        return False
+    third = PITCH_M[0] / 3
+    return bool(ball_x_m <= third) if goal == "left" else bool(ball_x_m >= PITCH_M[0] - third)
+
+
+def header(
+    width: int, sp: SetPiece, frame: int, fps: float, share: float | None, deep: bool = False
+) -> Image:
+    """The bar above the top view: what is shown, when, and the number if shown
+    (``share``), or why not (``deep``: the ball not in the attacking third)."""
     bar = np.zeros((84, width, 3), np.uint8)
     bar[:] = BAR_BGR
     t = (frame - sp.frame) / fps
@@ -560,6 +573,8 @@ def header(width: int, sp: SetPiece, frame: int, fps: float, share: float | None
     shade = f"Shade: Pitch Control of {sp.team} ({SIDE_NAMES[sp.team]}) against the other side"
     if share is not None:
         shade += f"    box control: {100 * share:.0f}% ({NOT_VALIDATED})"
+    elif deep:
+        shade += "    no box number: ball not in the attacking third"
     _text(bar, shade, (12, 52), 0.55)
     _text(bar, f"{FRAMING} {MODEL_NOTE}", (12, 74), 0.45, (200, 200, 200))
     return bar
@@ -634,10 +649,12 @@ def page(cfg: PanoramaDemoConfig, table: pd.DataFrame, fps: float) -> str:
     rows = []
     for r in table.itertuples(index=False):
         number = (
-            f"<td>{100 * r.box_share_kick:.0f}% at the kick, {100 * r.box_share_min:.0f} to "
-            f"{100 * r.box_share_max:.0f}% over the window ({NOT_VALIDATED})</td>"
-            if cfg.numbers
-            else ""
+            ""
+            if not cfg.numbers
+            else "<td>none: the ball is not in the attacking third</td>"
+            if not r.attacking_third
+            else f"<td>{100 * r.box_share_kick:.0f}% at the kick, {100 * r.box_share_min:.0f} "
+            f"to {100 * r.box_share_max:.0f}% over the window ({NOT_VALIDATED})</td>"
         )
         rows.append(
             "<tr>"
@@ -663,8 +680,10 @@ text-align: left; vertical-align: top; }} .note {{ background: #f4f4f4; padding:
 <p class="note"><b>What this shows.</b> {html.escape(FRAMING)} {html.escape(MODEL_NOTE)}
 Each video runs {seconds} s from the kick. The shade is the share of the pitch the taking
 side would reach first. Arrows: each player's direction of travel over the next second.
-Goalkeepers have a yellow edge. Numbers, where shown, are {NOT_VALIDATED}: they are not
-checked against outcomes, and no set piece is rated good or bad.</p>
+Goalkeepers have a yellow edge. The number, shown only where the ball lies in the
+attacking third at the kick, is the taking side's mean control over the penalty box it
+attacks. It is {NOT_VALIDATED}: not checked against outcomes, and no set piece is rated
+good or bad.</p>
 <table><tr><th>Set piece</th><th>Taken by</th>{number_head}<th>Top view</th></tr>
 {chr(10).join(rows)}
 </table>

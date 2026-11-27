@@ -26,6 +26,7 @@ from bfcv.soccertrack_demo import (
     draw_top,
     frame_surface,
     gsr_objects,
+    in_attacking_third,
     ms_to_frame,
     set_pieces,
     view_for,
@@ -133,6 +134,11 @@ def test_gsr_objects_velocity_and_which_goal_each_side_defends() -> None:
         defended_goals(objects[objects["side"] == "left"])
 
 
+def test_the_attacking_third_lies_at_the_attacked_goal() -> None:
+    assert in_attacking_third(30.0, "left") and not in_attacking_third(30.0, "right")
+    assert in_attacking_third(80.0, "right") and not in_attacking_third(float("nan"), "left")
+
+
 def test_box_share_is_the_attacking_sides_control_over_the_box() -> None:
     cfg = PitchControlConfig("gsr", 60, 40, 5.0, 0.7, 0.45)
     grid = PitchGrid.build(60, 40)
@@ -228,6 +234,8 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
     assert table["end_frame"].tolist() == [36, 66]  # 1 s at 25 fps after the kick
     assert table["attacked_goal"].tolist() == ["right", "left"]
     assert table["box_share_kick"].between(0, 1).all()
+    # The ball lies at x = 10 m: in the third the corner attacks, not the free kick's.
+    assert table["attacking_third"].tolist() == [False, True]
     control = pd.read_parquet(out / "control.parquet")
     assert len(control) == 2 * 26
     for kind in ("topview", "live"):
@@ -238,6 +246,7 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
     assert (out / "topview" / "01_free_kick.png").is_file()
     page = (out / "index.html").read_text()
     assert "topview/02_corner.mp4" in page and "live/" not in page
+    assert "none: the ball is not in the attacking third" in page
     assert "not our detection" in page and "CC BY 4.0" in page
     assert "live only" in (out / "live" / "README.txt").read_text()
     assert json.loads((out / "run.json").read_text())["defended_goals"] == {

@@ -5693,10 +5693,16 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
         sp.set_piece: sd.panorama_crop(cal, goal[sp.set_piece], (info.width_px, info.height_px))
         for sp in pieces
     }
+    ball_x = {
+        sp.set_piece: float(ball.loc[sp.frame, "ball_x_m"]) if sp.frame in ball.index else np.nan
+        for sp in pieces
+    }
+    third = {k: sd.in_attacking_third(ball_x[k], goal[k]) for k in goal}
     for sp in pieces:
+        where = "in the attacking third" if third[sp.set_piece] else "not in the attacking third"
         print(
             f"  {sp.set_piece}: frame {sp.frame} ({sd.game_time(sp.frame, fps)}), {sp.team} "
-            f"attacks the {goal[sp.set_piece]} goal; {sp.source}",
+            f"attacks the {goal[sp.set_piece]} goal, ball {where}; {sp.source}",
             flush=True,
         )
 
@@ -5722,7 +5728,10 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
             shares[key].append(share)
             control_rows.append((key, frame, share))
             top = sd.draw_top(view, here, ball_xy, surface, sp.team)
-            head = sd.header(cfg.width_px, sp, frame, fps, share if cfg.numbers else None)
+            shown = share if cfg.numbers and third[key] else None
+            head = sd.header(
+                cfg.width_px, sp, frame, fps, shown, deep=cfg.numbers and not third[key]
+            )
             send = np.vstack([head, top, footer])
             pano = sd.draw_panorama(image, here, ball_px, crops[key], cfg.width_px)
             live = np.vstack([head, pano, top, footer])
@@ -5752,6 +5761,8 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
                 "team": sp.team,
                 "source": sp.source,
                 "attacked_goal": goal[sp.set_piece],
+                "ball_x_kick_m": ball_x[sp.set_piece],
+                "attacking_third": third[sp.set_piece],
                 **sd.summary(shares[sp.set_piece]),
             }
         )

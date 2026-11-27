@@ -22,7 +22,13 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv import soccertrack, soccertrack_calibration, soccertrack_marks, soccertrack_positions
+from bfcv import (
+    soccertrack,
+    soccertrack_calibration,
+    soccertrack_labels,
+    soccertrack_marks,
+    soccertrack_positions,
+)
 from bfcv.calibration import (
     TVCalibCache,
     add_to_cache,
@@ -169,6 +175,7 @@ from bfcv.shots import (
 )
 from bfcv.soccertrack import PanoramaDetectionConfig
 from bfcv.soccertrack_calibration import PanoramaCalibrationConfig
+from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 from bfcv.soccertrack_marks import PanoramaMarksConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
 from bfcv.team import HsvKMeansConfig, fit_global_kmeans
@@ -486,6 +493,8 @@ def _run(config: str) -> int:
         return 1
     with open(path) as f:
         raw = yaml.safe_load(f)
+    if "soccertrack_labels" in raw:
+        return _run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
     if "panorama_detection" in raw:
         return _run_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:
@@ -5370,6 +5379,215 @@ def _eval_panorama_marks(cfg: PanoramaMarksConfig) -> int:
     return 0
 
 
+def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
+    """Labelling plan on SoccerTrack v2, phase 1: on every ``every``-th MOT frame of each
+    match, the MOT boxes with the role and side of their tied GSR track, as pre-labels in
+    the A6 dataset layout. Nothing is written if a match's ties fail their checks."""
+    out = REPO_ROOT / cfg.out_dir
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    try:
+        root = video_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    settings = json.loads(json.dumps(cfg.settings()))
+    kept: pd.DataFrame | None = None
+    if (REPO_ROOT / cfg.frames).is_file():
+        manifest = json.loads((REPO_ROOT / cfg.manifest).read_text())
+        if manifest["settings"] != settings:
+            print(
+                f"bfcv run: the frame list in {cfg.out_dir} was made under other settings "
+                "and is frozen. Give the changed config another out_dir.",
+                file=sys.stderr,
+            )
+            return 1
+        kept = pd.read_parquet(REPO_ROOT / cfg.frames)
+    print(f"config {cfg.name}  {len(cfg.matches)} matches", flush=True)
+
+    parts: list[pd.DataFrame] = []
+    checks: dict[str, dict[str, float]] = {}
+    sizes: dict[str, tuple[int, int]] = {}
+    failed = False
+    for m in cfg.matches:
+        folder = root / m.match_dir
+        mot = soccertrack.load_mot(folder / m.mot)
+        frames = soccertrack_labels.mot_frames(mot, cfg.every)
+        labels = json.loads((folder / m.gsr).read_text())
+        gsr = soccertrack_positions.gsr_positions(
+            labels, m.half, [f + 1 + m.offset for f in frames], list(cfg.roles)
+        )
+        del labels
+        released = soccertrack_positions.load_released(folder / m.intrinsics, folder / m.homography)
+        info = probe(folder / m.video)
+        sizes[m.name] = (info.width_px, info.height_px)
+        found = soccertrack_labels.match_labels(
+            mot,
+            gsr,
+            frames,
+            m.offset,
+            released.to_pitch,
+            cfg.roles,
+            sizes[m.name],
+            cfg.min_boxes,
+            cfg.min_steps,
+        )
+        c = found.checks
+        print(
+            f"  {m.name} ({m.split}, {m.half} half, d = {m.offset}): {int(c['frames'])} frames, "
+            f"{int(c['boxes'])} boxes, {int(c['tied'])} of {int(c['mot_tracks'])} tracks tied, "
+            f"{int(c['motion_agree'])} agree by motion, tie median {c['tie_median_m']:.2f} m",
+            flush=True,
+        )
+        for problem in found.problems:
+            print(f"bfcv run: {m.name}: {problem}", file=sys.stderr)
+        failed = failed or bool(found.problems)
+        checks[m.name] = c
+        parts.append(
+            found.boxes.assign(
+                split=m.split,
+                match=m.name,
+                image=[image_name(m.name, m.video, int(f)) for f in found.boxes["frame_idx"]],
+            )
+        )
+    if failed:
+        print("bfcv run: no labels written", file=sys.stderr)
+        return 1
+    derived = pd.concat(parts, ignore_index=True)[soccertrack_labels.DERIVED_COLUMNS]
+
+    rows = []
+    for m in cfg.matches:
+        own = derived[derived["match"] == m.name]
+        frame_idx = sorted(int(f) for f in own["frame_idx"].unique())
+        names = [image_name(m.name, m.video, f) for f in frame_idx]
+        targets = [out / m.split / n for n in names]
+        if kept is None:
+            info_rows = write_images(
+                root / m.match_dir / m.video, frame_idx, targets, cfg.jpeg_quality
+            )
+        else:
+            mine = kept[kept["match"] == m.name].set_index("image")
+            info_rows = []
+            for n, t in zip(names, targets, strict=True):
+                if n not in mine.index or not t.is_file():
+                    print(
+                        f"bfcv run: {t} is not in the frozen frame list or missing", file=sys.stderr
+                    )
+                    return 1
+                info_rows.append(
+                    (
+                        int(mine.at[n, "width_px"]),
+                        int(mine.at[n, "height_px"]),
+                        str(mine.at[n, "sha256"]),
+                    )
+                )
+        rows += [
+            {
+                "split": m.split,
+                "match": m.name,
+                "file": m.video,
+                "shot": 0,  # a fixed camera: no shots
+                "frame_idx": f,
+                "image": n,
+                "width_px": w,
+                "height_px": h,
+                "sha256": sha,
+            }
+            for f, n, (w, h, sha) in zip(frame_idx, names, info_rows, strict=True)
+        ]
+        print(
+            f"  {m.name}: {len(names)} frames {'kept' if kept is not None else 'written'}",
+            flush=True,
+        )
+    frames_table = pd.DataFrame(rows, columns=FRAME_COLUMNS)
+    if kept is not None and frames_checksum(frames_table) != frames_checksum(kept):
+        print(f"bfcv run: the frames differ from the frozen list in {cfg.frames}", file=sys.stderr)
+        return 1
+    out.mkdir(parents=True, exist_ok=True)
+    frames_table.to_parquet(REPO_ROOT / cfg.frames, engine="pyarrow", index=False)
+    manifest = {
+        "settings": settings,
+        "frames_sha256": frames_checksum(frames_table),
+        "n_frames": {s: int((frames_table["split"] == s).sum()) for s in SPLITS},
+        "labels_sha256": {},
+        "dataset_sha256": None,
+        "split_frozen": False,
+    }
+    (REPO_ROOT / cfg.manifest).write_text(json.dumps(manifest, indent=2))
+
+    # Boxes in frame list order, file order inside a frame: the order coco_dict writes.
+    order = {n: i for i, n in enumerate(frames_table["image"])}
+    derived = derived.assign(_o=derived["image"].map(order)).sort_values("_o", kind="stable")
+    derived = derived.drop(columns="_o").reset_index(drop=True)
+    derived.to_parquet(REPO_ROOT / cfg.derived, engine="pyarrow", index=False)
+    derived[BOX_COLUMNS].assign(score=1.0).to_parquet(
+        REPO_ROOT / cfg.prelabel_boxes, engine="pyarrow", index=False
+    )
+    for split in SPLITS:
+        own = derived[derived["split"] == split]
+        coco = coco_dict(frames_table[frames_table["split"] == split], own, cfg.label_names)
+        coco = soccertrack_labels.attach_attributes(coco, own, ["side", "mot_track", "gsr_track"])
+        path = REPO_ROOT / cfg.prelabels(split)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(coco, indent=1))
+        print(f"wrote: {path} ({len(coco['images'])} frames, {len(coco['annotations'])} boxes)")
+    (REPO_ROOT / cfg.checks).write_text(json.dumps(checks, indent=2))
+    print(f"wrote: {REPO_ROOT / cfg.derived}")
+    print(f"next: `bfcv eval {cfg.name}` writes the checks as a results table")
+    return 0
+
+
+def _eval_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
+    """Labelling plan on SoccerTrack v2, phase 1: the frames checked against the frozen
+    list, and the checks of every match as a results table."""
+    needed = [cfg.frames, cfg.manifest, cfg.derived, cfg.checks]
+    if not all((REPO_ROOT / p).is_file() for p in needed):
+        print(
+            f"bfcv eval: no label set in {cfg.out_dir}; `bfcv run {cfg.name}` first",
+            file=sys.stderr,
+        )
+        return 1
+    frames = pd.read_parquet(REPO_ROOT / cfg.frames)
+    manifest = json.loads((REPO_ROOT / cfg.manifest).read_text())
+    if frames_checksum(frames) != manifest["frames_sha256"]:
+        print(f"bfcv eval: {cfg.frames} differs from its manifest", file=sys.stderr)
+        return 1
+    out = REPO_ROOT / cfg.out_dir
+    for f in frames.itertuples(index=False):
+        path = out / f.split / f.image
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != f.sha256:
+            print(f"bfcv eval: {path} is missing or differs from the frame list", file=sys.stderr)
+            return 1
+    checks = json.loads((REPO_ROOT / cfg.checks).read_text())
+    derived = pd.read_parquet(REPO_ROOT / cfg.derived)
+    rows = [
+        {"check": "labels", "variant": match, "metric": k, "value": float(v)}
+        for match, numbers in checks.items()
+        for k, v in numbers.items()
+    ]
+    for split in SPLITS:
+        own = derived[derived["split"] == split]
+        numbers = {"frames": float((frames["split"] == split).sum()), "boxes": float(len(own))}
+        numbers |= {f"boxes_{c}": float((own["class"] == c).sum()) for c in cfg.classes}
+        rows += [
+            {"check": "labels", "variant": split, "metric": k, "value": v}
+            for k, v in numbers.items()
+        ]
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    wide = df.pivot(index="metric", columns="variant", values="value")
+    with pd.option_context("display.width", 250, "display.max_columns", 20):
+        print(
+            wide.loc[list(dict.fromkeys(df["metric"]))].to_string(float_format=lambda v: f"{v:.2f}")
+        )
+    print(f"wrote: {written}")
+    return 0
+
+
 def _eval(config: str) -> int:
     path = _config_path("eval", config)
     if path is None:
@@ -5379,6 +5597,8 @@ def _eval(config: str) -> int:
     if "ball_box_cache" in raw or "detection_cache" in raw:
         print(f"bfcv eval: {config} writes a box cache and has nothing to score", file=sys.stderr)
         return 1
+    if "soccertrack_labels" in raw:
+        return _eval_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
     if "panorama_detection" in raw:
         return _eval_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:

@@ -1,0 +1,112 @@
+# Labelling plan on SoccerTrack v2 (docs/plans/labelling-plan-soccertrack.md), phase 1: the
+# labels the dataset already has. On every 25th MOT frame of each match, the MOT person
+# boxes with the role and side of their tied GSR track, as pre-labels in the A6 dataset
+# layout; phase 2 adds referees, the ball and ignore regions by hand on the same frames.
+# Owner's go of 2026-11-27 ("Phase 1 wie vorgeschlagen"); the details are written in the
+# labelling plan, "Phase 1 as built", before the run. SoccerTrack v2 is CC BY 4.0
+# (docs/licensing.md), consent scope UNVERIFIED. GSR is read to make labels only.
+# Nothing from the footage is committed.
+soccertrack_labels:
+  # Split by match as the owner set it on 2026-11-26 (the dataset's own split). Half and
+  # offset per match from A5, "Step 0 for the ten matches" (2026-11-27): MOT frame m is
+  # video and GSR frame m + 1 + offset of that half.
+  matches:
+    - match_dir: soccertrack_v2/117092  # under VIDEO_LOCAL_DIR
+      split: train
+      half: 1st
+      offset: 9000  # 6:00 into the half
+      video: 117092_panorama_1st_half.mp4
+      gsr: 117092_1st.json
+      mot: mot/117092.txt
+      intrinsics: raw/117092_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/117092_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/117093  # under VIDEO_LOCAL_DIR
+      split: train
+      half: 1st
+      offset: 0  # owner decision 2026-11-27: d = 0, not step 1b's 1
+      video: 117093_panorama_1st_half.mp4
+      gsr: 117093_1st-002.json
+      mot: mot/117093.txt
+      intrinsics: raw/117093_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/117093_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/118575  # under VIDEO_LOCAL_DIR
+      split: train
+      half: 1st
+      offset: 6000  # 4:00
+      video: 118575_panorama_1st_half.mp4
+      gsr: 118575_1st.json
+      mot: mot/118575.txt
+      intrinsics: raw/118575_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118575_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/118576  # under VIDEO_LOCAL_DIR
+      split: train
+      half: 2nd
+      offset: 9000  # 6:00 into the 2nd half; GSR about 3 frames late here
+      video: 118576_panorama_2nd_half.mp4
+      gsr: 118576_2nd.json
+      mot: mot/118576.txt
+      intrinsics: raw/118576_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118576_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/118577  # under VIDEO_LOCAL_DIR
+      split: train
+      half: 1st
+      offset: 9000  # 6:00
+      video: 118577_panorama_1st_half.mp4
+      gsr: 118577_1st.json
+      mot: mot/118577.txt
+      intrinsics: raw/118577_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118577_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/128058  # under VIDEO_LOCAL_DIR
+      split: train
+      half: 1st
+      offset: 5950  # 3:58
+      video: 128058_panorama_1st_half.mp4
+      gsr: 128058_1st.json
+      mot: mot/128058.txt
+      intrinsics: raw/128058_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/128058_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/132877  # under VIDEO_LOCAL_DIR
+      split: train
+      half: 1st
+      offset: 9000  # 6:00
+      video: 132877_panorama_1st_half.mp4
+      gsr: 132877_1st.json
+      mot: mot/132877.txt
+      intrinsics: raw/132877_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/132877_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/118578  # under VIDEO_LOCAL_DIR
+      split: valid
+      half: 2nd
+      offset: 9000  # 6:00 into the 2nd half
+      video: 118578_panorama_2nd_half.mp4
+      gsr: 118578_2nd.json
+      mot: mot/118578.txt
+      intrinsics: raw/118578_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118578_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/128057  # under VIDEO_LOCAL_DIR
+      split: test
+      half: 1st
+      offset: 0  # 0:00
+      video: 128057_panorama_1st_half.mp4
+      gsr: 128057_1st.json
+      mot: mot/128057.txt
+      intrinsics: raw/128057_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/128057_homography.npy  # pitch metres (corner origin) to undistorted pixels
+    - match_dir: soccertrack_v2/132831  # under VIDEO_LOCAL_DIR
+      split: test
+      half: 1st
+      offset: 0  # 0:00
+      video: 132831_panorama_1st_half.mp4
+      gsr: 132831_1st.json
+      mot: mot/132831.txt
+      intrinsics: raw/132831_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/132831_homography.npy  # pitch metres (corner origin) to undistorted pixels
+  every: 25  # MOT frames 0, 25, 50, ...: about 240 per match (labelling plan, decision 2)
+  roles: {player: player, goalkeeper: goalkeeper}  # GSR role to class; GSR holds no others
+  classes: [player, goalkeeper, referee, ball]  # A6's categories; referee and ball come in phase 2
+  ignore: {name: ignore, splits: [valid, test]}  # phase 2's ignore regions, as in A6
+  jpeg_quality: 95  # as A6
+  min_boxes: 20  # frames with fewer MOT boxes are counted (the plan's check)
+  min_steps: 20  # displacements a pair of tracks needs in common for the tie by motion
+  out_dir: outputs/st2_labels
+  results_dir: outputs/eval

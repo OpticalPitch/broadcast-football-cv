@@ -860,6 +860,11 @@ Step 5, the dataset as built (2026-11-27, `bfcv run st2_dataset`, 26 s; details 
 - **Checksum** `a872e5e5be5a6b408c45fa7f0c9de9ca3f948ae84be58a8ca6e0cd28c8843421`, split frozen, pinned in `st2_train_rfdetr_medium` the same day. Drawn tiles of 132877 and 117092 checked by eye: the boxes sit on the people; substitutes and staff off the pitch stay unlabelled, as the label rules say.
 - **Time, read again:** 2,740 tiles at about 0.74 s each (A6 at 1120 px) is about 34 min per epoch, about 14 hours if it stops near epoch 25.
 
+Step 5, the scoring as built (2026-11-27, config `st2_r3`, run kind `panorama_round`, `bfcv/eval/panorama_round.py`; nothing run yet; details the assistant's under the owner's go):
+
+- **Boxes:** each system runs on the 120 whole val frames through `TiledDetector` (1080 px, overlap 0.12, merge per class at IoU 0.7), a person line and a ball line from one loaded checkpoint, every box from score 0.01 up (R2's floor), at 1120 px input; T1 and T2 merge person boxes of different classes at IoU 0.7 within a tile, as `l1_rfdetr_medium_a6`. A card per system (weights checksum, resolution, classes, floor, tiles, device, commit) stops boxes made under other settings from being scored. T2's checksum is pinned from its run card before its boxes are made, and its class ids are checked on val frames first, as A6 did.
+- **Scored** with R2's functions (`bfcv/eval/detection.py`, ignore regions at a share of 0.5): AP50 and AP50:95 on `person`, player recall (class-blind), person recall and precision, per class AP50, recall and precision with the class judged (NaN for a class the system lacks), ball recall by the centre rule, by size bin and at IoU 0.5, ball AP50. Thresholds per line at the best F1 on the same frames, the lowest of a tie. The pass rule rows as set; a number that is missing (NaN) is not met.
+
 
 ## A6: detector fine-tune on event clips (2026-11-16)
 

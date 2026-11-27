@@ -151,6 +151,8 @@ The owner asked whether all matches must be labelled. Not for a first detector; 
 - **The owner's hours left:** the four `ref` tasks (about an hour) and val and test (about 1.2 hours and the ignore regions), about 2.5 hours, against 7 to 8 for all frames.
 - **Then:** the detector's training and its measurement are a disclosed round with its own entry; what it must reach is the owner's to set, before it runs.
 
+**Cut further the same day** (owner: "muss ich wirklich die all machen?"; the assistant's choice): the players and goalkeepers, which Pitch Control needs most, have boxes from MOT with GSR's roles on every labelled frame, val and test included. So the first detector is trained on the 180 frames labelled in full now (the two pilots and `ref_118577`, three train matches) and measured on the val match's MOT boxes for players and goalkeepers, with no more hand labels. Known with it: the ball class learns from 180 boxes only and is likely weak; referees and the ball cannot be scored on val until val is labelled; the test matches are labelled before any number leaves the repo, not now. The four other `ref` tasks and the val and test tasks stay prepared and are labelled only if the measurement shows a gap, then seeded by the first detector. The owner fixes the four slips of `ref_118577` first.
+
 ### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest (superseded 2026-11-27)
 
 **Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.

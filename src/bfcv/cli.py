@@ -5409,6 +5409,8 @@ def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
     parts: list[pd.DataFrame] = []
     checks: dict[str, dict[str, float]] = {}
     sizes: dict[str, tuple[int, int]] = {}
+    calibrations: dict[str, soccertrack_positions.FisheyeCalibration] = {}
+    gsr_of: dict[str, pd.DataFrame] = {}
     failed = False
     for m in cfg.matches:
         folder = root / m.match_dir
@@ -5422,6 +5424,7 @@ def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
         released = soccertrack_positions.load_released(folder / m.intrinsics, folder / m.homography)
         info = probe(folder / m.video)
         sizes[m.name] = (info.width_px, info.height_px)
+        calibrations[m.name], gsr_of[m.name] = released, gsr
         found = soccertrack_labels.match_labels(
             mot,
             gsr,
@@ -5455,6 +5458,7 @@ def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
         print("bfcv run: no labels written", file=sys.stderr)
         return 1
     derived = pd.concat(parts, ignore_index=True)[soccertrack_labels.DERIVED_COLUMNS]
+    seeds = _ball_seeds(cfg, root, derived, calibrations, gsr_of, sizes, checks)
 
     rows = []
     for m in cfg.matches:
@@ -5521,21 +5525,110 @@ def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
     derived = derived.assign(_o=derived["image"].map(order)).sort_values("_o", kind="stable")
     derived = derived.drop(columns="_o").reset_index(drop=True)
     derived.to_parquet(REPO_ROOT / cfg.derived, engine="pyarrow", index=False)
-    derived[BOX_COLUMNS].assign(score=1.0).to_parquet(
-        REPO_ROOT / cfg.prelabel_boxes, engine="pyarrow", index=False
-    )
+    # The persons of each frame, then its ball seed.
+    prelabels = pd.concat([derived[BOX_COLUMNS], seeds[BOX_COLUMNS]], ignore_index=True)
+    prelabels = prelabels.assign(_o=prelabels["image"].map(order)).sort_values("_o", kind="stable")
+    prelabels = prelabels.drop(columns="_o").reset_index(drop=True).assign(score=1.0)
+    prelabels.to_parquet(REPO_ROOT / cfg.prelabel_boxes, engine="pyarrow", index=False)
+    if cfg.ball is not None:
+        seeds.to_parquet(REPO_ROOT / cfg.ball_seeds, engine="pyarrow", index=False)
     for split in SPLITS:
-        own = derived[derived["split"] == split]
+        own = prelabels[prelabels["split"] == split]
         coco = coco_dict(frames_table[frames_table["split"] == split], own, cfg.label_names)
-        coco = soccertrack_labels.attach_attributes(coco, own, ["side", "mot_track", "gsr_track"])
         path = REPO_ROOT / cfg.prelabels(split)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(coco, indent=1))
         print(f"wrote: {path} ({len(coco['images'])} frames, {len(coco['annotations'])} boxes)")
     (REPO_ROOT / cfg.checks).write_text(json.dumps(checks, indent=2))
     print(f"wrote: {REPO_ROOT / cfg.derived}")
+    if cfg.pilot is not None:
+        _write_pilot(cfg, frames_table, prelabels)
     print(f"next: `bfcv eval {cfg.name}` writes the checks as a results table")
     return 0
+
+
+def _ball_seeds(
+    cfg: SoccerTrackLabelsConfig,
+    root: Path,
+    derived: pd.DataFrame,
+    calibrations: Mapping[str, soccertrack_positions.FisheyeCalibration],
+    gsr_of: Mapping[str, pd.DataFrame],
+    sizes: Mapping[str, tuple[int, int]],
+    checks: dict[str, dict[str, float]],
+) -> pd.DataFrame:
+    """Phase 2's ball seeds of every match (``SEED_COLUMNS``), empty without a ``ball``
+    section. Adds to ``checks`` how far the same mapping puts the tied GSR players from
+    their MOT feet, which is about how far a seed of a ball on the ground can be off."""
+    columns = soccertrack_labels.SEED_COLUMNS
+    if cfg.ball is None:
+        return pd.DataFrame(columns=columns)
+    parts = []
+    for m in cfg.matches:
+        cal = calibrations[m.name]
+        own = derived[derived["match"] == m.name]
+        ball = soccertrack_labels.load_ball(
+            root / m.match_dir / cfg.ball.file.format(match=m.name, half=m.half)
+        )
+        found = soccertrack_labels.ball_seed_boxes(
+            ball,
+            own,
+            partial(soccertrack_calibration.to_video, cal),
+            cfg.ball,
+            sizes[m.name],
+        )
+        names = {int(f): i for f, i in zip(own["frame_idx"], own["image"], strict=True)}
+        parts.append(
+            found.assign(
+                split=m.split,
+                match=m.name,
+                image=found["frame_idx"].map(names),
+                **{"class": "ball"},
+            )[columns]
+        )
+        gsr = gsr_of[m.name].rename(columns={"frame": "frame_idx", "track_id": "gsr_track"})
+        players = own.merge(
+            gsr[["frame_idx", "gsr_track", "x_m", "y_m"]], on=["frame_idx", "gsr_track"]
+        )
+        px = soccertrack_calibration.to_video(cal, players[["x_m", "y_m"]].to_numpy(float))
+        off = np.hypot(
+            px[:, 0] - (players["x1_px"] + players["x2_px"]).to_numpy(float) / 2,
+            px[:, 1] - players["y2_px"].to_numpy(float),
+        )
+        checks[m.name] |= {
+            "ball_seeds": float(len(found)),
+            "ball_seed_frames_share": float(len(found) / max(own["frame_idx"].nunique(), 1)),
+            "seed_px_on_players_median": float(np.median(off)),
+            "seed_px_on_players_p90": float(np.percentile(off, 90)),
+        }
+        print(
+            f"  {m.name}: {len(found)} ball seeds; the same mapping puts GSR players "
+            f"{np.median(off):.1f} px (median) from their MOT feet",
+            flush=True,
+        )
+    return pd.concat(parts, ignore_index=True)
+
+
+def _write_pilot(
+    cfg: SoccerTrackLabelsConfig, frames: pd.DataFrame, prelabels: pd.DataFrame
+) -> None:
+    """The phase 2 pilot: its frames copied to ``pilot/images/`` for the upload, and their
+    pre-labels as one COCO file."""
+    assert cfg.pilot is not None
+    pilot = soccertrack_labels.pilot_frames(frames, cfg.pilot)
+    folder = REPO_ROOT / cfg.pilot_dir
+    images = folder / "images"
+    images.mkdir(parents=True, exist_ok=True)
+    for f in pilot.itertuples(index=False):
+        shutil.copyfile(REPO_ROOT / cfg.out_dir / f.split / f.image, images / f.image)
+    own = prelabels[prelabels["image"].isin(set(pilot["image"]))]
+    coco = coco_dict(pilot, own, cfg.label_names)
+    (folder / "prelabels.json").write_text(json.dumps(coco, indent=1))
+    pilot.to_parquet(folder / "frames.parquet", engine="pyarrow", index=False)
+    print(
+        f"wrote: {folder} ({len(pilot)} frames of {cfg.pilot.match}, "
+        f"{len(coco['annotations'])} boxes); export the corrected pilot to "
+        f"{cfg.pilot_dir / 'corrected.json'}"
+    )
 
 
 def _eval_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
@@ -5572,6 +5665,28 @@ def _eval_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
         numbers |= {f"boxes_{c}": float((own["class"] == c).sum()) for c in cfg.classes}
         rows += [
             {"check": "labels", "variant": split, "metric": k, "value": v}
+            for k, v in numbers.items()
+        ]
+    corrected = REPO_ROOT / cfg.pilot_dir / "corrected.json"
+    if cfg.pilot is not None and corrected.is_file():
+        pilot = pd.read_parquet(REPO_ROOT / cfg.pilot_dir / "frames.parquet")
+        try:
+            found, notes = import_corrected(
+                json.loads(corrected.read_text()), pilot, cfg.classes, cfg.ignore_class
+            )
+        except (KeyError, ValueError) as e:
+            print(f"bfcv eval: {corrected}: {e}", file=sys.stderr)
+            return 1
+        for note in notes:
+            print(f"  note: {note}")
+        before = pd.read_parquet(REPO_ROOT / cfg.prelabel_boxes)
+        before = before[before["image"].isin(set(pilot["image"]))]
+        numbers = {"frames": float(len(pilot))}
+        numbers |= {f"boxes_{c}": float((found["class"] == c).sum()) for c in cfg.label_names}
+        for c, counts in soccertrack_labels.class_changes(before, found, cfg.classes).items():
+            numbers |= {f"{c}_{k}": float(v) for k, v in counts.items()}
+        rows += [
+            {"check": "pilot", "variant": "pilot", "metric": k, "value": v}
             for k, v in numbers.items()
         ]
     revision = git_revision(REPO_ROOT)

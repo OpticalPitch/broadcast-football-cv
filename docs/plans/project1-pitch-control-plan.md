@@ -1929,7 +1929,7 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 **The demand check** *(owner)*: who is shown it (for example coaches or analysts of clubs with a fixed camera), how many conversations, the questions (would you use this on set pieces, what is missing, which camera do you have, what would it be worth), and what counts as a signal to go on with the labelling. The values are the owner's; the result, including "no signal", is written here.
 
-**The demand check, proposed** (2026-11-27; the owner named the groups, "eventuell Video-Analysten von 2. Bundesliga oder Frauenteams und Akademie", and asked for the proposal to be written here; every value below is *(proposed)* and the owner's to set before the first conversation):
+**The demand check, decided** (2026-11-27; the owner named the groups, "eventuell Video-Analysten von 2. Bundesliga oder Frauenteams und Akademie", asked for a proposal, and set it the same day before any conversation: "Nachfrage-Check wie vorgeschlagen". Every value below is fixed; a change needs a written decision before the conversation it applies to):
 
 - **The groups, and how well each fits the product path:**
   - *Academies (NLZ):* the best fit. Many film with a fixed camera (Veo, Pixellot, Spiideo and the like) and have no positional data, which is the footage the product may be trained on (SoccerTrack v2, a fixed panorama).
@@ -1965,7 +1965,8 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 - [x] D1: owner decisions (match and half, numbers shown, form, showing outside, the demand check): decided 2026-11-27 as proposed, the demand check's values still open
 - [ ] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner
-- [ ] D1: the demand check's values set by the owner, conversations held, the result written here
+- [x] D1: the demand check's values set by the owner (2026-11-27, as proposed)
+- [ ] D1: conversations held, the result written here
 
 ## Milestones
 

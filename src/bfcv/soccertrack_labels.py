@@ -22,6 +22,7 @@ the origin at a pitch corner.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -131,25 +132,49 @@ class BallSeeds:
         return b
 
 
+PILOT_CUTS = ("even", "run")
+
+
 @dataclass(frozen=True)
 class Pilot:
-    """The phase 2 pilot: ``frames`` of one match's labelled frames, an even cut.
+    """A phase 2 pilot: ``frames`` of one match's labelled frames.
 
     Attributes:
+        name: the pilot's folder under the dataset directory and its eval variant.
         match: the match.
         frames: how many of its frames.
-        seed: seed of the cut.
+        cut: ``even``, an even cut of the match's frames (``seed``), or ``run``, the
+            consecutive labelled frames from ``start_frame`` on.
+        seed: seed of the even cut.
+        start_frame: 1-based video frame of a labelled frame, where a run starts.
     """
 
+    name: str
     match: str
     frames: int
-    seed: int
+    cut: str = "even"
+    seed: int = 0
+    start_frame: int | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Pilot:
-        pilot = cls(str(d["match"]), int(d["frames"]), int(d["seed"]))
+        start = d.get("start_frame")
+        pilot = cls(
+            name=str(d.get("name", "pilot")),
+            match=str(d["match"]),
+            frames=int(d["frames"]),
+            cut=str(d.get("cut", "even")),
+            seed=int(d.get("seed", 0)),
+            start_frame=None if start is None else int(start),
+        )
         if pilot.frames < 1:
             raise ValueError("pilot.frames must be at least 1")
+        if pilot.cut not in PILOT_CUTS:
+            raise ValueError(f"pilot.cut must be one of {PILOT_CUTS}")
+        if (pilot.cut == "run") != (pilot.start_frame is not None):
+            raise ValueError("pilot.start_frame is set for a run and only for a run")
+        if not re.fullmatch(r"[a-z0-9_]+", pilot.name):
+            raise ValueError("pilot.name: lower-case letters, digits and _ only")
         return pilot
 
 
@@ -172,7 +197,7 @@ class SoccerTrackLabelsConfig:
         out_dir: the dataset directory, relative to the repo root.
         results_dir: where ``eval`` writes its results table.
         ball: ball seeds among the pre-labels (phase 2), None for none.
-        pilot: the phase 2 pilot, None for none.
+        pilots: the phase 2 pilots (a ``pilots`` list, or one ``pilot``).
     """
 
     name: str
@@ -188,12 +213,15 @@ class SoccerTrackLabelsConfig:
     out_dir: Path
     results_dir: Path
     ball: BallSeeds | None = None
-    pilot: Pilot | None = None
+    pilots: tuple[Pilot, ...] = ()
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> SoccerTrackLabelsConfig:
         s = d["soccertrack_labels"]
         ignore = s.get("ignore")
+        if s.get("pilot") is not None and s.get("pilots") is not None:
+            raise ValueError("soccertrack_labels: pilot or pilots, not both")
+        pilots = s.get("pilots") or ([] if s.get("pilot") is None else [s["pilot"]])
         cfg = cls(
             name=name,
             matches=tuple(LabelMatch.from_dict(m) for m in s["matches"]),
@@ -208,7 +236,7 @@ class SoccerTrackLabelsConfig:
             out_dir=Path(s["out_dir"]),
             results_dir=Path(s["results_dir"]),
             ball=None if s.get("ball") is None else BallSeeds.from_dict(s["ball"]),
-            pilot=None if s.get("pilot") is None else Pilot.from_dict(s["pilot"]),
+            pilots=tuple(Pilot.from_dict(p) for p in pilots),
         )
         if cfg.every < 1 or cfg.min_boxes < 0 or cfg.min_steps < 1:
             raise ValueError("soccertrack_labels: every and min_steps at least 1, min_boxes >= 0")
@@ -228,8 +256,15 @@ class SoccerTrackLabelsConfig:
                 raise ValueError(f"soccertrack_labels.matches: no match in {split}")
         if cfg.ball is not None and "ball" not in cfg.classes:
             raise ValueError("soccertrack_labels: ball seeds need a class named ball")
-        if cfg.pilot is not None and cfg.pilot.match not in names:
-            raise ValueError(f"pilot.match: {cfg.pilot.match} is not one of the matches")
+        for pilot in cfg.pilots:
+            if pilot.match not in names:
+                raise ValueError(f"pilot.match: {pilot.match} is not one of the matches")
+        pilot_names = [p.name for p in cfg.pilots]
+        if len(set(pilot_names)) != len(pilot_names):
+            raise ValueError(f"soccertrack_labels.pilots: names twice in {pilot_names}")
+        reserved = {"prelabels", "pseudo", "audit", "ignore", *SPLITS}
+        if reserved & set(pilot_names):
+            raise ValueError(f"pilot.name: {sorted(reserved & set(pilot_names))} is reserved")
         if cfg.ignore_class is not None:
             if cfg.ignore_class in cfg.classes:
                 raise ValueError(f"ignore.name: {cfg.ignore_class!r} is one of the classes")
@@ -272,11 +307,10 @@ class SoccerTrackLabelsConfig:
         """The ball seeds with the ball position they come from (``SEED_COLUMNS``)."""
         return self.out_dir / "ball_seeds.parquet"
 
-    @property
-    def pilot_dir(self) -> Path:
-        """The pilot: ``images/`` to upload, ``prelabels.json`` for them, and where the
+    def pilot_dir(self, pilot: Pilot) -> Path:
+        """A pilot: ``images/`` to upload, ``prelabels.json`` for them, and where the
         export of the corrected pilot is expected, ``corrected.json``."""
-        return self.out_dir / "pilot"
+        return self.out_dir / pilot.name
 
     @property
     def checks(self) -> Path:
@@ -529,11 +563,46 @@ def ball_seed_boxes(
 
 
 def pilot_frames(frames: pd.DataFrame, pilot: Pilot) -> pd.DataFrame:
-    """The pilot's rows of the frame list: an even cut of the match's frames in frame
-    order (``bfcv.dataset.even_cut``)."""
+    """The pilot's rows of the frame list, in frame order: an even cut of the match's
+    frames (``bfcv.dataset.even_cut``), or the run of ``frames`` labelled frames from
+    ``start_frame`` on.
+
+    Raises:
+        ValueError: if a run's start is no labelled frame of the match, or fewer than
+            ``frames`` labelled frames follow it.
+    """
     own = frames[frames["match"] == pilot.match].sort_values("frame_idx")
-    keep = even_cut(len(own), pilot.frames, pilot.seed)
-    return own.iloc[keep].reset_index(drop=True)
+    if pilot.cut == "even":
+        keep = even_cut(len(own), pilot.frames, pilot.seed)
+        return own.iloc[keep].reset_index(drop=True)
+    at = np.flatnonzero(own["frame_idx"].to_numpy() == pilot.start_frame)
+    if len(at) == 0:
+        raise ValueError(f"{pilot.name}: frame {pilot.start_frame} is not a labelled frame")
+    run = own.iloc[at[0] : at[0] + pilot.frames]
+    if len(run) < pilot.frames:
+        raise ValueError(f"{pilot.name}: only {len(run)} labelled frames from the start on")
+    return run.reset_index(drop=True)
+
+
+def track_counts(coco: Mapping[str, Any], classes: Sequence[str]) -> dict[str, float]:
+    """Per class, from a CVAT COCO export: the tracks (distinct ``track_id``
+    attributes), their keyframes (``keyframe`` true) and the boxes that come from tracks.
+    Empty if no box carries a ``track_id``, as in an export without tracks."""
+    names = {c["id"]: str(c["name"]) for c in coco["categories"]}
+    tracked = [
+        (names[a["category_id"]], a["attributes"])
+        for a in coco["annotations"]
+        if "track_id" in (a.get("attributes") or {})
+    ]
+    if not tracked:
+        return {}
+    out: dict[str, float] = {}
+    for c in classes:
+        own = [attrs for name, attrs in tracked if name == c]
+        out[f"{c}_tracks"] = float(len({attrs["track_id"] for attrs in own}))
+        out[f"{c}_track_keyframes"] = float(sum(bool(attrs.get("keyframe")) for attrs in own))
+        out[f"{c}_track_boxes"] = float(len(own))
+    return out
 
 
 def class_changes(

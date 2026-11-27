@@ -5541,8 +5541,8 @@ def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
         print(f"wrote: {path} ({len(coco['images'])} frames, {len(coco['annotations'])} boxes)")
     (REPO_ROOT / cfg.checks).write_text(json.dumps(checks, indent=2))
     print(f"wrote: {REPO_ROOT / cfg.derived}")
-    if cfg.pilot is not None:
-        _write_pilot(cfg, frames_table, prelabels)
+    for pilot in cfg.pilots:
+        _write_pilot(cfg, pilot, frames_table, prelabels)
     print(f"next: `bfcv eval {cfg.name}` writes the checks as a results table")
     return 0
 
@@ -5609,25 +5609,27 @@ def _ball_seeds(
 
 
 def _write_pilot(
-    cfg: SoccerTrackLabelsConfig, frames: pd.DataFrame, prelabels: pd.DataFrame
+    cfg: SoccerTrackLabelsConfig,
+    pilot: soccertrack_labels.Pilot,
+    frames: pd.DataFrame,
+    prelabels: pd.DataFrame,
 ) -> None:
-    """The phase 2 pilot: its frames copied to ``pilot/images/`` for the upload, and their
+    """A phase 2 pilot: its frames copied to ``<name>/images/`` for the upload, and their
     pre-labels as one COCO file."""
-    assert cfg.pilot is not None
-    pilot = soccertrack_labels.pilot_frames(frames, cfg.pilot)
-    folder = REPO_ROOT / cfg.pilot_dir
+    chosen = soccertrack_labels.pilot_frames(frames, pilot)
+    folder = REPO_ROOT / cfg.pilot_dir(pilot)
     images = folder / "images"
     images.mkdir(parents=True, exist_ok=True)
-    for f in pilot.itertuples(index=False):
+    for f in chosen.itertuples(index=False):
         shutil.copyfile(REPO_ROOT / cfg.out_dir / f.split / f.image, images / f.image)
-    own = prelabels[prelabels["image"].isin(set(pilot["image"]))]
-    coco = coco_dict(pilot, own, cfg.label_names)
+    own = prelabels[prelabels["image"].isin(set(chosen["image"]))]
+    coco = coco_dict(chosen, own, cfg.label_names)
     (folder / "prelabels.json").write_text(json.dumps(coco, indent=1))
-    pilot.to_parquet(folder / "frames.parquet", engine="pyarrow", index=False)
+    chosen.to_parquet(folder / "frames.parquet", engine="pyarrow", index=False)
     print(
-        f"wrote: {folder} ({len(pilot)} frames of {cfg.pilot.match}, "
+        f"wrote: {folder} ({len(chosen)} frames of {pilot.match}, "
         f"{len(coco['annotations'])} boxes); export the corrected pilot to "
-        f"{cfg.pilot_dir / 'corrected.json'}"
+        f"{cfg.pilot_dir(pilot) / 'corrected.json'}"
     )
 
 
@@ -5667,26 +5669,29 @@ def _eval_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
             {"check": "labels", "variant": split, "metric": k, "value": v}
             for k, v in numbers.items()
         ]
-    corrected = REPO_ROOT / cfg.pilot_dir / "corrected.json"
-    if cfg.pilot is not None and corrected.is_file():
-        pilot = pd.read_parquet(REPO_ROOT / cfg.pilot_dir / "frames.parquet")
+    for pilot in cfg.pilots:
+        folder = REPO_ROOT / cfg.pilot_dir(pilot)
+        corrected = folder / "corrected.json"
+        if not corrected.is_file():
+            continue
+        chosen = pd.read_parquet(folder / "frames.parquet")
+        coco = json.loads(corrected.read_text())
         try:
-            found, notes = import_corrected(
-                json.loads(corrected.read_text()), pilot, cfg.classes, cfg.ignore_class
-            )
+            found, notes = import_corrected(coco, chosen, cfg.classes, cfg.ignore_class)
         except (KeyError, ValueError) as e:
             print(f"bfcv eval: {corrected}: {e}", file=sys.stderr)
             return 1
         for note in notes:
-            print(f"  note: {note}")
+            print(f"  note ({pilot.name}): {note}")
         before = pd.read_parquet(REPO_ROOT / cfg.prelabel_boxes)
-        before = before[before["image"].isin(set(pilot["image"]))]
-        numbers = {"frames": float(len(pilot))}
+        before = before[before["image"].isin(set(chosen["image"]))]
+        numbers = {"frames": float(len(chosen))}
         numbers |= {f"boxes_{c}": float((found["class"] == c).sum()) for c in cfg.label_names}
         for c, counts in soccertrack_labels.class_changes(before, found, cfg.classes).items():
             numbers |= {f"{c}_{k}": float(v) for k, v in counts.items()}
+        numbers |= soccertrack_labels.track_counts(coco, cfg.classes)
         rows += [
-            {"check": "pilot", "variant": "pilot", "metric": k, "value": v}
+            {"check": "pilot", "variant": pilot.name, "metric": k, "value": v}
             for k, v in numbers.items()
         ]
     revision = git_revision(REPO_ROOT)

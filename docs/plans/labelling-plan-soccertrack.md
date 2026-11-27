@@ -96,6 +96,14 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Ball:** 47 boxes on 50 frames; on three frames no ball is to be seen. None of the 50 seeds survived as a box (0 kept, 0 moved, 50 removed, 47 added): the hand boxes are about 6 px wide (median; 4 to 27 px), the seeds land beside them, so no pair reaches IoU 0.5. Measured afterwards outside the eval: from the centre of the seed to the centre of the hand box 40 px in the median, 117 px at the 90th percentile; 32 of 47 within 50 px, 41 within 100 px. The ball's `status` does not separate them (medians 37 to 49 px for status 0, 1 and 2); the one frame with status 3 is 769 px off. The seed is a search hint near the ball on most frames, not a box. The counts cannot tell a moved seed from a redrawn ball.
 - **Open:** how phase 2 goes on at this rate is the owner's decision.
 
+**Second pilot, referees as tracks, prepared as built** (2026-11-27, owner: "Weg 2, bereite den zweiten Piloten mit Tracks vor"; the details are the assistant's):
+
+- **Why:** the first pilot's frames lay about 5 seconds apart. In phase 2 a match's frames lie 1 second apart, so a referee can be one CVAT track over the frames of a match, drawn on keyframes and interpolated between them, and corrected only where the interpolation is off. Whether that is faster is what this pilot measures.
+- **Frames:** 50 consecutive labelled frames of 118575 (train, 1st half; 4096 by 1080 as 117093, the tie median 1.26 m and the seeds 13.5 px off the players, the best of the train matches after 117093), the middle of its 240: video frames 8,376 to 9,601, 49 seconds of play. The ball's `status` there: 1 on 17 frames, 2 on 29, 3 on 4. Another match than the first pilot's, so the owner has seen none of the frames; the price is that the match differs too, and the minutes compare the two ways of working only roughly.
+- **Config:** `st2_labels` takes a list `pilots` in place of the one `pilot`; the first pilot stays as it was (name `pilot`, the even cut, its folder and its eval variant), the second is `pilot_tracks` (cut `run`: the frames from `start_frame` on, in frame order), in `outputs/st2_labels/pilot_tracks/`. Neither changes the frozen frame list.
+- **Rules:** the first pilot's, except that every referee is drawn as a track (one track per referee over the whole run, set outside where they leave the picture), not box by box. Persons and the ball as in the first pilot.
+- **Counted:** the first pilot's counts, plus, if the export carries CVAT's `track_id` and `keyframe` attributes, per class the tracks, the keyframes and the boxes that come from tracks. The owner notes the minutes of the labelling alone, without setting up the task.
+
 ### Phase 3: touches
 
 - **Windows:** every set piece of each match *(proposed)*, from the kick until the ball is dead, out of view or 10 seconds have passed: free kicks from BAS (17 on 117093); corners from an `out` over the goal line followed by a `cross` (BAS has no corner class; the rule is checked by hand on 117093 first, and against the `CORNER KICK` events of the extra 8-class files of 132831 and 132877, step 0). Throw-ins are left out *(proposed)*.
@@ -140,6 +148,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks (2026-11-27, config `st2_labels`, results above)
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
+- [ ] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

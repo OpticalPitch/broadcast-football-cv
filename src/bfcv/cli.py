@@ -5742,6 +5742,7 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
                 writers[key, kind].write(img)
             if frame == sp.frame:
                 cv2.imwrite(str(out / "topview" / f"{key}.png"), send)
+                cv2.imwrite(str(out / "live" / f"{key}.png"), live)
             if frame == last[key]:
                 for kind in ("topview", "live"):
                     writers.pop((key, kind)).release()
@@ -5772,6 +5773,7 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
         out / "control.parquet", engine="pyarrow", index=False
     )
     (out / "index.html").write_text(sd.page(cfg, table, fps))
+    (out / "live.html").write_text(sd.page(cfg, table, fps, live=True))
     (out / "live" / "README.txt").write_text(sd.live_note(cfg))
     revision = git_revision(REPO_ROOT)
     sd.write_json(
@@ -5779,7 +5781,7 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
         {"config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
          "defended_goals": defended, "fps": fps},
     )  # fmt: skip
-    print(f"wrote: {out / 'index.html'} (top views, to send) and {out / 'live'} (live only)")
+    print(f"wrote: {out / 'index.html'} (top views, to send) and {out / 'live.html'} (live only)")
     return 0
 
 

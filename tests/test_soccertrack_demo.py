@@ -247,6 +247,9 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
     page = (out / "index.html").read_text()
     assert "topview/02_corner.mp4" in page and "live/" not in page
     assert "none: the ball is not in the attacking third" in page
+    live = (out / "live.html").read_text()
+    assert "live/02_corner.mp4" in live and "topview/" not in live and "do not send" in live
+    assert (out / "live" / "01_free_kick.png").is_file()
     assert "not our detection" in page and "CC BY 4.0" in page
     assert "live only" in (out / "live" / "README.txt").read_text()
     assert json.loads((out / "run.json").read_text())["defended_goals"] == {

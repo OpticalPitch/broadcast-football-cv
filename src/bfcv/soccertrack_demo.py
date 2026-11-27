@@ -644,8 +644,17 @@ def open_writer(path: Path, fps: float, size: tuple[int, int]) -> cv2.VideoWrite
     raise RuntimeError(f"cannot open a video writer for {path}")
 
 
-def page(cfg: PanoramaDemoConfig, table: pd.DataFrame, fps: float) -> str:
-    """The page to send: the top view of every set piece, no video frames."""
+LIVE_BANNER = (
+    "For showing live only, do not send or hand out: the panorama shows the players, and "
+    "whether their consent covers showing them to third parties is not stated (consent "
+    "scope UNVERIFIED). The page to send is index.html, top views only."
+)
+
+
+def page(cfg: PanoramaDemoConfig, table: pd.DataFrame, fps: float, live: bool = False) -> str:
+    """The page over every set piece: by default the one to send, top views only, no
+    video frames; with ``live`` the one to show live, the panorama above the top view."""
+    folder = "live" if live else "topview"
     rows = []
     for r in table.itertuples(index=False):
         number = (
@@ -661,22 +670,27 @@ def page(cfg: PanoramaDemoConfig, table: pd.DataFrame, fps: float) -> str:
             f"<td>{html.escape(KIND_NAMES[r.kind])}<br>{r.game_time} of the {cfg.half} half</td>"
             f"<td>{html.escape(r.team)} ({SIDE_NAMES[r.team]})</td>"
             f"{number}"
-            f'<td><video controls preload="none" width="640" poster="topview/{r.set_piece}.png" '
-            f'src="topview/{r.set_piece}.mp4"></video></td>'
+            f'<td><video controls preload="none" width="{860 if live else 640}" '
+            f'poster="{folder}/{r.set_piece}.png" src="{folder}/{r.set_piece}.mp4"></video></td>'
             "</tr>"
         )
     number_head = "<th>Taking side's control of the attacked box</th>" if cfg.numbers else ""
     seconds = f"{cfg.window_s:g}"
+    banner = f'<p class="banner"><b>{html.escape(LIVE_BANNER)}</b></p>' if live else ""
+    view_head = "Panorama and top view" if live else "Top view"
+    title = "Set pieces with Pitch Control" + (", live demo" if live else "")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set pieces, Pitch Control: SoccerTrack v2 {html.escape(cfg.match)}</title>
 <style>
-body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #222; max-width: 1100px; }}
+body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #222; max-width: 1300px; }}
+.banner {{ background: #fde8e8; border: 1px solid #e0a0a0; padding: .8rem 1rem; }}
 table {{ border-collapse: collapse; }} td, th {{ border-bottom: 1px solid #ddd; padding: .6rem;
 text-align: left; vertical-align: top; }} .note {{ background: #f4f4f4; padding: .8rem 1rem; }}
 </style></head><body>
-<h1>Set pieces with Pitch Control</h1>
+<h1>{title}</h1>
+{banner}
 <p class="note"><b>What this shows.</b> {html.escape(FRAMING)} {html.escape(MODEL_NOTE)}
 Each video runs {seconds} s from the kick. The shade is the share of the pitch the taking
 side would reach first. Arrows: each player's direction of travel over the next second.
@@ -684,7 +698,7 @@ Goalkeepers have a yellow edge. The number, shown only where the ball lies in th
 attacking third at the kick, is the taking side's mean control over the penalty box it
 attacks. It is {NOT_VALIDATED}: not checked against outcomes, and no set piece is rated
 good or bad.</p>
-<table><tr><th>Set piece</th><th>Taken by</th>{number_head}<th>Top view</th></tr>
+<table><tr><th>Set piece</th><th>Taken by</th>{number_head}<th>{view_head}</th></tr>
 {chr(10).join(rows)}
 </table>
 <p><small>{html.escape(cfg.attribution)}</small></p>

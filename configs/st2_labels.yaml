@@ -110,3 +110,15 @@ soccertrack_labels:
   min_steps: 20  # displacements a pair of tracks needs in common for the tie by motion
   out_dir: outputs/st2_labels
   results_dir: outputs/eval
+  # Phase 2 preparation (2026-11-27, owner: "Bereite den Phase-2-Piloten in CVAT vor"):
+  # ball seeds among the pre-labels, and the pilot's frames. Neither changes the frozen
+  # frame list.
+  ball:  # the dataset's ball position taken into the image through the released calibration
+    file: ball/{match}_{half}_ball.npz  # x, y in metres from the centre, as GSR; status kept
+    size_ratio: 0.125  # box side over the height of the nearest players: 0.22 m against 1.75 m
+    nearest: 3  # MOT boxes with the nearest feet set that height
+    min_px: 4  # the smallest box side
+  pilot:  # the phase 2 pilot (labelling plan): 50 frames of 117093, an even cut as in A6
+    match: "117093"
+    frames: 50
+    seed: 0

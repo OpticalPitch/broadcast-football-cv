@@ -31,12 +31,17 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
-from bfcv.dataset import SPLITS
-from bfcv.soccertrack_positions import mot_feet, tie_tracks
+from bfcv.dataset import SPLITS, even_cut, label_changes
+from bfcv.soccertrack_positions import CENTRE_M, mot_feet, tie_tracks
 
 # Image pixels (n, 2) to pitch metres (n, 2).
 ToPitch = Callable[[np.ndarray], np.ndarray]
 
+# One row per ball seed: the box and the ball position (corner origin) it comes from.
+SEED_COLUMNS = [
+    "split", "match", "image", "frame_idx", "ball_x_m", "ball_y_m", "status", "class",
+    "x1_px", "y1_px", "x2_px", "y2_px",
+]  # fmt: skip
 # One row per derived box: the pre-label box with where it came from.
 DERIVED_COLUMNS = [
     "split", "match", "image", "frame_idx", "mot_frame", "mot_track", "gsr_track", "role",
@@ -101,6 +106,54 @@ class LabelMatch:
 
 
 @dataclass(frozen=True)
+class BallSeeds:
+    """Ball seeds for phase 2: the dataset's ball position taken into the image.
+
+    Attributes:
+        file: the ball file of a half, relative to the match folder, with ``{match}`` and
+            ``{half}`` in it.
+        size_ratio: side of the seed box over the median height of the MOT boxes nearest
+            to it (a ball of 0.22 m against players of about 1.75 m).
+        nearest: how many MOT boxes set that height.
+        min_px: the smallest side of a seed box.
+    """
+
+    file: str
+    size_ratio: float
+    nearest: int
+    min_px: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> BallSeeds:
+        b = cls(str(d["file"]), float(d["size_ratio"]), int(d["nearest"]), float(d["min_px"]))
+        if b.size_ratio <= 0 or b.nearest < 1 or b.min_px < 1:
+            raise ValueError("ball: size_ratio over 0, nearest and min_px at least 1")
+        return b
+
+
+@dataclass(frozen=True)
+class Pilot:
+    """The phase 2 pilot: ``frames`` of one match's labelled frames, an even cut.
+
+    Attributes:
+        match: the match.
+        frames: how many of its frames.
+        seed: seed of the cut.
+    """
+
+    match: str
+    frames: int
+    seed: int
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> Pilot:
+        pilot = cls(str(d["match"]), int(d["frames"]), int(d["seed"]))
+        if pilot.frames < 1:
+            raise ValueError("pilot.frames must be at least 1")
+        return pilot
+
+
+@dataclass(frozen=True)
 class SoccerTrackLabelsConfig:
     """A ``soccertrack_labels:`` run (labelling plan, phase 1).
 
@@ -118,6 +171,8 @@ class SoccerTrackLabelsConfig:
         min_steps: displacements a pair of tracks needs in common for the tie by motion.
         out_dir: the dataset directory, relative to the repo root.
         results_dir: where ``eval`` writes its results table.
+        ball: ball seeds among the pre-labels (phase 2), None for none.
+        pilot: the phase 2 pilot, None for none.
     """
 
     name: str
@@ -132,6 +187,8 @@ class SoccerTrackLabelsConfig:
     min_steps: int
     out_dir: Path
     results_dir: Path
+    ball: BallSeeds | None = None
+    pilot: Pilot | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> SoccerTrackLabelsConfig:
@@ -150,6 +207,8 @@ class SoccerTrackLabelsConfig:
             min_steps=int(s["min_steps"]),
             out_dir=Path(s["out_dir"]),
             results_dir=Path(s["results_dir"]),
+            ball=None if s.get("ball") is None else BallSeeds.from_dict(s["ball"]),
+            pilot=None if s.get("pilot") is None else Pilot.from_dict(s["pilot"]),
         )
         if cfg.every < 1 or cfg.min_boxes < 0 or cfg.min_steps < 1:
             raise ValueError("soccertrack_labels: every and min_steps at least 1, min_boxes >= 0")
@@ -167,6 +226,10 @@ class SoccerTrackLabelsConfig:
         for split in SPLITS:
             if not any(m.split == split for m in cfg.matches):
                 raise ValueError(f"soccertrack_labels.matches: no match in {split}")
+        if cfg.ball is not None and "ball" not in cfg.classes:
+            raise ValueError("soccertrack_labels: ball seeds need a class named ball")
+        if cfg.pilot is not None and cfg.pilot.match not in names:
+            raise ValueError(f"pilot.match: {cfg.pilot.match} is not one of the matches")
         if cfg.ignore_class is not None:
             if cfg.ignore_class in cfg.classes:
                 raise ValueError(f"ignore.name: {cfg.ignore_class!r} is one of the classes")
@@ -203,6 +266,17 @@ class SoccerTrackLabelsConfig:
         """Every pre-label box with its MOT and GSR origin, role and side
         (``DERIVED_COLUMNS``): the team or kit classifier's labels."""
         return self.out_dir / "derived.parquet"
+
+    @property
+    def ball_seeds(self) -> Path:
+        """The ball seeds with the ball position they come from (``SEED_COLUMNS``)."""
+        return self.out_dir / "ball_seeds.parquet"
+
+    @property
+    def pilot_dir(self) -> Path:
+        """The pilot: ``images/`` to upload, ``prelabels.json`` for them, and where the
+        export of the corrected pilot is expected, ``corrected.json``."""
+        return self.out_dir / "pilot"
 
     @property
     def checks(self) -> Path:
@@ -381,22 +455,98 @@ def match_labels(
     return MatchLabels(boxes, checks, problems)
 
 
-def attach_attributes(
-    coco: Mapping[str, Any], boxes: pd.DataFrame, columns: Sequence[str]
-) -> dict[str, Any]:
-    """The COCO dict of ``bfcv.dataset.coco_dict`` with each annotation given an
-    ``attributes`` dict of the named columns, which CVAT reads as attributes.
+def load_ball(path: Path) -> pd.DataFrame:
+    """A half's ball file as ``frame_idx, ball_x_m, ball_y_m, status``, one row per video
+    frame, positions moved to the corner origin (the file has the centre origin, as GSR).
 
-    ``boxes`` must be in the order ``coco_dict`` wrote them: grouped by image in the
-    order of the frame list, file order inside an image.
+    Raises:
+        ValueError: if the file says its y is flipped, or its rows are not frames 1 to n.
     """
-    annotations = coco["annotations"]
-    if len(annotations) != len(boxes):
-        raise ValueError(f"{len(annotations)} annotations against {len(boxes)} boxes")
-    rows = boxes[list(columns)].to_dict("records")
-    out = dict(coco)
-    out["annotations"] = [
-        {**a, "attributes": {k: (v.item() if hasattr(v, "item") else v) for k, v in r.items()}}
-        for a, r in zip(annotations, rows, strict=True)
-    ]
-    return out
+    with np.load(path, allow_pickle=False) as z:
+        if bool(z["y_flipped"]):
+            raise ValueError(f"{path}: y is flipped; GSR's y is not")
+        frame = np.asarray(z["frame"], dtype=np.int64)
+        if not np.array_equal(frame, np.arange(1, len(frame) + 1)):
+            raise ValueError(f"{path}: rows are not video frames 1 to {len(frame)}")
+        return pd.DataFrame(
+            {
+                "frame_idx": frame,
+                "ball_x_m": np.asarray(z["x"], dtype=np.float64) + CENTRE_M[0],
+                "ball_y_m": np.asarray(z["y"], dtype=np.float64) + CENTRE_M[1],
+                "status": np.asarray(z["status"], dtype=np.int64),
+            }
+        )
+
+
+def ball_seed_boxes(
+    ball: pd.DataFrame,
+    persons: pd.DataFrame,
+    to_video: Callable[[np.ndarray], np.ndarray],
+    seeds: BallSeeds,
+    size_px: tuple[int, int],
+) -> pd.DataFrame:
+    """One seed box per frame of ``persons`` where the ball's position falls in the image.
+
+    The box is square, its bottom centre at the ball's position taken into the image (right
+    for a ball on the ground, off for one in the air), its side ``seeds.size_ratio`` times
+    the median height of the ``seeds.nearest`` person boxes with the nearest feet, at
+    least ``seeds.min_px``, clipped to the image.
+
+    Args:
+        ball: ``load_ball`` rows.
+        persons: the frame's person boxes: ``frame_idx`` and pixel corners.
+        to_video: (n, 2) pitch metres (corner origin) to (n, 2) video pixels.
+        size_px: ``(width, height)`` of the video.
+
+    Returns:
+        ``frame_idx, ball_x_m, ball_y_m, status, x1_px, y1_px, x2_px, y2_px``.
+    """
+    width, height = size_px
+    frames = sorted(int(f) for f in persons["frame_idx"].unique())
+    rows = ball.set_index("frame_idx").reindex(frames).dropna(subset=["ball_x_m", "ball_y_m"])
+    if rows.empty:
+        return pd.DataFrame(columns=SEED_COLUMNS[3:7] + SEED_COLUMNS[8:])
+    px = to_video(rows[["ball_x_m", "ball_y_m"]].to_numpy(float))
+    by_frame = {f: g for f, g in persons.groupby("frame_idx")}
+    out = []
+    for (frame, r), (u, v) in zip(rows.iterrows(), px, strict=True):
+        if not (0 <= u < width and 0 <= v < height):
+            continue
+        own = by_frame[frame]
+        feet_u = ((own["x1_px"] + own["x2_px"]) / 2).to_numpy(float)
+        feet_v = own["y2_px"].to_numpy(float)
+        near = np.argsort(np.hypot(feet_u - u, feet_v - v))[: seeds.nearest]
+        h = float(np.median((own["y2_px"] - own["y1_px"]).to_numpy(float)[near]))
+        side = max(seeds.min_px, seeds.size_ratio * h)
+        out.append(
+            (
+                int(frame), float(r["ball_x_m"]), float(r["ball_y_m"]), int(r["status"]),
+                max(0.0, u - side / 2), max(0.0, v - side),
+                min(float(width), u + side / 2), min(float(height), v),
+            )
+        )  # fmt: skip
+    return pd.DataFrame(out, columns=SEED_COLUMNS[3:7] + SEED_COLUMNS[8:])
+
+
+def pilot_frames(frames: pd.DataFrame, pilot: Pilot) -> pd.DataFrame:
+    """The pilot's rows of the frame list: an even cut of the match's frames in frame
+    order (``bfcv.dataset.even_cut``)."""
+    own = frames[frames["match"] == pilot.match].sort_values("frame_idx")
+    keep = even_cut(len(own), pilot.frames, pilot.seed)
+    return own.iloc[keep].reset_index(drop=True)
+
+
+def class_changes(
+    prelabels: pd.DataFrame, corrected: pd.DataFrame, classes: Sequence[str]
+) -> dict[str, dict[str, int]]:
+    """``bfcv.dataset.label_changes`` per class: what the correction kept, moved, added
+    and removed of each class (a box whose class changed counts as removed and added)."""
+    return {
+        c: label_changes(
+            prelabels[prelabels["class"] == c],
+            corrected[corrected["class"] == c],
+            match_iou=0.5,
+            same_iou=0.9,
+        )
+        for c in classes
+    }

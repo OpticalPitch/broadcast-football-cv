@@ -16,10 +16,15 @@ from bfcv import cli
 from bfcv.eval.results import Revision
 from bfcv.soccertrack_labels import (
     DERIVED_COLUMNS,
+    BallSeeds,
+    Pilot,
     SoccerTrackLabelsConfig,
-    attach_attributes,
+    ball_seed_boxes,
+    class_changes,
+    load_ball,
     match_labels,
     motion_ties,
+    pilot_frames,
 )
 from bfcv.soccertrack_positions import GSR_COLUMNS
 
@@ -169,16 +174,6 @@ def test_a_track_that_changes_side_or_is_left_untied_stops_the_set() -> None:
     assert found.checks["tied_share"] == pytest.approx(4 / 5)
 
 
-def test_attributes_follow_the_annotations_in_order() -> None:
-    coco = {"images": [], "categories": [], "annotations": [{"id": 1}, {"id": 2}]}
-    boxes = pd.DataFrame({"side": ["left", "right"], "mot_track": np.array([3, 4])})
-    out = attach_attributes(coco, boxes, ["side", "mot_track"])
-    assert out["annotations"][1] == {"id": 2, "attributes": {"side": "right", "mot_track": 4}}
-    assert "attributes" not in coco["annotations"][0]  # the input is left alone
-    with pytest.raises(ValueError, match="2 annotations against 1 boxes"):
-        attach_attributes(coco, boxes.head(1), ["side"])
-
-
 def _gsr_json(frames: range) -> dict[str, Any]:
     images, annotations = [], []
     for f in frames:
@@ -201,6 +196,22 @@ def _write_video(path: Path, n_frames: int, size: tuple[int, int]) -> None:
     for i in range(n_frames):
         writer.write(np.full((size[1], size[0], 3), 3 * i + 10, dtype=np.uint8))
     writer.release()
+
+
+def _write_ball(path: Path, n_frames: int, flipped: bool = False) -> None:
+    """A ball at the pitch position (corner origin) of GSR track 1 on every frame, stored
+    from the centre as the dataset stores it; NaN on frame 1."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    xy = np.array([_xy(1, f) for f in range(1, n_frames + 1)])
+    xy[0] = np.nan
+    np.savez(
+        path,
+        frame=np.arange(1, n_frames + 1),
+        x=xy[:, 0] - 52.5,
+        y=xy[:, 1] - 34.0,
+        status=np.ones(n_frames, dtype=np.int64),
+        y_flipped=np.bool_(flipped),
+    )
 
 
 def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -227,7 +238,10 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
              "video": "half.avi", "gsr": "gsr.json", "mot": "mot/clip.txt",
              "intrinsics": "raw/intrinsics.npz", "homography": "raw/h.npy"}
         )  # fmt: skip
+        _write_ball(match / "ball" / f"{name}_1st_ball.npz", 60)
     s = raw["soccertrack_labels"]
+    s.pop("ball")
+    s.pop("pilot")
     s |= {"matches": entries, "every": 5, "min_boxes": 4, "min_steps": 5}
     s |= {"out_dir": "out/st2_labels", "results_dir": "out/eval"}
     monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
@@ -258,11 +272,7 @@ def test_run_writes_the_a6_layout_and_eval_its_checks(
     ]  # fmt: skip
     assert len(coco["images"]) == 8 and len(coco["annotations"]) == 8 * 4
     derived = pd.read_parquet(out / "derived.parquet")
-    first = coco["annotations"][0]
-    row = derived[derived["split"] == "valid"].iloc[0]
-    assert first["attributes"] == {
-        "side": row["side"], "mot_track": int(row["mot_track"]), "gsr_track": int(row["gsr_track"]),
-    }  # fmt: skip
+    assert all("attributes" not in a for a in coco["annotations"])
     assert set(zip(derived["gsr_track"], derived["role"], derived["side"], strict=True)) == {
         (t, role, side) for t, (role, side) in TRACKS.items()
     }
@@ -298,3 +308,105 @@ def test_nothing_is_written_when_a_match_fails_its_ties(
     assert "900002: GSR tracks with more than one role or side: [2]" in err
     assert "no labels written" in err
     assert not (tmp_path / "out" / "st2_labels").exists()
+
+
+def test_the_ball_file_moves_to_the_corner_origin(tmp_path: Path) -> None:
+    _write_ball(tmp_path / "b.npz", 5)
+    ball = load_ball(tmp_path / "b.npz")
+    assert ball["frame_idx"].tolist() == [1, 2, 3, 4, 5]
+    assert ball.loc[1, ["ball_x_m", "ball_y_m"]].tolist() == pytest.approx(list(_xy(1, 2)))
+    assert np.isnan(ball.loc[0, "ball_x_m"])
+    _write_ball(tmp_path / "f.npz", 5, flipped=True)
+    with pytest.raises(ValueError, match="flipped"):
+        load_ball(tmp_path / "f.npz")
+
+
+def test_a_seed_sits_on_the_ground_point_sized_by_the_nearest_players() -> None:
+    ball = pd.DataFrame(
+        {"frame_idx": [4, 9, 14], "ball_x_m": [20.0, 200.0, np.nan], "ball_y_m": [10.0, 10.0, 5.0],
+         "status": [1, 2, 3]}
+    )  # fmt: skip
+    persons = pd.DataFrame(
+        {"frame_idx": [4, 4, 4, 4, 9, 14],
+         "x1_px": [190.0, 210.0, 180.0, 900.0, 0.0, 0.0],
+         "y1_px": [60.0, 70.0, 50.0, 0.0, 0.0, 0.0],
+         "x2_px": [200.0, 220.0, 190.0, 910.0, 8.0, 8.0],
+         "y2_px": [100.0, 110.0, 100.0, 400.0, 40.0, 40.0]}
+    )  # fmt: skip
+    seeds = BallSeeds("b.npz", size_ratio=0.125, nearest=3, min_px=4)
+    found = ball_seed_boxes(ball, persons, lambda xy: np.asarray(xy) * 10, seeds, (1000, 500))
+    # Frame 9's ball falls outside the image, frame 14 has none. Frame 4: the ground point
+    # (200, 100), the three nearest players 40, 40 and 50 px high: a 5 px box above it.
+    assert found["frame_idx"].tolist() == [4]
+    row = found.iloc[0]
+    assert [row.x1_px, row.y1_px, row.x2_px, row.y2_px] == pytest.approx([197.5, 95, 202.5, 100])
+    assert (row.status, row.ball_x_m) == (1, 20.0)
+    small = BallSeeds("b.npz", size_ratio=0.01, nearest=3, min_px=4)
+    row = ball_seed_boxes(ball, persons, lambda xy: np.asarray(xy) * 10, small, (1000, 500)).iloc[0]
+    assert row.x2_px - row.x1_px == pytest.approx(4)
+
+
+def test_the_pilot_is_an_even_cut_of_one_match_in_frame_order() -> None:
+    frames = pd.DataFrame(
+        {"match": ["a"] * 20 + ["b"] * 20, "frame_idx": list(range(20, 0, -1)) * 2,
+         "image": [f"{m}{i}" for m in "ab" for i in range(20)]}
+    )  # fmt: skip
+    pilot = pilot_frames(frames, Pilot("b", 5, 0))
+    assert len(pilot) == 5 and (pilot["match"] == "b").all()
+    assert pilot["frame_idx"].is_monotonic_increasing
+    assert len(pilot_frames(frames, Pilot("a", 50, 0))) == 20
+
+
+def test_class_changes_count_what_the_correction_did_per_class() -> None:
+    cols = ["split", "image", "class", "x1_px", "y1_px", "x2_px", "y2_px"]
+    before = pd.DataFrame(
+        [["train", "i", "player", 0, 0, 10, 40], ["train", "i", "ball", 50, 50, 55, 55]],
+        columns=cols,
+    )
+    after = pd.DataFrame(
+        [["train", "i", "player", 0, 0, 10, 40], ["train", "i", "referee", 80, 0, 90, 40]],
+        columns=cols,
+    )
+    changes = class_changes(before, after, ["player", "referee", "ball"])
+    assert changes["player"]["kept"] == 1
+    assert changes["referee"]["added"] == 1 and changes["ball"]["removed"] == 1
+
+
+def test_the_pilot_with_ball_seeds_is_written_and_its_export_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = _synthetic(tmp_path, monkeypatch)
+    s = raw["soccertrack_labels"]
+    s["ball"] = {"file": "ball/{match}_{half}_ball.npz", "size_ratio": 0.125, "nearest": 3,
+                 "min_px": 4}  # fmt: skip
+    s["pilot"] = {"match": "900001", "frames": 3, "seed": 0}
+    cfg = SoccerTrackLabelsConfig.from_dict("st2_labels", raw)
+    assert cli._run_soccertrack_labels(cfg) == 0
+    out = tmp_path / "out" / "st2_labels"
+    seeds = pd.read_parquet(out / "ball_seeds.parquet")
+    assert len(seeds) == 3 * 8 and (seeds["class"] == "ball").all()
+    checks = json.loads((out / "checks.json").read_text())["900001"]
+    assert checks["ball_seeds"] == 8 and checks["seed_px_on_players_median"] < 0.01
+    prelabels = pd.read_parquet(out / "prelabels.parquet")
+    first = prelabels[prelabels["image"] == prelabels["image"].iloc[0]]
+    assert first["class"].tolist() == ["player", "player", "goalkeeper", "player", "ball"]
+
+    images = sorted(p.name for p in (out / "pilot" / "images").iterdir())
+    coco = json.loads((out / "pilot" / "prelabels.json").read_text())
+    assert len(images) == 3 and sorted(i["file_name"] for i in coco["images"]) == images
+    assert len(coco["annotations"]) == 3 * 5
+
+    # The owner's export: one ball deleted, a referee added, everything else kept.
+    ball_id = next(c["id"] for c in coco["categories"] if c["name"] == "ball")
+    referee_id = next(c["id"] for c in coco["categories"] if c["name"] == "referee")
+    gone = next(a for a in coco["annotations"] if a["category_id"] == ball_id)
+    coco["annotations"] = [a for a in coco["annotations"] if a is not gone] + [
+        {"id": 999, "image_id": gone["image_id"], "category_id": referee_id,
+         "bbox": [10.0, 10.0, 8.0, 30.0], "area": 240.0, "iscrowd": 0}
+    ]  # fmt: skip
+    (out / "pilot" / "corrected.json").write_text(json.dumps(coco))
+    assert cli._eval_soccertrack_labels(cfg) == 0
+    results = pd.read_parquet(tmp_path / "out" / "eval" / f"st2_labels__{'c' * 12}.parquet")
+    value = results[results["variant"] == "pilot"].set_index("metric")["value"]
+    assert value["frames"] == 3 and value["player_kept"] == 9 and value["goalkeeper_kept"] == 3
+    assert (value["ball_kept"], value["ball_removed"], value["referee_added"]) == (2, 1, 1)

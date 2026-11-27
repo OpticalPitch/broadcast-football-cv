@@ -118,7 +118,16 @@ soccertrack_labels:
     size_ratio: 0.125  # box side over the height of the nearest players: 0.22 m against 1.75 m
     nearest: 3  # MOT boxes with the nearest feet set that height
     min_px: 4  # the smallest box side
-  pilot:  # the phase 2 pilot (labelling plan): 50 frames of 117093, an even cut as in A6
-    match: "117093"
-    frames: 50
-    seed: 0
+  pilots:  # the phase 2 pilots (labelling plan); each in out_dir/<name>/, its own eval variant
+    - name: pilot  # the first: 50 frames of 117093, an even cut as in A6
+      match: "117093"
+      frames: 50
+      cut: even
+      seed: 0
+    # The second (2026-11-27, owner: "Weg 2, bereite den zweiten Piloten mit Tracks vor"):
+    # referees as CVAT tracks over consecutive frames, 1 s apart.
+    - name: pilot_tracks
+      match: "118575"
+      frames: 50
+      cut: run  # consecutive labelled frames from start_frame on
+      start_frame: 8376  # the middle 50 of its 240: video frames 8376 to 9601

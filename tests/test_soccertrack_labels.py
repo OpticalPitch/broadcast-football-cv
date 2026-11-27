@@ -25,6 +25,7 @@ from bfcv.soccertrack_labels import (
     match_labels,
     motion_ties,
     pilot_frames,
+    track_counts,
 )
 from bfcv.soccertrack_positions import GSR_COLUMNS
 
@@ -241,7 +242,7 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
         _write_ball(match / "ball" / f"{name}_1st_ball.npz", 60)
     s = raw["soccertrack_labels"]
     s.pop("ball")
-    s.pop("pilot")
+    s.pop("pilots")
     s |= {"matches": entries, "every": 5, "min_boxes": 4, "min_steps": 5}
     s |= {"out_dir": "out/st2_labels", "results_dir": "out/eval"}
     monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
@@ -351,10 +352,45 @@ def test_the_pilot_is_an_even_cut_of_one_match_in_frame_order() -> None:
         {"match": ["a"] * 20 + ["b"] * 20, "frame_idx": list(range(20, 0, -1)) * 2,
          "image": [f"{m}{i}" for m in "ab" for i in range(20)]}
     )  # fmt: skip
-    pilot = pilot_frames(frames, Pilot("b", 5, 0))
+    pilot = pilot_frames(frames, Pilot("pilot", "b", 5))
     assert len(pilot) == 5 and (pilot["match"] == "b").all()
     assert pilot["frame_idx"].is_monotonic_increasing
-    assert len(pilot_frames(frames, Pilot("a", 50, 0))) == 20
+    assert len(pilot_frames(frames, Pilot("pilot", "a", 50))) == 20
+
+
+def test_a_run_pilot_takes_consecutive_frames_from_its_start() -> None:
+    frames = pd.DataFrame(
+        {"match": ["a"] * 10, "frame_idx": [1 + 25 * i for i in range(10)][::-1],
+         "image": [f"a{i}" for i in range(10)]}
+    )  # fmt: skip
+    run = Pilot.from_dict({"name": "pilot_tracks", "match": "a", "frames": 4, "cut": "run",
+                           "start_frame": 76})  # fmt: skip
+    assert pilot_frames(frames, run)["frame_idx"].tolist() == [76, 101, 126, 151]
+    with pytest.raises(ValueError, match="not a labelled frame"):
+        pilot_frames(frames, Pilot("p", "a", 4, cut="run", start_frame=77))
+    with pytest.raises(ValueError, match="only 2"):
+        pilot_frames(frames, Pilot("p", "a", 4, cut="run", start_frame=201))
+    with pytest.raises(ValueError, match="start_frame"):
+        Pilot.from_dict({"match": "a", "frames": 4, "cut": "run"})
+    with pytest.raises(ValueError, match="name"):
+        Pilot.from_dict({"name": "../x", "match": "a", "frames": 4})
+
+
+def test_track_counts_read_cvat_track_attributes() -> None:
+    coco = {
+        "categories": [{"id": 1, "name": "player"}, {"id": 3, "name": "referee"}],
+        "annotations": [
+            {"category_id": 3, "attributes": {"track_id": 0, "keyframe": True}},
+            {"category_id": 3, "attributes": {"track_id": 0, "keyframe": False}},
+            {"category_id": 3, "attributes": {"track_id": 1, "keyframe": True}},
+            {"category_id": 1, "attributes": {"occluded": False}},
+        ],
+    }
+    counts = track_counts(coco, ["player", "referee"])
+    assert (counts["referee_tracks"], counts["referee_track_keyframes"]) == (2, 2)
+    assert (counts["referee_track_boxes"], counts["player_tracks"]) == (3, 0)
+    coco["annotations"] = coco["annotations"][3:]
+    assert track_counts(coco, ["player", "referee"]) == {}
 
 
 def test_class_changes_count_what_the_correction_did_per_class() -> None:

@@ -13,7 +13,7 @@ soccertrack_seeds:
     file: rf-detr-medium.pth
     sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8  # as l1_rfdetr_medium
   resolution: null  # the checkpoint's own, 576
-  device: cpu
+  device: mps  # Apple GPU: 0.32 s per frame against 1.47 on CPU, same boxes on the frames timed; seeds need no bit-exact rerun
   tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}  # the tiles arm of A5 step 1
   score_floor: 0.1  # boxes kept from here; st2_labels' thresholds pick from them
   out_dir: outputs/st2_seeds

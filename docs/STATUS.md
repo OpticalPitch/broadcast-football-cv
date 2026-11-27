@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-27 (SoccerTrack v2: the nine other matches fetched, step 0 for all ten read, 117093's offset *d* = 0 decided), on `main` after `29ddf1e`, with the branches `docs/soccertrack-step-0-matches` and `feat/soccertrack-labels-phase-1`.
+Updated 2026-11-27 (SoccerTrack v2: the nine other matches fetched, step 0 for all ten read, 117093's offset *d* = 0 decided, phase 1 run, phase 2 pilot labelled), on `main` after `29ddf1e`, with the branches `docs/soccertrack-step-0-matches` and `feat/soccertrack-labels-phase-1`.
 
 This page only points. The plans hold every definition, number and decision: `docs/plans/project1-pitch-control-plan.md` (P1 below), `docs/plans/project2-touch-detection-plan.md` (P2), `docs/plans/product-e1-match-plan.md` (E1 plan), and the licence inventory `docs/licensing.md`. If this page and a plan disagree, the plan is right and this page is out of date.
 
@@ -59,7 +59,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 
 1. ~~Settle the training footage~~: done 2026-11-25, SoccerTrack v2.
 2. ~~Run SoccerTrack v2 step 1~~: steps 1 to 3b run, inventory read and the dataset's split taken (2026-11-26). Step 3c (teams by track) run: no better. Step 3d run: k = 2 helps, the goalkeeper rule never fired (no trained goalkeeper class). Step 3e (goalkeepers by position) worse. Decided 2026-11-26: teams from GSR for Pitch Control (0.030 per grid point); teams and goalkeepers go into the labelling plan.
-3. ~~Write the one labelling plan on SoccerTrack v2~~: decided 2026-11-26, `docs/plans/labelling-plan-soccertrack.md`. Phase 0 done 2026-11-27 (fetched, step 0 for all ten); phase 1 run 2026-11-27 (`st2_labels`: 2,398 frames, 52,756 player and goalkeeper boxes, every tie checked); the phase 2 pilot prepared 2026-11-27 (50 frames of 117093 with ball seeds, runbook `docs/soccertrack-labelling.md`); next: the pilot in CVAT and the clicks on the train and val matches (owner). It covered what exists, what is missing (ball boxes, person boxes outside the MOT frames, a goalkeeper class, team or kit labels from GSR's sides, touches), the split by match.
+3. ~~Write the one labelling plan on SoccerTrack v2~~: decided 2026-11-26, `docs/plans/labelling-plan-soccertrack.md`. Phase 0 done 2026-11-27 (fetched, step 0 for all ten); phase 1 run 2026-11-27 (`st2_labels`: 2,398 frames, 52,756 player and goalkeeper boxes, every tie checked); the phase 2 pilot labelled 2026-11-27 (50 frames of 117093, about 56 seconds per frame, so about 37 hours for phase 2 against the estimate of 13 to 20; MOT persons kept as they are, three referees per frame added, the ball seeds a hint only); next: the owner's decision on how phase 2 goes on, and the clicks on the train and val matches (owner). It covered what exists, what is missing (ball boxes, person boxes outside the MOT frames, a goalkeeper class, team or kit labels from GSR's sides, touches), the split by match.
 4. Label what is missing, then retrain in this order: detector with the ball, touch models; calibration measured on the fixed rig before a segmenter is retrained.
 5. The chain end to end on a held-out SoccerTrack v2 match against its ground truth (M4).
 

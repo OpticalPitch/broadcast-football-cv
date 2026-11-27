@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-27 (SoccerTrack v2: the nine other matches fetched, step 0 for all ten read, 117093's offset *d* = 0 decided, phase 1 run, phase 2 pilot labelled), on `main` after `29ddf1e`, with the branches `docs/soccertrack-step-0-matches` and `feat/soccertrack-labels-phase-1`.
+Updated 2026-11-27 (SoccerTrack v2: the nine other matches fetched, step 0 for all ten read, 117093's offset *d* = 0 decided, phase 1 run, phase 2 pilot labelled, a second pilot with tracks prepared, D1 demo proposed), on `main` after `29ddf1e`, with the branches `docs/soccertrack-step-0-matches` and `feat/soccertrack-labels-phase-1`.
 
 This page only points. The plans hold every definition, number and decision: `docs/plans/project1-pitch-control-plan.md` (P1 below), `docs/plans/project2-touch-detection-plan.md` (P2), `docs/plans/product-e1-match-plan.md` (E1 plan), and the licence inventory `docs/licensing.md`. If this page and a plan disagree, the plan is right and this page is out of date.
 
@@ -49,6 +49,8 @@ None of these needs a build to be answered first; each needs a decision on what 
 ## Waiting for the owner
 
 - SoccerTrack v2: phase 0 done 2026-11-27 (nine matches fetched, step 0 for all ten; 117093's MOT offset is *d* = 0, not step 1b's 1, owner 2026-11-27); step 4 on 117093 run (2026-11-26): no keypoint-only calibration reaches the bound against GSR; the owner's clicked marks agree with the keypoints (2.6 px) and put GSR about 2.5 m off in the middle, so a keypoint calibration is good to about 0.8 m against the picture. Owner 2026-11-26: step 4's bound against clicks (held-out marks, median at most 1.0 m); on 117093 alone 1.02 m (keypoints), informative; next: the train and val matches clicked (st2_marks_<match> configs); the follow-cam clips (use not decided); the consent scope stays UNVERIFIED, the authors not asked for now (owner, 2026-11-26).
+- D1, a demo on SoccerTrack v2 (P1, D1, proposed 2026-11-27): Pitch Control from the ground truth on the set pieces of one match, to check demand before the labelling hours go in; match, numbers shown, form, showing it outside (consent scope UNVERIFIED) and the demand check are the owner's.
+- SoccerTrack v2 phase 2: the second pilot (50 consecutive frames of 118575, referees as CVAT tracks) prepared 2026-11-27, waiting for the owner's labelling and minutes.
 - Whether broadcast stays a product goal at all, given that it has no training source now.
 - E1: which match; 25 fps and 520 frames *(proposed)*; the rule for a dead ball in a close-up (blocks task 5 part 2).
 - L1 calibration, next arm: definitions and bounds of the round on real drawn lines.
@@ -63,7 +65,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 4. Label what is missing, then retrain in this order: detector with the ball, touch models; calibration measured on the fixed rig before a segmenter is retrained.
 5. The chain end to end on a held-out SoccerTrack v2 match against its ground truth (M4).
 
-Alongside, as decisions only: A4 and what the product promises.
+Alongside, as decisions only: A4 and what the product promises. Alongside, proposed: D1, the demo on SoccerTrack v2 from the ground truth, before the labelling hours of steps 3 and 4.
 
 Parked until step 3 stands, proposed: new H, NB or ND variants, B6, and E1 (broadcast, research only now).
 

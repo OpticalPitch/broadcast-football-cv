@@ -1898,6 +1898,43 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 - **What it means for the open items, a reading and not a decision:** the one labelling plan (Training data item above) is written for SoccerTrack v2. Step 0 found on match 117093 per-frame positions, teams and pitch lines (GSR), person boxes on 5,976 frames (MOT), the ball in pitch coordinates, ball events (BAS, no corner class) and a fixed camera calibration; the other nine matches are not inventoried. So part of the labels exists, and what is missing (ball boxes in the image, person boxes outside the MOT frames, touches by frame and player) is for the labelling plan to count. A fixed rig is calibrated once per match, so the live line segmenter may matter less on this camera; that is for the Calibration item to measure, not assumed here.
 - **Handling:** as for the footage above, nothing is committed; showing it with attribution stays a later decision.
 
+## D1: demo on SoccerTrack v2, Pitch Control from the ground truth (proposed 2026-11-27)
+
+**Status: proposed, not decided, nothing built.** The owner asked on 2026-11-27 how far a first MVP for a test pilot is, and then: "ja, schreib die Vorführung in den Plan". Every value marked *(proposed)* waits for the owner.
+
+**Why:** to check demand before the labelling hours go in (phase 2 of the labelling plan about 20 to 37 hours by the first pilot, phase 3 not measured), and before the open value questions (A4 ranking not passed, first contact below its baseline) are settled. The demo shows prospective users what the output looks like on set pieces and asks what they would use it for. It is not a measurement of the pipeline and makes no product claim.
+
+**What it is, and is not:**
+
+- Positions and teams are the dataset's ground truth (GSR), not our detection, calibration or team stage. Pitch Control is our own model (`bfcv.pitch_control`, the settings of `l1_rfdetr_medium_a6` as in A5 step 3: grid 60 by 40, 5 m/s, reaction 0.7 s, sigma 0.45 s, players at rest) on those positions. Every page and video says so in plain words: "positions and teams from the SoccerTrack v2 annotations, not from our detection".
+- No detection, tracking, touches or ranking. A4's ranking is not passed and corners rank on no metric, so no set piece is called good or bad *(proposed)*.
+- A fixed panoramic camera over university-level amateur matches: what a club with a fixed camera could get, not broadcast. Broadcast has no training source (L1, owner decision 2026-11-25).
+
+**Input** *(proposed)*: match 132877, 1st half (train split, 4096 by 1084; step 0 read its offset, GSR timing and ties). Its extra 8-class file has 9 `CORNER KICK` events, which spares the corner rule of phase 3; free kicks from BAS. A train match, so the test matches 128057 and 132831 stay unseen. The 2nd half only after its GSR timing is checked as in step 0.
+
+**Per set piece** *(proposed)*: the window from the kick's frame (the event's frame) to 10 seconds later, as phase 3's windows.
+
+1. A top view of the pitch: the GSR players of both sides with their direction of travel, the ball from the dataset's ball file, and Pitch Control for the side taking the set piece (from the event's team, else by hand), every frame of the window.
+2. The panorama cut to the half of the set piece, with GSR's image boxes drawn, checked by eye on each window (132877's are not flagged in step 0; 117092's are off).
+3. One short video per set piece with both side by side, and one page listing the set pieces.
+4. Numbers shown: the share of the penalty box each side controls at the kick and its course over the window, described and marked "not validated", or no numbers at all *(owner decision)*.
+
+**How it is built** *(proposed)*: a run kind `panorama_demo` (`bfcv/soccertrack_demo.py`, own code on OpenCV, NumPy and the existing Pitch Control; drawing from `bfcv/demo/draw.py` where it fits) that writes the videos and the page under `outputs/<config>/`. No new dependency. The Streamlit demo stays as it is: it shows SoccerNet frames and is internal only (`docs/licensing.md`, streamlit row). Tests on synthetic data, as for the other SoccerTrack run kinds. Effort, an estimate: about a day of the assistant's work, no labelling by the owner.
+
+**Licence, and showing it outside** *(owner decisions)*:
+
+- CC BY 4.0: attribution on every video and page (dataset, authors, link, licence, and the note "modified: Pitch Control and boxes drawn").
+- The players' consent covers recording for research; whether showing their images to prospective customers is covered is not stated (consent scope UNVERIFIED, `docs/licensing.md`). Options: (a) top view only in anything sent, no video frames, so no person is shown *(proposed)*; (b) panorama frames only shown live, never handed out; (c) ask the authors first (the labelling plan's decision 8 said not for now).
+- No SoccerNet material anywhere (licence rules).
+
+**The demand check** *(owner)*: who is shown it (for example coaches or analysts of clubs with a fixed camera), how many conversations, the questions (would you use this on set pieces, what is missing, which camera do you have, what would it be worth), and what counts as a signal to go on with the labelling. The values are the owner's; the result, including "no signal", is written here.
+
+**Tasks:**
+
+- [ ] D1: owner decisions (match and half, numbers shown, form, showing outside, the demand check)
+- [ ] D1: built and run on the decided match, looked at by the owner
+- [ ] D1: conversations held, the result written here
+
 ## Milestones
 
 - [x] **M1:** Step 0, Eval, A1. Penalty box fixed and measured. Reached with a limit: Step 0 and Eval done (thesis-grade statistics deferred by design), A1 built and measured, but its "done when" is not met (`pc_in_box` bias +0.21 against the GT-teams bound +0.097); the rest sits on the ball / attack direction side

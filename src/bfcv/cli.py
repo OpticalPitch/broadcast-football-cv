@@ -25,6 +25,7 @@ import yaml
 from bfcv import (
     soccertrack,
     soccertrack_calibration,
+    soccertrack_dataset,
     soccertrack_demo,
     soccertrack_labels,
     soccertrack_marks,
@@ -177,13 +178,14 @@ from bfcv.shots import (
 )
 from bfcv.soccertrack import PanoramaDetectionConfig
 from bfcv.soccertrack_calibration import PanoramaCalibrationConfig
+from bfcv.soccertrack_dataset import SoccerTrackDatasetConfig
 from bfcv.soccertrack_demo import PanoramaDemoConfig
 from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 from bfcv.soccertrack_marks import PanoramaMarksConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
 from bfcv.soccertrack_seeds import SeedDetectionConfig
 from bfcv.team import HsvKMeansConfig, fit_global_kmeans
-from bfcv.tiling import TileConfig, TiledDetector
+from bfcv.tiling import TileConfig, TiledDetector, tile_origins
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
 from bfcv.touch.attribution import (
@@ -503,6 +505,8 @@ def _run(config: str) -> int:
         return _run_panorama_demo(PanoramaDemoConfig.from_dict(path.stem, raw))
     if "soccertrack_seeds" in raw:
         return _run_soccertrack_seeds(SeedDetectionConfig.from_dict(path.stem, raw))
+    if "soccertrack_dataset" in raw:
+        return _run_soccertrack_dataset(SoccerTrackDatasetConfig.from_dict(path.stem, raw))
     if "panorama_detection" in raw:
         return _run_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:
@@ -5624,6 +5628,157 @@ def _ball_seeds(
     return pd.concat(parts, ignore_index=True)
 
 
+def _run_soccertrack_dataset(cfg: SoccerTrackDatasetConfig) -> int:
+    """Round R3's dataset: the corrected pilot exports of a ``soccertrack_labels`` config,
+    referees cleaned, cut into the detector's tiles in the layout a ``train:`` run reads,
+    the valid frames also whole with their ignore regions, one checksum over all."""
+    labels_path = REPO_ROOT / cfg.labels_config
+    labels = SoccerTrackLabelsConfig.from_dict(
+        labels_path.stem, yaml.safe_load(labels_path.read_text())
+    )
+    pilots = {p.name: p for p in labels.pilots}
+    unknown = sorted(set(cfg.train + cfg.valid) - set(pilots))
+    if unknown:
+        print(f"bfcv run: {cfg.labels_config} has no pilot {unknown[0]}", file=sys.stderr)
+        return 1
+    seeds = pd.read_parquet(REPO_ROOT / labels.prelabel_boxes)
+    seeds = seeds[seeds["class"] == "referee"]
+    out = REPO_ROOT / cfg.out_dir
+    frames_of: dict[str, pd.DataFrame] = {}
+    boxes_of: dict[str, pd.DataFrame] = {}
+    regions_of: dict[str, pd.DataFrame] = {}
+    cleaning: dict[str, dict[str, int]] = {}
+    for split, names in (("train", cfg.train), (soccertrack_dataset.SCORED_SPLIT, cfg.valid)):
+        frames_parts, box_parts, region_parts = [], [], []
+        for name in names:
+            folder = REPO_ROOT / labels.pilot_dir(pilots[name])
+            corrected = folder / "corrected.json"
+            if not corrected.is_file():
+                print(f"bfcv run: {corrected} is missing; export the task first", file=sys.stderr)
+                return 1
+            chosen = pd.read_parquet(folder / "frames.parquet")
+            if set(chosen["split"]) != {split}:
+                print(f"bfcv run: pilot {name} is not of the {split} split", file=sys.stderr)
+                return 1
+            try:
+                found, notes = import_corrected(
+                    json.loads(corrected.read_text()), chosen, labels.classes, labels.ignore_class
+                )
+            except (KeyError, ValueError) as e:
+                print(f"bfcv run: {corrected}: {e}", file=sys.stderr)
+                return 1
+            for note in notes:
+                print(f"  note ({name}): {note}")
+            is_region = found["class"] == labels.ignore_class
+            if split == "train" and is_region.any():
+                print(f"bfcv run: pilot {name} is train and has ignore regions", file=sys.stderr)
+                return 1
+            kept, counts = soccertrack_dataset.clean_referees(
+                found[~is_region],
+                seeds[seeds["image"].isin(set(chosen["image"]))],
+                cfg.referee_merge_iou,
+                cfg.referee_inside_share,
+                cfg.seed_tol_px,
+            )
+            cleaning[name] = counts
+            print(
+                f"  {name}: {len(chosen)} frames, {len(kept)} boxes, "
+                f"{int(is_region.sum())} ignore regions; dropped {counts}",
+                flush=True,
+            )
+            frames_parts.append(chosen)
+            box_parts.append(kept)
+            region_parts.append(found[is_region])
+        frames_of[split] = pd.concat(frames_parts, ignore_index=True)
+        boxes_of[split] = pd.concat(box_parts, ignore_index=True)
+        regions_of[split] = pd.concat(region_parts, ignore_index=True)
+
+    for sub in ("train", soccertrack_dataset.SCORED_SPLIT, "frames", "ignore"):
+        if (out / sub).exists():
+            shutil.rmtree(out / sub)
+    tile_rows: list[dict[str, Any]] = []
+    labels_sha: dict[str, str] = {}
+    for split, frames in frames_of.items():
+        (out / split).mkdir(parents=True)
+        by_image = {n: g for n, g in boxes_of[split].groupby("image", sort=False)}
+        tiled: list[pd.DataFrame] = []
+        rows: list[dict[str, Any]] = []
+        for f in frames.itertuples(index=False):
+            source = REPO_ROOT / labels.out_dir / f.split / f.image
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != f.sha256:
+                print(f"bfcv run: {source} differs from its frame list", file=sys.stderr)
+                return 1
+            image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            own = by_image.get(f.image, pd.DataFrame(columns=BOX_COLUMNS))
+            origins = soccertrack_dataset.distinct_origins(
+                tile_origins(f.width_px, f.height_px, cfg.tile_px, cfg.overlap),
+                cfg.tile_px,
+                cfg.min_new,
+            )
+            for x0, y0 in origins:
+                x0, y0 = int(x0), int(y0)
+                name = soccertrack_dataset.tile_name(f.image, x0, y0)
+                crop = image[y0 : y0 + cfg.tile_px, x0 : x0 + cfg.tile_px]
+                ok, encoded = cv2.imencode(
+                    ".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, cfg.jpeg_quality]
+                )
+                if not ok:
+                    print(f"bfcv run: could not encode {name}", file=sys.stderr)
+                    return 1
+                (out / split / name).write_bytes(encoded.tobytes())
+                rows.append(
+                    {**f._asdict(), "image": name, "width_px": crop.shape[1],
+                     "height_px": crop.shape[0],
+                     "sha256": hashlib.sha256(encoded.tobytes()).hexdigest(),
+                     "source": f.image, "tile_x": x0, "tile_y": y0}
+                )  # fmt: skip
+                part = soccertrack_dataset.tile_boxes(own, x0, y0, cfg.tile_px, cfg.min_visible)
+                tiled.append(part.assign(image=name))
+        tiles = pd.DataFrame(rows)
+        tile_rows += rows
+        coco = coco_dict(tiles, pd.concat(tiled, ignore_index=True), labels.classes)
+        text = json.dumps(coco)
+        (out / split / "_annotations.coco.json").write_text(text)
+        labels_sha[split] = hashlib.sha256(text.encode()).hexdigest()
+        print(f"  {split}: {len(tiles)} tiles, {len(coco['annotations'])} boxes", flush=True)
+
+    scored = soccertrack_dataset.SCORED_SPLIT
+    (REPO_ROOT / cfg.scored_frames).parent.mkdir(parents=True)
+    (REPO_ROOT / cfg.ignore).parent.mkdir(parents=True)
+    frames_of[scored].to_parquet(REPO_ROOT / cfg.scored_frames, index=False)
+    whole = json.dumps(coco_dict(frames_of[scored], boxes_of[scored], labels.classes))
+    regions = json.dumps(
+        coco_dict(frames_of[scored], regions_of[scored], (str(labels.ignore_class),))
+    )
+    (REPO_ROOT / cfg.scored_labels).write_text(whole)
+    (REPO_ROOT / cfg.ignore).write_text(regions)
+    labels_sha["frames_valid"] = hashlib.sha256(whole.encode()).hexdigest()
+    labels_sha["source_frames"] = frames_checksum(pd.concat(frames_of.values()))
+    ignore_sha = {scored: hashlib.sha256(regions.encode()).hexdigest()}
+    tiles_all = pd.DataFrame(tile_rows)
+    tiles_all.to_parquet(REPO_ROOT / cfg.tiles, index=False)
+    frames_sha = frames_checksum(tiles_all)
+    checksum = dataset_checksum(frames_sha, labels_sha, ignore_sha)
+    manifest = {
+        "config": cfg.name,
+        "labels_config": cfg.labels_config.as_posix(),
+        "train": list(cfg.train),
+        "valid": list(cfg.valid),
+        "classes": list(labels.classes),
+        "cleaning": cleaning,
+        "frames_sha256": frames_sha,
+        "labels_sha256": labels_sha,
+        "ignore_sha256": ignore_sha,
+        "dataset_sha256": checksum,
+        "split_frozen": cfg.split_frozen,
+    }
+    (REPO_ROOT / cfg.manifest).write_text(json.dumps(manifest, indent=2))
+    frozen = "" if cfg.split_frozen else " (split not frozen: no training run accepts it)"
+    print(f"dataset {cfg.out_dir}  sha256 {checksum}{frozen}")
+    return 0
+
+
 def _run_soccertrack_seeds(cfg: SeedDetectionConfig) -> int:
     """Phase 2 detector seeds: the released COCO RF-DETR on tiles of every labelled frame
     of a ``soccertrack_labels`` config; its ``person`` and ``sports ball`` boxes from the
@@ -6014,6 +6169,13 @@ def _eval(config: str) -> int:
     if "panorama_demo" in raw:
         print(
             f"bfcv eval: {config} is a demo (Project 1 plan, D1); nothing to score", file=sys.stderr
+        )
+        return 1
+    if "soccertrack_dataset" in raw:
+        print(
+            f"bfcv eval: {config} builds a dataset, checked as it is written; round R3 "
+            "scores the detectors on its valid frames",
+            file=sys.stderr,
         )
         return 1
     if "panorama_detection" in raw:

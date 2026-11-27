@@ -133,6 +133,24 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Ball seeds then:** 19 of 47 and 22 of 50 seeds lie within 10 px of the hand box's centre (before: 7 of 47 on 117093); 13 and 6 reach IoU 0.5 (before: 0). 24 to 101 of a match's 240 seeds were moved onto a detected ball.
 - **What the owner does with them:** a seed that sits on its referee or ball is kept as it is, not tightened; false ones are deleted; the missing referee (about one per frame) and a ball without a seed are drawn. The minutes of the first task say what this is worth.
 
+**The first task with seeds** (2026-11-27, `ref_118577`, exported by the owner; eval on 78bbd31, `outputs/eval/st2_labels__78bbd311cae2.parquet`, variant `ref_118577`):
+
+- **Minutes:** about 15 for the 80 frames, as the owner noted them: about 11 seconds per frame, against 47 in the second pilot. At this rate the rest of phase 2 (about 2,200 frames) would take 7 to 8 hours.
+- **Referees:** 160 seeds kept as they were (two per frame), 81 drawn (about one per frame, mostly the far assistant, small and missed by the detector), none deleted. 73 frames with three officials, 3 with two.
+- **Slips on 4 frames**, sent back to the owner to fix: three with two `referee` boxes on one official (a track laid over a seed), one with a `referee` seed on a player that was not deleted.
+- **Ball:** 12 of the 80 seeds good enough (11 kept, 1 moved), 68 dragged onto the ball: on this match the ball seeds help less than on the pilots.
+- **Players and goalkeepers:** 1,599 of 1,600 and 160 of 160 kept.
+- **CVAT's COCO export carries no track information:** tracks arrive as single boxes per frame, so keyframes cannot be counted.
+
+### Enough for a first detector: what is labelled, and what not (2026-11-27)
+
+The owner asked whether all matches must be labelled. Not for a first detector; the assistant's choice, under the owner's "mache das was am besten ist":
+
+- **Train:** the 500 frames of the pilots and the five `ref_<match>` tasks, from all seven train matches (about 11,000 player and 1,000 goalkeeper boxes from MOT, about 1,500 referees, 500 balls). The other 1,178 train frames are labelled only if the first detector's measurement shows a gap; then its own boxes seed them.
+- **Val and test, not to be skipped:** without them no number on the detector is honest. Every 2nd labelled frame of 118578 (val), 128057 and 132831 (test): 120 per match, 360 frames, as three more `pilots` entries (`val_118578`, `test_128057`, `test_132831`, cut `even`, seed 0). With the seeds, and with the `ignore` regions over the bench and the spectators, drawn once per task (the camera does not move).
+- **The owner's hours left:** the four `ref` tasks (about an hour) and val and test (about 1.2 hours and the ignore regions), about 2.5 hours, against 7 to 8 for all frames.
+- **Then:** the detector's training and its measurement are a disclosed round with its own entry; what it must reach is the owner's to set, before it runs.
+
 ### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest (superseded 2026-11-27)
 
 **Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.
@@ -189,6 +207,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
 - [x] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames (2026-11-27, results above)
 - [ ] Phase 2, with seeds: the five `ref_<match>` tasks labelled, the minutes per task written here
+- [ ] Phase 2, val and test: every 2nd frame of 118578, 128057 and 132831 labelled with ignore regions, the minutes written here
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

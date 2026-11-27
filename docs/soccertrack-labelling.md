@@ -97,3 +97,24 @@ Run every command from the repo root. SoccerTrack v2 is CC BY 4.0; nothing from 
    (with the task's match in place of 117092). The eval prints it as `variant` ref_<match>: per class what was kept, moved, added and removed. Send the minutes per task, the first before you start the second.
 
 117092 is the floodlit night match from two cameras (3840 by 1906): the fewest referee seeds (about 1 per frame) and the ball seeds farthest off. Starting with 118577 or 128058 gives the fairer first number.
+
+## Val and test: three tasks of 120 frames, with ignore regions
+
+Every 2nd labelled frame of the val match 118578 and the test matches 128057 and 132831, 2 seconds apart (labelling plan, "Enough for a first detector"). Same project, same steps as the `ref` tasks above (seeds included), with one more thing: the **ignore regions**.
+
+| Task name | Images | Pre-labels |
+|---|---|---|
+| `st2_val_118578` | `outputs/st2_labels/val_118578/images` | `val_118578/prelabels.json` |
+| `st2_test_128057` | `outputs/st2_labels/test_128057/images` | `test_128057/prelabels.json` |
+| `st2_test_132831` | `outputs/st2_labels/test_132831/images` | `test_132831/prelabels.json` |
+
+**Ignore regions, once per task, before the frames:** on frame 0, rectangle tool, label `ignore`, **Track**, and draw a box over each area with people who are not labelled: the bench and the staff beside the pitch, spectators, people on the track or behind the goals. Draw it generously; nothing on the pitch inside it. A track that is never moved stays where it is on every frame, and the camera does not move, so one box per area is enough for all 120 frames. Then the frames as in the `ref` tasks.
+
+Export and copy as there, with the task's folder:
+
+```
+cd ~/Dev/GitHub/OpticalPitch/broadcast-football-cv
+unzip -o ~/Downloads/st2_val_118578.zip -d /tmp/st2_val_118578
+cp /tmp/st2_val_118578/annotations/instances_default.json outputs/st2_labels/val_118578/corrected.json
+uv run bfcv eval st2_labels
+```

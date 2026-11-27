@@ -170,3 +170,21 @@ soccertrack_labels:
       frames: 80
       cut: run
       start_frame: 11001
+    # Val and test for the first detector (2026-11-27, owner: "reicht der aktuelle Stand noch
+    # nicht fuer das Modell?"; the assistant's choice under the owner's "mache das was am
+    # besten ist"): every 2nd labelled frame of each val and test match, 2 s apart.
+    - name: val_118578
+      match: "118578"
+      frames: 120
+      cut: even
+      seed: 0
+    - name: test_128057
+      match: "128057"
+      frames: 120
+      cut: even
+      seed: 0
+    - name: test_132831
+      match: "132831"
+      frames: 120
+      cut: even
+      seed: 0

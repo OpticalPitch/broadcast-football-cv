@@ -26,7 +26,7 @@ from bfcv.soccertrack_seeds import (
 
 REPO = cli.REPO_ROOT  # the real repo; tests point cli.REPO_ROOT at a temp folder
 RULE = DetectorSeeds(Path("d.parquet"), person_score=0.3, mot_iou=0.3, pitch_margin_m=4,
-                     ball_score=0.2, ball_radius_px=50)  # fmt: skip
+                     max_per_frame=3, ball_score=0.2, ball_radius_px=50)  # fmt: skip
 
 
 def _box(image: str, cls: str, x1: float, y1: float, x2: float, y2: float, score: float):
@@ -55,6 +55,12 @@ def test_a_referee_seed_is_a_free_person_on_or_beside_the_pitch() -> None:
     found = referee_seeds(persons, mot, to_pitch, RULE)
     assert found["image"].tolist() == ["a", "b"] and (found["class"] == "referee").all()
     assert found["x1_px"].tolist() == [300, 300]
+    capped = referee_seeds(
+        persons, mot, to_pitch, DetectorSeeds(**{**RULE.__dict__, "max_per_frame": 1})
+    )
+    assert capped["image"].tolist() == ["a", "b"]
+    many = pd.concat([persons.iloc[[1]]] * 5, ignore_index=True)
+    assert len(referee_seeds(many, mot, to_pitch, RULE)) == 3
     assert on_grown_pitch(np.array([[-3.9, 0.0], [109.0, 34.0], [50.0, 72.1]]), 4).tolist() == [
         True,
         True,
@@ -139,8 +145,8 @@ def test_the_seed_run_and_the_label_set_with_its_seeds(
 
     # The label set with the seeds: a referee seed per free person on the pitch.
     s["detector_seeds"] = {"detections": "out/st2_seeds/detections.parquet", "person_score": 0.3,
-                           "mot_iou": 0.3, "pitch_margin_m": 100, "ball_score": 0.2,
-                           "ball_radius_px": 5000}  # fmt: skip
+                           "mot_iou": 0.3, "pitch_margin_m": 100, "max_per_frame": 3,
+                           "ball_score": 0.2, "ball_radius_px": 5000}  # fmt: skip
     labels = SoccerTrackLabelsConfig.from_dict("st2_labels", raw)
     assert cli._run_soccertrack_labels(labels) == 0
     prelabels = pd.read_parquet(tmp_path / "out" / "st2_labels" / "prelabels.parquet")

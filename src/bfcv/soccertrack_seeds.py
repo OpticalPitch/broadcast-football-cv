@@ -100,6 +100,7 @@ class DetectorSeeds:
         person_score: a person box needs at least this score to seed a referee.
         mot_iou: and an IoU under this with every MOT box of the frame.
         pitch_margin_m: and its foot point on the pitch grown by this many metres.
+        max_per_frame: of those, the best-scoring this many per frame are kept.
         ball_score: a ball box needs at least this score to replace the dataset's seed.
         ball_radius_px: and its centre at most this far from the seed's centre.
     """
@@ -108,6 +109,7 @@ class DetectorSeeds:
     person_score: float
     mot_iou: float
     pitch_margin_m: float
+    max_per_frame: int
     ball_score: float
     ball_radius_px: float
 
@@ -118,11 +120,14 @@ class DetectorSeeds:
             person_score=float(d["person_score"]),
             mot_iou=float(d["mot_iou"]),
             pitch_margin_m=float(d["pitch_margin_m"]),
+            max_per_frame=int(d["max_per_frame"]),
             ball_score=float(d["ball_score"]),
             ball_radius_px=float(d["ball_radius_px"]),
         )
         if not (0 < s.mot_iou <= 1 and s.pitch_margin_m >= 0 and s.ball_radius_px > 0):
             raise ValueError("detector_seeds: mot_iou in (0, 1], margin >= 0, radius > 0")
+        if s.max_per_frame < 1:
+            raise ValueError("detector_seeds.max_per_frame must be at least 1")
         return s
 
 
@@ -170,7 +175,7 @@ def referee_seeds(
 ) -> pd.DataFrame:
     """The person boxes of one match that seed a referee: score at least
     ``person_score``, IoU under ``mot_iou`` with every MOT box of their frame, foot point on
-    the grown pitch.
+    the grown pitch; of those the best ``max_per_frame`` per frame.
 
     Args:
         persons: ``DETECTION_COLUMNS`` rows of class ``person``.
@@ -198,7 +203,9 @@ def referee_seeds(
     cand = cand[keep]
     feet = np.c_[(cand["x1_px"] + cand["x2_px"]) / 2, cand["y2_px"]]
     on = on_grown_pitch(to_pitch(feet), rule.pitch_margin_m) if len(cand) else np.zeros(0, bool)
-    return cand[on].assign(**{"class": "referee"})
+    cand = cand[on].sort_values(["image", "score"], ascending=[True, False], kind="stable")
+    cand = cand.groupby("image", sort=False).head(rule.max_per_frame)
+    return cand.sort_index().assign(**{"class": "referee"})
 
 
 def moved_ball_seeds(

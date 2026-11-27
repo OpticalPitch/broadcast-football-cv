@@ -125,6 +125,14 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Measured before the owner labels again:** the 100 labelled pilot frames are scored with the new pre-labels by `bfcv eval st2_labels` (referee and ball: kept, moved, added, removed), and the values above are fixed after that look and written here.
 - **The 400 frames by hand first are dropped.** With seeds on every frame, the owner corrects match by match; the five `ref_<match>` folders are written again with the seeds.
 
+**Detector seeds, chosen** (2026-11-27; `st2_seeds` on d1871c1, 9 minutes on the Apple GPU (`mps`; 0.32 s per frame against 1.47 s on CPU, the same boxes on the frames timed), 401,381 boxes from score 0.1; `st2_labels` and its eval on 51ba78c, `outputs/eval/st2_labels__51ba78cd4855.parquet`, variants `pilot` and `pilot_tracks`):
+
+- **The first values let in too much:** with person score 0.3 and a 4 m margin, the referee seeds found 79 and 84% of the hand referees (IoU 0.5) but brought 8.8 false seeds per frame on 117093 (the bench and staff beside the line, and people beyond it), 1.4 on 118575. The false ones score lower (median 0.41 and 0.36 against 0.82 and 0.76) and are smaller.
+- **Chosen on the same 100 frames** (so the numbers below are optimistic, not a held-out measurement): person score 0.6, margin 2 m, at most 3 per frame, MOT IoU under 0.3; ball score 0.3, radius 100 px (the ball's numbers barely move with either).
+- **Referee seeds then:** 93 of the 150 hand referees on 117093 and 94 of 147 on 118575 have a seed (IoU 0.5; most between 0.5 and 0.9, so a seed sits on the referee but is not drawn as tight as by hand), with 7 and 0 false seeds over the 50 frames. Over all ten matches 1.2 (117092, the night match) to 2.5 seeds per frame.
+- **Ball seeds then:** 19 of 47 and 22 of 50 seeds lie within 10 px of the hand box's centre (before: 7 of 47 on 117093); 13 and 6 reach IoU 0.5 (before: 0). 24 to 101 of a match's 240 seeds were moved onto a detected ball.
+- **What the owner does with them:** a seed that sits on its referee or ball is kept as it is, not tightened; false ones are deleted; the missing referee (about one per frame) and a ball without a seed are drawn. The minutes of the first task say what this is worth.
+
 ### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest (superseded 2026-11-27)
 
 **Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.
@@ -179,7 +187,8 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
-- [ ] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames
+- [x] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames (2026-11-27, results above)
+- [ ] Phase 2, with seeds: the five `ref_<match>` tasks labelled, the minutes per task written here
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

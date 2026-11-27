@@ -64,3 +64,40 @@ Run every command from the repo root. SoccerTrack v2 is CC BY 4.0; nothing from 
    ```
 
    The eval prints both pilots (`variant` pilot and pilot_tracks). If the export carries CVAT's track attributes, `referee_tracks`, `referee_track_keyframes` and `referee_track_boxes` show how much the interpolation did. Send the minutes.
+
+## Phase 2 bootstrap: five tasks, referees as tracks
+
+400 frames: the middle 80 consecutive frames of 117092, 118576, 118577, 128058 and 132877, 1 second apart (labelling plan, "Phase 2 by bootstrap"). One CVAT task per match, in the project `st2_labels`. Do one task at a time, steps 1 to 7.
+
+**What a track is.** A track is one object followed over every frame of the task. You draw the referee's box once, and CVAT carries it to every later frame by itself. You only move it on some frames (those become keyframes), and CVAT fills the frames in between in a straight line. So per referee you draw once and move it every few frames; you do not draw a new box on each frame. Three referees, three tracks, for all 80 frames.
+
+1. **Task:** Tasks, **+**, Create a new task. Name `st2_ref_<match>` (for example `st2_ref_117092`), project `st2_labels`. Files: the 80 images of `outputs/st2_labels/ref_<match>/images/`:
+
+   ```
+   open ~/Dev/GitHub/OpticalPitch/broadcast-football-cv/outputs/st2_labels/ref_117092/images
+   ```
+
+   Sorting method **Lexicographical** (the default). Submit & Open.
+2. **Pre-labels:** on the task's page (not the project's), Actions, **Upload annotations**, **COCO 1.0**, `outputs/st2_labels/ref_<match>/prelabels.json`, **Replace**. Only once, before you start.
+3. **Open the job. Note the start time.**
+4. **The referees, first, as tracks.** On frame 1:
+   - Left toolbar, the rectangle tool; label `referee`; click **Track** (not Shape). Draw the box round the referee.
+   - Do the same for both assistant referees: three tracks on frame 1. A referee not in the picture on frame 1 gets a track from the first frame he is in.
+   - Jump 5 frames on (press F five times, or V if your step is set to 5). The three boxes are there already, but where the referees stood on frame 1. Drag each box onto its referee: each becomes a keyframe.
+   - Go back through the frames in between (D) and look: where a box is clearly off, drag it on. Usually they sit well enough.
+   - Repeat to the end: jump 5, drag the three boxes, check the frames in between. An assistant on the line often needs only every 10 frames; the referee in a sprint every 2 or 3.
+   - A referee leaves the picture: select his track, press **O** (outside) on the first frame without him. He comes back: on that frame press O again and drag the box onto him.
+5. **Then players, goalkeepers and the ball,** frame by frame as in the pilots: players and goalkeepers only where clearly wrong; the ball: move the seed onto it, delete it where the ball is not to be seen, draw one where it is seen and has no seed. Cmd+S now and then.
+6. **Note the end time.**
+7. **Export:** Actions, Export task dataset, **COCO 1.0**, Save images off, name `st2_ref_<match>`. Then:
+
+   ```
+   cd ~/Dev/GitHub/OpticalPitch/broadcast-football-cv
+   unzip -o ~/Downloads/st2_ref_117092.zip -d /tmp/st2_ref_117092
+   cp /tmp/st2_ref_117092/annotations/instances_default.json outputs/st2_labels/ref_117092/corrected.json
+   uv run bfcv eval st2_labels
+   ```
+
+   (with the match of the task in place of 117092). The eval prints the task as `variant` ref_<match>; if the export carries the tracks, `referee_tracks` should be 3 or about that, and `referee_track_keyframes` far below 240. Send the minutes per task.
+
+**Check after the first task:** send the minutes of the first task before starting the second. Whether CVAT's COCO export carries `track_id` is not checked yet; if it does not, the referees' boxes still count, and the minutes show whether the tracks paid.

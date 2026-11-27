@@ -112,6 +112,16 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Referees:** three on 49 frames (147), none on frame 8,601 (above).
 - **Ball:** a box on every frame; 1 seed kept, 49 replaced, as in the first pilot: the seed is a hint, not a box.
 - **Open:** how phase 2 goes on is the owner's decision; options in the conversation of 2026-11-27, not decided.
+- **Owner, on the tracks:** "ich habe es nicht gecheckt dass ich es nicht einzeln machen muss": the runbook did not say plainly enough that one track runs over every frame. The runbook for the batch below says it step by step.
+
+### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest
+
+**Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.
+
+- **Why:** both pilots put the time in the referees (three quarters in the second), while the MOT players and goalkeepers needed next to no correction. A detector that proposes the referees would turn drawing into checking, as the MOT boxes did for the players.
+- **The 500 frames:** the 100 of the two pilots, already labelled, and 400 new: the middle 80 consecutive labelled frames (positions 80 to 159 of the match's frames in frame order, 1 second apart) of each of the five train matches without a pilot: 117092 (video frames 11,001 to 12,976), 118576 (11,001 to 12,976, 2nd half), 118577 (11,001 to 12,976), 128058 (7,951 to 9,926) and 132877 (11,001 to 12,976). So every train match has labelled referees; 117092, the floodlit night match from two cameras, is among them. Val and test get none here: the detector is trained on train frames only, so it can later be scored on val and test.
+- **How they are labelled:** as the pilots' frames, so they are complete phase 2 frames and need no second pass: MOT players and goalkeepers kept, the ball moved from its seed or drawn, the referees drawn, now as tracks (one track per referee over the 80 frames). Config: five more entries in `st2_labels`' `pilots` list (`ref_<match>`, cut `run`), each in its own folder and its own CVAT task; `bfcv eval st2_labels` counts them as for the pilots. The owner notes the minutes per task.
+- **Then, not built yet and proposed:** a referee detector fine-tuned on these frames only (train split; RF-DETR as decided in L1, option (b)), which proposes referee boxes on the other train, val and test frames for the owner to correct. Its own entry, with what it must reach to be used as a seed, comes before it is trained. The slip on frame 8,601 of the second pilot (three referees labelled `player`) is corrected before training.
 
 ### Phase 3: touches
 
@@ -158,6 +168,8 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
+- [ ] Phase 2, bootstrap: referees and the ball on 400 more frames (five train matches, 80 each), the minutes written here
+- [ ] Phase 2, bootstrap: the referee detector's entry, then trained on the 500 frames
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

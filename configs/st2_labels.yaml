@@ -131,3 +131,31 @@ soccertrack_labels:
       frames: 50
       cut: run  # consecutive labelled frames from start_frame on
       start_frame: 8376  # the middle 50 of its 240: video frames 8376 to 9601
+    # Phase 2 by bootstrap (2026-11-27, owner: "Weg 1, bereite das Labeln der Schiedsrichter
+    # auf 500 Frames vor"): the middle 80 labelled frames (positions 80 to 159) of each train
+    # match without a pilot, labelled in full with the referees as CVAT tracks.
+    - name: ref_117092
+      match: "117092"
+      frames: 80
+      cut: run
+      start_frame: 11001
+    - name: ref_118576
+      match: "118576"
+      frames: 80
+      cut: run
+      start_frame: 11001
+    - name: ref_118577
+      match: "118577"
+      frames: 80
+      cut: run
+      start_frame: 11001
+    - name: ref_128058
+      match: "128058"
+      frames: 80
+      cut: run
+      start_frame: 7951
+    - name: ref_132877
+      match: "132877"
+      frames: 80
+      cut: run
+      start_frame: 11001

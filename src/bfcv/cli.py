@@ -76,7 +76,7 @@ from bfcv.detection_rfdetr import RFDetrConfig, RFDetrDetector, RFDetrWeights, l
 from bfcv.detection_rfdetr import resolve_weights as resolve_rfdetr_weights
 from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
 from bfcv.determinism import set_deterministic, set_num_threads
-from bfcv.eval import run_eval
+from bfcv.eval import panorama_round, run_eval
 from bfcv.eval.config import load_eval_config
 from bfcv.eval.detector_round import (
     BALL,
@@ -562,6 +562,8 @@ def _run(config: str) -> int:
         return _run_ball_track(BallTrackRunConfig.from_dict(path.stem, raw))
     if "detector_round" in raw:
         return _run_detector_round(path.stem, raw)
+    if "panorama_round" in raw:
+        return _run_panorama_round(panorama_round.PanoramaRoundConfig.from_dict(path.stem, raw))
     if "train" in raw:
         return _run_train(path, raw)
     if "dataset" in raw:
@@ -1393,6 +1395,122 @@ def _run_detector_round(name: str, raw: Mapping[str, Any]) -> int:
         (REPO_ROOT / cfg.card(system.name)).write_text(json.dumps(made, indent=2))
         print(f"{system.name}: wrote {out} ({len(boxes)} boxes)", flush=True)
     print(f"next: `bfcv eval {cfg.name}`")
+    return 0
+
+
+def _panorama_round_detectors(
+    cfg: panorama_round.PanoramaRoundConfig, system: panorama_round.RoundSystem
+) -> dict[str, Detector]:
+    """R3: one loaded RF-DETR checkpoint, its person and its ball line, both on tiles,
+    every box from the score floor up."""
+    weights = RFDetrWeights(file=system.weights_file, sha256=system.weights_sha256)
+    path = resolve_rfdetr_weights(weights, rfdetr_weights_root(REPO_ROOT / ".env"))
+    model = load_rfdetr(path, cfg.device, system.resolution)
+    same = {i: i for i in system.class_names}
+    tiles = TileConfig.from_dict(cfg.tiles)
+    people = system.ids(PERSON, cfg.ball_class)
+    balls = system.ids(BALL, cfg.ball_class)
+    person = RFDetrDetector(
+        model, RFDetrConfig(people, cfg.score_floor, same, system.agnostic_nms_iou)
+    )
+    ball = RFDetrDetector(model, RFDetrConfig(balls, cfg.score_floor, same, None))
+    return {PERSON: TiledDetector(person, tiles), BALL: TiledDetector(ball, tiles)}
+
+
+def _run_panorama_round(cfg: panorama_round.PanoramaRoundConfig) -> int:
+    """R3: the boxes of every system on the tiles of the whole val frames, from the score
+    floor up. One table per system; a system that has its table is not run again."""
+    try:
+        truth = panorama_round.load_truth(cfg, REPO_ROOT)
+    except RoundRefused as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    unpinned = [s.name for s in cfg.systems if s.weights_sha256 is None]
+    if unpinned:
+        print(
+            f"bfcv run: the weights of {', '.join(unpinned)} are not pinned (sha256)",
+            file=sys.stderr,
+        )
+        return 1
+    revision = git_revision(REPO_ROOT)
+    set_deterministic(0)
+    print(f"config {cfg.name}  frames {len(truth.frames)}  dataset {cfg.dataset_sha256}")
+    for system in cfg.systems:
+        out = REPO_ROOT / cfg.predictions(system.name)
+        card = panorama_round.system_card(cfg, system)
+        if out.is_file():
+            made = json.loads((REPO_ROOT / cfg.card(system.name)).read_text())
+            if not panorama_round.same_card(made, card):
+                print(
+                    f"bfcv run: the boxes of {system.name} in {cfg.out_dir} were made under "
+                    "other settings. Give the changed config another out_dir.",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"{system.name}: boxes kept ({cfg.predictions(system.name)})", flush=True)
+            continue
+        try:
+            detectors = _panorama_round_detectors(cfg, system)
+            boxes = predict_frames(
+                truth.frames, REPO_ROOT / cfg.images, detectors, system.class_names
+            )
+        except (RoundRefused, RuntimeError, FileNotFoundError, ValueError, ImportError) as e:
+            print(f"bfcv run: {system.name}: {e}", file=sys.stderr)
+            return 1
+        out.parent.mkdir(parents=True, exist_ok=True)
+        boxes.to_parquet(out, index=False)
+        made = card | {"commit": revision.commit, "dirty": revision.dirty}
+        (REPO_ROOT / cfg.card(system.name)).write_text(json.dumps(made, indent=2))
+        print(f"{system.name}: wrote {out} ({len(boxes)} boxes)", flush=True)
+    print(f"next: `bfcv eval {cfg.name}`")
+    return 0
+
+
+def _eval_panorama_round(cfg: panorama_round.PanoramaRoundConfig) -> int:
+    """R3: each system's operating thresholds on the val frames, its numbers on them,
+    and the pass rule, judged system against the baseline."""
+    try:
+        truth = panorama_round.load_truth(cfg, REPO_ROOT)
+    except RoundRefused as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    rows: list[dict[str, Any]] = []
+    numbers: dict[str, dict[str, float]] = {}
+    for system in cfg.systems:
+        path = REPO_ROOT / cfg.predictions(system.name)
+        if not path.is_file():
+            print(f"bfcv eval: no boxes of {system.name}; `bfcv run {cfg.name}` first",
+                  file=sys.stderr)  # fmt: skip
+            return 1
+        made = json.loads((REPO_ROOT / cfg.card(system.name)).read_text())
+        if not panorama_round.same_card(made, panorama_round.system_card(cfg, system)):
+            print(
+                f"bfcv eval: the boxes of {system.name} were made under other settings than "
+                "the config names",
+                file=sys.stderr,
+            )
+            return 1
+        pred = pd.read_parquet(path)
+        chosen = panorama_round.choose_thresholds(cfg, truth, pred)
+        at = {line: v["threshold"] for line, v in chosen.items()}
+        numbers[system.name] = panorama_round.metrics(cfg, system, truth, pred, at)
+        numbers[system.name] |= {f"f1_{line}": v["f1"] for line, v in chosen.items()}
+        rows += [
+            {"check": "r3", "variant": system.name, "metric": m, "value": v}
+            for m, v in numbers[system.name].items()
+        ]
+    passed = panorama_round.pass_rows(cfg, numbers)
+    rows += passed
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    table = pd.DataFrame(numbers)
+    with pd.option_context("display.max_rows", None, "display.width", 200):
+        print(table.round(3).to_string())
+    print(f"pass rule, {cfg.judged} against {cfg.baseline}:")
+    for r in passed:
+        print(f"  {r['metric']:<28} {r['value']:.3f}")
+    print(f"wrote: {written}")
     return 0
 
 
@@ -6219,6 +6337,8 @@ def _eval(config: str) -> int:
         return _eval_heldout(path.stem, raw)
     if "detector_round" in raw:
         return _eval_detector_round(path.stem, raw)
+    if "panorama_round" in raw:
+        return _eval_panorama_round(panorama_round.PanoramaRoundConfig.from_dict(path.stem, raw))
     if "dataset" in raw:
         return _eval_dataset(path.stem, raw)
     cfg = load_eval_config(path)

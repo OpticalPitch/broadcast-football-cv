@@ -53,6 +53,19 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Written under `outputs/st2_labels/`:** `frames.parquet` (A6's frame list, `shot` 0 for the fixed camera) and `manifest.json` (settings, frame checksum, no label checksum, `split_frozen` false), the frames under `<split>/`, `prelabels.parquet` and `prelabels/<split>.json` (COCO for CVAT, with `side`, `mot_track` and `gsr_track` as attributes), `derived.parquet` (every box with its MOT and GSR origin, role and side: the team or kit classifier's labels; its crops are cut from the frames when that round runs, no crop images are written) and `checks.json`. The frame list is frozen: a run with other settings is refused and needs another `out_dir`.
 - **Checks, per match** (the plan's and a few more): share of MOT tracks tied, ties agreeing by motion, median tie distance and the worst track's, frames under 20 MOT boxes, boxes clipped and dropped, boxes per class and side, goalkeepers per frame. `bfcv eval st2_labels` checks the frames against the frozen list and writes these as a results table. Phase 2's corrected labels are read by phase 2's task, not by this eval.
 
+**Phase 1, the result** (run 2026-11-27 on 4805a26, 5 minutes on CPU; eval `outputs/eval/st2_labels__4805a2687204.parquet`; 4.7 GB under `outputs/st2_labels/`, nothing committed):
+
+| | train | valid | test | all |
+|---|---|---|---|---|
+| frames | 1,678 | 240 | 480 | 2,398 |
+| `player` boxes | 33,560 | 4,800 | 9,600 | 47,960 |
+| `goalkeeper` boxes | 3,356 | 480 | 960 | 4,796 |
+
+- **Every check holds in all ten matches:** 22 of 22 MOT tracks tied, all 22 tied the same by motion, no GSR track with two roles or sides, no frame under 20 boxes, no box clipped or dropped, exactly 2 goalkeepers and 20 field players on every frame, 11 boxes per side.
+- **Median tie distance** (the released calibration and GSR together, as in step 0): 1.07 to 1.52 m in eight matches, 2.51 m in 118578 and 4.66 m in 117092; the worst track's 3.3 to 16.3 m, where `released` is off on the far side. The ties do not rest on it: the tie by motion agrees everywhere.
+- **Looked at, not measured:** the boxes drawn on one frame each of 118576 and 117092 sit on the players, sides and goalkeepers as GSR has them; the people without a box are the referees and linesmen phase 2 adds. 117092 is a floodlit night match stitched from two cameras, unlike the other nine.
+- **Not yet a training set:** referees and the ball are missing (phase 2), the split is not frozen in the manifest, and no label checksum exists, so a `train:` run refuses it as A6's checks require.
+
 ### Phase 2: referees, ignore regions and the ball by hand
 
 - **Frames:** phase 1's frames, so every person and the ball are labelled on the same frames.
@@ -103,7 +116,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 
 - [x] Phase 0: the nine matches fetched (owner, 2026-11-27; release v1.2 from the authors' Drive, MD5 verified)
 - [x] Phase 0: step 0 for each match, written into the Project 1 plan (A5, SoccerTrack v2, "Step 0 for the ten matches", 2026-11-27)
-- [ ] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks
+- [x] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks (2026-11-27, config `st2_labels`, results above)
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [ ] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame

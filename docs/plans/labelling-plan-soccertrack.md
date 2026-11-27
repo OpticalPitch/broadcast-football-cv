@@ -19,7 +19,7 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 
 ## Rules for the labels
 
-- **Seeds only from the dataset or from hand.** Pre-labels come from SoccerTrack v2's own annotations (MOT, GSR, ball, BAS, calibration) or are drawn by hand. No detector output seeds a label *(proposed)*: not S2 or Soccana (Soccana-derived, research only by the licence rules), and not COCO RF-DETR either (UNVERIFIED for its images), so the product labels carry no inherited verdict.
+- **Seeds only from the dataset or from hand.** Pre-labels come from SoccerTrack v2's own annotations (MOT, GSR, ball, BAS, calibration) or are drawn by hand. No detector output seeds a label *(proposed)*: not S2 or Soccana (Soccana-derived, research only by the licence rules), and not COCO RF-DETR either (UNVERIFIED for its images), so the product labels carry no inherited verdict. **Changed by the owner on 2026-11-27** (below, "Phase 2 with detector seeds"): the COCO RF-DETR checkpoint may seed referee and ball boxes; S2 and Soccana still may not.
 - **Split by match**, as the owner set on 2026-11-26: train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. Val and test are labelled the same way as train. Test is scored once per round. The draft said 132831's image-side labels are off until the dataset regenerates them; checked in its step 0 (2026-11-27): release v1.2 regenerated 132831's calibration, and its GSR image boxes lie 15 px (median) from the MOT feet, as in the other matches. The match whose image-side GSR is off is 117092 (90th percentile 106 px), a train match; phase 1 takes boxes from MOT, not from GSR, so neither changes the label set.
 - **Frozen frame lists.** Each label set has a frame list fixed before labelling and never resampled, as in A6 (`bfcv/dataset.py`); changed settings need a new output folder.
 - **Where labels live.** Hand labels are the owner's work and go where the owner keeps them (under `data/labels/` or the CVAT exports, as in A6), never written by a run. Derived label sets (MOT boxes with GSR roles and sides, ball seeds) are written by runs under `outputs/`. Nothing from the footage or its labels is committed; checksums can be.
@@ -114,7 +114,18 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Open:** how phase 2 goes on is the owner's decision; options in the conversation of 2026-11-27, not decided.
 - **Owner, on the tracks:** "ich habe es nicht gecheckt dass ich es nicht einzeln machen muss": the runbook did not say plainly enough that one track runs over every frame. The runbook for the batch below says it step by step.
 
-### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest
+### Phase 2 with detector seeds (replaces the bootstrap below)
+
+**Decided by the owner on 2026-11-27.** Asked whether this much hand labelling is needed, and told that the bootstrap's second step (a detector fine-tuned from COCO RF-DETR proposing referees) breaks the rule "Seeds only from the dataset or from hand" as much as COCO seeds would, the owner wrote: "mache das was am besten ist, auch wenn es vorherige regeln abändert! Wir wollen hier so effizient und effektiv und bestmöglich vorankommen!" The assistant chose, and the details are its own:
+
+- **The rule changed:** the released COCO checkpoint of RF-DETR Medium (`rf-detr-medium.pth`, the one L1 option (b) and A6 start from) may seed referee and ball boxes. Why it adds no new licence risk: the product detector is fine-tuned from that very checkpoint and so carries its verdict (UNVERIFIED: COCO's images) in its weights already; every seed is checked and corrected by hand. What it would cost: if a product detector is ever trained from another base to be rid of COCO, these labels still carry COCO's seeds. S2 and Soccana stay out (Soccana-derived, research only).
+- **The detections:** a run kind `soccertrack_seeds` (config `st2_seeds`, group `rfdetr`) runs the COCO checkpoint on 1,080 px tiles (as A5 step 1) over every labelled frame of `st2_labels` and keeps every `person` and `sports ball` box from a score floor, in one table.
+- **Referee seeds:** a `person` box above a score, overlapping no MOT box of the frame (IoU under a bound), whose foot point (bottom middle, through the released calibration) lies on the pitch grown by a margin (the assistants run outside the touch line). Substitutes warming up near the line can pass; they are deleted by hand.
+- **Ball seeds:** the dataset's seed as before, replaced by the `sports ball` box above a score nearest to it within a radius in pixels, if there is one.
+- **Measured before the owner labels again:** the 100 labelled pilot frames are scored with the new pre-labels by `bfcv eval st2_labels` (referee and ball: kept, moved, added, removed), and the values above are fixed after that look and written here.
+- **The 400 frames by hand first are dropped.** With seeds on every frame, the owner corrects match by match; the five `ref_<match>` folders are written again with the seeds.
+
+### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest (superseded 2026-11-27)
 
 **Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.
 
@@ -168,8 +179,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
-- [ ] Phase 2, bootstrap: referees and the ball on 400 more frames (five train matches, 80 each), the minutes written here
-- [ ] Phase 2, bootstrap: the referee detector's entry, then trained on the 500 frames
+- [ ] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

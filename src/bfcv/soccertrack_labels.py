@@ -34,6 +34,7 @@ from scipy.optimize import linear_sum_assignment
 
 from bfcv.dataset import SPLITS, even_cut, label_changes
 from bfcv.soccertrack_positions import CENTRE_M, mot_feet, tie_tracks
+from bfcv.soccertrack_seeds import DetectorSeeds
 
 # Image pixels (n, 2) to pitch metres (n, 2).
 ToPitch = Callable[[np.ndarray], np.ndarray]
@@ -197,6 +198,8 @@ class SoccerTrackLabelsConfig:
         out_dir: the dataset directory, relative to the repo root.
         results_dir: where ``eval`` writes its results table.
         ball: ball seeds among the pre-labels (phase 2), None for none.
+        detector_seeds: referee seeds and moved ball seeds from a
+            ``soccertrack_seeds`` run (phase 2), None for none.
         pilots: the phase 2 pilots (a ``pilots`` list, or one ``pilot``).
     """
 
@@ -213,6 +216,7 @@ class SoccerTrackLabelsConfig:
     out_dir: Path
     results_dir: Path
     ball: BallSeeds | None = None
+    detector_seeds: DetectorSeeds | None = None
     pilots: tuple[Pilot, ...] = ()
 
     @classmethod
@@ -236,6 +240,11 @@ class SoccerTrackLabelsConfig:
             out_dir=Path(s["out_dir"]),
             results_dir=Path(s["results_dir"]),
             ball=None if s.get("ball") is None else BallSeeds.from_dict(s["ball"]),
+            detector_seeds=(
+                None
+                if s.get("detector_seeds") is None
+                else DetectorSeeds.from_dict(s["detector_seeds"])
+            ),
             pilots=tuple(Pilot.from_dict(p) for p in pilots),
         )
         if cfg.every < 1 or cfg.min_boxes < 0 or cfg.min_steps < 1:
@@ -254,6 +263,8 @@ class SoccerTrackLabelsConfig:
         for split in SPLITS:
             if not any(m.split == split for m in cfg.matches):
                 raise ValueError(f"soccertrack_labels.matches: no match in {split}")
+        if cfg.detector_seeds is not None and (cfg.ball is None or "referee" not in cfg.classes):
+            raise ValueError("detector_seeds need the ball section and a class named referee")
         if cfg.ball is not None and "ball" not in cfg.classes:
             raise ValueError("soccertrack_labels: ball seeds need a class named ball")
         for pilot in cfg.pilots:

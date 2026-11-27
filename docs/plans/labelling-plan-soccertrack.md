@@ -104,6 +104,15 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Rules:** the first pilot's, except that every referee is drawn as a track (one track per referee over the whole run, set outside where they leave the picture), not box by box. Persons and the ball as in the first pilot.
 - **Counted:** the first pilot's counts, plus, if the export carries CVAT's `track_id` and `keyframe` attributes, per class the tracks, the keyframes and the boxes that come from tracks. The owner notes the minutes of the labelling alone, without setting up the task.
 
+**Second pilot, the result** (2026-11-27: labelled by the owner in CVAT and exported to `pilot_tracks/corrected.json`; eval on df39ed7, a docs-only commit over the pilot code, `outputs/eval/st2_labels__df39ed7ece8a.parquet`, variant `pilot_tracks`; 50 frames, 1,300 boxes):
+
+- **Minutes:** 38:51 for the 50 frames, about 30 of them on the referees, as the owner noted them; so about 47 seconds per frame, about 36 of them for the three referees (three quarters of the time). At this rate phase 2 on all 2,398 frames takes about 31 hours.
+- **Tracks were not used:** the export carries no `track_id` (every box has only `occluded` and `rotation`), and the owner wrote "habe aber wirklich jeden einzeln gemacht". All 147 referee boxes were drawn one by one, so the pilot did not measure what it was set up for, interpolation between keyframes. Against the first pilot (56 seconds per frame) it differs in the match and in the owner's practice, and whether the first pilot's 47 minutes include setting up the task is not known; the 9 seconds are no effect of a way of working.
+- **Players and goalkeepers:** 999 of 1,000 player boxes and all 100 goalkeepers kept, as in the first pilot. 1,003 player boxes in the export: on frame 8,601 there are 23 players and no referee, so the three referees there are almost surely labelled `player` (a slip, not corrected; it does not change the minutes).
+- **Referees:** three on 49 frames (147), none on frame 8,601 (above).
+- **Ball:** a box on every frame; 1 seed kept, 49 replaced, as in the first pilot: the seed is a hint, not a box.
+- **Open:** how phase 2 goes on is the owner's decision; options in the conversation of 2026-11-27, not decided.
+
 ### Phase 3: touches
 
 - **Windows:** every set piece of each match *(proposed)*, from the kick until the ball is dead, out of view or 10 seconds have passed: free kicks from BAS (17 on 117093); corners from an `out` over the goal line followed by a `cross` (BAS has no corner class; the rule is checked by hand on 117093 first, and against the `CORNER KICK` events of the extra 8-class files of 132831 and 132877, step 0). Throw-ins are left out *(proposed)*.
@@ -148,7 +157,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks (2026-11-27, config `st2_labels`, results above)
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
-- [ ] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here
+- [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

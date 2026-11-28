@@ -1418,6 +1418,38 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 **Where "fully ours" cannot be reached as it stands:** every RF-DETR checkpoint, and so the R3 detector, starts from weights trained on COCO, whose images carry no licence for commercial training (`docs/licensing.md`, verdict UNVERIFIED). Removing that means a detector trained without COCO, from scratch or from another base with clean terms, which is far more data and compute than 500 frames. Whether the UNVERIFIED COCO start is acceptable for a commercial product is a licence decision for the owner (L1), best with legal advice; the demo waits on it as much as on the rounds.
 
+**D1 revision 2: layout and the set piece at the kick** (owner, 2026-11-28, before any conversation of the demand check). The owner found the ball too small and the page dated, and asked whether the analysis is useful. The assistant proposed a redesign and four additions, and wrote that a percentage of box control is abstract for coaches, who think in counts and marking. The owner approved the design as proposed ("approved"). This revises D1 for the demand check; it is not the new demo the decision above defers. Still no detection, no ranking, and no set piece is called good or bad. The way it is built: videos rendered by the run as before, with every text, number and curve moved into the page (approach 1). A top view drawn in the browser from position data (approach 2) was held back for the product page, once the chain is fully ours.
+
+*Definitions, fixed before the run.* Pitch metres, the set piece's kick frame, GSR's positions; "attackers" are the taking side, "defenders" the other side.
+
+- **Box counts:** attackers and defenders whose position lies in the penalty box (16.5 m deep, 40.32 m wide, centred on y = 34) and in the six-yard box (5.5 by 18.32 m) of the attacked goal, edges included. Goalkeepers are not counted (role `goalkeeper`).
+- **Defensive line:** the distance in metres from the attacked goal line to the second-to-last defender, goalkeeper included (the offside line). No value with fewer than two defenders.
+- **Marking:** for each attacker in the box, the distance to the nearest defender who is not a goalkeeper; "marked" within `marked_within_m` metres, 2.0 in `st2_demo` *(proposed by the assistant, approved with the design; the owner's to change)*. Shown: marked of all attackers in the box, and the median distance.
+- Shown only for set pieces in the attacking third, as the box number. They describe the dataset's positions; nothing is validated or rated.
+
+*Shown.*
+
+- **Top view:** a larger ball (white, dark edge) with a trail of its last second, a cross on the ball's position at the kick, goalkeepers as squares in their side's colour (no yellow ring that reads as the ball), a slim bar with the set piece and the clock, and one line at the bottom with the framing and the CC BY 4.0 attribution (a video may be passed on without the page). In the panorama, the ball ring is thicker.
+- **Page** (`index.html` and `live.html`): dark, one card per set piece. The set pieces in the attacking third come first; the others fold under one toggle. Each card has the video, a panel with the counts and the box number, and the box control over the window as a curve whose marker follows the video. The framing and "not validated" stay on the page.
+- `set_pieces.csv` gains `attackers_box, defenders_box, attackers_six, defenders_six, line_height_m, attackers_marked, nearest_median_m`.
+
+*Tasks* (feature branch `feat/d1-demo-redesign`, no new dependency, tests on synthetic data):
+
+- [x] R2.1: `kick_shape` (box and six-yard counts, defensive line, marking) with tests; the new columns written by the run; `marked_within_m` in the config
+- [x] R2.2: top view and panorama drawing (ball, trail, kick cross, goalkeeper squares, slim bars) with tests
+- [x] R2.3: the page (cards, attacking third first, the panel, the curve following the video) for both pages, with tests
+- [x] R2.4: `st2_demo` run again, looked at, the counts of the three set pieces written here
+
+*The run* (2026-11-28 on the branch, 4 minutes 17 on CPU, nothing committed): the same 12 set pieces and box numbers as the first run. Looked at, not measured: the ball, its trail and the kick cross read clearly on a corner frame; the page lists the three set pieces near a box first.
+
+| Set piece | Box control at the kick | Attackers, defenders in the box | Six-yard box | Defensive line | Marked within 2 m | Nearest defender, median |
+|---|---|---|---|---|---|---|
+| 03, corner, 12:36, red | 44% | 6, 8 | 1 v 3 | 2.1 m | 6 of 6 | 1.05 m |
+| 09, corner, 35:26, red | 49% | 6, 8 | 1 v 3 | 2.1 m | 4 of 6 | 1.25 m |
+| 11, free kick, 40:14, blue | 56% | 5, 10 | 0 v 0 | 13.65 m | 0 of 5 | 3.4 m |
+
+**A finding for the owner, from this run:** GSR's pitch positions of 132877 lie on a grid of 1.05 m in x and 0.68 m in y (105 and 100 steps over the pitch). So distances take coarse steps: two players one cell apart along x are 1.05 m apart, two cells 2.1 m. With `marked_within_m: 2.0` a defender two cells behind an attacker counts as not marked, one diagonal cell (1.25 m) as marked. The counts at the box edges move by up to a cell too. The 2.0 m stays as approved; whether to change it (for example to 2.1 m, two cells along x) is the owner's call.
+
 ## Milestones
 
 - [x] **M1:** Step 0, Eval, A1. Penalty box fixed and measured. Reached with a limit: Step 0 and Eval done (thesis-grade statistics deferred by design), A1 built and measured, but its "done when" is not met (`pc_in_box` bias +0.21 against the GT-teams bound +0.097); the rest sits on the ball / attack direction side

@@ -6196,6 +6196,19 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
         for sp in pieces
     }
     third = {k: sd.in_attacking_third(ball_x[k], goal[k]) for k in goal}
+    ball_xy_m = ball[["ball_x_m", "ball_y_m"]]
+    kick_xy = {
+        sp.set_piece: tuple(ball_xy_m.loc[sp.frame]) if sp.frame in ball.index else None
+        for sp in pieces
+    }
+    trail_frames = int(round(fps))  # the ball's last second, from the kick on
+    shapes = {
+        sp.set_piece: sd.kick_shape(
+            by_frame.get(sp.frame, objects.iloc[:0]), sp.team, goal[sp.set_piece],
+            cfg.marked_within_m,
+        )
+        for sp in pieces
+    }  # fmt: skip
     for sp in pieces:
         where = "in the attacking third" if third[sp.set_piece] else "not in the attacking third"
         print(
@@ -6225,11 +6238,12 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
             share = sd.box_share(surface, grid, goal[key])
             shares[key].append(share)
             control_rows.append((key, frame, share))
-            top = sd.draw_top(view, here, ball_xy, surface, sp.team)
-            shown = share if cfg.numbers and third[key] else None
-            head = sd.header(
-                cfg.width_px, sp, frame, fps, shown, deep=cfg.numbers and not third[key]
-            )
+            trail = ball_xy_m.reindex(range(max(sp.frame, frame - trail_frames), frame + 1))
+            top = sd.draw_top(
+                view, here, ball_xy, surface, sp.team, trail=trail.to_numpy(float),
+                kick_xy=kick_xy[key],
+            )  # fmt: skip
+            head = sd.header(cfg.width_px, sp, frame, fps)
             send = np.vstack([head, top, footer])
             pano = sd.draw_panorama(image, here, ball_px, crops[key], cfg.width_px)
             live = np.vstack([head, pano, top, footer])
@@ -6263,6 +6277,7 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
                 "ball_x_kick_m": ball_x[sp.set_piece],
                 "attacking_third": third[sp.set_piece],
                 **sd.summary(shares[sp.set_piece]),
+                **asdict(shapes[sp.set_piece]),
             }
         )
     table = pd.DataFrame(rows, columns=sd.SET_PIECE_COLUMNS)
@@ -6270,8 +6285,8 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     pd.DataFrame(control_rows, columns=["set_piece", "frame", "box_share"]).to_parquet(
         out / "control.parquet", engine="pyarrow", index=False
     )
-    (out / "index.html").write_text(sd.page(cfg, table, fps))
-    (out / "live.html").write_text(sd.page(cfg, table, fps, live=True))
+    (out / "index.html").write_text(sd.page(cfg, table, fps, curves=shares))
+    (out / "live.html").write_text(sd.page(cfg, table, fps, live=True, curves=shares))
     (out / "live" / "README.txt").write_text(sd.live_note(cfg))
     revision = git_revision(REPO_ROOT)
     sd.write_json(

@@ -1,0 +1,65 @@
+# Round R3 (Project 1 plan, A5, SoccerTrack v2, step 5; values and pass rule set by the
+# owner on 2026-11-27, "passt so"). Three RF-DETR checkpoints on the 1080 px tiles of the
+# 120 whole val frames of 118578, scored against the hand-corrected labels of
+# st2_dataset with its ignore regions. Nothing is changed after the run without a
+# written decision.
+#
+#   uv run --group rfdetr bfcv run st2_r3   # boxes of every system, from the floor up
+#   uv run bfcv eval st2_r3                 # thresholds, numbers, pass rule
+#
+# The checkpoint of T2 and every threshold are chosen on these same frames: the numbers
+# read optimistic for T2 and are not for outside the repo (the test matches are).
+device: mps
+
+panorama_round:
+  dataset: outputs/st2_dataset
+  dataset_sha256: a872e5e5be5a6b408c45fa7f0c9de9ca3f948ae84be58a8ca6e0cd28c8843421  # as st2_train_rfdetr_medium
+  images: outputs/st2_labels  # the whole frames lie at <images>/valid/<image>
+  out_dir: outputs/st2_r3
+  results_dir: outputs/eval
+  score_floor: 0.01  # as R2
+  match_iou: 0.5
+  person_classes: [player, goalkeeper, referee]
+  player_classes: [player, goalkeeper]
+  ignore_min_share: 0.5  # as R2
+  ball:
+    class: ball
+    radius_diameters: 1.0
+    size_bins_px: [8, 12, 20]
+  tiles:  # as A5 step 1 and the dataset's tiles
+    tile_px: 1080
+    overlap: 0.12
+    nms_iou: 0.7
+  thresholds:
+    grid: {lo: 0.05, hi: 0.95, step: 0.01}  # best F1 per line, the lowest of a tie (R2)
+  baseline: T1
+  judged: T2
+  pass_rule:  # owner, 2026-11-27
+    player_recall_max_drop: 1.0  # points
+    person_ap50_max_drop: 1.0
+    goalkeeper_recall_min: 0.80  # fraction, class judged
+    referee_ap50_max_drop: 3.0
+    ball_recall_max_drop: 3.0
+  systems:
+    T0:  # RF-DETR Medium, COCO weights: person and sports ball (the seeds came from it)
+      weights:
+        file: rf-detr-medium.pth
+        sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
+      resolution: 1120
+      class_names: {1: person, 37: ball}
+      agnostic_nms_iou: null
+    T1:  # S2 of A6, the detector of steps 1 to 3e (research only)
+      weights:
+        file: a6_train_rfdetr_medium_1120.pth
+        sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+      resolution: 1120
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}  # rfdetr's 0-based ids
+      agnostic_nms_iou: 0.7  # as l1_rfdetr_medium_a6
+    T2:  # st2_train_rfdetr_medium's checkpoint_best_total.pth, copied under RFDETR_WEIGHTS_DIR
+      weights:
+        file: st2_train_rfdetr_medium.pth
+        sha256: 9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154  # run card, 2026-11-28
+      resolution: 1120
+      # Checked 2026-11-28 on 25 valid tiles: player 0, goalkeeper 1, referee 2, ball 3.
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+      agnostic_nms_iou: 0.7

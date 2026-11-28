@@ -58,7 +58,8 @@ panorama_round:
     T2:  # st2_train_rfdetr_medium's checkpoint_best_total.pth, copied under RFDETR_WEIGHTS_DIR
       weights:
         file: st2_train_rfdetr_medium.pth
-        sha256: null  # pinned from the run card once training is done
+        sha256: 9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154  # run card, 2026-11-28
       resolution: 1120
-      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}  # checked on val frames first
+      # Checked 2026-11-28 on 25 valid tiles: player 0, goalkeeper 1, referee 2, ball 3.
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
       agnostic_nms_iou: 0.7

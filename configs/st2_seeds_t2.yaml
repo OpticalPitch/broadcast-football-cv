@@ -1,0 +1,25 @@
+# Seeds for the test tasks of the labelling plan (test_128057, test_132831; Phase 2, test).
+# Round R3 met on 2026-11-28 and set what follows: the test matches are labelled, seeded by
+# T2 (docs/plans/soccertrack-v2-plan.md, step 5, "Then"). T2 runs here exactly as R3 ran it
+# (checkpoint, resolution, classes, person merge, tiles; checked by a test against
+# st2_r3.yaml), on every labelled frame of the two test matches. st2_labels' two test
+# pilots read this table through their own detector_seeds. Needs the rfdetr group:
+#
+#   uv run --group rfdetr --inexact bfcv run st2_seeds_t2
+#
+# Resumes per match (outputs/st2_seeds_t2/parts/). `bfcv eval` refuses it. Known tilt, written
+# in the labelling plan: referee and ball labels corrected from T2's boxes may favour T2 when
+# T2 is scored on them; the eval counts what was kept, moved and drawn per class.
+soccertrack_seeds:
+  labels_config: configs/st2_labels.yaml
+  weights:  # under RFDETR_WEIGHTS_DIR; T2 of R3 (st2_train_rfdetr_medium), as st2_r3 pins it
+    file: st2_train_rfdetr_medium.pth
+    sha256: 9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154
+  resolution: 1120  # as R3
+  class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}  # rfdetr's 0-based ids, as R3
+  agnostic_nms_iou: 0.7  # person classes merged across within a tile, as R3
+  device: mps  # seeds need no bit-exact rerun
+  tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}  # as R3 and A5 step 1
+  score_floor: 0.1  # boxes kept from here; the pilots' thresholds pick from them
+  matches: ["128057", "132831"]  # the test split
+  out_dir: outputs/st2_seeds_t2

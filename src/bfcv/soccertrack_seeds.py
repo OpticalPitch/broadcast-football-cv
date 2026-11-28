@@ -1,12 +1,14 @@
 """Detector seeds for phase 2 of the labelling plan on SoccerTrack v2.
 
-The released COCO checkpoint of RF-DETR Medium runs on tiles of every labelled frame
-(run kind ``soccertrack_seeds``, group ``rfdetr``) and its ``person`` and ``sports ball``
-boxes are kept from a score floor. ``st2_labels`` reads that table and turns it into
-pre-labels (its ``detector_seeds`` section): referee seeds from the persons no MOT box
-covers on or beside the pitch, and ball seeds moved onto a detected ball near the
-dataset's seed. Every seed is corrected by hand (owner decision 2026-11-27, labelling plan,
-"Phase 2 with detector seeds").
+An RF-DETR checkpoint runs on tiles of every labelled frame (run kind
+``soccertrack_seeds``, group ``rfdetr``) and its boxes are kept from a score floor: the
+released COCO checkpoint with its ``person`` and ``sports ball`` classes, or a checkpoint
+fine-tuned on the four classes (``class_names``), run as round R3 runs it (a person line
+with its classes merged across at ``agnostic_nms_iou``, a ball line). ``st2_labels`` reads
+that table and turns it into pre-labels (its ``detector_seeds`` section, or a pilot's own):
+referee seeds from the boxes of ``referee_class`` no MOT box covers on or beside the pitch,
+and ball seeds moved onto a detected ball near the dataset's seed. Every seed is corrected
+by hand (owner decision 2026-11-27, labelling plan, "Phase 2 with detector seeds").
 
 Pixels are video pixels of the labelled frame; pitch metres have the origin at a corner.
 """
@@ -48,6 +50,11 @@ class SeedDetectionConfig:
         tiles: tile layout.
         score_floor: boxes under this score are not kept.
         out_dir: where the run writes, relative to the repo root.
+        class_names: model class id to class name for a fine-tuned checkpoint, one of
+            them ``ball``; None for the COCO checkpoint (``COCO_CLASSES``).
+        agnostic_nms_iou: with ``class_names``, merge boxes of different person classes
+            above this IoU within a tile (as R3); None for none.
+        matches: run only these matches; None for every match of the labels config.
     """
 
     name: str
@@ -59,11 +66,17 @@ class SeedDetectionConfig:
     tiles: TileConfig
     score_floor: float
     out_dir: Path
+    class_names: Mapping[int, str] | None = None
+    agnostic_nms_iou: float | None = None
+    matches: tuple[str, ...] | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> SeedDetectionConfig:
         s = d["soccertrack_seeds"]
         res = s.get("resolution")
+        names = s.get("class_names")
+        nms = s.get("agnostic_nms_iou")
+        matches = s.get("matches")
         cfg = cls(
             name=name,
             labels_config=Path(s["labels_config"]),
@@ -74,7 +87,16 @@ class SeedDetectionConfig:
             tiles=TileConfig.from_dict(s["tiles"]),
             score_floor=float(s["score_floor"]),
             out_dir=Path(s["out_dir"]),
+            class_names=None if names is None else {int(k): str(v) for k, v in names.items()},
+            agnostic_nms_iou=None if nms is None else float(nms),
+            matches=None if matches is None else tuple(str(m) for m in matches),
         )
+        if cfg.class_names is not None and "ball" not in cfg.class_names.values():
+            raise ValueError("soccertrack_seeds.class_names must name a ball class")
+        if cfg.class_names is None and cfg.agnostic_nms_iou is not None:
+            raise ValueError("soccertrack_seeds.agnostic_nms_iou needs class_names")
+        if cfg.matches is not None and not cfg.matches:
+            raise ValueError("soccertrack_seeds.matches: name at least one match, or leave it out")
         if not 0 <= cfg.score_floor < 1:
             raise ValueError("soccertrack_seeds.score_floor must be in [0, 1)")
         if cfg.resolution is not None and cfg.resolution % 32:
@@ -97,12 +119,14 @@ class DetectorSeeds:
 
     Attributes:
         detections: the table of a ``soccertrack_seeds`` run, relative to the repo root.
-        person_score: a person box needs at least this score to seed a referee.
+        person_score: a box of ``referee_class`` needs at least this score to seed a referee.
         mot_iou: and an IoU under this with every MOT box of the frame.
         pitch_margin_m: and its foot point on the pitch grown by this many metres.
         max_per_frame: of those, the best-scoring this many per frame are kept.
         ball_score: a ball box needs at least this score to replace the dataset's seed.
         ball_radius_px: and its centre at most this far from the seed's centre.
+        referee_class: the class in the table whose boxes seed referees: ``person`` for
+            the COCO checkpoint, ``referee`` for one fine-tuned on the four classes.
     """
 
     detections: Path
@@ -112,6 +136,7 @@ class DetectorSeeds:
     max_per_frame: int
     ball_score: float
     ball_radius_px: float
+    referee_class: str = "person"
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> DetectorSeeds:
@@ -123,6 +148,7 @@ class DetectorSeeds:
             max_per_frame=int(d["max_per_frame"]),
             ball_score=float(d["ball_score"]),
             ball_radius_px=float(d["ball_radius_px"]),
+            referee_class=str(d.get("referee_class", "person")),
         )
         if not (0 < s.mot_iou <= 1 and s.pitch_margin_m >= 0 and s.ball_radius_px > 0):
             raise ValueError("detector_seeds: mot_iou in (0, 1], margin >= 0, radius > 0")
@@ -136,7 +162,7 @@ def detection_rows(
     class_id: np.ndarray, names: Mapping[int, str],
 ) -> pd.DataFrame:  # fmt: skip
     """One frame's boxes as ``DETECTION_COLUMNS``; ``names`` maps the detector's class id
-    to ``person`` or ``ball``."""
+    to its class name (``person`` or ``ball`` for COCO, the four classes when fine-tuned)."""
     xyxy = np.asarray(xyxy, dtype=np.float64).reshape(-1, 4)
     return pd.DataFrame(
         {
@@ -173,12 +199,13 @@ def referee_seeds(
     to_pitch: Callable[[np.ndarray], np.ndarray],
     rule: DetectorSeeds,
 ) -> pd.DataFrame:
-    """The person boxes of one match that seed a referee: score at least
+    """The boxes of one match that seed a referee (of the rule's ``referee_class``,
+    selected by the caller): score at least
     ``person_score``, IoU under ``mot_iou`` with every MOT box of their frame, foot point on
     the grown pitch; of those the best ``max_per_frame`` per frame.
 
     Args:
-        persons: ``DETECTION_COLUMNS`` rows of class ``person``.
+        persons: ``DETECTION_COLUMNS`` rows of the rule's ``referee_class``.
         mot: the frame's MOT boxes, with ``image`` and ``COORDS``.
         to_pitch: video pixels (n, 2) to pitch metres (n, 2).
         rule: the thresholds.

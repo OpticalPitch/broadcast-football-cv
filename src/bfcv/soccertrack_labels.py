@@ -148,6 +148,8 @@ class Pilot:
             consecutive labelled frames from ``start_frame`` on.
         seed: seed of the even cut.
         start_frame: 1-based video frame of a labelled frame, where a run starts.
+        detector_seeds: the pilot's own detector seeds, in place of the config's for its
+            frames (the test tasks seeded by the R3 detector); None for the config's.
     """
 
     name: str
@@ -156,10 +158,12 @@ class Pilot:
     cut: str = "even"
     seed: int = 0
     start_frame: int | None = None
+    detector_seeds: DetectorSeeds | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Pilot:
         start = d.get("start_frame")
+        own = d.get("detector_seeds")
         pilot = cls(
             name=str(d.get("name", "pilot")),
             match=str(d["match"]),
@@ -167,6 +171,7 @@ class Pilot:
             cut=str(d.get("cut", "even")),
             seed=int(d.get("seed", 0)),
             start_frame=None if start is None else int(start),
+            detector_seeds=None if own is None else DetectorSeeds.from_dict(own),
         )
         if pilot.frames < 1:
             raise ValueError("pilot.frames must be at least 1")

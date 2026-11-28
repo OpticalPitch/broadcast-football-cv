@@ -1,0 +1,40 @@
+# Round R3 (Project 1 plan, A5, SoccerTrack v2, step 5; values set by the owner on
+# 2026-11-27, "passt so"): RF-DETR Medium fine-tuned from its COCO weights on the 1080 px
+# tiles of st2_dataset (500 hand-corrected frames of the seven train matches), early
+# stopping on the val match's tiles. `uv sync --group rfdetr`, then
+#
+#   uv run --group rfdetr bfcv run st2_train_rfdetr_medium
+#
+# Training data: SoccerTrack v2 (CC BY 4.0, consent scope UNVERIFIED) and the COCO start
+# weights (UNVERIFIED, COCO's images); nothing from SoccerNet, Soccana, Wyscout or the
+# streams. Never start from the A6 weights: they carry Soccana and Wyscout.
+seed: 10  # random, numpy, torch and the training stack
+device: mps  # not bit-reproducible; the run card says so
+
+train:
+  dataset: outputs/st2_dataset
+  # Printed by `bfcv run st2_dataset`; pinned before the run.
+  dataset_sha256: a872e5e5be5a6b408c45fa7f0c9de9ca3f948ae84be58a8ca6e0cd28c8843421  # pinned 2026-11-27
+  base_weights:  # under RFDETR_WEIGHTS_DIR, as in st2_seeds; downloaded by hand
+    file: rf-detr-medium.pth
+    sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
+  out_dir: weights/st2/st2_train_rfdetr_medium
+  # 1120 px on 1080 px tiles: the ball keeps its 5 to 9 px (576 px would halve it).
+  # The rest as a6_train_rfdetr_medium_1120: batch 1 with accumulation 4 (an optimizer step
+  # over 4 tiles). Batch 4 runs out of memory at 1120 px (tried 2026-11-27: 29.2 GB at the
+  # first step, cap 36.3 GB at PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.7). Run it as
+  #   PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.7 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.6 \
+  #     uv run --group rfdetr bfcv run st2_train_rfdetr_medium
+  resolution: 1120
+  epochs: 50  # a cap; early stopping ends the run before it
+  batch_size: 1
+  grad_accum_steps: 4
+  lr: 1.0e-4
+  lr_encoder: 1.5e-4
+  num_workers: 2
+  checkpoint_interval: 10
+  # On the validation mAP 50:95 of the val match's tiles; checkpoint_best_total.pth is
+  # taken. The valid tiles carry no ignore regions (they are in the scored frames only).
+  early_stopping: true
+  early_stopping_patience: 10
+  allow_dirty: false

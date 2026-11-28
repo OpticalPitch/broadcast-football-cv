@@ -148,7 +148,7 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **`ref_132877`, first export not taken:** the export named for it held the 80 frames of 118577 (the task was made from the wrong folder); the task was made again from `ref_132877/images`.
 - **`ref_117092`** (eval on c01c6bb): 163 referee boxes; 64 of the 80 frames with two officials, 7 with one, 8 with three, 1 with four. The floodlit night match from two cameras: the far assistant is often outside the image or too dark. 78 balls. 1 referee box on a player (rule above).
 - **`ref_132877`, from the right folder** (eval on c01c6bb): 161 referee seeds kept, 81 drawn, 1 deleted; 1,600 players and 160 goalkeepers kept; 78 balls (37 seeds kept, 2 moved, 39 dragged). 62 frames with three officials, 8 with two, 10 with four: 9 pairs of overlapping `referee` boxes (a track over a seed) and 2 on a player, all removed by the two rules above. Its ball boxes are wider than the other matches' (median 9.1 px against 4.5 to 7.3).
-- **The five tasks took** about 15 minutes each where the owner noted it (118577, 128058, 132877); 117092 and 118576 not noted.
+- **The five tasks took** 15 to 20 minutes each (owner: about 15 for 118577, 128058 and 132877; "between 15 and 20" for the others).
 - **A repeatability check, by that mistake:** the same 80 frames of 118577 labelled twice by the owner, independently in two tasks: the ball on 79 frames in both, its centre 0.6 px apart in the median (90th percentile 1.4 px), IoU 0.5 or more on 91%; referees 240 and 237 boxes, 238 of the second matching the first at IoU 0.5. The hand labels repeat to about a pixel.
 
 ### Enough for a first detector: what is labelled, and what not (2026-11-27)
@@ -225,7 +225,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
 - [x] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames (2026-11-27, results above)
 - [x] Phase 2, with seeds: the five `ref_<match>` tasks labelled, the minutes per task written here (2026-11-27, all five; about 15 minutes each where noted, results above)
-- [x] Phase 2, val: every 2nd frame of 118578 labelled with ignore regions (2026-11-27, 120 frames, results above; minutes not noted)
+- [x] Phase 2, val: every 2nd frame of 118578 labelled with ignore regions (2026-11-27, 120 frames, results above; 15 to 20 minutes as the owner noted)
 - [ ] Phase 2, test: every 2nd frame of 128057 and 132831 labelled with ignore regions, before any detector number leaves the repo
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d

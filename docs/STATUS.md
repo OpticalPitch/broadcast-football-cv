@@ -65,7 +65,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 4. Label what is missing, then retrain in this order: detector with the ball, touch models; calibration measured on the fixed rig before a segmenter is retrained.
 5. The chain end to end on a held-out SoccerTrack v2 match against its ground truth (M4).
 
-Alongside, as decisions only: A4 and what the product promises. Alongside, proposed: D1, the demo on SoccerTrack v2 from the ground truth, before the labelling hours of steps 3 and 4.
+Demos: no new demo until the chain is fully ours and commercially usable (owner, 2026-11-28; P1 plan, D1); D1 stays the page for the demand check. Alongside, as decisions only: A4 and what the product promises. Alongside, proposed: D1, the demo on SoccerTrack v2 from the ground truth, before the labelling hours of steps 3 and 4.
 
 Parked until step 3 stands, proposed: new H, NB or ND variants, B6, and E1 (broadcast, research only now).
 

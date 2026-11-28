@@ -1,6 +1,8 @@
-# A6: detector dataset and fine-tune, runbook
+# A6: detector dataset and fine-tune, runbook (archived)
 
-How to run A6 step by step: the commands, the hand correction in CVAT, and what each step writes. Decisions, definitions and every measured number are in [plans/project1-pitch-control-plan.md](plans/project1-pitch-control-plan.md), section A6, which stays the source of truth. This page says how; the plan says what and why.
+**Archived 2026-11-28.** A6 was closed by the owner on 2026-11-23 after round R2 (Project 1 plan, A6); the status table below is as of 2026-11-21 and was not kept up. Kept for how the A6 dataset, its CVAT tasks and R2 were made. CVAT setup: [../runbooks/cvat.md](../runbooks/cvat.md).
+
+How to run A6 step by step: the commands, the hand correction in CVAT, and what each step writes. Decisions, definitions and every measured number are in [plans/project1-pitch-control-plan.md](../plans/project1-pitch-control-plan.md), section A6, which stays the source of truth. This page says how; the plan says what and why.
 
 Every number on this page is from the train frames of this footage, the research dataset. None of them is a product measurement.
 
@@ -98,63 +100,7 @@ Definitions and pass rule are fixed in the plan (R2) before the run.
 
 ## CVAT
 
-CVAT Community, self-hosted in Docker, MIT (row in [licensing.md](licensing.md)). It runs from its own checkout outside this repo; no code here imports it.
-
-### Install (once)
-
-On Apple Silicon with OrbStack as Docker:
-
-```
-open -a OrbStack
-git clone https://github.com/cvat-ai/cvat ~/Dev/cvat
-cd ~/Dev/cvat
-git checkout $(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
-```
-
-Installed here: v2.83.0. Its `cvat/server` and `cvat/ui` images exist for amd64 only, so on Apple Silicon `docker compose up` stops with `no matching manifest for linux/arm64/v8`. Put this file into `~/Dev/cvat/docker-compose.override.yml`; `docker compose` reads it by itself and runs those services under Rosetta:
-
-```yaml
-# Local: cvat/server and cvat/ui ship amd64 only; run them under Rosetta on Apple Silicon.
-services:
-  cvat_server:
-    platform: linux/amd64
-  cvat_ui:
-    platform: linux/amd64
-  cvat_worker_annotation:
-    platform: linux/amd64
-  cvat_worker_chunks:
-    platform: linux/amd64
-  cvat_worker_consensus:
-    platform: linux/amd64
-  cvat_worker_export:
-    platform: linux/amd64
-  cvat_worker_import:
-    platform: linux/amd64
-  cvat_worker_quality_reports:
-    platform: linux/amd64
-  cvat_worker_utils:
-    platform: linux/amd64
-  cvat_worker_webhooks:
-    platform: linux/amd64
-```
-
-The list is for v2.83.0. Another version can name other services; list the ones on the `cvat/server` and `cvat/ui` images with `docker compose config --images` and `docker compose config --services`.
-
-Then start it and create a user (any name and password; both stay on this machine):
-
-```
-docker compose up -d
-docker exec -it cvat_server bash -ic 'python3 ~/manage.py createsuperuser'
-```
-
-CVAT is at http://localhost:8080. The first start runs database migrations; the page answers before the API does.
-
-### Start and stop
-
-```
-open -a OrbStack && cd ~/Dev/cvat && docker compose up -d    # start
-cd ~/Dev/cvat && docker compose stop                          # stop; projects, tasks and labels stay
-```
+Install, start, stop and the general troubleshooting moved to [../runbooks/cvat.md](../runbooks/cvat.md) on 2026-11-28. What follows is A6's own project, tasks and label rules.
 
 ### Project and tasks
 

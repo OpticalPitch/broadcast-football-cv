@@ -1,8 +1,8 @@
 # Status
 
-Updated 2026-11-28 (SoccerTrack v2: R3 met, step 4 met on the train and val matches, demo only on a chain fully ours), on the branch `feat/st2-r3-round` (PRs #162, #163 stacked on #161).
+Updated 2026-11-28 (SoccerTrack v2: R3 met, step 4 met on the train and val matches, demo only on a chain fully ours; docs restructured: SoccerTrack v2 in its own plan, runbooks and archive folders), on `main` after #160 to #164.
 
-This page only points. The plans hold every definition, number and decision: `docs/plans/project1-pitch-control-plan.md` (P1 below), `docs/plans/project2-touch-detection-plan.md` (P2), `docs/plans/product-e1-match-plan.md` (E1 plan), and the licence inventory `docs/licensing.md`. If this page and a plan disagree, the plan is right and this page is out of date.
+This page only points. The plans hold every definition, number and decision: `docs/plans/project1-pitch-control-plan.md` (P1 below), `docs/plans/project2-touch-detection-plan.md` (P2), `docs/plans/soccertrack-v2-plan.md` (ST plan, moved out of P1's A5 on 2026-11-28), `docs/plans/labelling-plan-soccertrack.md` (labelling plan), `docs/plans/product-e1-match-plan.md` (E1 plan), and the licence inventory `docs/licensing.md`. Every doc is listed under "Docs" at the bottom. If this page and a plan disagree, the plan is right and this page is out of date.
 
 Every number measured on SoccerNet frames describes the research pipeline, not a product.
 
@@ -21,12 +21,12 @@ The research pipeline is built and measured: pitch control, touch detection and 
 | Chain without GT (NB, NC, ND) | implemented, ND closed | as its parts | ND, RF-DETR players with RF-DETR Keypoint pose: touch F1 73.4, right player 82.6% | P2, NB, NC; ND |
 | Video input, A5 part 1 | implemented | n/a | round trip on 8 clips holds; Pixabay smoke test runs, calibration wrong | P1, A5 |
 | Milestone M4 (measured error profile off SoccerNet) | **open** | n/a | SoccerTrack v2 brings ground truth for positions and teams on every frame; E1 is a hand check on broadcast, research only | P1, Milestones |
-| Player detector, A6, L1 and R3 | decided: RF-DETR, option (b); **R3 met 2026-11-28**: RF-DETR Medium fine-tuned on 500 SoccerTrack v2 frames (T2) | T2: SoccerTrack v2 + COCO start, **UNVERIFIED** (COCO, consent); S2 research only | on the val match (optimistic, one match): player recall 98.3%, goalkeepers 99.2%, referee AP50 0.95, ball recall 50% (S2: 93.9%, 0%, 0.29, 40%) | P1, A5 step 5; L1 |
+| Player detector, A6, L1 and R3 | decided: RF-DETR, option (b); **R3 met 2026-11-28**: RF-DETR Medium fine-tuned on 500 SoccerTrack v2 frames (T2) | T2: SoccerTrack v2 + COCO start, **UNVERIFIED** (COCO, consent); S2 research only | on the val match (optimistic, one match): player recall 98.3%, goalkeepers 99.2%, referee AP50 0.95, ball recall 50% (S2: 93.9%, 0%, 0.29, 40%) | ST plan, step 5 (R3); L1 |
 | Ball detector | Soccana on tiles | **blocker** (no licence, AGPL base, SoccerNet in training) | ND step B: the full-frame RF-DETR ball missed the resting ball at most corners | E1 plan; L1 |
 | Pose | RF-DETR Keypoint Preview | UNVERIFIED (COCO images) | L1 pose round 2 passed: F1 −1.6, right player +0.8 against Body7 | P2, L1 pose round 2 |
 | Line segmenter | TVCalib `train_59.pt` | **blocker** | own synthetic-only segmenter not met: median 5.00 m against 0.66 m, 50% of frames failed | P1, L1 calibration round |
 | E1, one full match | tasks 1 to 4 and task 5 part 1 done | research only (as its parts, and a broadcast match from footage that is research only) | `match:` run kind, the run and the demo open | E1 plan, Tasks |
-| SoccerTrack v2 | the product's footage (owner, 2026-11-25); A5 check steps 0 to 3e run on match 117093; split: the dataset's (owner, 2026-11-26); all ten matches in hand since 2026-11-27, step 0 read for each (every MOT clip a bit-exact cut of one half, 22 of 22 tracks tied to GSR per match) | CC BY 4.0, consent scope UNVERIFIED | tiles find 93% of players (IoU 0.5); a calibration fitted on GSR puts 94.5% within 3 m (median 0.79 m); colour teams with k = 2: field players 91% right, goalkeepers 65%; Pitch Control 0.23 per grid point, right box 0.03 (as with right teams), left box 0.31 (one goalkeeper wrong). The A6 detector has no trained goalkeeper class; goalkeepers by position find the goalkeeper but not its side (step 3e, worse). Teams from GSR (owner, 2026-11-26): Pitch Control 0.030 per grid point, boxes 0.00 | P1, A5, SoccerTrack v2; L1 owner decision 2026-11-25 |
+| SoccerTrack v2 | the product's footage (owner, 2026-11-25); A5 check steps 0 to 3e run on match 117093; split: the dataset's (owner, 2026-11-26); all ten matches in hand since 2026-11-27, step 0 read for each (every MOT clip a bit-exact cut of one half, 22 of 22 tracks tied to GSR per match) | CC BY 4.0, consent scope UNVERIFIED | tiles find 93% of players (IoU 0.5); a calibration fitted on GSR puts 94.5% within 3 m (median 0.79 m); colour teams with k = 2: field players 91% right, goalkeepers 65%; Pitch Control 0.23 per grid point, right box 0.03 (as with right teams), left box 0.31 (one goalkeeper wrong). The A6 detector has no trained goalkeeper class; goalkeepers by position find the goalkeeper but not its side (step 3e, worse). Teams from GSR (owner, 2026-11-26): Pitch Control 0.030 per grid point, boxes 0.00 | ST plan; labelling plan; L1 owner decision 2026-11-25 |
 
 ## Blockers of the product path
 
@@ -68,6 +68,24 @@ None of these needs a build to be answered first; each needs a decision on what 
 Demos: no new demo until the chain is fully ours and commercially usable (owner, 2026-11-28; P1 plan, D1); D1 stays the page for the demand check. Alongside, as decisions only: A4 and what the product promises. Alongside, proposed: D1, the demo on SoccerTrack v2 from the ground truth, before the labelling hours of steps 3 and 4.
 
 Parked until step 3 stands, proposed: new H, NB or ND variants, B6, and E1 (broadcast, research only now).
+
+## Docs
+
+| Doc | What | State |
+|---|---|---|
+| `docs/STATUS.md` | this page | kept current |
+| `docs/licensing.md` | licence inventory, one row per model, dependency and dataset | kept current |
+| `docs/plans/project1-pitch-control-plan.md` | P1: pitch control, A1 to A6, H1, L1 licensing, D1, milestones | A1 to A4, A6, H1 closed; A5 (M4), L1 and D1 open |
+| `docs/plans/project2-touch-detection-plan.md` | P2: touches, B1 to B6, applications, NB, NC, ND | closed but for B6 (parked) |
+| `docs/plans/soccertrack-v2-plan.md` | SoccerTrack v2, the panorama line of A5: steps 0 to 5, round R3 | active |
+| `docs/plans/labelling-plan-soccertrack.md` | the one labelling plan on SoccerTrack v2 | active: test matches next |
+| `docs/plans/product-e1-match-plan.md` | E1, one full broadcast match in | waits on the owner |
+| `docs/runbooks/cvat.md` | CVAT install, start, stop | in use |
+| `docs/runbooks/soccertrack-labelling.md` | the SoccerTrack v2 labelling tasks in CVAT | in use |
+| `docs/archive/a6-detector-dataset.md` | A6 runbook | archived 2026-11-28 (A6 closed 2026-11-23) |
+| `docs/archive/l1-detector-tracker-task.md` | L1 detector and tracker task | archived 2026-11-28 (done through A6) |
+
+A new plan goes under `plans/`, a how-to under `runbooks/`; a doc whose work is closed and that nothing points to for current work moves to `archive/` with a dated note at its top.
 
 ## Keeping this page
 

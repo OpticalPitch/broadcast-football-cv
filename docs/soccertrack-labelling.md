@@ -64,3 +64,57 @@ Run every command from the repo root. SoccerTrack v2 is CC BY 4.0; nothing from 
    ```
 
    The eval prints both pilots (`variant` pilot and pilot_tracks). If the export carries CVAT's track attributes, `referee_tracks`, `referee_track_keyframes` and `referee_track_boxes` show how much the interpolation did. Send the minutes.
+
+## Phase 2 with seeds: five tasks of 80 frames
+
+400 frames: the middle 80 consecutive frames of 117092, 118576, 118577, 128058 and 132877, 1 second apart. One CVAT task per match, in the project `st2_labels`; one at a time. The pre-labels now hold, per frame: the 20 players and 2 goalkeepers (from MOT, as before), **referee seeds** (from the COCO detector, usually two of the three officials) and a **ball seed** (moved onto a detected ball where there is one). Labelling plan, "Phase 2 with detector seeds".
+
+1. **Task:** Tasks, **+**, Create a new task. Name `st2_ref_<match>` (for example `st2_ref_117092`), project `st2_labels`. Files: the 80 images of the match's folder:
+
+   ```
+   open ~/Dev/GitHub/OpticalPitch/broadcast-football-cv/outputs/st2_labels/ref_117092/images
+   ```
+
+   Sorting method **Lexicographical** (the default). Submit & Open.
+2. **Pre-labels:** on the task's page (not the project's), Actions, **Upload annotations**, **COCO 1.0**, `outputs/st2_labels/ref_<match>/prelabels.json`, **Replace**. Only once, before you start. A task made from an older `prelabels.json` (without referee seeds) gets the new file the same way, as long as nothing was corrected in it yet.
+3. **Open the job. Note the start time.**
+4. **Frame by frame** (F next, D back):
+   - **Referees:** a seed that sits on a referee or assistant: leave it, even if not tight. A `referee` box on someone else (a substitute, a coach, a ball boy): select, Del. An official without a box: rectangle tool, label `referee`, **Shape**, draw it. Usually one per frame is missing.
+   - **Ball:** a seed on the ball: leave it. Off the ball: drag it onto the ball. No ball to be seen: Del. A ball without a seed: draw one.
+   - **Players and goalkeepers:** only where a box is clearly on the wrong person or clearly off.
+   - Cmd+S now and then.
+   - *If you like tracks:* an official the seeds miss on many frames in a row can be one **Track** instead (draw once, drag it every few frames, O where he leaves the picture). Not needed.
+5. **Note the end time.**
+6. **Export:** Actions, Export task dataset, **COCO 1.0**, Save images off, name `st2_ref_<match>`. Then:
+
+   ```
+   cd ~/Dev/GitHub/OpticalPitch/broadcast-football-cv
+   unzip -o ~/Downloads/st2_ref_117092.zip -d /tmp/st2_ref_117092
+   cp /tmp/st2_ref_117092/annotations/instances_default.json outputs/st2_labels/ref_117092/corrected.json
+   uv run bfcv eval st2_labels
+   ```
+
+   (with the task's match in place of 117092). The eval prints it as `variant` ref_<match>: per class what was kept, moved, added and removed. Send the minutes per task, the first before you start the second.
+
+117092 is the floodlit night match from two cameras (3840 by 1906): the fewest referee seeds (about 1 per frame) and the ball seeds farthest off. Starting with 118577 or 128058 gives the fairer first number.
+
+## Val and test: three tasks of 120 frames, with ignore regions
+
+Every 2nd labelled frame of the val match 118578 and the test matches 128057 and 132831, 2 seconds apart (labelling plan, "Enough for a first detector"). Same project, same steps as the `ref` tasks above (seeds included), with one more thing: the **ignore regions**.
+
+| Task name | Images | Pre-labels |
+|---|---|---|
+| `st2_val_118578` | `outputs/st2_labels/val_118578/images` | `val_118578/prelabels.json` |
+| `st2_test_128057` | `outputs/st2_labels/test_128057/images` | `test_128057/prelabels.json` |
+| `st2_test_132831` | `outputs/st2_labels/test_132831/images` | `test_132831/prelabels.json` |
+
+**Ignore regions, once per task, before the frames:** on frame 0, rectangle tool, label `ignore`, **Track**, and draw a box over each area with people who are not labelled: the bench and the staff beside the pitch, spectators, people on the track or behind the goals. Draw it generously; nothing on the pitch inside it. A track that is never moved stays where it is on every frame, and the camera does not move, so one box per area is enough for all 120 frames. Then the frames as in the `ref` tasks.
+
+Export and copy as there, with the task's folder:
+
+```
+cd ~/Dev/GitHub/OpticalPitch/broadcast-football-cv
+unzip -o ~/Downloads/st2_val_118578.zip -d /tmp/st2_val_118578
+cp /tmp/st2_val_118578/annotations/instances_default.json outputs/st2_labels/val_118578/corrected.json
+uv run bfcv eval st2_labels
+```

@@ -243,6 +243,7 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
     s = raw["soccertrack_labels"]
     s.pop("ball")
     s.pop("pilots")
+    s.pop("detector_seeds")
     s |= {"matches": entries, "every": 5, "min_boxes": 4, "min_steps": 5}
     s |= {"out_dir": "out/st2_labels", "results_dir": "out/eval"}
     monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)

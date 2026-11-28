@@ -19,7 +19,7 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 
 ## Rules for the labels
 
-- **Seeds only from the dataset or from hand.** Pre-labels come from SoccerTrack v2's own annotations (MOT, GSR, ball, BAS, calibration) or are drawn by hand. No detector output seeds a label *(proposed)*: not S2 or Soccana (Soccana-derived, research only by the licence rules), and not COCO RF-DETR either (UNVERIFIED for its images), so the product labels carry no inherited verdict.
+- **Seeds only from the dataset or from hand.** Pre-labels come from SoccerTrack v2's own annotations (MOT, GSR, ball, BAS, calibration) or are drawn by hand. No detector output seeds a label *(proposed)*: not S2 or Soccana (Soccana-derived, research only by the licence rules), and not COCO RF-DETR either (UNVERIFIED for its images), so the product labels carry no inherited verdict. **Changed by the owner on 2026-11-27** (below, "Phase 2 with detector seeds"): the COCO RF-DETR checkpoint may seed referee and ball boxes; S2 and Soccana still may not.
 - **Split by match**, as the owner set on 2026-11-26: train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. Val and test are labelled the same way as train. Test is scored once per round. The draft said 132831's image-side labels are off until the dataset regenerates them; checked in its step 0 (2026-11-27): release v1.2 regenerated 132831's calibration, and its GSR image boxes lie 15 px (median) from the MOT feet, as in the other matches. The match whose image-side GSR is off is 117092 (90th percentile 106 px), a train match; phase 1 takes boxes from MOT, not from GSR, so neither changes the label set.
 - **Frozen frame lists.** Each label set has a frame list fixed before labelling and never resampled, as in A6 (`bfcv/dataset.py`); changed settings need a new output folder.
 - **Where labels live.** Hand labels are the owner's work and go where the owner keeps them (under `data/labels/` or the CVAT exports, as in A6), never written by a run. Derived label sets (MOT boxes with GSR roles and sides, ball seeds) are written by runs under `outputs/`. Nothing from the footage or its labels is committed; checksums can be.
@@ -112,6 +112,71 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Referees:** three on 49 frames (147), none on frame 8,601 (above).
 - **Ball:** a box on every frame; 1 seed kept, 49 replaced, as in the first pilot: the seed is a hint, not a box.
 - **Open:** how phase 2 goes on is the owner's decision; options in the conversation of 2026-11-27, not decided.
+- **Owner, on the tracks:** "ich habe es nicht gecheckt dass ich es nicht einzeln machen muss": the runbook did not say plainly enough that one track runs over every frame. The runbook for the batch below says it step by step.
+
+### Phase 2 with detector seeds (replaces the bootstrap below)
+
+**Decided by the owner on 2026-11-27.** Asked whether this much hand labelling is needed, and told that the bootstrap's second step (a detector fine-tuned from COCO RF-DETR proposing referees) breaks the rule "Seeds only from the dataset or from hand" as much as COCO seeds would, the owner wrote: "mache das was am besten ist, auch wenn es vorherige regeln abändert! Wir wollen hier so effizient und effektiv und bestmöglich vorankommen!" The assistant chose, and the details are its own:
+
+- **The rule changed:** the released COCO checkpoint of RF-DETR Medium (`rf-detr-medium.pth`, the one L1 option (b) and A6 start from) may seed referee and ball boxes. Why it adds no new licence risk: the product detector is fine-tuned from that very checkpoint and so carries its verdict (UNVERIFIED: COCO's images) in its weights already; every seed is checked and corrected by hand. What it would cost: if a product detector is ever trained from another base to be rid of COCO, these labels still carry COCO's seeds. S2 and Soccana stay out (Soccana-derived, research only).
+- **The detections:** a run kind `soccertrack_seeds` (config `st2_seeds`, group `rfdetr`) runs the COCO checkpoint on 1,080 px tiles (as A5 step 1) over every labelled frame of `st2_labels` and keeps every `person` and `sports ball` box from a score floor, in one table.
+- **Referee seeds:** a `person` box above a score, overlapping no MOT box of the frame (IoU under a bound), whose foot point (bottom middle, through the released calibration) lies on the pitch grown by a margin (the assistants run outside the touch line). Substitutes warming up near the line can pass; they are deleted by hand.
+- **Ball seeds:** the dataset's seed as before, replaced by the `sports ball` box above a score nearest to it within a radius in pixels, if there is one.
+- **Measured before the owner labels again:** the 100 labelled pilot frames are scored with the new pre-labels by `bfcv eval st2_labels` (referee and ball: kept, moved, added, removed), and the values above are fixed after that look and written here.
+- **The 400 frames by hand first are dropped.** With seeds on every frame, the owner corrects match by match; the five `ref_<match>` folders are written again with the seeds.
+
+**Detector seeds, chosen** (2026-11-27; `st2_seeds` on d1871c1, 9 minutes on the Apple GPU (`mps`; 0.32 s per frame against 1.47 s on CPU, the same boxes on the frames timed), 401,381 boxes from score 0.1; `st2_labels` and its eval on 51ba78c, `outputs/eval/st2_labels__51ba78cd4855.parquet`, variants `pilot` and `pilot_tracks`):
+
+- **The first values let in too much:** with person score 0.3 and a 4 m margin, the referee seeds found 79 and 84% of the hand referees (IoU 0.5) but brought 8.8 false seeds per frame on 117093 (the bench and staff beside the line, and people beyond it), 1.4 on 118575. The false ones score lower (median 0.41 and 0.36 against 0.82 and 0.76) and are smaller.
+- **Chosen on the same 100 frames** (so the numbers below are optimistic, not a held-out measurement): person score 0.6, margin 2 m, at most 3 per frame, MOT IoU under 0.3; ball score 0.3, radius 100 px (the ball's numbers barely move with either).
+- **Referee seeds then:** 93 of the 150 hand referees on 117093 and 94 of 147 on 118575 have a seed (IoU 0.5; most between 0.5 and 0.9, so a seed sits on the referee but is not drawn as tight as by hand), with 7 and 0 false seeds over the 50 frames. Over all ten matches 1.2 (117092, the night match) to 2.5 seeds per frame.
+- **Ball seeds then:** 19 of 47 and 22 of 50 seeds lie within 10 px of the hand box's centre (before: 7 of 47 on 117093); 13 and 6 reach IoU 0.5 (before: 0). 24 to 101 of a match's 240 seeds were moved onto a detected ball.
+- **What the owner does with them:** a seed that sits on its referee or ball is kept as it is, not tightened; false ones are deleted; the missing referee (about one per frame) and a ball without a seed are drawn. The minutes of the first task say what this is worth.
+
+**The first task with seeds** (2026-11-27, `ref_118577`, exported by the owner; eval on 78bbd31, `outputs/eval/st2_labels__78bbd311cae2.parquet`, variant `ref_118577`):
+
+- **Minutes:** about 15 for the 80 frames, as the owner noted them: about 11 seconds per frame, against 47 in the second pilot. At this rate the rest of phase 2 (about 2,200 frames) would take 7 to 8 hours.
+- **Referees:** 160 seeds kept as they were (two per frame), 81 drawn (about one per frame, mostly the far assistant, small and missed by the detector), none deleted. 73 frames with three officials, 3 with two.
+- **Slips on 4 frames**, sent back to the owner to fix: three with two `referee` boxes on one official (a track laid over a seed), one with a `referee` seed on a player that was not deleted.
+- **Ball:** 12 of the 80 seeds good enough (11 kept, 1 moved), 68 dragged onto the ball: on this match the ball seeds help less than on the pilots.
+- **Players and goalkeepers:** 1,599 of 1,600 and 160 of 160 kept.
+- **CVAT's COCO export carries no track information:** tracks arrive as single boxes per frame, so keyframes cannot be counted.
+- **Fixed and the second task** (eval on 9633538, `outputs/eval/st2_labels__9633538abe21.parquet`): `ref_118577` re-exported with the four slips fixed (77 frames with three officials, 3 with two, no overlapping referee boxes). `ref_128058` in about 15 minutes as well (owner): 162 referee seeds kept, 79 drawn, none deleted; 1,600 players and 160 goalkeepers kept; 77 balls (19 seeds kept, 58 dragged); again 3 frames with a track laid over a seed (two `referee` boxes on one official).
+- **Overlapping referee boxes are merged when the training set is built** (the assistant's rule, so the owner need not fix them): two `referee` boxes on one frame with IoU over 0.3 become one, the one not identical to a seed kept (the hand-drawn track box). Applied in the step that builds the training set, written into its entry; the CVAT exports stay as they are.
+- **And a referee box on a player is dropped there:** a `referee` box lying more than half inside a `player` or `goalkeeper` box of the same frame (a seed on a player the MOT box covers only loosely, left in by mistake). Seen on `ref_118576` (a blue player at the halfway line, 4 frames) and once on `ref_118577` before the fix. A real official standing that deep inside a player's box is rare; it is accepted as a loss.
+- **`ref_118576`** (eval on 9e38cd0, `outputs/eval/st2_labels__9e38cd030ea6.parquet`): 148 referee seeds kept, 80 drawn, none deleted; 1,600 players and 160 goalkeepers kept; 74 balls (26 seeds kept, 1 moved, 47 dragged). 58 frames with three officials, 17 with two, 5 with four (2 a track over a seed, 4 frames a seed on a player; both rules above).
+- **`ref_132877`, first export not taken:** the export named for it held the 80 frames of 118577 (the task was made from the wrong folder); the task was made again from `ref_132877/images`.
+- **`ref_117092`** (eval on c01c6bb): 163 referee boxes; 64 of the 80 frames with two officials, 7 with one, 8 with three, 1 with four. The floodlit night match from two cameras: the far assistant is often outside the image or too dark. 78 balls. 1 referee box on a player (rule above).
+- **`ref_132877`, from the right folder** (eval on c01c6bb): 161 referee seeds kept, 81 drawn, 1 deleted; 1,600 players and 160 goalkeepers kept; 78 balls (37 seeds kept, 2 moved, 39 dragged). 62 frames with three officials, 8 with two, 10 with four: 9 pairs of overlapping `referee` boxes (a track over a seed) and 2 on a player, all removed by the two rules above. Its ball boxes are wider than the other matches' (median 9.1 px against 4.5 to 7.3).
+- **The five tasks took** about 15 minutes each where the owner noted it (118577, 128058, 132877); 117092 and 118576 not noted.
+- **A repeatability check, by that mistake:** the same 80 frames of 118577 labelled twice by the owner, independently in two tasks: the ball on 79 frames in both, its centre 0.6 px apart in the median (90th percentile 1.4 px), IoU 0.5 or more on 91%; referees 240 and 237 boxes, 238 of the second matching the first at IoU 0.5. The hand labels repeat to about a pixel.
+
+### Enough for a first detector: what is labelled, and what not (2026-11-27)
+
+The owner asked whether all matches must be labelled. Not for a first detector; the assistant's choice, under the owner's "mache das was am besten ist":
+
+- **Train:** the 500 frames of the pilots and the five `ref_<match>` tasks, from all seven train matches (about 11,000 player and 1,000 goalkeeper boxes from MOT, about 1,500 referees, 500 balls). The other 1,178 train frames are labelled only if the first detector's measurement shows a gap; then its own boxes seed them.
+- **Val and test, not to be skipped:** without them no number on the detector is honest. Every 2nd labelled frame of 118578 (val), 128057 and 132831 (test): 120 per match, 360 frames, as three more `pilots` entries (`val_118578`, `test_128057`, `test_132831`, cut `even`, seed 0). With the seeds, and with the `ignore` regions over the bench and the spectators, drawn once per task (the camera does not move).
+- **The owner's hours left:** the four `ref` tasks (about an hour) and val and test (about 1.2 hours and the ignore regions), about 2.5 hours, against 7 to 8 for all frames.
+- **Then:** the detector's training and its measurement are a disclosed round with its own entry; what it must reach is the owner's to set, before it runs.
+
+**Cut further the same day** (owner: "muss ich wirklich die all machen?"; the assistant's choice): the players and goalkeepers, which Pitch Control needs most, have boxes from MOT with GSR's roles on every labelled frame, val and test included. So the first detector is trained on the 180 frames labelled in full now (the two pilots and `ref_118577`, three train matches) and measured on the val match's MOT boxes for players and goalkeepers, with no more hand labels. Known with it: the ball class learns from 180 boxes only and is likely weak; referees and the ball cannot be scored on val until val is labelled; the test matches are labelled before any number leaves the repo, not now. The four other `ref` tasks and the val and test tasks stay prepared and are labelled only if the measurement shows a gap, then seeded by the first detector. The owner fixes the four slips of `ref_118577` first.
+
+**Labelled anyway, the same day** (2026-11-27, eval on c01c6bb, `outputs/eval/st2_labels__c01c6bbff9cf.parquet`): the owner labelled the four other `ref` tasks and `val_118578` as well, so the cut above is overtaken and the first detector gets the larger set:
+
+- **Train, 500 frames of all seven train matches:** about 10,000 player and 1,000 goalkeeper boxes (MOT), 1,411 referee boxes before the two cleaning rules, 484 balls.
+- **Val, `val_118578`, 120 frames:** 2,398 players, 240 goalkeepers (2 player boxes moved, none added or removed), 333 referees (214 seeds kept, 119 drawn, none deleted; 91 frames with three officials, 25 with two, 2 with one, 2 with four; 1 overlapping pair and 1 on a player), 110 balls (10 frames without one), 313 `ignore` regions (2 to 5 per frame over the bench and the stands). The same cleaning rules apply to val, written before any detector is scored on it.
+- **Test, `test_128057` and `test_132831`:** not labelled. They are labelled before any number on the detector leaves the repo, not before the first training.
+- **The training round:** R3, step 5 of SoccerTrack v2 in the Project 1 plan (A5), drafted 2026-11-27; its bounds are the owner's to set.
+
+### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest (superseded 2026-11-27)
+
+**Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.
+
+- **Why:** both pilots put the time in the referees (three quarters in the second), while the MOT players and goalkeepers needed next to no correction. A detector that proposes the referees would turn drawing into checking, as the MOT boxes did for the players.
+- **The 500 frames:** the 100 of the two pilots, already labelled, and 400 new: the middle 80 consecutive labelled frames (positions 80 to 159 of the match's frames in frame order, 1 second apart) of each of the five train matches without a pilot: 117092 (video frames 11,001 to 12,976), 118576 (11,001 to 12,976, 2nd half), 118577 (11,001 to 12,976), 128058 (7,951 to 9,926) and 132877 (11,001 to 12,976). So every train match has labelled referees; 117092, the floodlit night match from two cameras, is among them. Val and test get none here: the detector is trained on train frames only, so it can later be scored on val and test.
+- **How they are labelled:** as the pilots' frames, so they are complete phase 2 frames and need no second pass: MOT players and goalkeepers kept, the ball moved from its seed or drawn, the referees drawn, now as tracks (one track per referee over the 80 frames). Config: five more entries in `st2_labels`' `pilots` list (`ref_<match>`, cut `run`), each in its own folder and its own CVAT task; `bfcv eval st2_labels` counts them as for the pilots. The owner notes the minutes per task.
+- **Then, not built yet and proposed:** a referee detector fine-tuned on these frames only (train split; RF-DETR as decided in L1, option (b)), which proposes referee boxes on the other train, val and test frames for the owner to correct. Its own entry, with what it must reach to be used as a seed, comes before it is trained. The slip on frame 8,601 of the second pilot (three referees labelled `player`) is corrected before training.
 
 ### Phase 3: touches
 
@@ -158,6 +223,10 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
+- [x] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames (2026-11-27, results above)
+- [x] Phase 2, with seeds: the five `ref_<match>` tasks labelled, the minutes per task written here (2026-11-27, all five; about 15 minutes each where noted, results above)
+- [x] Phase 2, val: every 2nd frame of 118578 labelled with ignore regions (2026-11-27, 120 frames, results above; minutes not noted)
+- [ ] Phase 2, test: every 2nd frame of 128057 and 132831 labelled with ignore regions, before any detector number leaves the repo
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

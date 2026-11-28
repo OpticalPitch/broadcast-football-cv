@@ -29,6 +29,7 @@ from bfcv import (
     soccertrack_labels,
     soccertrack_marks,
     soccertrack_positions,
+    soccertrack_seeds,
 )
 from bfcv.calibration import (
     TVCalibCache,
@@ -180,6 +181,7 @@ from bfcv.soccertrack_demo import PanoramaDemoConfig
 from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 from bfcv.soccertrack_marks import PanoramaMarksConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
+from bfcv.soccertrack_seeds import SeedDetectionConfig
 from bfcv.team import HsvKMeansConfig, fit_global_kmeans
 from bfcv.tiling import TileConfig, TiledDetector
 from bfcv.touch import pass_reception, pressure
@@ -499,6 +501,8 @@ def _run(config: str) -> int:
         return _run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
     if "panorama_demo" in raw:
         return _run_panorama_demo(PanoramaDemoConfig.from_dict(path.stem, raw))
+    if "soccertrack_seeds" in raw:
+        return _run_soccertrack_seeds(SeedDetectionConfig.from_dict(path.stem, raw))
     if "panorama_detection" in raw:
         return _run_panorama_detection(PanoramaDetectionConfig.from_dict(path.stem, raw))
     if "panorama_positions" in raw:
@@ -5463,6 +5467,12 @@ def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
         return 1
     derived = pd.concat(parts, ignore_index=True)[soccertrack_labels.DERIVED_COLUMNS]
     seeds = _ball_seeds(cfg, root, derived, calibrations, gsr_of, sizes, checks)
+    referees = pd.DataFrame(columns=BOX_COLUMNS)
+    if cfg.detector_seeds is not None:
+        found = _detector_seeds(cfg, derived, seeds, calibrations, checks)
+        if found is None:
+            return 1
+        referees, seeds = found
 
     rows = []
     for m in cfg.matches:
@@ -5529,8 +5539,10 @@ def _run_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
     derived = derived.assign(_o=derived["image"].map(order)).sort_values("_o", kind="stable")
     derived = derived.drop(columns="_o").reset_index(drop=True)
     derived.to_parquet(REPO_ROOT / cfg.derived, engine="pyarrow", index=False)
-    # The persons of each frame, then its ball seed.
-    prelabels = pd.concat([derived[BOX_COLUMNS], seeds[BOX_COLUMNS]], ignore_index=True)
+    # The persons of each frame, its referee seeds, then its ball seed.
+    prelabels = pd.concat(
+        [derived[BOX_COLUMNS], referees[BOX_COLUMNS], seeds[BOX_COLUMNS]], ignore_index=True
+    )
     prelabels = prelabels.assign(_o=prelabels["image"].map(order)).sort_values("_o", kind="stable")
     prelabels = prelabels.drop(columns="_o").reset_index(drop=True).assign(score=1.0)
     prelabels.to_parquet(REPO_ROOT / cfg.prelabel_boxes, engine="pyarrow", index=False)
@@ -5610,6 +5622,127 @@ def _ball_seeds(
             flush=True,
         )
     return pd.concat(parts, ignore_index=True)
+
+
+def _run_soccertrack_seeds(cfg: SeedDetectionConfig) -> int:
+    """Phase 2 detector seeds: the released COCO RF-DETR on tiles of every labelled frame
+    of a ``soccertrack_labels`` config; its ``person`` and ``sports ball`` boxes from the
+    score floor, one part per match (the run resumes), then one table."""
+    out = REPO_ROOT / cfg.out_dir
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    labels_path = REPO_ROOT / cfg.labels_config
+    labels = SoccerTrackLabelsConfig.from_dict(
+        labels_path.stem, yaml.safe_load(labels_path.read_text())
+    )
+    frames_path = REPO_ROOT / labels.frames
+    if not frames_path.is_file():
+        print(f"bfcv run: no frame list in {labels.out_dir}; run {labels.name} first",
+              file=sys.stderr)  # fmt: skip
+        return 1
+    frames = pd.read_parquet(frames_path)
+    try:
+        weights = resolve_rfdetr_weights(
+            RFDetrWeights(file=cfg.weights, sha256=cfg.sha256),
+            rfdetr_weights_root(REPO_ROOT / ".env"),
+        )
+    except (RuntimeError, FileNotFoundError, ValueError) as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    set_deterministic(0)
+    ids = {cid: i for i, cid in enumerate(soccertrack_seeds.COCO_CLASSES)}
+    names = {i: soccertrack_seeds.COCO_CLASSES[cid] for cid, i in ids.items()}
+    detector = RFDetrDetector(
+        load_rfdetr(weights, cfg.device, cfg.resolution),
+        RFDetrConfig(tuple(names), cfg.score_floor, ids, None),
+    )
+    tiled = TiledDetector(detector, cfg.tiles)
+    print(f"config {cfg.name}  {len(frames)} frames of {labels.name}", flush=True)
+    parts = []
+    for match, own in frames.groupby("match", sort=False):
+        part = REPO_ROOT / cfg.part(str(match))
+        if part.is_file():
+            done = pd.read_parquet(part)
+            # Every frame has players, so a finished part names every frame of the match.
+            if set(done["image"]) >= set(own["image"]):
+                parts.append(done)
+                print(f"  {match}: kept from {cfg.part(str(match))}", flush=True)
+                continue
+        start = time.perf_counter()
+        rows = []
+        for f in own.itertuples(index=False):
+            image = cv2.imread(str(REPO_ROOT / labels.out_dir / f.split / f.image))
+            if image is None:
+                print(f"bfcv run: cannot read {f.image}", file=sys.stderr)
+                return 1
+            dets = tiled.detect(image, int(f.frame_idx))
+            rows.append(
+                soccertrack_seeds.detection_rows(
+                    f.split, str(match), f.image, int(f.frame_idx), dets.bbox_xyxy_px,
+                    dets.score, dets.class_id, names,
+                )
+            )  # fmt: skip
+        done = pd.concat(rows, ignore_index=True)
+        part.parent.mkdir(parents=True, exist_ok=True)
+        done.to_parquet(part, engine="pyarrow", index=False)
+        parts.append(done)
+        seconds = time.perf_counter() - start
+        counts = done["class"].value_counts().to_dict()
+        print(f"  {match}: {len(own)} frames in {seconds:.0f} s, {counts}", flush=True)
+    table = pd.concat(parts, ignore_index=True)[soccertrack_seeds.DETECTION_COLUMNS]
+    table.to_parquet(REPO_ROOT / cfg.detections, engine="pyarrow", index=False)
+    print(f"wrote: {cfg.detections} ({len(table)} boxes)")
+    return 0
+
+
+def _detector_seeds(
+    cfg: SoccerTrackLabelsConfig,
+    derived: pd.DataFrame,
+    seeds: pd.DataFrame,
+    calibrations: Mapping[str, soccertrack_positions.FisheyeCalibration],
+    checks: dict[str, dict[str, float]],
+) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """Phase 2's detector seeds: referee boxes from the persons of a ``soccertrack_seeds``
+    run that no MOT box covers on or beside the pitch, and the ball seeds moved onto a
+    detected ball near them. Adds per match the referee seeds per frame and the share of
+    ball seeds moved to ``checks``. None if the detections are missing or incomplete."""
+    rule = cfg.detector_seeds
+    assert rule is not None
+    path = REPO_ROOT / rule.detections
+    if not path.is_file():
+        print(f"bfcv run: {rule.detections} is missing; run its soccertrack_seeds config "
+              "first (group rfdetr)", file=sys.stderr)  # fmt: skip
+        return None
+    found = pd.read_parquet(path)
+    missing = sorted(set(derived["image"]) - set(found["image"]))
+    if missing:
+        print(f"bfcv run: {len(missing)} frames have no detections in {rule.detections}, "
+              f"first {missing[0]}", file=sys.stderr)  # fmt: skip
+        return None
+    referees, moved_parts = [], []
+    for m in cfg.matches:
+        own = found[found["match"] == m.name]
+        mot = derived[derived["match"] == m.name]
+        refs = soccertrack_seeds.referee_seeds(
+            own[own["class"] == "person"], mot, calibrations[m.name].to_pitch, rule
+        )
+        referees.append(refs)
+        ball_seeds = seeds[seeds["match"] == m.name]
+        moved, n = soccertrack_seeds.moved_ball_seeds(ball_seeds, own[own["class"] == "ball"], rule)
+        moved_parts.append(moved)
+        frames = max(mot["image"].nunique(), 1)
+        checks[m.name] |= {
+            "referee_seeds": float(len(refs)),
+            "referee_seeds_per_frame": float(len(refs) / frames),
+            "ball_seeds_moved_share": float(n / max(len(ball_seeds), 1)),
+        }
+        print(
+            f"  {m.name}: {len(refs) / frames:.2f} referee seeds per frame, "
+            f"{n} of {len(ball_seeds)} ball seeds moved onto a detected ball",
+            flush=True,
+        )
+    return pd.concat(referees, ignore_index=True), pd.concat(moved_parts, ignore_index=True)
 
 
 def _write_pilot(
@@ -5871,6 +6004,13 @@ def _eval(config: str) -> int:
         return 1
     if "soccertrack_labels" in raw:
         return _eval_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
+    if "soccertrack_seeds" in raw:
+        print(
+            f"bfcv eval: {config} writes detections; `bfcv eval` of its labels config "
+            "scores the seeds on the labelled pilot frames",
+            file=sys.stderr,
+        )
+        return 1
     if "panorama_demo" in raw:
         print(
             f"bfcv eval: {config} is a demo (Project 1 plan, D1); nothing to score", file=sys.stderr

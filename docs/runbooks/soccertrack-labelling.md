@@ -108,6 +108,17 @@ Every 2nd labelled frame of the val match 118578 and the test matches 128057 and
 | `st2_test_128057` | `outputs/st2_labels/test_128057/images` | `test_128057/prelabels.json` |
 | `st2_test_132831` | `outputs/st2_labels/test_132831/images` | `test_132831/prelabels.json` |
 
+**The test tasks are seeded by T2** (since 2026-11-28; labelling plan, "Test tasks seeded by T2"): their `prelabels.json` carry T2's referee boxes and the ball seeds moved onto T2's balls, not COCO's. Rebuild them first, then upload as above:
+
+```
+uv run --group rfdetr --inexact bfcv run st2_seeds_t2   # T2 on the two test matches, about 25 min
+uv run bfcv run st2_labels                              # writes test_128057/ and test_132831/ again
+```
+
+If a test task was already made in CVAT from the earlier pre-labels and nothing is corrected in it yet, upload the new `prelabels.json` with mode **Replace**; once correcting has begun, leave it as it is and say so, since its seeds then are COCO's.
+
+Correct a T2 seed as any other: a seed is a proposal, not a label. Check every frame for officials and the ball T2 did not propose, as carefully as for the ones it did; the test numbers are only honest if the labels do not follow the detector.
+
 **Ignore regions, once per task, before the frames:** on frame 0, rectangle tool, label `ignore`, **Track**, and draw a box over each area with people who are not labelled: the bench and the staff beside the pitch, spectators, people on the track or behind the goals. Draw it generously; nothing on the pitch inside it. A track that is never moved stays where it is on every frame, and the camera does not move, so one box per area is enough for all 120 frames. Then the frames as in the `ref` tasks.
 
 Export and copy as there, with the task's folder:

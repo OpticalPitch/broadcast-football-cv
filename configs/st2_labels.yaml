@@ -178,13 +178,28 @@ soccertrack_labels:
       frames: 120
       cut: even
       seed: 0
+    # The test tasks seeded by T2 (2026-11-28, owner: "Prepare the test tasks 128057 and
+    # 132831 with seeds from the new R3 model (T2)"; R3 set it). Their own detector seeds,
+    # from st2_seeds_t2: T2's referee boxes in place of COCO persons, and the score
+    # thresholds at T2's operating points of R3, fixed on val (person 0.55, ball 0.38);
+    # the other values as the config's. Tilt toward T2 written in the labelling plan.
     - name: test_128057
       match: "128057"
       frames: 120
       cut: even
       seed: 0
+      detector_seeds: &t2_seeds
+        detections: outputs/st2_seeds_t2/detections.parquet
+        referee_class: referee  # T2 has the class; COCO's persons needed the MOT rule alone
+        person_score: 0.55  # R3, T2's person threshold (referee recall 0.92, precision 0.92 on val)
+        mot_iou: 0.3  # as the config's
+        pitch_margin_m: 2
+        max_per_frame: 3
+        ball_score: 0.38  # R3, T2's ball threshold
+        ball_radius_px: 100
     - name: test_132831
       match: "132831"
       frames: 120
       cut: even
       seed: 0
+      detector_seeds: *t2_seeds

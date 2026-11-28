@@ -1,0 +1,24 @@
+# Step 5b (docs/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-28, "passt
+# so"): the test set of R3, the two test matches labelled with T2's seeds (labelling plan,
+# "Test tasks seeded by T2"). Whole frames with their labels and ignore regions, the two
+# cleaning rules as on val, no tiles; its own checksum, so st2_dataset (pinned by the
+# training) stays as it is.
+#
+#   uv run bfcv run st2_testset
+soccertrack_dataset:
+  labels_config: configs/st2_labels.yaml
+  train: []
+  valid: []
+  test: [test_128057, test_132831]
+  tiles:  # unused for a test set (no tiles written); kept as st2_dataset's
+    tile_px: 1080
+    overlap: 0.12
+    min_visible: 0.4
+    min_new: 0.1
+  cleaning:  # the two rules of the labelling plan, as st2_dataset
+    referee_merge_iou: 0.3
+    referee_inside_share: 0.5
+    seed_tol_px: 0.5
+  jpeg_quality: 100
+  split_frozen: true  # the dataset's split (owner, 2026-11-26)
+  out_dir: outputs/st2_testset

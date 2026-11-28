@@ -1467,13 +1467,22 @@ def _run_panorama_round(cfg: panorama_round.PanoramaRoundConfig) -> int:
 
 
 def _eval_panorama_round(cfg: panorama_round.PanoramaRoundConfig) -> int:
-    """R3: each system's operating thresholds on the val frames, its numbers on them,
-    and the pass rule, judged system against the baseline."""
+    """R3: each system's operating thresholds on the val frames (or fixed, step 5b), its
+    numbers on the scored frames, pooled and with ``by_match`` per match, the recall on the
+    hand-drawn labels with ``hand_drawn``, and the pass rule on the pooled numbers."""
     try:
         truth = panorama_round.load_truth(cfg, REPO_ROOT)
     except RoundRefused as e:
         print(f"bfcv eval: {e}", file=sys.stderr)
         return 1
+    seeds = pd.DataFrame(columns=[*BOX_COLUMNS])
+    if cfg.hand_seeds:
+        missing = [str(p) for p in cfg.hand_seeds if not (REPO_ROOT / p).is_file()]
+        if missing:
+            print(f"bfcv eval: seed tables missing: {missing}", file=sys.stderr)
+            return 1
+        seeds = pd.concat([pd.read_parquet(REPO_ROOT / p) for p in cfg.hand_seeds])
+    matches = sorted(truth.frames["match"].astype(str).unique()) if cfg.by_match else []
     rows: list[dict[str, Any]] = []
     numbers: dict[str, dict[str, float]] = {}
     for system in cfg.systems:
@@ -1491,14 +1500,26 @@ def _eval_panorama_round(cfg: panorama_round.PanoramaRoundConfig) -> int:
             )
             return 1
         pred = pd.read_parquet(path)
-        chosen = panorama_round.choose_thresholds(cfg, truth, pred)
+        chosen = panorama_round.thresholds_of(cfg, system, truth, pred)
         at = {line: v["threshold"] for line, v in chosen.items()}
         numbers[system.name] = panorama_round.metrics(cfg, system, truth, pred, at)
         numbers[system.name] |= {f"f1_{line}": v["f1"] for line, v in chosen.items()}
+        if cfg.hand_seeds:
+            numbers[system.name] |= panorama_round.hand_metrics(cfg, system, truth, pred, at, seeds)
         rows += [
             {"check": "r3", "variant": system.name, "metric": m, "value": v}
             for m, v in numbers[system.name].items()
         ]
+        for match in matches:
+            part, mine = panorama_round.of_match(truth, pred, match)
+            own = panorama_round.metrics(cfg, system, part, mine, at)
+            if cfg.hand_seeds:
+                own |= panorama_round.hand_metrics(cfg, system, part, mine, at, seeds)
+            numbers[f"{system.name}@{match}"] = own
+            rows += [
+                {"check": "r3_match", "variant": f"{system.name}@{match}", "metric": m, "value": v}
+                for m, v in own.items()
+            ]
     passed = panorama_round.pass_rows(cfg, numbers)
     rows += passed
     revision = git_revision(REPO_ROOT)
@@ -5764,21 +5785,24 @@ def _run_soccertrack_dataset(cfg: SoccerTrackDatasetConfig) -> int:
         labels_path.stem, yaml.safe_load(labels_path.read_text())
     )
     pilots = {p.name: p for p in labels.pilots}
-    unknown = sorted(set(cfg.train + cfg.valid) - set(pilots))
+    unknown = sorted(set(cfg.train + cfg.valid + cfg.test) - set(pilots))
     if unknown:
         print(f"bfcv run: {cfg.labels_config} has no pilot {unknown[0]}", file=sys.stderr)
         return 1
-    seeds = pd.read_parquet(REPO_ROOT / labels.prelabel_boxes)
-    seeds = seeds[seeds["class"] == "referee"]
+    every_seed = pd.read_parquet(REPO_ROOT / labels.prelabel_boxes)
     out = REPO_ROOT / cfg.out_dir
     frames_of: dict[str, pd.DataFrame] = {}
     boxes_of: dict[str, pd.DataFrame] = {}
     regions_of: dict[str, pd.DataFrame] = {}
     cleaning: dict[str, dict[str, int]] = {}
-    for split, names in (("train", cfg.train), (soccertrack_dataset.SCORED_SPLIT, cfg.valid)):
+    for split, names in cfg.splits:
         frames_parts, box_parts, region_parts = [], [], []
         for name in names:
             folder = REPO_ROOT / labels.pilot_dir(pilots[name])
+            # The pilot's own seeds where written (the test tasks have T2's), else the config's.
+            own_seeds = folder / "prelabels.parquet"
+            seeds = pd.read_parquet(own_seeds) if own_seeds.is_file() else every_seed
+            seeds = seeds[seeds["class"] == "referee"]
             corrected = folder / "corrected.json"
             if not corrected.is_file():
                 print(f"bfcv run: {corrected} is missing; export the task first", file=sys.stderr)
@@ -5825,7 +5849,9 @@ def _run_soccertrack_dataset(cfg: SoccerTrackDatasetConfig) -> int:
             shutil.rmtree(out / sub)
     tile_rows: list[dict[str, Any]] = []
     labels_sha: dict[str, str] = {}
-    for split, frames in frames_of.items():
+    # A test set is scored on whole frames only: no tiles.
+    tiled_splits = {} if cfg.test else frames_of
+    for split, frames in tiled_splits.items():
         (out / split).mkdir(parents=True)
         by_image = {n: g for n, g in boxes_of[split].groupby("image", sort=False)}
         tiled: list[pd.DataFrame] = []
@@ -5870,7 +5896,7 @@ def _run_soccertrack_dataset(cfg: SoccerTrackDatasetConfig) -> int:
         labels_sha[split] = hashlib.sha256(text.encode()).hexdigest()
         print(f"  {split}: {len(tiles)} tiles, {len(coco['annotations'])} boxes", flush=True)
 
-    scored = soccertrack_dataset.SCORED_SPLIT
+    scored = cfg.scored_split
     (REPO_ROOT / cfg.scored_frames).parent.mkdir(parents=True)
     (REPO_ROOT / cfg.ignore).parent.mkdir(parents=True)
     frames_of[scored].to_parquet(REPO_ROOT / cfg.scored_frames, index=False)
@@ -5880,18 +5906,22 @@ def _run_soccertrack_dataset(cfg: SoccerTrackDatasetConfig) -> int:
     )
     (REPO_ROOT / cfg.scored_labels).write_text(whole)
     (REPO_ROOT / cfg.ignore).write_text(regions)
-    labels_sha["frames_valid"] = hashlib.sha256(whole.encode()).hexdigest()
+    labels_sha[f"frames_{scored}"] = hashlib.sha256(whole.encode()).hexdigest()
     labels_sha["source_frames"] = frames_checksum(pd.concat(frames_of.values()))
     ignore_sha = {scored: hashlib.sha256(regions.encode()).hexdigest()}
-    tiles_all = pd.DataFrame(tile_rows)
-    tiles_all.to_parquet(REPO_ROOT / cfg.tiles, index=False)
-    frames_sha = frames_checksum(tiles_all)
+    if cfg.test:
+        frames_sha = frames_checksum(frames_of[scored])
+    else:
+        tiles_all = pd.DataFrame(tile_rows)
+        tiles_all.to_parquet(REPO_ROOT / cfg.tiles, index=False)
+        frames_sha = frames_checksum(tiles_all)
     checksum = dataset_checksum(frames_sha, labels_sha, ignore_sha)
     manifest = {
         "config": cfg.name,
         "labels_config": cfg.labels_config.as_posix(),
         "train": list(cfg.train),
         "valid": list(cfg.valid),
+        **({"test": list(cfg.test)} if cfg.test else {}),
         "classes": list(labels.classes),
         "cleaning": cleaning,
         "frames_sha256": frames_sha,

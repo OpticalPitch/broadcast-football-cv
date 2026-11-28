@@ -12,6 +12,12 @@ Two lines of boxes per system, both on tiles: ``person`` (every person class of 
 system) and ``ball``. The metrics are R2's (``bfcv.eval.detection``), with two more
 lines judged: goalkeeper recall with the class judged, and referee AP50.
 
+Step 5b scores the test matches once: ``split: test`` reads a test set of
+``soccertrack_dataset``, ``thresholds.fixed`` holds each system's operating thresholds
+fixed beforehand (R3's on val) in place of the grid, ``by_match`` adds the numbers per
+match, and ``hand_drawn`` adds the recall on the labels drawn by hand alone (not a seed
+kept unchanged), which seeds from a judged system cannot raise.
+
 Boxes are ``(x1, y1, x2, y2)`` in video pixels. Recalls, precisions and AP are fractions;
 the bounds of the pass rule are points (hundredths), the goalkeeper bound a fraction.
 """
@@ -120,12 +126,20 @@ class PanoramaRoundConfig:
     judged: str
     rule: R3Rule
     systems: tuple[RoundSystem, ...]
+    split: str = SCORED_SPLIT
+    fixed: Mapping[str, Mapping[str, float]] | None = None
+    by_match: bool = False
+    hand_seeds: tuple[Path, ...] = ()
+    hand_classes: tuple[str, ...] = ()
+    hand_tol_px: float = 0.5
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaRoundConfig:
         r = d["panorama_round"]
         rule = r["pass_rule"]
-        grid = r["thresholds"]["grid"]
+        grid = r["thresholds"].get("grid") or {"lo": math.nan, "hi": math.nan, "step": math.nan}
+        fixed = r["thresholds"].get("fixed")
+        hand = r.get("hand_drawn") or {}
         systems = []
         for sname, s in r["systems"].items():
             res, sha, merge = s.get("resolution"), s["weights"]["sha256"], s["agnostic_nms_iou"]
@@ -163,6 +177,14 @@ class PanoramaRoundConfig:
             judged=str(r["judged"]),
             rule=R3Rule(**{k: float(v) for k, v in rule.items()}),
             systems=tuple(systems),
+            split=str(r.get("split", SCORED_SPLIT)),
+            fixed=None
+            if fixed is None
+            else {str(k): {str(line): float(t) for line, t in v.items()} for k, v in fixed.items()},
+            by_match=bool(r.get("by_match", False)),
+            hand_seeds=tuple(Path(x) for x in hand.get("seeds", [])),
+            hand_classes=tuple(str(c) for c in hand.get("classes", [])),
+            hand_tol_px=float(hand.get("tol_px", 0.5)),
         )
         names = [s.name for s in cfg.systems]
         if len(set(names)) != len(names) or {cfg.baseline, cfg.judged} - set(names):
@@ -174,8 +196,25 @@ class PanoramaRoundConfig:
                 raise ValueError(f"panorama_round.systems.{s.name}: unknown class {unknown}")
         if not set(cfg.player_classes) <= set(cfg.person_classes):
             raise ValueError("panorama_round.player_classes must be person classes")
-        if not 0 <= cfg.score_floor < cfg.grid_lo:
-            raise ValueError("panorama_round: the score floor lies under the threshold grid")
+        if cfg.split not in (SCORED_SPLIT, "test"):
+            raise ValueError("panorama_round.split must be valid or test")
+        if cfg.fixed is None:
+            if not 0 <= cfg.score_floor < cfg.grid_lo:
+                raise ValueError("panorama_round: the score floor lies under the threshold grid")
+        else:
+            for s in cfg.systems:
+                if set(cfg.fixed.get(s.name, {})) != set(LINES):
+                    raise ValueError(f"panorama_round.thresholds.fixed: {s.name} needs "
+                                     f"exactly {list(LINES)}")  # fmt: skip
+                if min(cfg.fixed[s.name].values()) <= cfg.score_floor:
+                    raise ValueError("panorama_round: a fixed threshold lies on the score floor")
+        if cfg.split == "test" and cfg.fixed is None:
+            raise ValueError("panorama_round: the test split is scored at fixed thresholds")
+        if bool(cfg.hand_seeds) != bool(cfg.hand_classes):
+            raise ValueError("panorama_round.hand_drawn names seeds and classes")
+        unknown = set(cfg.hand_classes) - {*cfg.person_classes, cfg.ball_class}
+        if unknown:
+            raise ValueError(f"panorama_round.hand_drawn.classes: unknown {sorted(unknown)}")
         return cfg
 
     def system(self, name: str) -> RoundSystem:
@@ -191,6 +230,76 @@ class PanoramaRoundConfig:
     def grid(self) -> list[float]:
         n = int(round((self.grid_hi - self.grid_lo) / self.grid_step))
         return [round(self.grid_lo + i * self.grid_step, 6) for i in range(n + 1)]
+
+
+def thresholds_of(
+    cfg: PanoramaRoundConfig, system: RoundSystem, truth: Truth, pred: pd.DataFrame
+) -> dict[str, dict[str, float]]:
+    """Per line the operating threshold and the F1 there: fixed in the config, or the
+    grid's best on these frames."""
+    if cfg.fixed is None:
+        return choose_thresholds(cfg, truth, pred)
+    return {
+        line: {"threshold": t, "f1": f1(line_counts(cfg, line, truth, pred, t))}
+        for line, t in cfg.fixed[system.name].items()
+    }
+
+
+def of_match(truth: Truth, pred: pd.DataFrame, match: str) -> tuple[Truth, pd.DataFrame]:
+    """The frames of one match, their labels, regions and boxes."""
+    frames = truth.frames[truth.frames["match"].astype(str) == match].reset_index(drop=True)
+    images = set(frames["image"])
+    part = Truth(
+        frames=frames,
+        labels=truth.labels[truth.labels["image"].isin(images)].reset_index(drop=True),
+        regions=truth.regions[truth.regions["image"].isin(images)].reset_index(drop=True),
+    )
+    return part, pred[pred["image"].isin(images)]
+
+
+def hand_drawn(labels: pd.DataFrame, seeds: pd.DataFrame, tol_px: float) -> np.ndarray:
+    """(n,) bool: labels not a seed of their frame and class kept unchanged (every
+    coordinate within ``tol_px`` of the seed's)."""
+    out = np.ones(len(labels), dtype=bool)
+    coords = ["x1_px", "y1_px", "x2_px", "y2_px"]
+    by_key = {k: g[coords].to_numpy(float) for k, g in seeds.groupby(["image", "class"])}
+    boxes = labels[coords].to_numpy(float)
+    for i, key in enumerate(zip(labels["image"], labels["class"], strict=True)):
+        own = by_key.get(key)
+        if own is not None:
+            out[i] = not bool((np.abs(own - boxes[i]) <= tol_px).all(axis=1).any())
+    return out
+
+
+def hand_metrics(
+    cfg: PanoramaRoundConfig,
+    system: RoundSystem,
+    truth: Truth,
+    pred: pd.DataFrame,
+    thresholds: Mapping[str, float],
+    seeds: pd.DataFrame,
+) -> dict[str, float]:
+    """Recall on the labels drawn by hand alone, per class of ``hand_classes``: class
+    judged for a person class (NaN for a class the system lacks), the centre rule for the
+    ball. Only recall: a system's boxes on kept seeds are not false."""
+    labels = truth.labels
+    mine = labels[hand_drawn(labels, seeds, cfg.hand_tol_px)]
+    ignore = Ignore(truth.regions, cfg.ignore_min_share)
+    out: dict[str, float] = {}
+    for name in cfg.hand_classes:
+        gt = mine[mine["class"] == name]
+        out[f"n_{name}_hand"] = float(len(gt))
+        if name == cfg.ball_class:
+            balls = pred[pred["line"] == BALL]
+            c = ball_counts(gt, balls, thresholds[BALL], cfg.ball_radius_diameters, ignore)
+            out[f"recall_{name}_hand"] = c.recall
+        elif not system.has(name):
+            out[f"recall_{name}_hand"] = math.nan
+        else:
+            people = pred[(pred["line"] == PERSON) & (pred["class"] == name)]
+            c = count_matches(gt, people, cfg.match_iou, thresholds[PERSON], ignore)
+            out[f"recall_{name}_hand"] = c.recall
+    return out
 
 
 def _sha256(path: Path) -> str | None:
@@ -214,17 +323,18 @@ def load_truth(cfg: PanoramaRoundConfig, repo_root: Path) -> Truth:
             f"{cfg.dataset} is another dataset than the config pins: "
             f"{manifest.get('dataset_sha256')} against {cfg.dataset_sha256}"
         )
-    labels_path = root / "frames" / f"{SCORED_SPLIT}.json"
-    regions_path = root / "ignore" / f"{SCORED_SPLIT}.json"
-    if _sha256(labels_path) != manifest["labels_sha256"].get(f"frames_{SCORED_SPLIT}"):
+    split = cfg.split
+    labels_path = root / "frames" / f"{split}.json"
+    regions_path = root / "ignore" / f"{split}.json"
+    if _sha256(labels_path) != manifest["labels_sha256"].get(f"frames_{split}"):
         raise RoundRefused(f"{labels_path} is missing or differs from the manifest")
-    if _sha256(regions_path) != manifest["ignore_sha256"].get(SCORED_SPLIT):
+    if _sha256(regions_path) != manifest["ignore_sha256"].get(split):
         raise RoundRefused(f"{regions_path} is missing or differs from the manifest")
-    frames = pd.read_parquet(root / "frames" / f"{SCORED_SPLIT}.parquet")
+    frames = pd.read_parquet(root / "frames" / f"{split}.parquet")
     return Truth(
         frames=frames.reset_index(drop=True),
-        labels=read_boxes(json.loads(labels_path.read_text()), SCORED_SPLIT),
-        regions=read_boxes(json.loads(regions_path.read_text()), SCORED_SPLIT),
+        labels=read_boxes(json.loads(labels_path.read_text()), split),
+        regions=read_boxes(json.loads(regions_path.read_text()), split),
     )
 
 

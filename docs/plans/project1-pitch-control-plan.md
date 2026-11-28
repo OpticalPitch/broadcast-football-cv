@@ -1996,6 +1996,20 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 **The demand check** *(owner)*: who is shown it (for example coaches or analysts of clubs with a fixed camera), how many conversations, the questions (would you use this on set pieces, what is missing, which camera do you have, what would it be worth), and what counts as a signal to go on with the labelling. The values are the owner's; the result, including "no signal", is written here.
 
+**The demand check, decided** (2026-11-27; the owner named the groups, "eventuell Video-Analysten von 2. Bundesliga oder Frauenteams und Akademie", asked for a proposal, and set it the same day before any conversation: "Nachfrage-Check wie vorgeschlagen". Every value below is fixed; a change needs a written decision before the conversation it applies to):
+
+- **The groups, and how well each fits the product path:**
+  - *Academies (NLZ):* the best fit. Many film with a fixed camera (Veo, Pixellot, Spiideo and the like) and have no positional data, which is the footage the product may be trained on (SoccerTrack v2, a fixed panorama).
+  - *Women's teams:* in between. Whether the Frauen-Bundesliga has positional data is not known here and is one of the first questions; without it and with a fixed camera they fit as an academy does.
+  - *2. Bundesliga:* a reference, unlikely a customer. Their clubs are understood to receive positional data for every match from the league (to be confirmed in the conversation), from which Pitch Control is computed without video, and their footage is broadcast or a tactical camera, which has no training source (L1). They know what such a view is worth and what is missing.
+- **How many:** about 8 conversations: 4 academies, 2 to 3 women's teams, 1 to 2 from the 2. Bundesliga.
+- **How:** a video call of 20 to 30 minutes. Questions about their work first, then the demo, so the answers are not about the demo alone. `live.html` by screen share, with the framing said out loud: positions and teams from the dataset's annotations, not from our detection. Nothing is sent but `index.html`, if asked for.
+- **Questions before the demo:** which footage do you work with (camera, broadcast or fixed); do you have positional data; how do you analyse set pieces today, with which tool, and how long does it take per match; what costs the most time or annoys most.
+- **Questions after the demo:** what would you use this for, and how often; what is missing for it to be useful; who decides on such a tool, and is there a budget.
+- **The signal to go on with the labelling:** at least 3 of the 8 meet all three of: they have fixed-camera footage; they would use it regularly for set pieces; they offer, unasked, footage for a test pilot. The third counts most: praise costs nothing, an offer of footage does. Fewer than 3: the labelling waits, and what was missing is written here.
+- **Footage offered in a conversation:** processed only under a written agreement, and training on it needs separate, explicit rights (licence rules for the product path). An offer in a call is not one.
+- **Written here after the conversations:** per conversation the group, the answers in short, and whether it meets the three points; no names of persons or clubs in the repo.
+
 **As built** (2026-11-27; config `st2_demo`, run kind `panorama_demo`, `bfcv/soccertrack_demo.py`; the details are the assistant's):
 
 - **Set pieces:** the `FREE KICK` events of the half in the 12-class file (frame and team as given), and the `CORNER KICK` events of the half in the 8-class file. The 8-class file has no team and its own clock: in 132877's 1st half all ten free kicks both files hold lie exactly 1,200 ms later in the 8-class file, so a corner's frame is its time less 1,200 ms, and its team is that of the 12-class event within 2 frames (both corners: a `CROSS` on that frame). The run checks the offset on the free kicks again and refuses if one has no partner. Read with it: of the file's 9 corners only 2 fall in the 1st half; 2 fall in the 2nd half (its clock there is the match clock from 45:00, not checked), and 5 lie beyond the end of the released 2nd half video. So the demo shows 10 free kicks and 2 corners.
@@ -2018,7 +2032,8 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 - [x] D1: owner decisions (match and half, numbers shown, form, showing outside, the demand check): decided 2026-11-27 as proposed, the demand check's values still open
 - [ ] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner
-- [ ] D1: the demand check's values set by the owner, conversations held, the result written here
+- [x] D1: the demand check's values set by the owner (2026-11-27, as proposed)
+- [ ] D1: conversations held, the result written here
 
 **Owner decision, 2026-11-28: the next demo only on a chain that is fully ours.** Asked whether a new demo page should be built now or after the R3 training, and told that a second page on GSR would show nothing new and a page on the R3 detector would still take its calibration and teams from GSR, the owner wrote: "lets make the demo when the product is fully ours we can use for commercial use". So no demo between D1 and that point; D1 stays the page for the demand check. What "fully ours" needs, part by part, as the plans stand on 2026-11-28 (the assistant's reading):
 

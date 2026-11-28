@@ -701,5 +701,25 @@ Step 6a as built (2026-11-28, details the assistant's under the owner's go):
 
 - **`st2_pipeline_t2`:** `l1_rfdetr_medium_a6` value for value but for T2's weights, the Pitch Control track name and the output paths (a test checks it). Both arms detect at the pipeline's player threshold 0.25, as steps 1 to 3 did, not at R3's operating thresholds.
 - **One config per match and arm:** `st2_chain_t2_<match>` and `st2_chain_s2_<match>` for 128057 and 132831, the same but for the pipeline config and `out_dir` (a test checks it). `panorama_positions` with `teams.stage: gsr` now runs, writing positions without a team stage, but only into an empty `out_dir`; on a folder with tables it stays scored only (`st2_teams_gsr` on step 3d's).
-- [ ] Step 6a: the runs on the two test matches, numbers written here
+- [x] Step 6a: the runs on the two test matches, numbers written here (2026-11-28, results below)
+
+**Step 6a, the result** (2026-11-28; runs and evals on 9b4d2ec, `mps`, 7 to 8 min per run; `outputs/eval/st2_chain_{t2,s2}_{128057,132831}__9b4d2ec2f26d.parquet`). Both halves, every 1000th frame: 137 frames of 128057 (3,014 GSR players), 135 of 132831 (2,970). GSR timing within 1.3 frames on every run. Teams from GSR, so team errors are not in these numbers.
+
+| | 128057, `keypoints` | 128057, `released` | 132831, `keypoints` | 132831, `released` |
+|---|---|---|---|---|
+| Players within 3 m, S2 / **T2** | 0.821 / **0.869** | 0.717 / **0.750** | 0.522 / **0.594** | 0.823 / **0.878** |
+| Precision (on the pitch, not matched within 3 m), S2 / **T2** | 0.705 / **0.861** | 0.616 / **0.744** | 0.393 / **0.465** | 0.621 / **0.674** |
+| Median position error, T2 | 1.07 m | 0.92 m | 1.71 m | 1.15 m |
+| Worst third within 3 m, T2 | 0.738 (x 70 m and over) | **0.287** (x 70 m and over) | **0.512** (middle) | 0.736 (x under 35 m) |
+| Pitch Control over the grid against GSR's, median, S2 / **T2** | 0.088 / **0.086** | 0.141 / **0.131** | 0.250 / **0.179** | 0.098 / **0.073** |
+| over the left box, median, T2 (p90) | 0.001 (0.293) | 0.002 (0.312) | 0.008 (0.173) | 0.001 (0.434) |
+| over the right box, median, T2 (p90) | 0.066 (0.478) | 0.311 (0.728) | 0.018 (0.556) | 0.003 (0.291) |
+
+What it says, and what not:
+
+- **T2 is the better detector in the chain on both test matches and both calibrations:** 3 to 7 points more players within 3 m, 5 to 16 points more precision, and Pitch Control as close to GSR's or closer (most on 132831 with `keypoints`, 0.250 to 0.179). Nothing in the chain gets worse by the swap.
+- **The calibration decides the error, not the detector, and no arm is right on both matches.** On 128057 `keypoints` (step 4's choice) holds every third (worst 0.74) and `released` fails on the right (0.29 within 3 m); on 132831, the other geometry, `keypoints` is the worse arm (middle third 0.51, median 1.71 m) and `released` holds (worst 0.74). Pitch Control follows the positions: 0.086 against 0.179 over the grid for `keypoints`.
+- **GSR is the reference here, and it has its own error.** On 117093 the owner's clicks agreed with the keypoints and put GSR about 2.5 m off in the middle (step 4). So on 132831 a `keypoints` arm far from GSR in the middle may be GSR's error as much as the arm's; without clicked marks on the test matches this cannot be told apart. The numbers bound the chain against GSR, not against the pitch.
+- **M4:** the chain runs end to end on footage outside SoccerNet with a measured error profile for detection, positions and Pitch Control, but with GSR's teams, so M4's "done when" stays open until the chain has its own team stage.
+- **Proposed next, for the owner:** (a) the 19 marks clicked on 128057 and 132831 (a few minutes each, `st2_marks_<match>` as for train and val), to measure the calibration of the test matches against the pitch, not against GSR; a measurement only, the choice of `keypoints` stays as fixed. (b) Step 6b as set (goalkeeper rule). (c) The team stage on T2's boxes, the one piece of the chain still taken from GSR.
 - [ ] Step 6b: the rule, T2 on the labelled frames, numbers written here

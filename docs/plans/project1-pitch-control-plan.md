@@ -1984,6 +1984,20 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 - [ ] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner
 - [ ] D1: the demand check's values set by the owner, conversations held, the result written here
 
+**Owner decision, 2026-11-28: the next demo only on a chain that is fully ours.** Asked whether a new demo page should be built now or after the R3 training, and told that a second page on GSR would show nothing new and a page on the R3 detector would still take its calibration and teams from GSR, the owner wrote: "lets make the demo when the product is fully ours we can use for commercial use". So no demo between D1 and that point; D1 stays the page for the demand check. What "fully ours" needs, part by part, as the plans stand on 2026-11-28 (the assistant's reading):
+
+| Part | Today | Needed for the demo |
+|---|---|---|
+| Detection: players, goalkeepers, referees, ball | S2 (research only); R3 training a detector on SoccerTrack v2 labels from the COCO weights | R3 met. Its verdict stays UNVERIFIED through COCO's images, as for every RF-DETR checkpoint: see below |
+| Tracking | standalone ByteTrack (`trackers`, Apache 2.0, algorithm MIT) | nothing; already clean |
+| Calibration (pitch positions) | own code from clicked marks (step 4); clicks only on 117093 | the owner's clicks on the train and val matches, step 4's bound met |
+| Teams | GSR's sides (owner, 2026-11-26) | the team or kit classifier of the labelling plan, its own round; its labels come from GSR's sides on SoccerTrack v2 (CC BY 4.0) |
+| Pitch Control | own code (Shaw model) | nothing |
+| Set pieces | the dataset's event files | the analyst's times (E1's `setpieces.csv`) or own detection; for a demo on SoccerTrack v2 its CC BY event files are usable input |
+| Footage shown | SoccerTrack v2, CC BY 4.0, consent scope UNVERIFIED | the top view (no person shown) is fine with attribution; the panorama with players stays live only until consent is cleared |
+
+**Where "fully ours" cannot be reached as it stands:** every RF-DETR checkpoint, and so the R3 detector, starts from weights trained on COCO, whose images carry no licence for commercial training (`docs/licensing.md`, verdict UNVERIFIED). Removing that means a detector trained without COCO, from scratch or from another base with clean terms, which is far more data and compute than 500 frames. Whether the UNVERIFIED COCO start is acceptable for a commercial product is a licence decision for the owner (L1), best with legal advice; the demo waits on it as much as on the rounds.
+
 ## Milestones
 
 - [x] **M1:** Step 0, Eval, A1. Penalty box fixed and measured. Reached with a limit: Step 0 and Eval done (thesis-grade statistics deferred by design), A1 built and measured, but its "done when" is not met (`pc_in_box` bias +0.21 against the GT-teams bound +0.097); the rest sits on the ball / attack direction side

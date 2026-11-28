@@ -17,16 +17,20 @@ from bfcv.eval.results import Revision
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.soccertrack_demo import (
     OBJECT_COLUMNS,
+    SIDE_BGR,
     CornerSource,
     PanoramaDemoConfig,
+    SetPiece,
     TopView,
     attacked_goal,
     box_share,
     check_corner_clock,
     defended_goals,
     draw_top,
+    footer,
     frame_surface,
     gsr_objects,
+    header,
     in_attacking_third,
     kick_shape,
     ms_to_frame,
@@ -206,6 +210,36 @@ def test_the_top_view_is_turned_as_the_camera_sees_the_pitch(tmp_path: Path) -> 
     near_left = img[view.height_px // 2, int(view.to_px([[20, 34]])[0][0])]
     near_right = img[view.height_px // 3, int(view.to_px([[98, 20]])[0][0])]
     assert near_left[0] > near_left[2] and near_right[2] > near_right[0]
+
+
+def test_the_ball_its_trail_and_the_keepers_stand_out() -> None:
+    view = TopView(1280, flip_x=False, flip_y=False)
+    r = max(int(round(0.9 * view.scale)), 4)
+    keeper = pd.DataFrame(
+        [(1, 1, "goalkeeper", "right", 100.0, 34.0, 0, 0, 1, 1, 0.0, 0.0)],
+        columns=[*OBJECT_COLUMNS, "vx_mps", "vy_mps"],
+    )
+    trail = np.array([[30.0, 20.0], [40.0, 20.0], [50.0, 20.0]])
+    img = draw_top(view, keeper, (50.0, 20.0), None, "left", trail=trail, kick_xy=(30.0, 50.0))
+    u, v = view.to_px([[50.0, 20.0]])[0]
+    # The ball: white well beyond half a player's radius.
+    assert (img[int(v), int(u + 0.6 * r)] > 200).all()
+    # The trail: light along the ball's last positions.
+    tu, tv = view.to_px([[40.0, 20.0]])[0]
+    assert (img[int(tv), int(tu)] > 180).all()
+    # The kick cross: white on the turf at its centre.
+    ku, kv = view.to_px([[30.0, 50.0]])[0]
+    assert (img[int(round(kv)), int(round(ku))] > 200).all()
+    # The goalkeeper is a square in the side's colour: its corner is filled, no yellow.
+    gu, gv = view.to_px([[100.0, 34.0]])[0]
+    corner = img[int(gv + 0.8 * r), int(gu + 0.8 * r)]
+    assert np.abs(corner.astype(int) - SIDE_BGR["right"]).max() < 40
+
+
+def test_the_bars_are_slim_and_carry_the_framing() -> None:
+    sp = SetPiece("01_free_kick", "free_kick", 100, "left", "test")
+    assert header(640, sp, 125, 25.0).shape == (36, 640, 3)
+    assert footer(640, "Attribution").shape[0] <= 48
 
 
 def _write_video(path: Path, n_frames: int, size: tuple[int, int]) -> None:

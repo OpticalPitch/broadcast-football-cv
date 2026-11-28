@@ -53,7 +53,7 @@ WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 TURF_BGR = (79, 125, 47)
 BAR_BGR = (32, 32, 32)
-KEEPER_BGR = (0, 215, 255)
+TRAIL_BGR = (235, 235, 235)
 
 BOX_DEPTH_M = 16.5
 BOX_WIDTH_M = 40.32
@@ -567,9 +567,12 @@ def draw_top(
     surface: np.ndarray | None,
     team: str,
     alpha: float = 0.75,
+    trail: np.ndarray | None = None,
+    kick_xy: tuple[float, float] | None = None,
 ) -> Image:
     """The top view of one frame: the taking side's control surface, the markings, the
-    players with their direction of travel over the next second, and the ball.
+    ball's trail and the kick's position, the players with their direction of travel
+    over the next second (goalkeepers as squares), and the ball.
 
     Args:
         view: the view.
@@ -577,6 +580,9 @@ def draw_top(
         ball_xy: the ball in pitch metres, None if the dataset has none.
         surface: (ny, nx) control of ``team``, None for none.
         team: the side taking the set piece.
+        trail: (n, 2) the ball's last positions in pitch metres, oldest first; NaN rows
+            are skipped.
+        kick_xy: the ball at the kick in pitch metres, drawn as a cross.
 
     Returns:
         (H, W, 3) uint8 BGR image.
@@ -599,6 +605,19 @@ def draw_top(
         img[y0:y1, x0:x1] = np.round((1 - alpha) * patch + alpha * colour).astype(np.uint8)
     draw_lines(img, view)
     r = max(int(round(0.9 * view.scale)), 4)
+    if kick_xy is not None and np.isfinite(kick_xy).all():
+        u, v = np.round(view.to_px([kick_xy])[0]).astype(int)
+        k = max(int(round(0.6 * r)), 4)
+        for colour, width in ((BLACK, 4), (WHITE, 2)):
+            cv2.line(img, (u - k, v - k), (u + k, v + k), colour, width, cv2.LINE_AA)
+            cv2.line(img, (u - k, v + k), (u + k, v - k), colour, width, cv2.LINE_AA)
+    if trail is not None:
+        t = np.asarray(trail, dtype=np.float64).reshape(-1, 2)
+        t = t[np.isfinite(t).all(axis=1)]
+        if len(t) >= 2:
+            pts = np.round(view.to_px(t)).astype(np.int32).reshape(-1, 1, 2)
+            cv2.polylines(img, [pts], False, BLACK, 5, cv2.LINE_AA)
+            cv2.polylines(img, [pts], False, TRAIL_BGR, 3, cv2.LINE_AA)
     for p in frame_objects.itertuples(index=False):
         (u, v) = view.to_px([[p.x_m, p.y_m]])[0]
         (u2, v2) = view.to_px([[p.x_m + p.vx_mps, p.y_m + p.vy_mps]])[0]
@@ -606,13 +625,19 @@ def draw_top(
         if np.hypot(u2 - u, v2 - v) > r:
             cv2.arrowedLine(img, c, (int(round(u2)), int(round(v2))), WHITE, 1, cv2.LINE_AA,
                             tipLength=0.25)  # fmt: skip
-        cv2.circle(img, c, r, SIDE_BGR.get(p.side, (150, 150, 150)), -1, cv2.LINE_AA)
-        edge = KEEPER_BGR if p.role == "goalkeeper" else WHITE
-        cv2.circle(img, c, r, edge, 2, cv2.LINE_AA)
+        fill = SIDE_BGR.get(p.side, (150, 150, 150))
+        if p.role == "goalkeeper":
+            corner1, corner2 = (c[0] - r, c[1] - r), (c[0] + r, c[1] + r)
+            cv2.rectangle(img, corner1, corner2, fill, -1, cv2.LINE_AA)
+            cv2.rectangle(img, corner1, corner2, WHITE, 2, cv2.LINE_AA)
+        else:
+            cv2.circle(img, c, r, fill, -1, cv2.LINE_AA)
+            cv2.circle(img, c, r, WHITE, 2, cv2.LINE_AA)
     if ball_xy is not None and np.isfinite(ball_xy).all():
         u, v = np.round(view.to_px([ball_xy])[0]).astype(int)
-        cv2.circle(img, (int(u), int(v)), max(r // 2, 3), WHITE, -1, cv2.LINE_AA)
-        cv2.circle(img, (int(u), int(v)), max(r // 2, 3), BLACK, 1, cv2.LINE_AA)
+        rb = max(int(round(0.75 * r)), 5)
+        cv2.circle(img, (int(u), int(v)), rb + 2, BLACK, -1, cv2.LINE_AA)
+        cv2.circle(img, (int(u), int(v)), rb, WHITE, -1, cv2.LINE_AA)
     return img
 
 
@@ -635,34 +660,26 @@ def in_attacking_third(ball_x_m: float, goal: str) -> bool:
     return bool(ball_x_m <= third) if goal == "left" else bool(ball_x_m >= PITCH_M[0] - third)
 
 
-def header(
-    width: int, sp: SetPiece, frame: int, fps: float, share: float | None, deep: bool = False
-) -> Image:
-    """The bar above the top view: what is shown, when, and the number if shown
-    (``share``), or why not (``deep``: the ball not in the attacking third)."""
-    bar = np.zeros((84, width, 3), np.uint8)
+def header(width: int, sp: SetPiece, frame: int, fps: float) -> Image:
+    """The slim bar above the video: the set piece, who takes it, and the clock from the
+    kick. Numbers and explanations are on the page (D1 revision 2)."""
+    bar = np.zeros((36, width, 3), np.uint8)
     bar[:] = BAR_BGR
-    t = (frame - sp.frame) / fps
-    title = (
-        f"{KIND_NAMES[sp.kind]} at {game_time(sp.frame, fps)} of the half, taken by "
-        f"{sp.team} ({SIDE_NAMES[sp.team]})    t = +{t:.1f} s"
-    )
-    _text(bar, title, (12, 26), 0.7)
-    shade = f"Shade: Pitch Control of {sp.team} ({SIDE_NAMES[sp.team]}) against the other side"
-    if share is not None:
-        shade += f"    box control: {100 * share:.0f}% ({NOT_VALIDATED})"
-    elif deep:
-        shade += "    no box number: ball not in the attacking third"
-    _text(bar, shade, (12, 52), 0.55)
-    _text(bar, f"{FRAMING} {MODEL_NOTE}", (12, 74), 0.45, (200, 200, 200))
+    title = f"{KIND_NAMES[sp.kind]}  {game_time(sp.frame, fps)}  taken by {SIDE_NAMES[sp.team]}"
+    _text(bar, title, (12, 24), 0.6)
+    clock = f"+{(frame - sp.frame) / fps:.1f} s"
+    (w, _), _ = cv2.getTextSize(clock, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1)
+    _text(bar, clock, (width - 12 - w, 24), 0.6)
     return bar
 
 
 def footer(width: int, attribution: str) -> Image:
-    """The bar below: the CC BY 4.0 attribution."""
-    bar = np.zeros((28, width, 3), np.uint8)
+    """The bar below: the framing and the CC BY 4.0 attribution, for a video passed on
+    without the page."""
+    bar = np.zeros((44, width, 3), np.uint8)
     bar[:] = BAR_BGR
-    _text(bar, attribution, (12, 19), 0.42, (200, 200, 200))
+    _text(bar, f"{FRAMING} {MODEL_NOTE}", (12, 18), 0.4, (190, 190, 190))
+    _text(bar, attribution, (12, 36), 0.4, (190, 190, 190))
     return bar
 
 
@@ -701,10 +718,12 @@ def draw_panorama(
     for p in frame_objects.itertuples(index=False):
         p1 = (int(round(p.x1_px)), int(round(p.y1_px)))
         p2 = (int(round(p.x2_px)), int(round(p.y2_px)))
-        edge = KEEPER_BGR if p.role == "goalkeeper" else SIDE_BGR.get(p.side, (150, 150, 150))
-        cv2.rectangle(out, p1, p2, edge, 2)
+        width = 4 if p.role == "goalkeeper" else 2
+        cv2.rectangle(out, p1, p2, SIDE_BGR.get(p.side, (150, 150, 150)), width)
     if ball_px is not None and np.isfinite(ball_px).all():
-        cv2.circle(out, (int(round(ball_px[0])), int(round(ball_px[1]))), 9, WHITE, 2)
+        centre = (int(round(ball_px[0])), int(round(ball_px[1])))
+        cv2.circle(out, centre, 16, BLACK, 6, cv2.LINE_AA)
+        cv2.circle(out, centre, 16, WHITE, 3, cv2.LINE_AA)
     x1, y1, x2, y2 = crop
     cut = out[y1:y2, x1:x2]
     h = int(round(cut.shape[0] * width_px / cut.shape[1]))

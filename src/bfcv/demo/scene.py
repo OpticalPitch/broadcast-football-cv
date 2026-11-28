@@ -83,6 +83,11 @@ class BallTables:
         }
         return paths if self.ball_track is None else {**paths, "ball_track": self.ball_track}
 
+    def missing(self, root: Path) -> list[Path]:
+        """Tables of the variant (and of its pipeline scene) that are not files under root."""
+        scene = {} if self.pipeline is None else self.pipeline.paths()
+        return [p for p in [*self.tables().values(), *scene.values()] if not (root / p).is_file()]
+
 
 @dataclass(frozen=True)
 class DemoConfig:

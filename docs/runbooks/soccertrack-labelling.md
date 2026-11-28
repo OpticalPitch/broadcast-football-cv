@@ -1,6 +1,6 @@
 # SoccerTrack v2 labelling: runbook
 
-How to run the labelling plan's steps on SoccerTrack v2: the commands and the hand work in CVAT. What is labelled, why, and every number are in [plans/labelling-plan-soccertrack.md](plans/labelling-plan-soccertrack.md), which stays the source of truth. CVAT itself (install, start, stop, troubleshooting) is set up as for A6: [a6-detector-dataset.md](a6-detector-dataset.md), section CVAT.
+How to run the labelling plan's steps on SoccerTrack v2: the commands and the hand work in CVAT. What is labelled, why, and every number are in [plans/labelling-plan-soccertrack.md](../plans/labelling-plan-soccertrack.md), which stays the source of truth. CVAT itself (install, start, stop, troubleshooting): [cvat.md](cvat.md).
 
 Run every command from the repo root. SoccerTrack v2 is CC BY 4.0; nothing from it, its frames or its labels is committed.
 

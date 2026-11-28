@@ -75,7 +75,7 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Effort, an estimate and not a measurement:** 20 to 30 seconds per frame to correct the seeds and add referees, so about 13 to 20 hours for 2,400 frames. A pilot of 50 frames on 117093 fixes the number before the rest.
 - **Not labelled in this phase:** boxes outside the MOT minutes. Whether the detector carries over the rest of the match is measured without boxes, from positions against GSR over every frame (as in step 2). Boxes outside the MOT minutes are labelled only if that measurement shows a gap.
 
-**Phase 2 pilot, prepared as built** (2026-11-27, owner: "Bereite den Phase-2-Piloten in CVAT vor"; `st2_labels` with a `ball` and a `pilot` section, run kind as phase 1; the details are the assistant's; the steps in CVAT are in `docs/soccertrack-labelling.md`):
+**Phase 2 pilot, prepared as built** (2026-11-27, owner: "Bereite den Phase-2-Piloten in CVAT vor"; `st2_labels` with a `ball` and a `pilot` section, run kind as phase 1; the details are the assistant's; the steps in CVAT are in `docs/runbooks/soccertrack-labelling.md`):
 
 - **Ball seeds, every match:** the ball file of the MOT half (`ball/<match>_<half>_ball.npz`: x and y in metres from the centre, as GSR; checked against GSR at 300 of 117093's passes, the ball lies 0.68 m from the nearest player in the median, the grid step of the positions; `y_flipped` is false in all 20 files) on the frame's video frame, taken into the image through the released calibration (`to_video` of step 4). The seed box is square, its bottom centre on that point (right for a ball on the ground, off for one in the air), its side 0.125 times the median height of the 3 MOT boxes with the nearest feet (a 0.22 m ball against 1.75 m players), at least 4 px; no seed where the point falls outside the image or the file has no position. The seeds go into `prelabels.parquet` and `prelabels/<split>.json` after the persons of each frame, and into `ball_seeds.parquet` with the position and `status` they come from. A check per match: how far the same mapping puts the tied GSR players from their MOT feet (median and 90th percentile in px), about how far a seed of a ball on the ground can be off.
 - **No attributes in the files for CVAT any more** (a change to phase 1's output, written here): CVAT takes an attribute only for a label that declares it, so the plain files import into the A6 label set unchanged. Side and tracks stay in `derived.parquet`; a corrected box finds its derived box again by IoU.
@@ -114,7 +114,7 @@ What every number here rests on: one match in hand (117093), read in A5 steps 0 
 - **Open:** how phase 2 goes on is the owner's decision; options in the conversation of 2026-11-27, not decided.
 - **Owner, on the tracks:** "ich habe es nicht gecheckt dass ich es nicht einzeln machen muss": the runbook did not say plainly enough that one track runs over every frame. The runbook for the batch below says it step by step.
 
-### Phase 2 with detector seeds (replaces the bootstrap below)
+### Phase 2 with detector seeds (replaces the bootstrap, appendix)
 
 **Decided by the owner on 2026-11-27.** Asked whether this much hand labelling is needed, and told that the bootstrap's second step (a detector fine-tuned from COCO RF-DETR proposing referees) breaks the rule "Seeds only from the dataset or from hand" as much as COCO seeds would, the owner wrote: "mache das was am besten ist, auch wenn es vorherige regeln abändert! Wir wollen hier so effizient und effektiv und bestmöglich vorankommen!" The assistant chose, and the details are its own:
 
@@ -169,15 +169,6 @@ The owner asked whether all matches must be labelled. Not for a first detector; 
 - **Test, `test_128057` and `test_132831`:** not labelled. They are labelled before any number on the detector leaves the repo, not before the first training.
 - **The training round:** R3, step 5 of SoccerTrack v2 in the Project 1 plan (A5), drafted 2026-11-27; its bounds are the owner's to set.
 
-### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest (superseded 2026-11-27)
-
-**Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.
-
-- **Why:** both pilots put the time in the referees (three quarters in the second), while the MOT players and goalkeepers needed next to no correction. A detector that proposes the referees would turn drawing into checking, as the MOT boxes did for the players.
-- **The 500 frames:** the 100 of the two pilots, already labelled, and 400 new: the middle 80 consecutive labelled frames (positions 80 to 159 of the match's frames in frame order, 1 second apart) of each of the five train matches without a pilot: 117092 (video frames 11,001 to 12,976), 118576 (11,001 to 12,976, 2nd half), 118577 (11,001 to 12,976), 128058 (7,951 to 9,926) and 132877 (11,001 to 12,976). So every train match has labelled referees; 117092, the floodlit night match from two cameras, is among them. Val and test get none here: the detector is trained on train frames only, so it can later be scored on val and test.
-- **How they are labelled:** as the pilots' frames, so they are complete phase 2 frames and need no second pass: MOT players and goalkeepers kept, the ball moved from its seed or drawn, the referees drawn, now as tracks (one track per referee over the 80 frames). Config: five more entries in `st2_labels`' `pilots` list (`ref_<match>`, cut `run`), each in its own folder and its own CVAT task; `bfcv eval st2_labels` counts them as for the pilots. The owner notes the minutes per task.
-- **Then, not built yet and proposed:** a referee detector fine-tuned on these frames only (train split; RF-DETR as decided in L1, option (b)), which proposes referee boxes on the other train, val and test frames for the owner to correct. Its own entry, with what it must reach to be used as a seed, comes before it is trained. The slip on frame 8,601 of the second pilot (three referees labelled `player`) is corrected before training.
-
 ### Phase 3: touches
 
 - **Windows:** every set piece of each match *(proposed)*, from the kick until the ball is dead, out of view or 10 seconds have passed: free kicks from BAS (17 on 117093); corners from an `out` over the goal line followed by a `cross` (BAS has no corner class; the rule is checked by hand on 117093 first, and against the `CORNER KICK` events of the extra 8-class files of 132831 and 132877, step 0). Throw-ins are left out *(proposed)*.
@@ -230,3 +221,16 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match
+
+## Appendix: superseded on the way
+
+Moved here unchanged on 2026-11-28 from its place after "Enough for a first detector".
+
+### Phase 2 by bootstrap: referees by hand on 500 frames, then a detector proposes the rest (superseded 2026-11-27)
+
+**Decided by the owner on 2026-11-27** ("Weg 1, bereite das Labeln der Schiedsrichter auf 500 Frames vor"), the first of three ways offered after the second pilot. The details are the assistant's.
+
+- **Why:** both pilots put the time in the referees (three quarters in the second), while the MOT players and goalkeepers needed next to no correction. A detector that proposes the referees would turn drawing into checking, as the MOT boxes did for the players.
+- **The 500 frames:** the 100 of the two pilots, already labelled, and 400 new: the middle 80 consecutive labelled frames (positions 80 to 159 of the match's frames in frame order, 1 second apart) of each of the five train matches without a pilot: 117092 (video frames 11,001 to 12,976), 118576 (11,001 to 12,976, 2nd half), 118577 (11,001 to 12,976), 128058 (7,951 to 9,926) and 132877 (11,001 to 12,976). So every train match has labelled referees; 117092, the floodlit night match from two cameras, is among them. Val and test get none here: the detector is trained on train frames only, so it can later be scored on val and test.
+- **How they are labelled:** as the pilots' frames, so they are complete phase 2 frames and need no second pass: MOT players and goalkeepers kept, the ball moved from its seed or drawn, the referees drawn, now as tracks (one track per referee over the 80 frames). Config: five more entries in `st2_labels`' `pilots` list (`ref_<match>`, cut `run`), each in its own folder and its own CVAT task; `bfcv eval st2_labels` counts them as for the pilots. The owner notes the minutes per task.
+- **Then, not built yet and proposed:** a referee detector fine-tuned on these frames only (train split; RF-DETR as decided in L1, option (b)), which proposes referee boxes on the other train, val and test frames for the owner to correct. Its own entry, with what it must reach to be used as a seed, comes before it is trained. The slip on frame 8,601 of the second pilot (three referees labelled `player`) is corrected before training.

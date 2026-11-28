@@ -1,0 +1,640 @@
+# SoccerTrack v2: panoramic footage with ground truth
+
+Part of A5 (video-agnostic pipeline) and milestone M4 of the [Project 1 plan](project1-pitch-control-plan.md). Drafted 2026-11-25 as a section of A5 there; moved here verbatim on 2026-11-28 when it had grown into its own line of work. References elsewhere to "Project 1 plan, A5, SoccerTrack v2, step N" mean the steps below. The labels it trains on are planned in [labelling-plan-soccertrack.md](labelling-plan-soccertrack.md); the hand work in CVAT is in [../runbooks/soccertrack-labelling.md](../runbooks/soccertrack-labelling.md).
+
+**Status, 2026-11-28:** steps 0 to 3e, teams from GSR, step 4 (calibration from the keypoints and the owner's clicks; bound met on the train and val matches, 0.80 m) and step 5 (round R3, **met**: T2, the first detector of the product path) done. Next, as R3 set it: T2 replaces S2 in the panorama configs (steps 1 to 3e rerun as their own entries), and the test matches 128057 and 132831 are labelled, seeded by T2.
+
+The status line as first written, kept for the record:
+
+**Status: steps 0 to 3e done, teams from GSR scored (owner decision 2026-11-26), step 4 (calibration from keypoints) drafted, inventory of the ten matches read (2026-11-26).** A feasibility check with an expectation and no pass rule; each step's values are the owner's to set before it runs.
+
+SoccerTrack v2 is the footage the Pixabay note above asked for: full matches from a fixed panoramic camera, with per-frame ground truth, under CC BY 4.0 (owner decision of 2026-11-25 in L1). It is not broadcast, so it is not E1's match; it is the domain-shift test of A5 on the camera amateur clubs use, and the first ground truth of the product path that is neither SoccerNet nor UNVERIFIED by its licence.
+
+What it can and cannot say: the detector is A6's S2 (research only), trained on broadcast frames. The check measures how far the broadcast chain carries to a panoramic view, not a product. Numbers are on one match of one camera system.
+
+**Step 0: inventory, no measurement.** On match 117093, first half:
+- the video as `bfcv.video.probe` reads it: size, frame rate, frame count, duration;
+- the annotation files of the match and their formats: GSR (per frame: track id, role, team side, jersey number, pitch x and y in metres; whether the ball is in it), MOT boxes (whether this match has them), BAS events (whether corners and free kicks are marked), the calibration under `raw/` (keypoints, `mapx`/`mapy`);
+- whether the annotation frames line up with the video frames (count and rate).
+
+Written here, then step 1 is fixed. Minutes, nothing trained.
+
+**Step 1: the detector on the panorama.** Values proposed after step 0 and confirmed by the owner on 2026-11-25 ("mache alles was du vorgeschlagen hast und empfiehlst"), with one change made before the run and written here: `TiledDetector` cuts square tiles only, so the tiles are 1080 by 1080 with an overlap of 0.12 (at least 130 px), which gives 5 tiles across the 4096 px width in place of 4 of 1024 by 1080. Config `st2_detection`, run kind `panorama_detection` (`bfcv/soccertrack.py`).
+
+- **Alignment first.** MOT frame *m* is taken as video frame *m* + 1 + *d* of one half. *d* in -50 to 50 and the half are the pair whose MOT box bottom centres lie nearest the GSR `bbox_image` bottom centres (median over the boxes of every 500th MOT frame, each MOT box to its nearest GSR box). The GSR boxes are not person boxes, but their bottom centre is placed at the player's pitch position, which is what this check needs. The pair found and its median distance are reported; the run stops if that median is over 20 px.
+- **Frames:** MOT frames 0, 100, ..., 5,900 (60 frames), fixed by the config before the run.
+- **Arms:** the player detector of `l1_rfdetr_medium_a6` value for value (S2 weights pinned by sha256, 1120 px, classes player and referee, threshold 0.25, class-agnostic merge at IoU 0.7), on CPU:
+  - `full`: the 4096 by 1080 frame as the detector takes it (the model resizes it to its square input);
+  - `tiles`: the same detector on 1080 px tiles, overlap 0.12, boxes of overlapping tiles merged per class at IoU 0.7.
+- **Scored** against the MOT boxes of those frames, player-class predictions only (goalkeepers are merged into players; the referee class is left out, MOT has no referee): true and false boxes at IoU 0.5 and 0.3 (`bfcv.eval.detection.count_matches`), recall and precision; recall by ground-truth box height in thirds, the cut points taken from the 60 frames' boxes. Precision counts every unmatched player box as false, people off the pitch included, since no ignore regions are given.
+- **Expectation, no rule:** the full frame finds few players (the model's square input squeezes the frame to about a quarter of its width); the tiles find most.
+
+**Later steps:** positions (step 2, drafted below), then teams and Pitch Control against the GSR positions; the ball; corners and free kicks from BAS. Each gets its own entry before it runs.
+
+- [x] Step 0 on match 117093, written here (2026-11-25; videos and annotations read, nothing measured)
+
+Step 0, the videos (2026-11-25; the owner's download in `~/Downloads/soccertrack-v2/`, two files, nothing else):
+
+| | 1st half | 2nd half |
+|---|---|---|
+| File | `117093_panorama_1st_half.mp4`, 3.35 GB | `117093_panorama_2nd_half.mp4`, 3.48 GB |
+| Size, codec | 4096 by 1080, H.264, yuv420p | same |
+| Frame rate | 25 fps (constant, as ffprobe and `bfcv.video.probe` read it) | same |
+| Frames, duration | 67,625, 45:05 | 70,475, 46:59 |
+
+- **25 fps**, the rate every frame setting of the chain is set for: no resampling needed.
+- **The picture is one stitched panorama, not a pinhole view.** The pitch lines are strongly curved (touch line and halfway line bend across the frame), the corners of the frame are black, and the near touch line runs a few metres in front of the camera. So a single homography per frame, which TVCalib and every stage of the chain assume, does not map this image to the pitch; the dataset's own calibration (`raw/`: keypoints, `mapx`/`mapy`) is needed, or the frame has to be unwarped first.
+- **Players are small.** Read by eye on frame 15,000 (10:00): about 30 px tall on the far side and up to about 90 px near the camera in the native frame; resized to 1120 px wide for RF-DETR, a quarter of that. The proposal of step 1 (full frame against tiles) stands.
+Step 0, the annotations (2026-11-25; release v1.2 of the dataset per its `CHANGES_v1_2.md`, in the same folder; read with scripts outside the repo, the pickled arrays of `raw/` not loaded):
+
+| File | What it holds | Usable for |
+|---|---|---|
+| `117093_1st-002.json`, `117093_2nd-001.json` (GSR, 2.7 and 2.8 GB) | SoccerNet GameState format (`Labels-GameState.json`, the format `bfcv.io` reads): every frame labelled (67,625 and 70,475), 20 to 22 objects per frame, players and goalkeepers only (no referee, no ball), each with track id, team side, jersey, `bbox_pitch` in metres with the origin at the centre spot, and a `bbox_image`; per frame the pitch lines in normalised image coordinates | positions, teams and identities as ground truth for every frame; the pitch lines for calibration |
+| GSR `bbox_image` | **not a person box**: its height is 43 px on every one of the 1.49 million boxes of the first half, its width 15 to 87 px; the release notes say boxes of one match were derived from the pitch positions, and these look made the same way | not for scoring a detector |
+| `mot/117093.txt` (MOT Challenge, 131,472 boxes) | real person boxes, 22 per frame, 22 ids, frames 0 to 5,975 (about 4 minutes), box height median 46 px (11 to 143), width median 21 px | **the detector's ground truth** (which half and the frame offset to the video are checked in step 1) |
+| `ball/117093_<half>_ball.npz` | one row per frame: ball x, y on the pitch in metres (centre origin), `status` 0 to 3 (not documented in the files read) | the ball in pitch space; no ball box in the image |
+| `117093_12_class_events.json` (BAS) | 2,252 events with frame and team: pass 951, drive 889, high pass 150, out 80, cross 45, throw-in 39, block 30, shot 23, tackle 20, **free kick 17**, goal 5, header 3. **No corner class** | free kicks as set pieces; corners only indirectly (out, then cross) |
+| `raw/`: `keypoints.json` (65 pitch points in metres with their image pixel), `camera_intrinsics.npz` (fisheye model: `K`, 4 distortion coefficients `D`, `Knew`, reprojection error 8.6 px; `rvecs`, `tvecs` are pickled and were not loaded), `mapx`/`mapy` (remap maps, 1080 by 4096), `homography.npy` (3 by 3), padding and tracker XML | the camera of a fixed rig: one calibration for the whole match | mapping detections to the pitch without TVCalib |
+
+- **The match** is Tsukuba University against its own B team (tracker XML, 2023-11-25). Two kits, one club: a team assignment by colour has it easier than in a league match, by kit design not harder.
+- **What step 0 says for step 1:** the detector can be scored on the 5,976 frames with MOT boxes, not on the whole match. Positions can be scored on every frame, after the detections are mapped to the pitch with the fixed calibration (fisheye undistortion, then a homography); which way the released maps and homography go is the first thing step 1 checks, against the 65 keypoints.
+- [x] Step 1 definitions fixed (owner, 2026-11-25)
+- [x] Step 1 run, numbers written here (2026-11-25)
+
+Step 1, the result (run 2026-11-25 on the code of 6fbd391, eval stamped f5f35cc, which adds docs only; `outputs/eval/st2_detection__f5f35cc9d7b2.parquet`; the match now lies under `$VIDEO_LOCAL_DIR/soccertrack_v2/117093/`). The numbers describe S2, a research detector trained on broadcast frames, on one match of one panoramic rig.
+
+- **Alignment:** the 1st half, *d* = 4 (MOT frame *m* is video frame *m* + 5), median foot distance 13.4 px, under the 20 px stop, so the run went on. The 2nd half's best was 96 px. The minimum is flat: every *d* from 1 to 6 lies within 13.4 to 14.4 px.
+- **Run:** 60 frames, 3,091 boxes of both arms (1,286 full, 1,805 tiles) in 136 s on CPU; 1,320 MOT boxes scored. The height thirds cut at 41 and 52 px.
+
+| Player class against MOT | full, IoU 0.5 | full, IoU 0.3 | tiles, IoU 0.5 | tiles, IoU 0.3 |
+|---|---|---|---|---|
+| true, false, missed boxes | 422, 857, 898 | 928, 351, 392 | 760, 916, 560 | 1,073, 603, 247 |
+| recall | 0.320 | 0.703 | 0.576 | 0.813 |
+| precision | 0.330 | 0.726 | 0.453 | 0.640 |
+| recall, boxes under 41 px | 0.136 | 0.516 | 0.564 | 0.793 |
+| recall, 41 to 52 px | 0.325 | 0.764 | 0.616 | 0.850 |
+| recall, 52 px and over | 0.498 | 0.830 | 0.548 | 0.795 |
+
+- **The expectation holds in its direction:** the tiles find more players than the full frame, and the gap is largest on the smallest third (0.56 against 0.14 at IoU 0.5). The full frame's boxes are too wide: matched to their nearest MOT box, their width is 1.74 times the MOT width (median), the tiles' 1.14 times. That is the square input stretching the frame back out.
+- **The alignment is about 3 frames off, so the IoU 0.5 numbers are low for a reason the round did not intend.** Read after the run, with a script outside the repo, not a definition of the round: the horizontal gap between a detection's centre and its nearest MOT box grows with the player's horizontal speed in the MOT track. A straight line through the pairs has a slope of 3.3 frames: 3.24 and 3.38 for the tiles on MOT frames under and from 3,000, 3.43 and 3.50 for the full frame, so there is no drift. The spread of the gap is 2.8 px for players slower than 1 px per frame and 17.4 px for players faster than 3 px per frame. So the scored video frame shows the players about 3 frames later than their MOT boxes: MOT frame *m* is nearer video frame *m* + 2 (*d* = 1) than *m* + 5. The GSR foot points did not fix *d*: their 13 px floor is larger than what 3 frames move most players.
+- **A slice read after the run, not a result of the round:** on the 570 MOT boxes of players slower than 1 px per frame, where 3 frames hardly matter, the tiles' recall is 0.896 at IoU 0.5 and 0.960 at IoU 0.3, the full frame's 0.382 and 0.732.
+- **Precision** counts people off the pitch and the timing error as false boxes; 129 of the tiles' boxes are of the referee class and are not scored.
+
+**Step 1b, confirmed by the owner on 2026-11-25 ("ja, 1b und Schritt 2 wie vorgeschlagen"), not run yet:** the same round with *d* fixed by the detections in place of the GSR foot points. The tiles arm runs on MOT frames 50, 150, ..., 5,950 (60 frames, none of them scored) at the *d* of step 1; *d* is then corrected by the rounded slope of the horizontal gap on the MOT box speed, as above, and the round reruns on the 60 scored frames with that *d*, everything else as fixed. About 5 min on CPU. Step 1 stands as run either way.
+
+Step 1b as built, fixed before its run (config `st2_detection_1b`, the step 1 run kind with `alignment.by_detections`): the GSR alignment of step 1 runs first, unchanged, with its 20 px stop. Then each MOT box of the 60 calibration frames is paired with the nearest tiles player box by centre distance, if under 30 px; its speed is the horizontal centre speed of its MOT track between MOT frames *m* - 2 and *m* + 2. *d* becomes the GSR *d* minus the rounded slope of the least-squares line of the horizontal gap on that speed. The run stops if fewer than 100 pairs are found. The slope, both *d* and the pairs are written to `alignment.json`; both arms then run on the 60 scored frames at the new *d*.
+
+- [x] Step 1b run, numbers written here (2026-11-25)
+
+Step 1b, the result (run 2026-11-25 on the code of 2e45139, eval stamped 256b1d4, which adds step 2 only; `outputs/eval/st2_detection_1b__256b1d40c820.parquet`):
+
+- **Alignment:** the GSR foot points gave the 1st half and *d* = 4, as in step 1. On the 60 calibration frames, 1,289 pairs gave a slope of 3.38 frames, so *d* = 4 - 3 = 1: MOT frame *m* is video frame *m* + 2.
+- **Run:** 60 frames, 3,120 boxes of both arms in 140 s on CPU.
+
+| Player class against MOT | full, IoU 0.5 | full, IoU 0.3 | tiles, IoU 0.5 | tiles, IoU 0.3 |
+|---|---|---|---|---|
+| true, false, missed boxes | 725, 562, 595 | 1,066, 221, 254 | 1,223, 468, 97 | 1,261, 430, 59 |
+| recall | 0.549 | 0.808 | **0.927** | **0.955** |
+| precision | 0.563 | 0.828 | 0.723 | 0.746 |
+| recall, boxes under 41 px | 0.255 | 0.607 | 0.875 | 0.914 |
+| recall, 41 to 52 px | 0.530 | 0.834 | 0.939 | 0.955 |
+| recall, 52 px and over | 0.864 | 0.982 | 0.966 | 0.998 |
+
+- **Reading:** with the offset corrected, the tiles find 93% of the players at IoU 0.5, 88% of the smallest third; the full frame 55%, a quarter of the smallest third. The tiles' precision of 0.72 still counts people off the pitch (no ignore regions) as false. On a panorama of this kind, the S2 detector needs tiles.
+- **The offset is still a little off, read after the run, not a definition:** the same slope on the 60 scored frames at *d* = 1 is 0.96 (tiles) and 1.07 (full frame), where 3.38 - 3 = 0.38 was expected. Moving *d* by 3 frames moved the slope by about 2.3 frames, so the slope reads the lag about a quarter short, and *d* = 0 (MOT frame *m* is video frame *m* + 1, the plain reading of the file) is probably nearer still. Not rerun: the numbers above stand as the round was fixed, and they are a lower bound for this detector on these frames.
+
+**Before step 2: the released calibration, read 2026-11-25** (scripts outside the repo; `rvecs`, `tvecs` not loaded; nothing measured with the detector):
+
+- **Which way it goes:** `mapx`/`mapy` are OpenCV fixed-point remap maps (`CV_16SC2` and its interpolation table) from the video to an undistorted image with the camera matrix `Knew`: `cv2.fisheye.undistortPoints` with `K`, `D` and `P = Knew` puts video pixel (2280, 583) at (2047.8, 539.9), where the map takes it from. `homography.npy` maps the pitch in metres (corner origin) to that undistorted image, so a video pixel goes to the pitch by undistorting it, then the inverse homography.
+- **It is poor on the left of the pitch.** On the 65 keypoints the error is 1.79 m median, 3.60 m at the 75th percentile, 12.65 m at worst. All ten worst points lie at the left goal line and the left far side (the corner at (0, 0): 12.65 m).
+- **The GSR positions are not made with it, and are right there.** MOT feet taken to the pitch with the released calibration miss the GSR positions by 6.1 m median in the left 17 m and by 0.7 to 1.2 m between x = 35 and 88 m. A smooth correction of the released mapping, fitted to the 65 keypoints (thin-plate spline on the residuals, smoothing 1.0; leave-one-out on the keypoints 0.42 m median, 2.82 m at worst), puts the same MOT feet on the GSR positions in the left penalty area as well (plotted on five frames, checked by eye).
+- **The GSR `bbox_image` is the released calibration run backwards from the GSR positions:** the bottom centres of the GSR boxes taken to the pitch with it land 0.41 m (median) from the GSR positions. So the GSR image boxes inherit the calibration's error on the left. That explains the 13 px floor of the step 1 alignment and why it could not fix *d*.
+- **The GSR positions lie on a grid** of 1.05 by 0.68 m (a hundredth of the pitch each way; every position of the first half read is a whole multiple). They are worth up to 0.53 m and 0.34 m of rounding, so position errors under about 0.4 m cannot be told apart.
+
+**Step 2: positions against GSR (drafted 2026-11-25; the values marked *(proposed)* were confirmed by the owner on 2026-11-25 as proposed).** The tiles arm of step 1 maps detected players to the pitch, scored against the GSR positions, which exist on every frame of both halves.
+
+- **Frames** *(proposed)*: video frames 1,000, 2,000, ... of both halves (67 + 70 = 137 frames), fixed by the config before the run. GSR frame *f* is taken as video frame *f*. This is checked first, the way step 1 was read after its run: the gap between a detection's pitch position and its matched GSR position, against the GSR player's speed. The run stops if the slope is over 2 frames *(proposed)*.
+- **Detector:** the tiles arm of step 1, value for value; the player class only. The foot point is the bottom centre of the box.
+- **Arms, the calibration:**
+  - `released`: undistort with `K`, `D`, `Knew`, then the inverse of `homography.npy`;
+  - `keypoints` *(proposed)*: `released` plus a thin-plate spline correction fitted to its residuals on the 65 keypoints, smoothing 1.0 (`scipy.interpolate.RBFInterpolator`, BSD).
+- **Scored** per frame: detected feet inside the pitch plus 2 m are matched one to one to the GSR players and goalkeepers (Hungarian on pitch distance, no match over 3 m *(proposed)*). Reported per arm: the position error of the matched pairs (median and 90th percentile), the share of GSR players matched within 1, 2 and 3 m, unmatched detections as false, all also by pitch third in x.
+- **Expectation, no rule:** `released` about 1 m in the middle and on the right and several metres in the left third; `keypoints` about 1 m everywhere, with the GSR grid's 0.4 m as the floor.
+
+Step 2 as built, fixed before its run (config `st2_positions`, run kind `panorama_positions`, `bfcv/soccertrack_positions.py`):
+
+- A GSR position is the `bbox_pitch` bottom middle plus (52.5, 34) m, players and goalkeepers. The frames of a half are 1,000, 2,000, ... up to its last GSR frame minus 5.
+- The timing check runs on the `keypoints` arm's matched pairs. A GSR player's velocity comes from the player's positions at *f* - 5 and *f* + 5. The gap from GSR position to detection is projected on that velocity's direction, and the slope is that of its least-squares line on the speed, over the players faster than 0.05 m per frame. The slope is written to `timing.json` either way.
+- Pitch thirds in x cut at 35 and 70 m: a GSR player counts in the third of the player's GSR position, an unmatched detection in the third of its own position.
+
+- [x] Step 2 definitions fixed (owner, 2026-11-25, as proposed)
+- [x] Step 2 run, numbers written here (2026-11-25)
+
+Step 2, the result (run and eval 2026-11-25 on 256b1d4; `outputs/eval/st2_positions__256b1d40c820.parquet`). The numbers describe S2, research weights, and the released calibration of one rig, against GSR positions that are themselves rounded to 1.05 by 0.68 m.
+
+- **Run:** 137 frames (67 of the 1st half, 70 of the 2nd), 4,078 boxes in 526 s on CPU. Keypoints: `released` 1.79 m median, 12.65 m at worst; `keypoints` 0.00 m (in sample, as built).
+- **Timing:** 1,527 moving pairs of the `keypoints` arm give a slope of -0.44 frames, under the 2 frame stop: GSR frame *f* is video frame *f*.
+
+| Players against GSR, matched within 3 m | `released` | `keypoints` |
+|---|---|---|
+| GSR players, detections on the pitch | 3,014, 3,588 | 3,014, 3,573 |
+| matched, false | 2,235, 1,353 | 2,001, 1,572 |
+| precision | 0.623 | 0.560 |
+| recall within 1, 2, 3 m | 0.286, 0.617, **0.742** | 0.175, 0.390, 0.664 |
+| error of the matched, median and 90th percentile | 1.19 m, 2.32 m | 1.75 m, 2.72 m |
+| recall within 3 m, x under 35 m | 0.312 | **0.823** |
+| recall within 3 m, x 35 to 70 m | **0.975** | 0.705 |
+| recall within 3 m, x 70 m and over | **0.766** | 0.497 |
+| median error, the three thirds left to right | 1.86, 0.98, 1.57 m | 1.23, 2.01, 1.78 m |
+
+- **The expectation is met for `released` and not for `keypoints`.** The released calibration places 97.5% of the players in the middle third within 3 m (median 0.98 m) and fails on the left (31%), as read before the run. The keypoint correction mends the left (82%) but costs the middle (71%) and the right (50%).
+- **Why, read after the run with a script outside the repo:** in the middle third the correction moves every position about 1.8 to 2.0 m towards the near touch line (it follows the far touch line keypoints, which the released mapping puts about 2 m beyond the line), while the GSR positions there agree with the released mapping. So in the middle, the keypoints and the GSR positions disagree with each other by about 2 m, and this check cannot say which is right. Both arms also put the feet about 0.6 m nearer the camera than GSR in every third (median signed error in y +0.55 to +1.21 m for `released`); the detector's boxes end about 3 px below the MOT boxes (step 1), which is part of it.
+- **Precision** counts every detection on the pitch plus 2 m that is not matched within 3 m: people at the touch line, duplicates of a player, and players placed more than 3 m off.
+- **What it says for the product path:** on a fixed panoramic rig, a released calibration of this quality gives positions good to about a metre in the middle of the pitch and not near the left goal; positions for set pieces need a calibration that holds near both goals. That is a calibration task, not a detector one.
+
+**Next, proposed, confirmed by the owner on 2026-11-25 ("danach mach 2b und Schritt 3 wie vorgeschlagen"):**
+- **Step 2b, one more calibration arm:** `released` corrected by a thin-plate spline fitted to MOT feet paired with GSR positions (MOT frames 0 to 5,975 at *d* = 1, i.e. the first 4 minutes of the 1st half), scored on the step 2 frames after video frame 6,000 only, so no fitted frame is scored. It learns the mapping into the GSR's frame, foot offset included, from data spread over the whole pitch rather than only the lines.
+- **Step 3, teams and Pitch Control** against GSR on the step 2 frames, with whichever arm the owner picks (`released` scores best overall today).
+
+**Step 2b as built, fixed before its run** (config `st2_positions_2b`, run kind `panorama_positions` with `calibration.gsr_fit`; the owner confirmed the proposal, the details below are the assistant's under that go):
+
+- **Pairs to fit on:** the MOT boxes of every 25th MOT frame (0, 25, ..., 5,975: 240 frames) at *d* = 1 of step 1b, so MOT frame *m* is video and GSR frame *m* + 2 of the 1st half. A MOT track is tied to a GSR track once for the whole 4 minutes: Hungarian on the median pitch distance of the two over those frames, MOT feet taken to the pitch by `released`. The foot of a MOT box is its bottom centre, as for detections.
+- **Arm `gsr_fit`:** `released` plus a thin-plate spline from the MOT foot pixel to the residual of `released` against the tied GSR position. Its smoothing is chosen from 0.1, 1, 10, 100 and 1,000 by 5-fold cross-validation over the 240 fit frames, the folds five contiguous blocks of 48 frames (about 48 s each, so a held-out frame has no near neighbour in the fit), on the median held-out distance; ties go to the larger smoothing. The choice and the cross-validation table are written to the run's outputs.
+- **Scored:** as step 2, all three arms, on the step 2 frames that no fit frame touches: frames 7,000 to 67,000 of the 1st half (61) and all 70 of the 2nd half, 131 frames.
+- **Expectation, no rule:** `gsr_fit` at least as good as `released` in every third, and better on the left. It is fitted to the GSR's own frame, so this measures how well the detections land where GSR puts the players, not the truth of either.
+
+**Step 3, teams and Pitch Control, as built, fixed before its run** (config `st2_pitch_control`, run kind `panorama_positions` with a `teams` section; details the assistant's under the same go):
+
+- **Frames, detector, arms:** those of step 2b (131 frames, tiles, `released`, `keypoints`, `gsr_fit`).
+- **Teams:** the team stage of `l1_rfdetr_medium_a6` (DINOv2-small embedding plus colour histogram, UMAP, KMeans with 2 clusters), fitted once per half on every tiles player box of that half's scored frames, each box its own track (the frames are 40 s apart, nothing to track). The two clusters are named after the GSR sides per half and arm by the majority over that arm's matched pairs.
+- **Team purity:** the share of matched pairs (within 3 m) whose named cluster is the GSR side of the player.
+- **Pitch Control:** the model of `l1_rfdetr_medium_a6` (grid 60 by 40, 5 m/s, reaction 0.7 s, sigma 0.45 s, players at rest), as the control of the GSR side `left` against `right`, so no attacking team is chosen. Reference: the GSR players with their sides. Candidate: the detected players on the pitch plus 2 m with their named cluster. Per frame: the mean absolute difference of the two surfaces over the whole grid, and over each penalty box; and the difference of the share of the pitch `left` controls. Reported per arm as median and 90th percentile over the frames.
+- **Expectation, no rule:** purity well above 0.5 although both teams are one club's two kits; Pitch Control closest with the arm that places players best, the surfaces' difference largest in the left box for `released`.
+
+- [x] Step 2b and step 3 definitions fixed (owner's go of 2026-11-25, details the assistant's, written above before the runs)
+- [x] Step 2b and step 3 run, numbers written here (2026-11-25, eval stamped 04a7786, which became bb070e2 when the branch was rebased onto main with #135, docs only)
+
+Step 2b, the result (`outputs/eval/st2_positions_2b__04a77867ca18.parquet`; 131 frames, 3,891 boxes in 482 s on CPU; the GSR timing holds, -0.58 frames):
+
+- **The fit:** 22 of 22 MOT tracks tied to GSR tracks, 5,280 pairs. Held-out median by smoothing: 0.647 m (0.1), 0.632 (1), 0.595 (10), 0.549 (100), 0.508 (1,000). The largest candidate won, so the grid did not bracket the best value; a larger smoothing might do a little better. Not tried: the candidates were fixed before the run.
+
+| Players against GSR, matched within 3 m | `gsr_fit` | `released` | `keypoints` |
+|---|---|---|---|
+| matched, false (of 2,882 GSR players) | 2,723, 718 | 2,146, 1,284 | 1,910, 1,508 |
+| precision | **0.791** | 0.626 | 0.559 |
+| recall within 1, 2, 3 m | **0.611, 0.900, 0.945** | 0.291, 0.619, 0.745 | 0.175, 0.391, 0.663 |
+| error of the matched, median and 90th percentile | **0.79 m, 1.65 m** | 1.18 m, 2.32 m | 1.74 m, 2.72 m |
+| recall within 3 m, thirds left to right | 0.900, 0.976, 0.938 | 0.304, 0.976, 0.767 | 0.818, 0.708, 0.493 |
+| median error, thirds left to right | 0.86, 0.69, 0.91 m | 1.96, 0.97, 1.54 m | 1.23, 2.01, 1.73 m |
+
+- **The expectation holds:** `gsr_fit` is at least as good as `released` in every third and far better on the left (90% within 3 m against 30%). It holds on the 2nd half too, which no fit frame comes from: the rig did not move.
+- **What it measures:** how well detections land where GSR puts the players, after a spline fitted on 4 minutes of the same match's MOT boxes against its GSR positions. It does not say which of GSR and the keypoints is right in the middle (step 2). For another match of the same rig, the fit needs MOT boxes or other pairs of that match, or the same rig position.
+
+Step 3, the result (`outputs/eval/st2_pitch_control__04a77867ca18.parquet`; same frames and positions as step 2b; teams fitted on 1,966 and 1,925 player boxes per half):
+
+| | `gsr_fit` | `released` | `keypoints` |
+|---|---|---|---|
+| team purity | 0.560 | 0.551 | 0.555 |
+| Pitch Control, mean absolute difference over the grid, median and 90th percentile | 0.437, 0.626 | 0.450, 0.637 | 0.446, 0.635 |
+| over the left box | 0.325, 1.000 | 0.325, 1.000 | 0.326, 1.000 |
+| over the right box | 0.442, 1.000 | 0.428, 1.000 | 0.430, 1.000 |
+| share of the pitch `left` controls, absolute difference | 0.324, 0.487 | 0.317, 0.493 | 0.320, 0.489 |
+
+- **The expectation fails: the team stage does not split the two teams on this footage.** Purity 0.55 to 0.56 is barely above a coin. Read after the run: the two clusters are not the teams. Nearly every box falls into one cluster (1st half 1,055 against 210, 2nd half 1,390 against 68 of the `gsr_fit` arm's matched pairs), and the small one is an outlier group. The Pitch Control numbers follow from that: with half the players on the wrong side, the surfaces differ by about 0.44 per grid point.
+- **The kits themselves differ.** Read after the run on 5 frames of the 2nd half (torso band of the matched boxes, about 10 by 12 px): the `left` players' kits are light and pale (Lab L 154, HSV saturation 88), the `right` players' dark and saturated (L 106, saturation 168), about two standard deviations apart. So a plain colour feature could separate them; the embedding stage on crops this small does not.
+- **What the positions alone are worth, read after the run, not a result of the round:** with each matched detection given its player's GSR side (unmatched ones left out, which favours this read), Pitch Control from `gsr_fit` differs from GSR's by 0.030 per grid point (median; 0.055 at the 90th percentile), 0.000 and 0.001 in the boxes, and the share of the pitch by 0.007. `released`: 0.097, 0.149 in the left box, share 0.036. So on this rig, once teams are right, positions good to under a metre give Pitch Control close to the ground truth's; the team stage is what stands in the way.
+
+**Next, proposed, confirmed by the owner on 2026-11-26 ("dann 3b und Inventur wie vorgeschlagen"):**
+- **Step 3b, a team stage that sees colour on small crops:** the same round with the thesis team stage (`hsv_kmeans`, torso HSV and KMeans, already in `bfcv/team.py`) in place of the embedding stage, everything else as fixed for step 3. Optionally a third arm: KMeans on the mean Lab colour of the torso band.
+- **Inventory of the other nine matches** (step 0 for each), so the split by match for the labelling plan can be set.
+
+**Step 3b as built, fixed before its run** (configs `st2_teams_hsv` and `st2_teams_lab`, run kind `panorama_positions` with a `teams` section naming the stage; details the assistant's under the owner's go):
+
+- **Everything of step 3** (frames, detector, the three calibration arms, purity, Pitch Control and its model) except the team stage and how clusters are named.
+- **Arm `hsv`:** the team section of `configs/thesis_baseline.yaml` as it stands (`hsv_kmeans`: mean HSV of the torso band, x 0.25 to 0.75 and y 0.15 to 0.45 of the box; KMeans with k = 3, the thesis value, seed 42), each box its own track, fitted once per half.
+- **Arm `lab`:** the same torso band and KMeans settings, on the mean CIE Lab colour of the band (OpenCV's 8-bit Lab) in place of HSV. Own code in `bfcv/soccertrack_positions.py`, not a change to `bfcv/team.py`.
+- **Naming, for both arms:** each cluster is named after the GSR side most of its matched pairs (within 3 m) have, per half and calibration arm; a cluster with no matched pair is left out, and so are its boxes. With three clusters two can carry the same side; that is the point of k = 3 (a third cluster for goalkeepers and odd crops).
+- **Expectation, no rule:** purity of at least 0.8 for one of the two arms (the kits are about two standard deviations apart in lightness and saturation, read after step 3), and with it Pitch Control from `gsr_fit` within about 0.1 per grid point of GSR's.
+
+**Inventory of the other nine matches, read 2026-11-26.** From public metadata only: the dataset's GitHub repo at commit a752d29 (`docs/matches.json`, `docs/calibration-findings.md`, `docs/ground_truth_creation.md`, the baseline configs) and the file listing of the Hugging Face copy (file names and sizes; the files themselves are gated, the owner has no access, nothing was downloaded). Step 0 in full, which reads the files, is for the matches the owner fetches.
+
+| Match | Split in the dataset's baselines | Video, per half | Calibration RMS (repo, 2026-08) | MOT boxes (file size; 117093's 6.22 MB is 5,976 frames) | Notes |
+|---|---|---|---|---|---|
+| 117092 | train | 3840 by 1906 (from the map size), 6.7 GB | **30.6 px**, the worst | 6.25 MB | other camera geometry; its calibration is three times 117093's error |
+| 117093 | train | 4096 by 1080, 3.3 to 3.5 GB | 8.6 px | 6.22 MB | in hand, steps 0 to 3 |
+| 118575 | train | 4096 by 1080, 3.6 GB | 10.0 px | 6.12 MB | |
+| 118576 | train | 4096 by 1080, 3.6 GB | 9.9 px | 6.23 MB | |
+| 118577 | train | 4096 by 1080, 3.6 GB | 9.4 px | 6.25 MB | |
+| 118578 | val | 4096 by 1080, 3.5 GB | 9.7 px | **4.54 MB** | fewer MOT boxes than the others (about three quarters) |
+| 128057 | **test** (SoccerTrack Challenge 2025) | 4096 by 1080, 3.3 to 3.5 GB | 9.3 px | 6.22 MB | |
+| 128058 | train | 4096 by 1080, 3.3 to 3.4 GB | 9.4 px | 6.21 MB | |
+| 132831 | **test** (SoccerTrack Challenge 2025) | 3840 by 1504 (from the map size), 6.8 to 6.9 GB | **18.1 px after a fix** | 6.23 MB | two keypoint labels were swapped in the release; its released maps are broken and its GSR labels were made through them ("still need regenerating", per the repo); an 8-class event file too |
+| 132877 | train | 4096 by 1084 (from the map size), 3.3 to 3.4 GB | 9.8 px | 6.21 MB | an 8-class event file too |
+
+- **Every match has the same parts:** two half videos, GSR per half (2.7 to 2.9 GB each), BAS (12 classes), the ball per half, `raw/` (calibration, keypoints, tracker XML) and MOT boxes with a clip. So every match brings positions, teams and events for every frame and person boxes for about 4 minutes.
+- **Where GSR comes from, per the repo:** the pitch positions are the tracking provider's (BePro) raw data converted to the pitch; the image boxes are those positions projected through the released calibration. That is what step 2 found on 117093, and it means the GSR positions do not depend on the calibration, while the GSR image boxes inherit its errors.
+- **Released GSR files declare 3840 by 1504 for every match** (132831's size); the pitch lines inside are normalised by it. The code here reads neither, but anything that does must rescale.
+- **The dataset's own split** (provisional in its baseline configs, "matches the SoccerTrack Challenge 2025 test split"): train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. Proposed for the labelling plan, the owner's to set: take it as it is, so numbers stay comparable with the dataset's baselines. Against it: one of the two test matches (132831) has a different camera geometry and labels made through a broken calibration, so its image-side numbers would test the labels, not the model. An alternative: test on 128057 and 132877 (both of the common geometry), 132831 left out until its GSR is regenerated.
+- **What step 0 still has to read per match once fetched:** frame counts and the alignment of MOT to GSR (step 1b found *d* = 1 on 117093, not the obvious 0), the team kits (step 3), the club names in the tracker XML (117093 is one club's two teams).
+- **Owner decision, 2026-11-26: the dataset's split is taken as it is** ("Split übernehmen wie vorgeschlagen"): train 117092, 117093, 118575, 118576, 118577, 128058, 132877; val 118578; test 128057, 132831. It is the split of the dataset's baseline configs and of the SoccerTrack Challenge 2025 test set, so numbers stay comparable with the dataset's own. Known with it, a reading and not a rule: 132831's released calibration is broken and its GSR image boxes were made through it, so numbers on its image side (boxes, anything scored in pixels) measure those labels as much as a model until the dataset regenerates them; its GSR pitch positions come from the tracking data and are not affected. The labelling plan and every training task use this split.
+
+- [x] Step 3b definitions fixed (owner's go of 2026-11-26, details the assistant's, written above before the runs)
+- [x] Step 3b run, numbers written here (2026-11-26, eval stamped a1154e9; `outputs/eval/st2_teams_hsv__a1154e906768.parquet`, `st2_teams_lab__a1154e906768.parquet`)
+- [x] Inventory of the other nine matches, written above (2026-11-26, from public metadata)
+
+Step 3b, the result (same 131 frames, 3,891 boxes, positions and timing as step 3; the fit chose smoothing 1,000 again):
+
+| | `hsv`, `gsr_fit` | `hsv`, `released` | `hsv`, `keypoints` | `lab`, `gsr_fit` | `lab`, `released` | step 3 (embedding), `gsr_fit` |
+|---|---|---|---|---|---|---|
+| team purity | **0.852** | **0.857** | 0.757 | 0.692 | 0.723 | 0.560 |
+| Pitch Control over the grid, median and 90th percentile | **0.254**, 0.481 | 0.265, 0.493 | 0.276, 0.499 | 0.498, 0.646 | 0.508, 0.652 | 0.437, 0.626 |
+| over the left box, median | 0.238 | 0.282 | 0.230 | 0.797 | 0.807 | 0.325 |
+| over the right box, median | **0.080** | 0.139 | 0.138 | 0.680 | 0.695 | 0.442 |
+| share of the pitch, absolute difference, median and 90th percentile | 0.186, 0.417 | 0.188, 0.425 | 0.188, 0.423 | 0.264, 0.511 | 0.255, 0.514 | 0.324, 0.487 |
+
+- **Purity: the expectation holds for `hsv`, not for `lab`.** The thesis HSV stage names 85% of the matched players right (step 3: 56%); the Lab arm 69 to 72%. Its three clusters split as k = 3 was meant to: per half two large clusters, one per side (1st half: 499 of 671 `left`, 451 of 488 `right`; 2nd half: 587 of 630 `left`, 517 of 595 `right`, for the `gsr_fit` arm's matched pairs), and a third, smaller one.
+- **Pitch Control: the expectation fails** (0.25 per grid point against about 0.1 expected), and the reason is the 15% left, read after the run: with only the matched detections and their own clusters the difference is still 0.244, so it is not the false detections. About three of 22 players a frame on the wrong side turn the control around each of them. With every matched player on the right side it was 0.030 (step 3). Pitch Control needs teams near 100% right, not 85%.
+- **Why the frames alone cannot get there:** the scored frames are 40 s apart, so every box is clustered alone, on a torso band of about 10 by 12 px. The thesis and the pipeline label a player once per track, by the consensus of all its frames; that is what is missing here, not a better colour feature.
+
+**Next, proposed, confirmed by the owner on 2026-11-26 ("dann 3c wie vorgeschlagen"):**
+- **Step 3c, teams by track:** around each scored frame, track the tiled player boxes over a window (for example 2 s before and after, 101 frames, the standalone ByteTrack of `l1_rfdetr_medium_a6`), cluster with the `hsv` stage as in step 3b, and give each box of the scored frame the consensus label of its track. Everything else as in step 3b. Cost: about 100 times the detector calls of step 3b, unless the window is sampled (every 5th frame: 21 frames per scored frame, about 20 times, some hours on CPU).
+- **With it, or instead:** the per-frame purity and Pitch Control of step 3b are the honest number for a single still frame on this camera; a product that shows Pitch Control on live play would run on tracks anyway.
+
+**Step 3c as built, fixed before its run** (config `st2_teams_track`, run kind `panorama_positions` with `teams.by_track`; details the assistant's under the owner's go):
+
+- **Everything of step 3b's `hsv` arm** (frames, detector, the three calibration arms, the thesis torso band and KMeans with k = 3, majority naming, purity, Pitch Control) except how a box of a scored frame gets its cluster.
+- **Window:** for each scored frame *f*, the frames *f* - 50, *f* - 45, ..., *f* + 50 of its half (21 frames, 4 s). The tiled detector runs on each; the boxes of frame *f* are the same as in step 3b.
+- **Tracks:** a fresh standalone ByteTrack per window, the `detector.tracker` section of `l1_rfdetr_medium_a6` as it stands but `frame_rate: 5` (the sampled rate, so its lost-track buffer means the same time), frames in order. A box of frame *f* that ByteTrack leaves without a track is a track of its own.
+- **Teams:** per row of the player class in every window frame, the thesis torso HSV (`bfcv.team.jersey_hsv`); per half, `bfcv.team.fit_global_kmeans` on the mean HSV of every track (the thesis stage's own steps, with tracks now spanning the window); each box of frame *f* takes its track's cluster.
+- **Cost:** 2,751 frames through the tiled detector (21 times step 3b's), about 1.5 h on CPU.
+- **Expectation, no rule:** purity above step 3b's 0.85, and Pitch Control from `gsr_fit` nearer the 0.03 that right teams give than the 0.25 of step 3b.
+
+- [x] Step 3c definitions fixed (owner's go of 2026-11-26, details the assistant's, written above before the run)
+- [x] Step 3c run, numbers written here (2026-11-26, eval stamped 535cf90; `outputs/eval/st2_teams_track__535cf9078f2c.parquet`)
+
+Step 3c, the result (same 131 scored frames and 3,891 boxes as step 3b; 2,751 window frames through the tiled detector and ByteTrack in 5,416 s on CPU):
+
+| | `gsr_fit` | `released` | `keypoints` | step 3b `hsv`, `gsr_fit` |
+|---|---|---|---|---|
+| team purity | 0.863 | **0.883** | 0.766 | 0.852 |
+| Pitch Control over the grid, median and 90th percentile | 0.285, 0.480 | 0.294, 0.497 | 0.311, 0.490 | 0.254, 0.481 |
+| over the left box, median | 0.416 | 0.506 | 0.434 | 0.238 |
+| over the right box, median | **0.074** | 0.109 | 0.126 | 0.080 |
+| share of the pitch, absolute difference, median | 0.234 | 0.237 | 0.235 | 0.186 |
+
+- **The expectation fails.** Tracks lift purity by one to three points (0.852 to 0.863 on `gsr_fit`); wrong players per frame fall from 3 to 2 (median), but only 4% of the frames have none wrong, and Pitch Control does not improve (0.285 against 0.254; worse in the left box, about the same in the right).
+- **Where the wrong ones are, read after the run:** goalkeepers are wrong 44% of the time (243 matched), field players 11% (2,480). One goalkeeper track in the 2nd half is wrong in 65 of 66 frames. A goalkeeper's kit is neither team's, so with k = 3 and naming by majority it lands in whichever cluster is nearest, and it stands exactly where the box metrics look: the left box difference rises with it. Among field players the error does not depend on depth (far 10%, middle 16%, near 11%).
+- **Reading:** colour clustering of tiny torso crops, per frame or per short track, reaches about 85 to 88% and stops there on this camera. Pitch Control needs every player right, the goalkeepers above all. The detector has a goalkeeper class (`class_map` merges it into players), and the side of a goalkeeper follows from the goal in front of which the goalkeeper stands. *(Correction after step 3d's run: the A6 weights have the class id but never learned it, since their train labels merge goalkeepers into `player`; R2 measured S2's goalkeeper AP50 at 0.000. See step 3d.)*
+
+**Next, proposed; step 3d confirmed by the owner on 2026-11-26 ("mach 3d"):**
+- **Step 3d, goalkeepers apart:** step 3c's tracks and clusters for field players with k = 2 (no third cluster), and every box of the detector's goalkeeper class given the side of the nearer goal's defending team, that side read from the field players' clusters (the team whose players stand deeper on that half in that frame). It needs the goalkeeper class kept apart in the run (its model id before `class_map`), which is a change to how boxes are read, not to the detector.
+- **Or stop here for teams on this footage** and take teams from labels for Pitch Control on SoccerTrack v2 (GSR has them for every frame), since the product question of teams on a panoramic rig is a labelling and training question (a team or jersey classifier trained on SoccerTrack's own boxes), not one more clustering variant.
+
+**Step 3d as built, fixed before its run** (config `st2_teams_gk`, run kind `panorama_positions` with `teams.goalkeepers` and `teams.n_clusters`; details the assistant's under the owner's go):
+
+- **Everything of step 3c** (frames, windows, detector weights and thresholds, tracker, torso HSV, the three calibration arms, majority naming, purity, Pitch Control) except the goalkeepers and k.
+- **Goalkeepers kept apart:** the detector's goalkeeper class (model class 1) is mapped to a class of its own in place of the player class. The merge of overlapping boxes is across classes already, so the boxes are exactly step 3c's; only the label of some changes. Goalkeeper boxes are players for positions and Pitch Control, as before, but give no colour samples.
+- **Field players:** step 3c's tracks and thesis torso HSV, KMeans with k = 2 (no third cluster for goalkeepers and odd crops), once per half.
+- **A goalkeeper's cluster:** per half, the cluster whose field players stand farther left in the image on average (mean image x of the box bottom centre over the half's scored frames) defends the left goal, since the pitch's x = 0 end is on the left of the panorama. A goalkeeper box whose bottom centre lies in the left half of the image (x under half the frame width) takes that cluster, otherwise the other one.
+- **Reported in addition, for this and later runs of the run kind:** purity split by the GSR role of the matched player (`purity_player`, `purity_goalkeeper`).
+- **Expectation, no rule:** goalkeeper purity near 1 (from 0.56 in step 3c); field players about as in step 3c (0.89) or a little better with k = 2; Pitch Control from `gsr_fit` clearly better in the boxes than step 3c's 0.42 (left) and 0.07 (right), the rest of the gap to 0.03 then the field players' share.
+
+- [x] Step 3d definitions fixed (owner's go of 2026-11-26, details the assistant's, written above before the run)
+- [x] Step 3d run, numbers written here (2026-11-26, eval stamped 6305726; `outputs/eval/st2_teams_gk__63057261f09a.parquet`)
+
+Step 3d, the result (same 131 scored frames and 3,891 boxes as step 3c; 5,382 s on CPU):
+
+- **The goalkeeper rule never fired.** Not one box of the run came back in the goalkeeper class: the detector's model class 1 is never predicted on this footage, not on the tiles and not on the full frame, not even from a score of 0.05 (checked after the run on frames 7,000 and 30,000 of the 1st half: classes 0, 2 and 3 only). The cause is in A6, not here: the train labels merge goalkeepers into `player` (A6, PR 8, below), so the class id exists and has no training behind it; R2 reported S2's goalkeeper AP50 as 0.000. Step 3c's reading and step 3d's definition missed that; the error is the assistant's.
+- **What step 3d measures, then:** step 3c with k = 2 in place of k = 3, nothing else. Goalkeepers are clustered with the field players by kit colour, as in step 3c.
+
+| | `gsr_fit` | `released` | `keypoints` | step 3c, `gsr_fit` |
+|---|---|---|---|---|
+| team purity | 0.884 | **0.890** | 0.802 | 0.863 |
+| field players (GSR role `player`) | **0.906** | 0.895 | 0.819 | 0.89 |
+| goalkeepers (GSR role `goalkeeper`) | 0.654 | **0.714** | 0.565 | 0.56 |
+| Pitch Control over the grid, median and 90th percentile | **0.228**, 0.460 | 0.237, 0.475 | 0.246, 0.491 | 0.285, 0.480 |
+| over the left box, median | 0.310 | 0.370 | **0.302** | 0.416 |
+| over the right box, median | **0.033** | 0.054 | 0.052 | 0.074 |
+| share of the pitch, absolute difference, median | **0.147** | 0.156 | 0.153 | 0.234 |
+
+(Step 3c's split by role was read after its run on 2,480 field players and 243 goalkeepers, as 89% and 56% right.)
+
+- **k = 2 helps.** Field players 0.89 to 0.906; Pitch Control from `gsr_fit` 0.285 to 0.228 over the grid, the best of steps 3 to 3d (step 3b 0.254), the right box 0.074 to 0.033, which is the 0.03 that right teams give, and the share difference 0.234 to 0.147. The left box stays off (0.310).
+- **Goalkeepers, read after the run on `gsr_fit`** (matched goalkeepers by half and goal): 1st half, left goal 53 of 53 right, right goal 41 of 57 (72%); 2nd half, right goal 61 of 67 (91%), left goal 4 of 66 (6%). With two clusters a goalkeeper lands in the team whose kit is nearer to the goalkeeper's own, which is a coin per kit, not per side: three of the four goalkeeper halves come out mostly right, and the one that does not (2nd half, left goal) is the left box's error.
+- **Reading:** colour clusters with k = 2 bring the field players to about 90% and, on this match, Pitch Control in the right box to the level of right teams. The left box needs that goalkeeper right, and colour does not do it. A goalkeeper class needs goalkeeper labels in training (they exist in A6's val and test splits only, and SoccerTrack v2's GSR has the role on every frame); a rule by position needs no training.
+
+**Next, proposed; step 3e confirmed by the owner on 2026-11-26 ("dann 3e wie vorgeschlagen"):**
+- **Step 3e, goalkeepers by position:** step 3d as run (k = 2), and per scored frame, for each goal, the detected player nearest that goal line on the pitch (by the arm's calibration), if inside the penalty area, takes the side defending that goal, read per half from the field clusters' mean pitch x. Only the run's rule changes; the boxes, tracks and clusters are step 3d's, per box of the scored frames, so it needs no new detector run: step 3d's feet table holds every box with its cluster, and the rule rewrites the label of at most two boxes per frame before scoring.
+- **Or stop here for teams on this footage** as proposed after step 3c: teams from GSR for Pitch Control on SoccerTrack v2, and goalkeepers as a class in the labelling plan (a detector trained with them).
+
+**Step 3e as built, fixed before its run** (config `st2_teams_gkpos`, run kind `panorama_positions` with `teams.goalkeepers.by_position`; details the assistant's under the owner's go):
+
+- **Everything of step 3d** (boxes, tracks, k = 2 clusters, the three calibration arms, majority naming, purity, Pitch Control). The config reads step 3d's tables (`out_dir: outputs/st2_teams_gk`) and is only scored, `bfcv eval st2_teams_gkpos`; its run section is step 3d's unchanged, so a `bfcv run` of it would redo step 3d.
+- **The rule, per calibration arm, applied before naming and scoring:** in each scored frame and for each goal, the player box whose foot on the pitch lies in that goal's penalty area (16.5 m from the goal line, 40.32 m wide about the pitch's middle in y; the foot may lie up to the score's pitch margin of 2 m behind the goal line) and nearest the goal line is that goal's goalkeeper; a frame with no box in an area has none there. It takes the cluster defending that goal, by `goalkeeper_clusters` on the pitch: per half, the cluster whose field boxes (every player box of the half with a cluster, before the rule) stand at the smaller mean pitch x defends the goal at x = 0.
+- **Reported in addition:** per arm, the boxes the rule picks (`keeper_picked`), the share of those matched to a GSR player that are a GSR goalkeeper (`keeper_precision`), and the share of matched GSR goalkeepers whose box the rule picks (`keeper_recall`).
+- **Expectation, no rule:** goalkeeper purity from `gsr_fit` well above step 3d's 0.654 (wrong only where a goalkeeper leaves the area or a player stands deeper); field players about step 3d's 0.906, a little lower where a field player is picked; Pitch Control from `gsr_fit` in the left box well below step 3d's 0.310, toward the right box's 0.033.
+
+- [x] Step 3e definitions fixed (owner's go of 2026-11-26, details the assistant's, written above before the run)
+- [x] Step 3e scored, numbers written here (2026-11-26, eval stamped e808e46; `outputs/eval/st2_teams_gkpos__e808e465a046.parquet`). Step 3d rescored at the same commit gives its numbers unchanged.
+
+Step 3e, the result (step 3d's 131 frames and boxes):
+
+| | `gsr_fit` | `released` | `keypoints` | step 3d, `gsr_fit` |
+|---|---|---|---|---|
+| team purity | 0.872 | **0.889** | 0.796 | 0.884 |
+| field players | **0.906** | 0.895 | 0.819 | 0.906 |
+| goalkeepers | 0.527 | **0.667** | 0.468 | 0.654 |
+| boxes picked as goalkeeper | 137 | 125 | 137 | |
+| picked and a GSR goalkeeper (precision) | **0.871** | 0.643 | 0.807 | |
+| GSR goalkeepers picked (recall) | 0.473 | 0.143 | **0.573** | |
+| Pitch Control over the grid, median | 0.230 | 0.244 | 0.246 | **0.228** |
+| over the left box, median | 0.310 | 0.358 | **0.302** | 0.310 |
+| over the right box, median | 0.180 | 0.192 | 0.204 | **0.033** |
+| share of the pitch, absolute difference, median | 0.125 | 0.128 | **0.121** | 0.147 |
+
+- **The expectation fails.** Goalkeeper purity falls (0.654 to 0.527 on `gsr_fit`), the right box loses step 3d's level (0.033 to 0.180) and the left box does not move.
+- **Read after the run, on `gsr_fit`:**
+  - **The pick is mostly right.** 87% of the picked boxes are goalkeepers.
+  - **The goalkeepers leave the area half the time.** Only 47% are picked: a GSR goalkeeper stands at x 15 to 16 m on average, up to 39 m out.
+  - **The side is what goes wrong.** In the 1st half every picked goalkeeper is right (50 of 50). In the 2nd half every one is wrong (0 of 65). The clusters' mean pitch x there is 54.6 m and 57.9 m, the wrong way round. GSR's own sides are 12 m apart in both halves (49 and 62 m). Field boxes 8% wrong, a few false boxes on the pitch, and a goalkeeper in the wrong cluster are enough to flip a 3 m gap. The rule then makes the right goalkeeper, who was right by colour (91%), wrong, and leaves the left one wrong.
+- **Reading:** where a goalkeeper stands tells who it is, not whose it is. Its side needs the teams first, and a mean over noisy clusters does not give that on this match. Steps 3b to 3e stay between 85% and 89% team purity; the best Pitch Control is step 3d's (0.228 over the grid, right box at the level of right teams, left box 0.31).
+
+**Next, proposed; the first item decided by the owner on 2026-11-26 ("Teams aus GSR wie vorgeschlagen"):**
+- **Stop the team variants here.** For Pitch Control on SoccerTrack v2, take the teams from GSR (a Pitch Control MAE of 0.03 in step 3). Put teams and goalkeepers into the one labelling plan: a goalkeeper class in the detector's labels, and a team or kit classifier trained on SoccerTrack's own boxes with GSR's sides. Step 3d's k = 2 by track stays the best unsupervised baseline to beat.
+- A further rule variant (for example the goal side by the cluster with more boxes in each third, or by tracks across frames) is possible, but steps 3c to 3e show each rule moving one error to another place.
+
+**Owner decision, 2026-11-26: teams from GSR, as proposed.** The team variants stop with step 3e. Pitch Control on SoccerTrack v2 takes each detection's team from GSR. Teams and goalkeepers go into the one labelling plan (L1, Training data): a goalkeeper class in the detector's labels, and a team or kit classifier trained on SoccerTrack's own boxes with GSR's sides. Step 3d stays the unsupervised baseline the classifier must beat.
+
+**Teams from GSR as built, fixed before scoring** (config `st2_teams_gsr`, run kind `panorama_positions` with `teams.stage: gsr`; details the assistant's under the owner's go). It makes step 3's read after the run ("what the positions alone are worth") a stamped number of its own:
+
+- **Everything of step 3d** (frames, boxes, the three calibration arms, matching, Pitch Control), read from step 3d's tables (`out_dir: outputs/st2_teams_gk`). The config is only scored; `bfcv run` refuses `teams.stage: gsr`, so step 3d's tables cannot be overwritten through it.
+- **Teams:** per arm, each detection matched to a GSR player (Hungarian, 3 m, as for the positions) takes that player's side. A detection with no match (false, or more than 3 m off) has no team and is left out of Pitch Control. Goalkeepers are players like every other.
+- **What it measures:** Pitch Control from detected positions with right teams, the bound a team stage can reach on this rig. It favours the arm: the missed GSR players are absent from its control, but the false detections are left out as well. Purity is 1 by construction and not reported.
+- **Expectation, no rule:** `gsr_fit` near step 3's read, 0.030 per grid point (median) and about 0.00 in the boxes.
+
+- [x] Teams from GSR definitions fixed (owner decision of 2026-11-26, details the assistant's, written above before scoring)
+- [x] Teams from GSR scored, numbers written here (2026-11-26, eval stamped 61f17dc; `outputs/eval/st2_teams_gsr__61f17dcda4a6.parquet`)
+
+Teams from GSR, the result (step 3d's 131 frames and 3,891 boxes):
+
+| Pitch Control difference, median (90th percentile) | `gsr_fit` | `released` | `keypoints` | step 3d, `gsr_fit` |
+|---|---|---|---|---|
+| over the grid | **0.030** (0.055) | 0.097 (0.198) | 0.153 (0.283) | 0.228 (0.460) |
+| over the left box | **0.000** (0.084) | 0.149 (0.650) | 0.001 (0.178) | 0.310 |
+| over the right box | **0.001** (0.098) | 0.039 (0.351) | 0.146 (0.641) | 0.033 |
+| share of the pitch, absolute difference | **0.007** (0.029) | 0.036 (0.140) | 0.054 (0.212) | 0.147 |
+
+- **As expected.** The numbers are step 3's read to the third decimal (same boxes, same matching), now from a stamped run.
+- **Reading:** with right teams, `gsr_fit` positions give Pitch Control within 0.03 of GSR's on this rig. The calibration arms order as their positions do: `released` is off on the left (0.149), `keypoints` on the right (0.146). What is left between the detections and that bound is the team stage (0.228 with step 3d's colours), and that is now a labelling and training question (L1, Training data).
+- **Caveat:** the bound favours the detections. The players the detector misses are absent from the control, and so are the false detections; and 3 m matching gives a box its side even when it sits up to 3 m off.
+
+**Step 4: a calibration from the keypoints alone (drafted 2026-11-26; every value marked *(proposed)* is the owner's to set before it runs).** Decision 6 of the labelling plan (`docs/plans/labelling-plan-soccertrack.md`, owner 2026-11-26): the calibration is measured before any line labels. A fixed rig is calibrated once per installation, so what the product needs is a mapping from points an installer can click, not a live line segmenter. The only such points in the dataset are the 65 keypoints per match. The question: does an own camera model fitted on them alone place players as well as the arm fitted on GSR (step 2b), which the product cannot use?
+
+What the earlier steps already say, and what makes the step hard to read:
+- On 117093 the released calibration is 1.79 m off on the keypoints (median), 12.65 m at worst, all on the left. The thin-plate correction on its keypoint residuals (`keypoints` arm) mends the left and costs the middle.
+- **In the middle, the keypoints and GSR disagree by about 2 m** (step 2, read after the run): the far touch line keypoints lie about 2 m beyond where GSR's players put that line. A mapping that fits the keypoints exactly is then about 2 m off against GSR there, even if it is right. Scored only against GSR, the step cannot tell a wrong calibration from biased keypoints, or biased GSR. So the step reports that disagreement as a number of its own, before any bound is read.
+- The picture is a stitched panorama. Whether one fisheye model and one homography describe it at all is part of the question: the released model, fitted by the authors, is not good on the left.
+
+Definitions *(proposed)*:
+- **Matches:** the train and val matches once fetched (phase 0 of the labelling plan): 117093 now, the other seven train matches and 118578 after. The test matches (128057, 132831) are left for the end-to-end check (M4), so the choice of calibration does not look at them. 117092 (another camera geometry) is reported apart.
+- **Arms, each fitted per match on its 65 keypoints only:**
+  - `released` and `keypoints`: as in step 2 (references).
+  - `refit`, own code: the fisheye camera (`K`: fx, fy, cx, cy; `D`: k1 to k4) and the homography from the pitch to the undistorted image, fitted together on the keypoints by least squares on their reprojection error in video pixels (`scipy.optimize.least_squares`, robust loss `soft_l1`, started from the released values; `Knew` kept as released). 16 parameters on 130 equations.
+  - `refit_tps`: `refit` plus a thin-plate spline on its keypoint residuals, the smoothing chosen from 0.1, 1, 10, 100 and 1,000 by leave-one-out on the keypoints.
+  - `gsr_fit` (117093 only, a ceiling and not a candidate): step 2b's arm, with step 2b's held-out numbers.
+- **Scored, calibration only, no detector:** the MOT boxes of every 25th MOT frame (the labelling plan's frames), their foot point (bottom centre) taken to the pitch by each arm, against the GSR position of the tied track. Tracks are tied as in step 2b, by `released`; the MOT-to-video offset per match comes from that match's step 0. Reported per arm and match:
+  - error, median and 90th percentile; share within 1, 2 and 3 m; all by pitch third in x (cuts at 35 and 70 m);
+  - the **signed** error in x and y per third, so a shift (the 2 m in the middle, the 0.6 m towards the camera of step 2) shows as a shift and not as noise;
+  - on the keypoints: leave-one-out error of `refit` and `refit_tps`;
+  - **the disagreement**: how far `gsr_fit` puts the keypoints (117093 only), by group of keypoints (far touch line, near touch line, each goal area).
+- **Bound** *(proposed, the owner's to set)*: `refit` or `refit_tps` puts at least 90% of the MOT feet within 3 m of GSR in every third, on the median match. Met: the product calibration of a fixed rig is keypoints clicked once per installation, and no line labels are planned. Not met: the next options are more clicked points per match, another camera model (a cylindrical panorama), or first settling which of GSR and the keypoints is right in the middle; each is its own decision.
+- **Cost:** no detector; minutes per match on CPU. A new run kind (`panorama_calibration`, configs `st2_calib_*`) with the fit in `bfcv/soccertrack_calibration.py` (as built; the draft named `bfcv/soccertrack_positions.py`), OpenCV and SciPy only, no new dependency.
+- **Expectation, no rule:** `refit` about as good as `released` in the middle and better on the left; `refit_tps` best on the keypoints; neither better than about 2 m in the middle against GSR, if the disagreement is in the keypoints.
+
+Open before it runs (owner): the matches (train and val only, test left out), the arms, the bound and its value (90% within 3 m in every third, median match), and whether the step may start on 117093 alone, before phase 0, as a check of the code and of the disagreement.
+
+**Owner decision, 2026-11-26 ("Werte wie vorgeschlagen, starte auf 117093"):** matches, arms and bound as proposed (train and val matches, test left out; 90% within 3 m in every third on the median match). The step starts on 117093 alone, before phase 0, as a check of the code and of the disagreement; the bound is read only once the train and val matches are in.
+
+**Step 4 as built, fixed before its run** (config `st2_calib_117093`, run kind `panorama_calibration`; details the assistant's under the owner's go):
+
+- **Per match:** the MOT file, its half and offset (117093: 1st half, *d* = 1 of step 1b), the GSR file of that half, the released calibration files and the keypoints. The config lists matches, so the train and val run adds rows, not code.
+- **`refit`:** the parameters are fx, fy, cx, cy of `K`, k1 to k4 of `D`, and the eight free entries of the homography (h33 = 1). A keypoint's pitch point goes through the homography to undistorted pixels, through `Knew`'s inverse to normalised coordinates, and through `cv2.fisheye.distortPoints` with `K` and `D` to the video. `scipy.optimize.least_squares` minimises the 130 pixel residuals with `loss: soft_l1`, `f_scale` 5 px (the released calibration's reprojection error is 8.6 px), `x_scale: jac`, from the released values. Players go back to the pitch with the fitted values by the same code as `released` (`FisheyeCalibration.to_pitch`).
+- **Leave-one-out on the keypoints**, for `refit`, `refit_tps` and `keypoints`: each keypoint held out in turn, the arm fitted on the other 64, the held-out keypoint's distance on the pitch. `refit_tps` takes the smoothing with the least median leave-one-out distance, ties to the larger.
+- **MOT feet:** every 25th MOT frame (0, 25, ..., 5,975 on 117093: 240 frames), tied to GSR tracks by `released` as in step 2b. `gsr_fit` is fitted on these same pairs (step 2b's cross-validation, smoothings 0.1 to 1,000, 5 folds), so it is not scored on them; its MOT numbers are step 2b's held-out ones (0.508 m median).
+- **Keypoint groups for the disagreement**, by pitch point, first rule that applies: far touch line (y = 0, the top of the picture), near touch line (y = 68), left goal (x up to 16.5 m), right goal (x from 88.5 m), middle (the rest: the halfway line's interior points). Per arm and group: median distance and median signed error in x and y. `released` and `gsr_fit` are out of sample on the keypoints, `keypoints`, `refit` and `refit_tps` in sample (their leave-one-out numbers next to it).
+- **The bound line** is printed on every run; on fewer matches than the train and val ones it is informative only.
+- **Expectation for 117093, no rule:** `refit` at least as good as `released` on the left; `gsr_fit` about 2 m off on the far touch line keypoints, with the signed error pointing beyond the line.
+
+- [x] Step 4 definitions and bound set (owner, 2026-11-26, as proposed)
+- [x] Step 4 on 117093, numbers written here (2026-11-26, eval stamped 897908b; `outputs/eval/st2_calib_117093__897908be2b45.parquet`)
+- [x] Step 4 on the train and val matches, the bound read (2026-11-28: met, 0.80 m; results below, after "Step 4 on the train and val matches, as built")
+
+Step 4 on 117093, the result (240 MOT frames, 22 of 22 tracks tied, 5,280 feet; no detector; the fit took 1 s, the run a few minutes, most of it reading GSR). One match only, so the bound line is informative, not the step's result.
+
+MOT feet against the tied GSR positions:
+
+| | `released` | `keypoints` | `refit` | `refit_tps` |
+|---|---|---|---|---|
+| within 3 m, all | 0.792 | **0.797** | 0.783 | 0.743 |
+| within 3 m, thirds left to right | 0.399, 0.986, **0.879** | **0.978**, 0.823, 0.665 | 0.764, **0.997**, 0.622 | 0.870, 0.807, 0.614 |
+| error median, thirds left to right | 3.58, 0.80, **1.61** m | **1.12**, 2.01, 2.41 m | 1.38, 0.81, 2.15 m | 1.42, 2.01, 2.60 m |
+| signed error in y, median, thirds left to right | +3.01, +0.08, +0.67 m | +0.23, +1.77, +1.50 m | +0.64, +0.09, +1.22 m | +0.80, +1.85, +1.44 m |
+| bound line: worst third within 3 m | | | 0.622 | 0.614 |
+
+On the keypoints (in sample for the three keypoint arms, leave-one-out next to it; `released` and `gsr_fit` out of sample):
+
+| median distance, m | `released` | `gsr_fit` | `keypoints` (leave-one-out) | `refit` (leave-one-out) | `refit_tps` (leave-one-out) |
+|---|---|---|---|---|---|
+| all 65 | 1.79 | 1.39 | 0.00 (0.42) | 2.73 (3.15) | 0.00 (0.46) |
+| far touch line | 2.87 | 1.81 | (0.32) | 1.93 (2.00) | (0.28) |
+| near touch line | 0.42 | 1.08 | (0.41) | 3.76 (3.83) | (0.71) |
+| left goal | 8.06 | 1.89 | (0.90) | 5.61 (6.61) | (0.74) |
+| right goal | 0.99 | 0.77 | (0.44) | 6.74 (6.81) | (0.91) |
+| middle (3 points on the halfway line) | 1.97 | 2.13 | (0.14) | 1.17 (1.45) | (0.24) |
+
+- **`refit` does not help.** Its reprojection error is the released one's (6.4 px median both): one fisheye model and one homography cannot get under about 6 px on this stitched panorama, and the released values were already at that floor. The robust fit only moves the error around: better in the middle third, worse on the right, and 3.15 m off on held-out keypoints. A global camera model of this form is the wrong model for this picture.
+- **The flexible arms fit the keypoints and miss GSR.** `keypoints` and `refit_tps` predict held-out keypoints to 0.42 and 0.46 m, and put 98% and 87% of the left third within 3 m, but in the middle and the right third their feet lie 1.5 to 1.9 m nearer the camera than GSR (signed y), and fewer than 82% and 67% are within 3 m.
+- **The disagreement, measured:** the arm fitted on GSR (`gsr_fit`) misses the keypoints by 1.39 m median, 2.13 m on the three halfway-line points (signed y -2.12 m: towards the far side) and 1.81 m on the far touch line (signed y +0.80 m: into the pitch, not beyond it as expected). Read after the run with a script outside the repo: an affine map from the keypoints to where `gsr_fit` puts them takes the median only from 1.39 to 1.26 m, so the two do not differ by a pitch model (scale or shift), which would be one fix; the rest is local. Part of it is `gsr_fit` extrapolating to lines and corners where few players stand; the halfway-line points are where players do stand.
+- **Reading:** on 117093, no calibration from the keypoints alone reaches the bound against GSR, and with the keypoints and GSR about 1.5 to 2 m apart in the middle and on the right, none is likely to: a mapping that follows the keypoints is scored as wrong where GSR differs. Which of the two is right there, this step cannot say. That matters for every number scored against GSR, the bound of this step included.
+
+**Next, proposed, not decided:**
+- **An arbiter first:** the owner clicks a handful of pitch marks by hand on one frame of 117093 (centre spot, both penalty spots, the halfway line's ends, the penalty area corners), and the clicks are compared with the released keypoints. If they agree, the keypoints are right in the image and GSR carries the 1.5 to 2 m; the bound would then have to be read against something else than GSR in the middle. If they do not, the keypoints are the problem. Minutes of clicking, no new code beyond reading the clicks.
+- **Then step 4 on the train and val matches** once fetched, as fixed, to see whether the disagreement is this match's or the dataset's.
+- **`refit` is dropped** from later runs only by an owner decision; as fixed it stays in the train and val run.
+
+**The arbiter, confirmed by the owner on 2026-11-26 ("dann Klickwerkzeug einrichten"); as built, fixed before the clicks** (config `st2_marks_117093`, `bfcv click st2_marks_117093 117093` to click, `bfcv eval st2_marks_117093` to compare; `bfcv/soccertrack_marks.py`; details the assistant's under the owner's go):
+
+- **Marks:** 19 pitch marks the owner can see, each with its pitch point: the centre spot, the halfway line's ends and its two crossings with the centre circle, the four corners, the four penalty area corners on the pitch, the four goal area corners on the pitch, and both penalty spots. The penalty spots are not among the released keypoints: they test the arms on points no arm was fitted on.
+- **Clicking:** on frames 15,000, 30,000 and 45,000 of the 1st half (the rig is fixed, so a mark is the same pixel on every frame; another frame helps only where a player hides it). Frames are read by seeking, which can land a few frames off; for a fixed rig that does not move a mark. The whole frame is shown scaled, a click opens a magnified window around it, a click there places the mark to the pixel. **The released keypoints are not drawn**, so the clicks are independent of them. A mark the owner cannot see is skipped. The clicks go to `data/clicks/soccertrack_117093_marks.csv` (the owner's hand labels, gitignored, as the ball clicks).
+- **Compared:** for each mark among the keypoints, the pixel distance from the click to the released keypoint. For every mark, where each arm puts the click on the pitch against the mark's pitch point (distance and signed x and y): `released`, `keypoints`, `refit_tps` (as fitted in step 4) and `gsr_fit` (rebuilt from step 4's tables). Medians over all marks and by group (as in step 4, the penalty spots their own group).
+- **How it is read, fixed before the clicks:** if the clicks lie within a few pixels of the keypoints and `keypoints` puts the clicks within about 0.5 m, the keypoints are right in the image; `gsr_fit`'s distance on the clicks is then the disagreement of GSR with the picture, measured without the dataset's keypoints. If the clicks are far from the keypoints, the keypoints are the problem and step 4 is read again with the clicks in their place. No bound: this is a reading.
+
+- [x] The marks clicked (owner, 2026-11-26: 19 of 19, all on frame 15,000)
+- [x] The comparison, numbers written here (2026-11-26, eval stamped 0141f6f; `outputs/eval/st2_marks_117093__0141f6f2a70f.parquet`)
+
+The arbiter, the result:
+
+| Median distance of the clicks on the pitch, m (signed y) | `released` | `gsr_fit` | `keypoints` | `refit_tps` |
+|---|---|---|---|---|
+| all 19 marks | 2.46 | 2.35 (-1.30) | 0.84 | **0.78** |
+| middle (centre spot, both circle crossings) | 2.46 | 2.47 (**-2.47**) | **0.47** | **0.47** |
+| near touch line | 0.89 | 2.26 | 0.20 | **0.13** |
+| far touch line | 3.37 | **1.37** | 1.56 | 1.51 |
+| left goal | 5.30 | 1.97 | **0.77** | 0.79 |
+| right goal | 1.06 | 1.95 | 0.95 | **0.93** |
+| penalty spots (no arm fitted on them) | 3.25 | 3.01 (-2.16) | 1.50 | **1.14** |
+
+- **The clicks agree with the keypoints.** 18 of the 18 marks that are keypoints lie within 7.3 px of them (median 2.6 px over the 19). The 19th, the left goal area's far corner, is 71 px off. Read after the comparison: a spline through the other 18 clicks puts that mark 7.7 px from the keypoint and 64 px from the click, so the click is the likely slip, not the keypoint. It is left in the numbers above as clicked; it counts in the left goal group and in "all" only.
+- **By the reading fixed before the clicks:** the clicks lie within a few pixels of the keypoints. `keypoints` puts them within about 0.5 m in the middle (0.47 m) and at the near touch line (0.20 m), where the disagreement was. It does not do so at the far touch line and at the goals (0.8 to 1.6 m), where one pixel is worth up to a metre. **So in the middle the keypoints are right in the image.**
+- **GSR is off there.** The arm fitted on GSR puts the owner's centre spot and circle crossings 2.47 m towards the far touch line (signed y), and the penalty spots 2.16 m. Two references made independently in the image (the owner's clicks and the dataset's keypoints, 2.6 px apart) agree, and GSR differs from both by about 2.5 m in y in the middle.
+  - That is about 12 px in the picture there (the centre circle's 18.3 m along the halfway line span 87 px), far more than the about 3 px by which the detector's boxes and the MOT boxes differ (step 1). So it is not the MOT feet the arm was fitted on.
+  - Most likely it is GSR's own positions: the tracking provider's data converted to the pitch, not made in this picture.
+- **What it means:**
+  - **Step 4's bound measures GSR as much as the calibration.** Measured on the clicks, a calibration from the keypoints alone (`refit_tps`) is good to about 0.8 m over the pitch, 0.5 m in the middle and 1.1 m on the penalty spots it was not fitted on. Against GSR it looked 1.5 to 2 m off in the middle and on the right.
+  - **Steps 2b and 3 hold as agreement with GSR, not with the picture.** `gsr_fit`'s 94.5% within 3 m and Pitch Control's 0.03 with GSR teams measure that agreement.
+  - **GSR's positions are not a metre-level ground truth in the middle of 117093.** Whether that holds on the other matches is open.
+
+**Next, proposed, not decided:**
+- **The left goal area's far corner clicked again** (owner, one mark, `bfcv click st2_marks_117093 117093`; the other 18 are kept).
+- **Step 4's bound against the clicks, not GSR:** the owner clicks the 19 marks on each train and val match once fetched (minutes per match). The bound is then read on marks held out of the fit, the penalty spots and each keypoint mark left out in turn, with a value the owner sets. The GSR numbers stay reported next to it. That changes a bound set before the run, so it is the owner's decision, and it would be written here before the train and val run.
+- **GSR used with its tolerance:** any later check scored against GSR positions (M4, Pitch Control) states the about 2.5 m disagreement in the middle of 117093 next to its numbers, until the other matches show whether it is general.
+
+**Owner decision, 2026-11-26 ("Vorschlag 2 wie vorgeschlagen"; value 1.0 m chosen the same day): step 4's bound is read against the owner's clicks, not GSR.** It replaces the bound set before the run of 2026-11-26 (90% of MOT feet within 3 m of GSR in every third), because the arbiter showed GSR about 2.5 m off the picture in the middle of 117093. The value was set before any held-out click distance was computed.
+
+- **The bound:** `keypoints` or `refit_tps` has a median distance of at most 1.0 m over the held-out clicked marks of a match, on the median train and val match.
+- **Held out:** a mark that is a keypoint is scored with the arm fitted on the other 64 keypoints, the arm's spline smoothing as chosen on all 65 (a detail of the assistant's); a mark that is not a keypoint (the penalty spots) with the arm fitted on all 65.
+- **Clicks per match:** the owner clicks the 19 marks on each train and val match once fetched (a `st2_marks_<match>` config each), and each match of the step 4 config names its clicks file.
+- **Reported next to it, not judged:** the GSR numbers of step 4 as before, the old bound line among them, and per mark group the held-out distances of every arm.
+- **Configs:** `st2_calib_117093` stays as run, with its GSR bound. The new bound comes in `st2_calib_clicks_117093` now (informative, one match) and in the train and val config later.
+- **117093's slip:** the left goal area's far corner is scored as clicked unless the owner clicks it again before the run.
+
+- [x] Bound against clicks, value 1.0 m (owner, 2026-11-26)
+- [x] `st2_calib_clicks_117093` run, numbers written here (2026-11-26, eval stamped ec73a9b; `outputs/eval/st2_calib_clicks_117093__ec73a9bf843d.parquet`)
+
+`st2_calib_clicks_117093`, the result (one match, so informative; the 19 clicks as clicked, the slip included; 17 of the 19 marks are keypoints and held out, the penalty spots never fitted):
+
+| Median distance of the held-out clicked marks, m | `released` | `gsr_fit` | `keypoints` | `refit_tps` | `refit` |
+|---|---|---|---|---|---|
+| all 19 (the bound: at most 1.0) | 2.46 | 2.35 | **1.02** | 1.10 | 2.26 |
+| middle | 2.46 | 2.47 | 0.60 | **0.57** | 2.17 |
+| far touch line | 3.37 | 1.37 | 0.94 | **0.82** | 1.17 |
+| near touch line | 0.89 | 2.26 | **0.66** | 1.10 | 20.18 |
+| left goal | 5.30 | 1.97 | 2.30 | **1.51** | 5.94 |
+| right goal | **1.07** | 1.95 | 1.30 | 1.52 | 4.41 |
+| penalty spots | 3.25 | 3.01 | 1.50 | **1.14** | 1.25 |
+
+- **The bound line, informative:** `keypoints` 1.02 m, `refit_tps` 1.10 m against at most 1.0 m. Not met on 117093, by 2 cm. The train and val matches decide.
+- **Where it is lost, read after the run:**
+  - **The left goal area's far corner** (the likely slip) is 4.6 m off for `keypoints` and 4.9 m for `refit_tps`.
+  - **The left penalty area's far corner** is 3.3 m off for `keypoints`. Near the left goal `released` is 5 m off, so the spline carries large corrections there, and one keypoint less moves it a lot.
+  - **The middle is good** (0.6 m), and so is the far touch line (0.8 to 0.9 m), where step 4 against GSR looked 1.5 to 2 m off.
+- **`refit` held out is unstable** (20 m at the near touch line without its corner keypoint). That confirms step 4: the global camera model is the wrong one here.
+- **GSR against the clicks:** 2.35 m, unchanged (`gsr_fit` is not fitted on keypoints, so nothing is held out).
+- The 1.02 m stands as this run's number. Clicking the slip again changes one of the 19 values before the train and val run, not this result.
+
+**Step 0 for the ten matches (2026-11-27).** The nine other matches were fetched by the owner on 2026-11-27 (labelling plan, phase 0) from the authors' Google Drive, release v1.2, MD5 verified, into `$VIDEO_LOCAL_DIR/soccertrack_v2/<match>/` in 117093's layout. Read with scripts outside the repo (they import `bfcv.soccertrack` and `bfcv.soccertrack_positions` for the MOT reader, the released calibration, `gsr_positions` and `tie_tracks`); no detector, nothing written under `data/` or `outputs/`, nothing from the footage committed. 117093 was read again with the same scripts as the check of the method.
+
+- **The MOT boxes index their own clip.** Per `mot/README.md` (the copy's notes), each `mot/<match>.txt` indexes the frames of the 4-minute clip `mot/<match>.mp4` (0-based), not the half videos; where each clip lies in the match is not documented. Clip frame counts equal the MOT frame counts in all ten (5,958 to 6,000).
+- **Where each clip lies, by image comparison.** Both videos decoded in order from their first frame (as `iter_frames` does), every frame of both halves compared at 512 px wide in gray with clip frames 0, 250, ..., and the last (mean squared difference, summed over the references for each start), then checked at full resolution with OpenCV on clip frames 0, 500, ..., and the last, at the start found and 3 frames either side. **All ten clips are bit-exact cuts of one half video:** a difference of exactly 0 at every reference, a clearly larger one a frame either side, so the offset is constant and no frame is dropped. The other half has no match anywhere. Trap found on the way: `ffmpeg` writing raw frames without `-fps_mode passthrough` pads about 24 duplicate frames at the start (the streams start at about 1 s), which shifts every index; OpenCV's in-order read does not.
+- **The boxes lie on their own clip frames.** No detector: on every 25th clip frame, the horizontal centroid of the foreground (difference to the per-pixel median of those frames above 25 grey levels) inside each MOT box, widened by half its width each side, against the box centre, regressed on the box's horizontal speed, with the boxes of MOT frame *m* + *s* laid on clip frame *m* for *s* from -3 to 3. In all ten the slope crosses zero at *s* = 0 (0.05 to 0.15 frames there, about 0.7 per frame of shift, so attenuated as expected) and the spread of the gap is least at *s* = 0 (1.3 to 1.7 px, against 1.9 to 2.8 px one frame off). For 118578 this also confirms the copy's conversion of its MOT file from 1-based to 0-based.
+
+| Match | Split | MOT half | *d* (video frame = MOT frame *m* + 1 + *d*) | Clip starts at | GSR best shift, frames | MOT feet against GSR, median (left / middle / right third), m | GSR image boxes against MOT feet, median / 90th pct, px | Kits (field; goalkeepers) |
+|---|---|---|---|---|---|---|---|---|
+| 117092 | train | 1st | 9,000 | 6:00 | +2 (flat) | **4.66** (13.2 / 2.8 / 4.2) | 23.7 / **105.6** | blue, white; yellow, dark. Evening light, dark and blurred |
+| 117093 | train | 1st | **0** | 0:00 | 0 | 1.43 (3.6 / 0.8 / 1.6) | 15.1 / 29.3 | blue, white; yellow, red |
+| 118575 | train | 1st | 6,000 | 4:00 | -2 | 1.26 (3.6 / 1.0 / 1.3) | 12.5 / 23.2 | beige with black shorts, light blue; red, yellow |
+| 118576 | train | **2nd** | 9,000 | 6:00 | **-3** | 1.37 (1.9 / 0.8 / 1.5) | 11.8 / 26.1 | blue, white; red, yellow |
+| 118577 | train | 1st | 9,000 | 6:00 | 0 | 1.07 (4.5 / 0.8 / 1.4) | 13.8 / 27.7 | red, beige with black shorts; dark green, yellow and red |
+| 118578 | val | **2nd** | 9,000 | 6:00 | +2 (noisy) | **2.51** (0.9 / 1.1 / 6.3) | 22.9 / 38.2 | blue, white; red, yellow |
+| 128057 | test | 1st | 0 | 0:00 | +1 | 1.35 (1.5 / 0.9 / 4.5) | 14.7 / 30.6 | blue (striped), white; orange, black |
+| 128058 | train | 1st | 5,950 | 3:58 | 0 | 1.50 (4.6 / 0.7 / 1.1) | 16.1 / 26.3 | white, blue; red, yellow |
+| 132831 | test | 1st | 0 | 0:00 | -1 | 1.49 (1.8 / 1.1 / 2.2) | 15.3 / 30.7 | pale yellow, blue and white; green, red. Pale turf, washed out |
+| 132877 | train | 1st | 9,000 | 6:00 | -2 | 1.52 (1.3 / 1.6 / 1.8) | 12.3 / 25.9 | white with black shorts, blue; pink, yellow |
+
+- **GSR against the video, on each clip's half.** MOT feet (bottom centre) of every 25th MOT frame taken to the pitch by `released`, tied to GSR tracks by `tie_tracks`, and the median distance of the tied pairs of moving players (GSR speed over 10 frames above 0.05 m per frame) for GSR frame *v* + *s*, *s* from -6 to 6. The minima are shallow (the calibration error dominates the distance), so the shift is good to about 1 to 2 frames. It agrees with the release notes (`CHANGES_v1_2.md`: annotation and video within 1 frame in 16 halves, 118576 2nd 3 frames off, 117092 not measurable): GSR frame *k* is video frame *k* within about 2 frames, 118576 2nd about 3 frames late. Step 2's slope method was tried as well and is not used: with `released` 3 to 13 m off in one third, the gap along the velocity mixes calibration error into the timing (118578: -8.5 frames against the scan's +2).
+- **The ties hold in all ten.** 22 of 22 MOT tracks tied per match, every tied GSR track with one role and one side over the 4 minutes, 20 players and 2 goalkeepers. Checked independently by motion: tracks tied again by Hungarian on the median difference of their displacements over 1 s (a static calibration bias cancels), which gives the same 22 ties in every match, 117092 and 118578 included; tied displacements differ by 0.5 to 0.8 m per second (median). So GSR roles and sides carry over to the MOT boxes (labelling plan, phase 1) on every match.
+- **Where `released` and GSR disagree.** Read, not scored: the distance of tied pairs is the calibration's error and GSR's together, and step 4's clicks on 117093 put GSR itself about 2.5 m off in the middle. Large on the camera side's far thirds: 3.5 to 4.6 m in the left third of 117093, 118575, 118577 and 128058, 4.5 m right in 128057, 6.3 m right in 118578. 117092 (3,840 by 1,906, calibration RMS 30.6 px) is worst everywhere, 13 m in the left third, and its GSR image boxes are up to 106 px from the players (90th percentile), so its image-side GSR is not usable there.
+- **132831's GSR image boxes are not off.** 15 px median from the MOT feet, as in the other matches. The release regenerated its calibration in v1.2 (fisheye RMS 1,261 to 18 px, two swapped keypoint labels fixed). The note under the inventory above ("its released maps are broken and its GSR labels were made through them") and the reading under the split decision are outdated as of v1.2.
+- **Frame counts.** Video frames per half (decoded) equal the release's game-state frames in all 20 halves (67,375 to 73,425), except the last video frame of 117092 2nd, which has no GSR (as the release says). 132877's 1st half has 10 unlabelled leading frames (`is_labeled` false), as documented. GSR has 22 objects per frame almost everywhere; 118577 1st half has 21 on 4,649 frames.
+- **The ball's `status`.** 0 to 3 in eight matches (undocumented), only 4 in 132831 and 132877 (with -1 where the provider has no value), so those two are coded differently. Every ball array has one row per frame.
+- **Events.** BAS with 12 classes in every match (1,932 to 2,440 events), free kick 5 to 22 per match, no corner class. 132831 and 132877 bring an extra 8-class file (`raw/<match>_8_class_events.json`) with `CORNER KICK` (10 and 9) and `GOAL KICK`, which phase 3's corner rule can be checked against.
+- **Clubs, from the tracker XML:** mostly teams of the University of Tsukuba (B, B1, B2, C1, C3, the football society, the medical soccer club) against each other; 128057 Sakushin Gakuin University against TSC, 132831 Chuo Gakuin University against Tsukuba C1, 132877 Matsudo City FC against Tsukuba B2. Blue against white in six of ten matches.
+
+**Owner decision, 2026-11-27 ("ja, d = 0 wie empfohlen"): 117093's offset is *d* = 0**, not step 1b's *d* = 1, as step 1b's own reading after its run suspected. The runs made at *d* = 1 (steps 2b, 3 to 3e, teams from GSR, step 4 and its clicks run; eight `st2_*` configs) stand as run: one frame is at most about 0.35 m of player movement (a sprint at 25 fps), below every bound there. New configs take *d* and the half from the table above.
+
+- [x] Step 0 for the ten matches, written here (2026-11-27)
+
+**Step 4 on the train and val matches, as built** (2026-11-27, configs only, nothing run; the step's definitions and bound as the owner set them on 2026-11-26):
+
+- **`st2_calib_trainval`:** step 4 as fixed, on 117093, 118575, 118576, 118577, 128058, 132877 (train) and 118578 (val), each with the half and *d* of step 0 for the ten matches (117093 at *d* = 0, owner decision 2026-11-27), `gsr_fit` on 117093 only as before, and the bound against the clicks (held-out marks, median at most 1.0 m on the median match) read over these seven. The test matches are left out.
+- **`st2_calib_117092`:** the same on 117092 alone, so it is reported apart as decided (another camera geometry, a floodlit night match stitched from two cameras) and does not enter the median match.
+- **`st2_marks_<match>`** for the seven matches not clicked yet (117092, 118575, 118576, 118577, 128058, 132877, 118578): the 19 marks of `st2_marks_117093` (every match has the same 65 keypoints on a 105 by 68 m pitch), clicked on frames 15,000, 30,000 and 45,000 of the MOT half's video, into `data/clicks/soccertrack_<match>_marks.csv`. 117093 keeps its clicks; clicking its slip (`goal_area_left_far`) again with `st2_marks_117093` updates the file `st2_calib_trainval` reads.
+- **Order:** the owner clicks each match (`bfcv click st2_marks_<match> <match>`), then `bfcv run` and `bfcv eval` of `st2_calib_trainval` and `st2_calib_117092`; a match listed with clicks but without any stops the run. Then `bfcv eval st2_marks_<match>` for the per-mark comparison.
+
+**Step 4 on the train and val matches, the result** (2026-11-28; the owner clicked the 19 marks on the seven other matches that morning, a few minutes each; runs and evals on 591338a, `outputs/eval/st2_calib_trainval__591338afe0e2.parquet` and `st2_calib_117092__591338afe0e2.parquet`, per match `st2_marks_<match>__591338afe0e2.parquet`):
+
+- **The clicks:** 19 of 19 marks on every match. Against the dataset's keypoints 1.7 to 2.7 px (median per match) on the six matches of the common geometry, as on 117093 (2.6 px); the largest single gap 16.6 px (132877, far right corner), so no slip like 117093's 71 px. 117092 lies 12.2 px off in the median, 17 to 33 px at five goal marks: read as the dataset's keypoints being off on that match (its calibration error is the worst of the ten), not as slips; not checked further.
+- **The bound is met:** the median over the seven matches of the held-out clicked marks' median error is **0.80 m** for `keypoints` and 0.89 m for `refit_tps` (bound: at most 1.0 m on either). 238 of 266 arm-mark rows held out. Per match, `keypoints` on all marks: 0.50 (118575) to 1.32 m (132877); `released`, the dataset's own calibration, 1.76 to 2.72 m.
+- **But the error sits where set pieces happen.** The median of every mark is small because the middle and the lines are close; the goal marks and penalty spots are not. `keypoints` per match: left goal marks 0.90 to 2.29 m, right goal marks 0.36 to 1.67 m, penalty spots 0.80 to 3.76 m (118575 3.19, 118576 3.76). For Pitch Control in and around the box, that is the error that counts. A reading, no rule: the bound as set is met, and a bound on the goal and penalty marks alone would not be.
+- **GSR bound, reported:** 90% of tied feet within 3 m in every third, median match: `refit` 0.640, `refit_tps` 0.614, not met; GSR itself sits about 2.5 m off in the middle (the arbiter of 2026-11-26), so this says as much about GSR as about the arms.
+- **117092 apart, informative only:** `keypoints` 2.92 m, `refit_tps` 3.75 m on its held-out clicks; the GSR bound 0.033 and 0.296. The night match stitched from two cameras is not served by one fisheye model and a homography.
+
+**Step 5: the first product detector, trained on SoccerTrack v2 labels (round R3, drafted 2026-11-27; the values marked *(proposed)* confirmed by the owner on 2026-11-27 as proposed: "passt so"; from here on nothing is changed without a written decision).** The panorama chain detects with S2 of A6 today: research only (Soccana pseudo-labels, Wyscout frames), trained on broadcast, and blind to goalkeepers (step 3d). The labelling plan's phase 2 has labelled 500 train frames and the val match by hand (`docs/plans/labelling-plan-soccertrack.md`, "Labelled anyway, the same day"). The question: does RF-DETR Medium fine-tuned from its COCO weights on these frames alone detect on the panorama at least as well as S2, and find the goalkeepers?
+
+- **Why it matters:** its training data is SoccerTrack v2 (CC BY 4.0, consent scope UNVERIFIED) and the COCO start weights, nothing from SoccerNet, Soccana, Wyscout or the streams. It would be the first detector on the product path; its licence verdict stays UNVERIFIED through COCO's images, as for every RF-DETR checkpoint. It must start from the COCO checkpoint, never from S2's weights, which would carry Soccana and Wyscout.
+- **Data, built by a new run kind `soccertrack_dataset`** (`bfcv/soccertrack_dataset.py`, config `st2_dataset`): the corrected CVAT exports of `st2_labels` (pilots `pilot`, `pilot_tracks` and the five `ref_<match>` as train, `val_118578` as valid), with the two cleaning rules of the labelling plan applied to both splits (overlapping `referee` boxes merged, a `referee` box more than half inside a player or goalkeeper box dropped). Classes player, goalkeeper, referee, ball: goalkeepers stay their own class this time. Each 4096 by 1080 frame is cut into the 1080 px tiles the detector runs on (overlap 0.12, 5 tiles, as step 1), and a box goes to a tile with its clipped part if at least 40% of its area lies inside *(set while building)*; every player is whole in at least one tile, since the overlap (at least 130 px) is wider than any player box. Train: 2,500 tiles. Valid is written twice: as tiles for the training run's early stopping, and as full frames with the `ignore` regions in `ignore/valid.json` for scoring. The manifest pins a checksum over both, as in A6. Test (128057, 132831) is not in it: not labelled yet.
+- **Training** (config `st2_train_rfdetr_medium`, the `train:` kind as it is): start `rf-detr-medium.pth` (COCO, sha256 pinned as in `st2_seeds`), 1120 px *(proposed: the tiles are 1080 px, so the ball keeps its 5 to 9 px; 576 px would halve it)*, the other values of `a6_train_rfdetr_medium_1120` (batch 1 with accumulation 4; written as "batch 4" in the draft, a misreading by the assistant corrected 2026-11-27 after batch 4 ran out of memory at the first step; lr 1e-4 and 1.5e-4, cap 50 epochs, early stopping on the valid tiles' mAP 50:95 with patience 10, `checkpoint_best_total.pth` taken). Time, from A6's 18.7 min per epoch for 1,510 images at 1120 px: about 31 min per epoch, about 12 hours if it stops near epoch 25. `mps`, not bit-reproducible; the run card says so.
+- **Systems, all on the same tiles (1080 px, overlap 0.12, merge at IoU 0.7 per class as step 1), on the 120 full val frames:**
+  - **T0:** RF-DETR Medium, COCO weights, `person` and `sports ball` (the detector seeds came from it). No goalkeeper or referee class: those lines "n/a".
+  - **T1:** S2 of A6 at 1120 px (`l1_rfdetr_medium_a6`'s weights), the detector of steps 1 to 3e. Research only.
+  - **T2:** the checkpoint of this training.
+- **Metrics,** R2's code and definitions (`bfcv/eval/detection.py`), detector only, frame by frame: AP50 on `person` (player, goalkeeper, referee merged); player recall (player and goalkeeper boxes taken by any person-type box at IoU 0.5) at the operating threshold, precision next to it; goalkeeper recall with the class judged (a `goalkeeper` box of the system at IoU 0.5); referee AP50; ball recall at the operating threshold by R2's centre rule (centre within one ball diameter), by R2's size bins, and AP50 of the ball. Ignore regions as in R2 (an unmatched box at least half inside a region is left out). AP50:95 and per class AP reported. Operating thresholds: each system's best F1 on the val frames, persons and ball apart, as in R2.
+- **What the val numbers are and are not:** T2's checkpoint and every system's thresholds are chosen on the same match the round scores, so T2's numbers read optimistic, more than T0's and T1's. They decide what is used next; no number of this round leaves the repo. The number that may leave comes from the two test matches, labelled after this round and scored once with everything fixed (the labelling plan's open checkbox). One match, one camera rig: the 117092 night match is in train only.
+- **Pass rule, T2 against T1, met only if every line is met** *(proposed; set by the owner on 2026-11-27 as proposed)*:
+
+| Line | Bound *(proposed)* |
+|---|---|
+| Player recall at the operating threshold | not more than 1.0 point under T1 |
+| AP50 on `person` | not more than 1.0 point under T1 |
+| Goalkeeper recall, class judged | at least 0.80 (T1 has 0.00: no goalkeeper ever came back in step 3d) |
+| Referee AP50 | not more than 3.0 points under T1 |
+| Ball recall over all sizes | not more than 3.0 points under T1 |
+
+- **Then:** met, T2 replaces S2 in the panorama configs (new configs, steps 1 to 3e rerun as their own entries), and the test matches are labelled, seeded by T2. Not met, the line that fails says where: the 1,178 unlabelled train frames are seeded by T2 and labelled where it is weakest, and the round runs once more under its own entry. Neither way changes S2 or A6.
+- [x] Step 5: values set by the owner, `st2_dataset` built and its checksum pinned, `st2_train_rfdetr_medium` trained, R3 scored on val and written here (2026-11-28: **met**, results below the scoring as built)
+
+Step 5, the dataset as built (2026-11-27, `bfcv run st2_dataset`, 26 s; details the assistant's under the owner's go):
+
+- **Two matches have other frame sizes:** 132877 is 4096 by 1084 and 117092 3,840 by 1,906. 132877's second tile row would start 4 px below the first and count the match twice, so a tile row or column adding under 10% of a tile is left out (`tiles.min_new` 0.1). 117092 keeps its 4 by 2 tiles (the second row starts at 826 px). Train: 2,740 tiles (not the 2,500 drafted), 16,939 boxes; valid: 600 tiles, 4,317 boxes; tiles at JPEG quality 100.
+- **Cleaning, as counted:** referee boxes merged 0, 0, 0, 2, 0, 1, 9 and dropped as inside a player 0, 1, 1, 6, 0, 0, 2 (`pilot`, `pilot_tracks`, `ref_117092`, `ref_118576`, `ref_118577`, `ref_128058`, `ref_132877`); val 1 and 1. The same numbers as the check by hand before the build.
+- **Checksum** `a872e5e5be5a6b408c45fa7f0c9de9ca3f948ae84be58a8ca6e0cd28c8843421`, split frozen, pinned in `st2_train_rfdetr_medium` the same day. Drawn tiles of 132877 and 117092 checked by eye: the boxes sit on the people; substitutes and staff off the pitch stay unlabelled, as the label rules say.
+- **Time, read again:** 2,740 tiles at about 0.74 s each (A6 at 1120 px) is about 34 min per epoch, about 14 hours if it stops near epoch 25.
+
+Step 5, the scoring as built (2026-11-27, config `st2_r3`, run kind `panorama_round`, `bfcv/eval/panorama_round.py`; nothing run yet; details the assistant's under the owner's go):
+
+- **Boxes:** each system runs on the 120 whole val frames through `TiledDetector` (1080 px, overlap 0.12, merge per class at IoU 0.7), a person line and a ball line from one loaded checkpoint, every box from score 0.01 up (R2's floor), at 1120 px input; T1 and T2 merge person boxes of different classes at IoU 0.7 within a tile, as `l1_rfdetr_medium_a6`. A card per system (weights checksum, resolution, classes, floor, tiles, device, commit) stops boxes made under other settings from being scored. T2's checksum is pinned from its run card before its boxes are made, and its class ids are checked on val frames first, as A6 did.
+- **Scored** with R2's functions (`bfcv/eval/detection.py`, ignore regions at a share of 0.5): AP50 and AP50:95 on `person`, player recall (class-blind), person recall and precision, per class AP50, recall and precision with the class judged (NaN for a class the system lacks), ball recall by the centre rule, by size bin and at IoU 0.5, ball AP50. Thresholds per line at the best F1 on the same frames, the lowest of a tie. The pass rule rows as set; a number that is missing (NaN) is not met.
+
+Step 5, the training (2026-11-27 19:26 to 2026-11-28 10:49 on afd8713, clean tree, `mps`, dataset `a872e5e5…`): early stop after 16 epochs (0 to 15), best epoch 5, EMA model: validation mAP 50:95 **0.539**, mAP 50 0.811, mAP 75 0.632 on the valid tiles (no ignore regions there). The curve was flat from epoch 1 (0.524 to 0.539). Epochs took about 72 min overnight, when the machine slept on battery, and about 40 min once it was kept awake on power. `checkpoint_best_total.pth` sha256 `9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154` (run card), copied under `RFDETR_WEIGHTS_DIR` as `st2_train_rfdetr_medium.pth` and pinned in `st2_r3`; its class ids checked on 25 valid tiles (player 0: 121 of 121, goalkeeper 1: 24 of 25, referee 2: 23 of 23, ball 3: 5 of 5). Backed up on the SSD.
+
+**R3, the result** (2026-11-28; boxes on 221545b, about 6 min per system on `mps`; eval on 9c9ea7a, `outputs/eval/st2_r3__9c9ea7a24169.parquet`). 120 val frames of 118578: 2,400 players, 240 goalkeepers, 331 referees, 110 balls (87 of them under 8 px). The numbers are on the val match the checkpoint and every threshold were chosen on: optimistic, not for outside the repo.
+
+| Line | T0 (COCO) | T1 (S2, A6) | T2 (new) | Bound, T2 against T1 | Met |
+|---|---|---|---|---|---|
+| Player recall (operating threshold) | 0.814 | 0.939 | **0.983** | not more than 1.0 point under | yes (+4.4) |
+| AP50 on `person` | 0.897 | 0.937 | **0.980** | not more than 1.0 point under | yes (+4.2) |
+| Goalkeeper recall, class judged | n/a | 0.000 | **0.992** | at least 0.80 | yes |
+| Referee AP50 | n/a | 0.288 | **0.946** | not more than 3.0 points under | yes (+65.7) |
+| Ball recall, centre rule | 0.091 | 0.400 | **0.500** | not more than 3.0 points under | yes (+10.0) |
+
+**R3 is met.** Reported, not judged: person precision 0.861, 0.910, **0.964**; AP50:95 on `person` 0.599, 0.419, **0.677**; player AP50 0.863 (T1) and **0.981**, player precision 0.774 and **0.967**; referee recall 0.239 and **0.921**, precision 0.798 and **0.919**; goalkeeper precision **0.992**. Ball recall by size, T1 and T2: under 8 px 0.276 and **0.379** (87 balls), 8 to 11 px 0.812 and **0.938** (16), 12 to 19 px 1.000 and 1.000 (7); ball precision 0.161 and **0.775**; ball AP50 0.023 and **0.312**. Operating thresholds: person 0.61, 0.37, 0.55; ball 0.69, 0.29, 0.38.
+
+What it says, and what not:
+
+- **The detector trained on 500 SoccerTrack v2 frames beats the broadcast-trained S2 on this camera on every line**, most on what S2 never learned: goalkeepers (0.99 against 0.00) and referees (AP50 0.95 against 0.29). Players are found at 98% with 97% precision.
+- **The ball is the weak line:** half the balls are found, under 8 px (four in five of them) only 38%. Its precision went from 0.16 to 0.78, so what it finds is mostly right. For a resting ball at a set piece that is not yet enough on its own.
+- **Why the person numbers are this high, partly:** the val players and goalkeepers are the dataset's MOT boxes (2 of 2,640 moved by the owner), and the train labels are the same MOT boxes, so T2 learned the very box style it is scored on. A box style other labellers would draw differently costs at strict IoU; R3 is judged at IoU 0.5.
+- **Limits:** one val match, one camera system (the eight 4096 px matches; 117092 is in train only), thresholds and checkpoint chosen on it. The test matches 128057 (same geometry) and 132831 (3,840 by 1,504, another geometry) are what may leave the repo.
+- **Licence:** T2 is trained on SoccerTrack v2 (CC BY 4.0, consent UNVERIFIED) from the COCO weights (UNVERIFIED); nothing from SoccerNet, Soccana, Wyscout or the streams. The first detector of the product path, its verdict UNVERIFIED through COCO (D1, owner decision 2026-11-28).
+- **Next, as the round set it:** T2 replaces S2 in the panorama configs (new configs, steps 1 to 3e rerun as their own entries), and the test matches are labelled with T2's boxes as seeds.
+

@@ -106,7 +106,7 @@ TVCALIB_DIR=/path/to/tvcalib
 
 ### Detector fine-tune (A6, closed)
 
-A detector for the product path: RF-DETR Medium (Apache 2.0) fine-tuned on Wyscout event clips and free full-match streams instead of SoccerNet, then compared with the current detector in a disclosed round (R2). The runbook, with every command and the CVAT setup, is [docs/a6-detector-dataset.md](docs/a6-detector-dataset.md).
+A detector for the product path: RF-DETR Medium (Apache 2.0) fine-tuned on Wyscout event clips and free full-match streams instead of SoccerNet, then compared with the current detector in a disclosed round (R2). The runbook, with every command and the CVAT setup, is [docs/archive/a6-detector-dataset.md](docs/archive/a6-detector-dataset.md) (A6 closed; CVAT setup in [docs/runbooks/cvat.md](docs/runbooks/cvat.md)).
 
 - Implemented: shot segmentation, the dataset builder (2950 frames, split by match), pseudo-labels for train from two teachers with a hand-corrected audit, the RF-DETR adapter, the training entry point (two runs, 576 and 1120 px), the R2 run kind.
 - Measured: round R2, not met; the numbers, both sets apart, are in the Project 1 plan (A6, PR 6). The fine-tuned weights are research only.

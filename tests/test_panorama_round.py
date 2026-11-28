@@ -130,6 +130,7 @@ def test_run_and_eval_on_a_synthetic_dataset(
           "out_dir": "out/st2_r3", "results_dir": "out/eval"}  # fmt: skip
     p["tiles"]["tile_px"] = 600
     p["systems"]["T0"]["class_names"] = {0: "person", 3: "ball"}
+    p["systems"]["T2"]["weights"]["sha256"] = None
     monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, root: tmp_path / "w.pth")
     monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "load_rfdetr", lambda path, device, res: _FakeModel())

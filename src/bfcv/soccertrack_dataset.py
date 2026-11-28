@@ -9,6 +9,10 @@ square tiles the detector runs on. It writes the layout the ``train:`` kind read
 frames whole for scoring (``frames/valid.json``) with their ignore regions
 (``ignore/valid.json``), and a manifest with one checksum over all of it.
 
+A test set (step 5b) is a config with only a ``test`` list: the test frames whole with
+their labels and ignore regions (``frames/test.*``, ``ignore/test.json``), no tiles, and
+its own checksum, so the training dataset stays as it is.
+
 Pixels are video pixels of the labelled frame, or of the tile for the tile files.
 """
 
@@ -26,6 +30,7 @@ from bfcv.eval.detection import box_iou
 
 COORDS = ["x1_px", "y1_px", "x2_px", "y2_px"]
 SCORED_SPLIT = "valid"
+TEST_SPLIT = "test"
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,8 @@ class SoccerTrackDatasetConfig:
             repo root.
         train: pilot names whose corrected exports form the train split.
         valid: pilot names whose corrected exports form the valid split.
+        test: pilot names of a test set; with it, train and valid are empty and no tiles
+            are written.
         tile_px: square tile side in frame pixels.
         overlap: minimum overlap of neighbouring tiles, fraction of ``tile_px``.
         min_visible: a box goes to a tile, clipped, if at least this share of its area
@@ -70,6 +77,7 @@ class SoccerTrackDatasetConfig:
     jpeg_quality: int
     split_frozen: bool
     out_dir: Path
+    test: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> SoccerTrackDatasetConfig:
@@ -90,8 +98,14 @@ class SoccerTrackDatasetConfig:
             jpeg_quality=int(s["jpeg_quality"]),
             split_frozen=bool(s["split_frozen"]),
             out_dir=Path(s["out_dir"]),
+            test=tuple(str(p) for p in s.get("test", [])),
         )
-        if not cfg.train or not cfg.valid:
+        if cfg.test:
+            if cfg.train or cfg.valid:
+                raise ValueError("soccertrack_dataset: a test set names no train or valid pilot")
+            if len(set(cfg.test)) != len(cfg.test):
+                raise ValueError("soccertrack_dataset: a pilot is named twice")
+        elif not cfg.train or not cfg.valid:
             raise ValueError("soccertrack_dataset: train and valid each name a pilot")
         if set(cfg.train) & set(cfg.valid):
             raise ValueError("soccertrack_dataset: a pilot is in train and in valid")
@@ -119,19 +133,31 @@ class SoccerTrackDatasetConfig:
         return self.out_dir / "tiles.parquet"
 
     @property
+    def scored_split(self) -> str:
+        """The split written whole for scoring: test for a test set, else valid."""
+        return TEST_SPLIT if self.test else SCORED_SPLIT
+
+    @property
+    def splits(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """Split name and its pilots, in the order they are built."""
+        if self.test:
+            return ((TEST_SPLIT, self.test),)
+        return (("train", self.train), (SCORED_SPLIT, self.valid))
+
+    @property
     def scored_frames(self) -> Path:
-        """The valid frames whole, in the frame list columns."""
-        return self.out_dir / "frames" / f"{SCORED_SPLIT}.parquet"
+        """The scored frames whole, in the frame list columns."""
+        return self.out_dir / "frames" / f"{self.scored_split}.parquet"
 
     @property
     def scored_labels(self) -> Path:
-        """The cleaned labels of the whole valid frames, COCO."""
-        return self.out_dir / "frames" / f"{SCORED_SPLIT}.json"
+        """The cleaned labels of the whole scored frames, COCO."""
+        return self.out_dir / "frames" / f"{self.scored_split}.json"
 
     @property
     def ignore(self) -> Path:
-        """The ignore regions of the whole valid frames, COCO."""
-        return self.out_dir / "ignore" / f"{SCORED_SPLIT}.json"
+        """The ignore regions of the whole scored frames, COCO."""
+        return self.out_dir / "ignore" / f"{self.scored_split}.json"
 
 
 def _same_as_seed(box: np.ndarray, seeds: np.ndarray, tol: float) -> bool:

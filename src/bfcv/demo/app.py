@@ -43,10 +43,10 @@ def _config(name: str) -> DemoConfig:
     return load_demo_config(REPO_ROOT / "configs" / f"{name}.yaml")
 
 
-def _clips(name: str) -> list[DemoClip]:
+def _clips(name: str, ball: str) -> list[DemoClip]:
     cfg = _config(name)
     windows = load_windows(REPO_ROOT / cfg.windows)
-    first = _tables(name, next(iter(cfg.balls)))["first_contacts"]
+    first = _tables(name, ball)["first_contacts"]
     return [c for c in demo_clips(first, gsr_root(REPO_ROOT / ".env")) if c.clip_id in windows]
 
 
@@ -182,28 +182,29 @@ def main() -> None:
     st.set_page_config(page_title="Touches and Pitch Control", layout="wide")
     name = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CONFIG
     cfg = _config(name)
-    missing = [
-        str(path)
-        for ball in cfg.balls.values()
-        for path in [
-            *ball.tables().values(),
-            *([] if ball.pipeline is None else ball.pipeline.paths().values()),
-        ]
-        if not (REPO_ROOT / path).is_file()
-    ]
-    if missing:
-        st.error("Tables not found, run their configs first: " + ", ".join(missing))
+    # A variant is shown only when all its tables exist; the others are named, not fatal.
+    missing = {key: b.missing(REPO_ROOT) for key, b in cfg.balls.items()}
+    shown = [key for key, paths in missing.items() if not paths]
+    absent = "; ".join(
+        f"{cfg.balls[key].label}: " + ", ".join(map(str, paths))
+        for key, paths in missing.items()
+        if paths
+    )
+    if not shown:
+        st.error("Tables not found, run their configs first. " + absent)
         return
 
     try:
-        clips = _clips(name)
+        clips = _clips(name, shown[0])
     except RuntimeError as e:
         st.error(f"{e}. The demo reads the SoccerNet GSR frames and labels from there.")
         return
     with st.sidebar:
         st.title("Set piece")
         clip = st.selectbox("Clip", clips, format_func=lambda c: f"{c.clip_id} · {c.action_class}")
-        ball = st.radio("Ball", list(cfg.balls), format_func=lambda k: cfg.balls[k].label)
+        ball = st.radio("Ball", shown, format_func=lambda k: cfg.balls[k].label)
+        if absent:
+            st.caption("Not shown, tables not found (run their configs first). " + absent)
         show_control = st.toggle("Pitch Control surface", value=True)
         show_labels = st.toggle("Hand labels", value=True)
         st.caption(

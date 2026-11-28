@@ -102,6 +102,20 @@ def test_the_demo_config_loads() -> None:
     assert (cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny) == (60, 40)
 
 
+def test_a_variant_names_the_tables_it_lacks(tmp_path: Path) -> None:
+    cfg = load_demo_config(REPO_ROOT / "configs" / "demo.yaml")
+    gt, pipeline = cfg.balls["gt"], cfg.balls["pipeline"]
+    assert gt.missing(tmp_path) == list(gt.tables().values())
+    for path in list(gt.tables().values()) + [pipeline.touches]:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+    assert gt.missing(tmp_path) == []
+    # The pipeline variant also needs its scene tables.
+    assert pipeline.pipeline is not None
+    assert pipeline.pipeline.player_teams in pipeline.missing(tmp_path)
+    assert pipeline.touches not in pipeline.missing(tmp_path)
+
+
 def test_clip_story_keeps_only_the_clip_in_frame_order() -> None:
     story = _story()
     assert story.touch_frames == [10, 30]

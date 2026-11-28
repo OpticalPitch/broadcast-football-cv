@@ -677,7 +677,7 @@ What it says, and what not:
 - **Limits:** two matches; players and goalkeepers in the MOT box style T2 was trained on, so person numbers at IoU 0.5 read kind to T2; T0 and T1 are references, T1 research only. SoccerTrack v2 is CC BY 4.0, consent scope UNVERIFIED.
 - **Then:** nothing follows by rule; the step set no consequence for "not met". Proposed, for the owner: (a) more goalkeeper variety in train (the 1,178 unlabelled train frames hold the same seven matches and kits, so they would not help; frames with dark-kit goalkeepers would), (b) the goalkeeper decided after the detector, by position and team as GSR does, with the detector's `goalkeeper` and `referee` merged into one candidate class for that step, or (c) T2 used as it is for players, referees and the ball, the goalkeeper taken from (b). Any of these is a new entry with its own round; the test matches are now used and a second read on them would need new test frames.
 
-**Step 6: T2 in the panorama chain, the goalkeeper by a rule (drafted 2026-11-28; owner's choice (c) after step 5b; every value marked *(proposed)* is the owner's to set before anything is built or run).** T2 replaces S2 for players, referees and the ball; the goalkeeper class T2 gets wrong on a goalkeeper in the referee's colour is taken by a rule. Two parts, because they do not depend on each other today: the pipeline merges goalkeepers into players (`class_map` 1 to 0), and the chain's teams come from GSR (`teams.stage: gsr`, owner decision 2026-11-26), so the goalkeeper class changes nothing in positions or Pitch Control until the chain has its own team stage.
+**Step 6: T2 in the panorama chain, the goalkeeper by a rule (drafted 2026-11-28; owner's choice (c) after step 5b; every value marked *(proposed)* set by the owner on 2026-11-28 as proposed, "passt so"; 6b built and run after 6a).** T2 replaces S2 for players, referees and the ball; the goalkeeper class T2 gets wrong on a goalkeeper in the referee's colour is taken by a rule. Two parts, because they do not depend on each other today: the pipeline merges goalkeepers into players (`class_map` 1 to 0), and the chain's teams come from GSR (`teams.stage: gsr`, owner decision 2026-11-26), so the goalkeeper class changes nothing in positions or Pitch Control until the chain has its own team stage.
 
 *Step 6a: the chain end to end on the test matches with T2 (M4).* The test matches were kept out of every choice of the chain for this (step 4, "Matches"); their labelled frames were used by step 5b, their other frames by nothing.
 
@@ -696,6 +696,10 @@ What it says, and what not:
 - **Bound** *(proposed)*: with the rule, goalkeeper recall at least 0.80 and precision at least 0.90 on each of 118578, 128057 and 132831; the seven train matches reported apart (T2 trained on 500 of their frames). Disclosed: the clash was seen on 128057 before the rule was written, so 128057 reads kind to the rule; no other match shows a goalkeeper in the referee's colour.
 - **Why now and not later:** it decides whether T2's goalkeeper class can be trusted once a team stage puts goalkeepers to their side; until then it changes no number of the chain.
 
-- [ ] Step 6: values set by the owner
-- [ ] Step 6a: `st2_pipeline_t2` and the runs on the two test matches, numbers written here
+- [x] Step 6: values set by the owner (2026-11-28, as proposed; 6b after 6a)
+Step 6a as built (2026-11-28, details the assistant's under the owner's go):
+
+- **`st2_pipeline_t2`:** `l1_rfdetr_medium_a6` value for value but for T2's weights, the Pitch Control track name and the output paths (a test checks it). Both arms detect at the pipeline's player threshold 0.25, as steps 1 to 3 did, not at R3's operating thresholds.
+- **One config per match and arm:** `st2_chain_t2_<match>` and `st2_chain_s2_<match>` for 128057 and 132831, the same but for the pipeline config and `out_dir` (a test checks it). `panorama_positions` with `teams.stage: gsr` now runs, writing positions without a team stage, but only into an empty `out_dir`; on a folder with tables it stays scored only (`st2_teams_gsr` on step 3d's).
+- [ ] Step 6a: the runs on the two test matches, numbers written here
 - [ ] Step 6b: the rule, T2 on the labelled frames, numbers written here

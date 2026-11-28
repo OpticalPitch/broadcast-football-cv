@@ -745,7 +745,9 @@ def test_teams_from_gsr_give_each_matched_box_its_players_side() -> None:
     assert gsr_teams(feet, pairs)["team"].tolist() == [0, 1, -1]
 
 
-def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables() -> None:
+def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     from bfcv.soccertrack_positions import TeamStage
 
     raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
@@ -756,6 +758,37 @@ def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
     cfg = PanoramaPositionsConfig.from_dict("st2_teams_gsr", raw)
     assert cfg.teams is not None and cfg.teams.stage == "gsr"
-    assert cli._run_panorama_positions(cfg) == 1  # refused before anything is read
+    # A gsr config runs only into an empty out_dir: on step 3d's tables it is scored only.
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    (tmp_path / cfg.feet).parent.mkdir(parents=True)
+    (tmp_path / cfg.feet).touch()
+    assert cli._run_panorama_positions(cfg) == 1
+    assert "holds tables already" in capsys.readouterr().err
+    (tmp_path / cfg.feet).unlink()
+    monkeypatch.setenv("VIDEO_LOCAL_DIR", str(tmp_path / "nowhere"))
+    cli._run_panorama_positions(cfg)  # goes on to the match (missing here)
+    assert "holds tables already" not in capsys.readouterr().err
     with pytest.raises(ValueError, match="no other key"):
         TeamStage.from_value({"stage": "gsr", "n_clusters": 2})
+
+
+def test_the_chain_arms_differ_only_by_the_detector() -> None:
+    """Step 6a: per test match, the T2 and S2 configs are the same but for the pipeline
+    config and the out_dir; the T2 pipeline is S2's but for its weights and paths."""
+    for match in ("128057", "132831"):
+        t2 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_chain_t2_{match}.yaml").read_text())
+        s2 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_chain_s2_{match}.yaml").read_text())
+        assert t2["panorama_positions"].pop("pipeline_config") == "configs/st2_pipeline_t2.yaml"
+        assert s2["panorama_positions"].pop("pipeline_config") == "configs/l1_rfdetr_medium_a6.yaml"
+        assert t2["panorama_positions"].pop("out_dir") != s2["panorama_positions"].pop("out_dir")
+        assert t2 == s2
+        assert "gsr_fit" not in t2["panorama_positions"]["calibration"]
+    new = yaml.safe_load((REPO_ROOT / "configs" / "st2_pipeline_t2.yaml").read_text())
+    old = yaml.safe_load((REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text())
+    r3 = yaml.safe_load((REPO_ROOT / "configs" / "st2_r3.yaml").read_text())["panorama_round"]
+    assert new["detector"].pop("weights") == r3["systems"]["T2"]["weights"]
+    old["detector"].pop("weights")
+    for cfg in (new, old):
+        cfg.pop("outputs")
+        cfg["pitch_control"].pop("track")
+    assert new == old

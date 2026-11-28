@@ -4986,11 +4986,14 @@ def _position_pairs_of(
 def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     """A5, SoccerTrack v2 step 2: the tiled player detector on every ``every``-th frame of
     both halves, its feet taken to the pitch by both calibration arms, and the GSR timing
-    checked on the matched pairs."""
-    if cfg.teams is not None and cfg.teams.stage == "gsr":
+    checked on the matched pairs. With ``teams.stage: gsr`` the run writes the positions
+    without a team stage (the eval takes GSR's sides), and only into an empty out_dir: a
+    gsr config may score another run's tables (``st2_teams_gsr`` on step 3d's)."""
+    by_gsr = cfg.teams is not None and cfg.teams.stage == "gsr"
+    if by_gsr and (REPO_ROOT / cfg.feet).is_file():
         print(
-            f"bfcv run: {cfg.name}: teams.stage gsr is scored only, on the tables of "
-            f"{cfg.out_dir}; run `bfcv eval {cfg.name}`",
+            f"bfcv run: {cfg.name}: teams.stage gsr: {cfg.out_dir} holds tables already, "
+            f"scored only; run `bfcv eval {cfg.name}`",
             file=sys.stderr,
         )
         return 1
@@ -5028,7 +5031,7 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
         return 1
     _, tiled = detectors
     assigner = None
-    if cfg.teams is not None:
+    if cfg.teams is not None and not by_gsr:
         assigner = _panorama_team_stage(cfg.teams, cfg.pipeline_config)
     parts = []
     start = time.perf_counter()

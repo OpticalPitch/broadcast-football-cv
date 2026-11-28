@@ -220,7 +220,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 0: the nine matches fetched (owner, 2026-11-27; release v1.2 from the authors' Drive, MD5 verified)
 - [x] Phase 0: step 0 for each match, written into the Project 1 plan (A5, SoccerTrack v2, "Step 0 for the ten matches", 2026-11-27)
 - [x] Phase 1: the derived label set (MOT boxes with GSR roles and sides, team crops) per split, with its checks (2026-11-27, config `st2_labels`, results above)
-- [ ] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run
+- [x] Calibration: the A5 step drafted (2026-11-26, Project 1 plan, A5, "Step 4"), values set by the owner, run (2026-11-28 on the seven train and val matches: bound met, 0.80 m; 1 to 4 m at the goal marks and penalty spots; 117092 2.9 m, apart)
 - [x] Phase 2: pilot of 50 frames on 117093, the minutes per frame written here (2026-11-27: about 56 seconds per frame, results above)
 - [x] Phase 2: second pilot, 50 consecutive frames of 118575 with the referees as tracks, the minutes per frame written here (2026-11-27: about 47 seconds per frame, referees drawn one by one, tracks not used; results above)
 - [x] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames (2026-11-27, results above)

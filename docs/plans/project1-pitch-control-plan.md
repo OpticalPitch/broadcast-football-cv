@@ -685,7 +685,7 @@ Open before it runs (owner): the matches (train and val only, test left out), th
 
 - [x] Step 4 definitions and bound set (owner, 2026-11-26, as proposed)
 - [x] Step 4 on 117093, numbers written here (2026-11-26, eval stamped 897908b; `outputs/eval/st2_calib_117093__897908be2b45.parquet`)
-- [ ] Step 4 on the train and val matches, the bound read
+- [x] Step 4 on the train and val matches, the bound read (2026-11-28: met, 0.80 m; results below, after "Step 4 on the train and val matches, as built")
 
 Step 4 on 117093, the result (240 MOT frames, 22 of 22 tracks tied, 5,280 feet; no detector; the fit took 1 s, the run a few minutes, most of it reading GSR). One match only, so the bound line is informative, not the step's result.
 
@@ -828,6 +828,14 @@ The arbiter, the result:
 - **`st2_calib_117092`:** the same on 117092 alone, so it is reported apart as decided (another camera geometry, a floodlit night match stitched from two cameras) and does not enter the median match.
 - **`st2_marks_<match>`** for the seven matches not clicked yet (117092, 118575, 118576, 118577, 128058, 132877, 118578): the 19 marks of `st2_marks_117093` (every match has the same 65 keypoints on a 105 by 68 m pitch), clicked on frames 15,000, 30,000 and 45,000 of the MOT half's video, into `data/clicks/soccertrack_<match>_marks.csv`. 117093 keeps its clicks; clicking its slip (`goal_area_left_far`) again with `st2_marks_117093` updates the file `st2_calib_trainval` reads.
 - **Order:** the owner clicks each match (`bfcv click st2_marks_<match> <match>`), then `bfcv run` and `bfcv eval` of `st2_calib_trainval` and `st2_calib_117092`; a match listed with clicks but without any stops the run. Then `bfcv eval st2_marks_<match>` for the per-mark comparison.
+
+**Step 4 on the train and val matches, the result** (2026-11-28; the owner clicked the 19 marks on the seven other matches that morning, a few minutes each; runs and evals on 591338a, `outputs/eval/st2_calib_trainval__591338afe0e2.parquet` and `st2_calib_117092__591338afe0e2.parquet`, per match `st2_marks_<match>__591338afe0e2.parquet`):
+
+- **The clicks:** 19 of 19 marks on every match. Against the dataset's keypoints 1.7 to 2.7 px (median per match) on the six matches of the common geometry, as on 117093 (2.6 px); the largest single gap 16.6 px (132877, far right corner), so no slip like 117093's 71 px. 117092 lies 12.2 px off in the median, 17 to 33 px at five goal marks: read as the dataset's keypoints being off on that match (its calibration error is the worst of the ten), not as slips; not checked further.
+- **The bound is met:** the median over the seven matches of the held-out clicked marks' median error is **0.80 m** for `keypoints` and 0.89 m for `refit_tps` (bound: at most 1.0 m on either). 238 of 266 arm-mark rows held out. Per match, `keypoints` on all marks: 0.50 (118575) to 1.32 m (132877); `released`, the dataset's own calibration, 1.76 to 2.72 m.
+- **But the error sits where set pieces happen.** The median of every mark is small because the middle and the lines are close; the goal marks and penalty spots are not. `keypoints` per match: left goal marks 0.90 to 2.29 m, right goal marks 0.36 to 1.67 m, penalty spots 0.80 to 3.76 m (118575 3.19, 118576 3.76). For Pitch Control in and around the box, that is the error that counts. A reading, no rule: the bound as set is met, and a bound on the goal and penalty marks alone would not be.
+- **GSR bound, reported:** 90% of tied feet within 3 m in every third, median match: `refit` 0.640, `refit_tps` 0.614, not met; GSR itself sits about 2.5 m off in the middle (the arbiter of 2026-11-26), so this says as much about GSR as about the arms.
+- **117092 apart, informative only:** `keypoints` 2.92 m, `refit_tps` 3.75 m on its held-out clicks; the GSR bound 0.033 and 0.296. The night match stitched from two cameras is not served by one fisheye model and a homography.
 
 **Step 5: the first product detector, trained on SoccerTrack v2 labels (round R3, drafted 2026-11-27; the values marked *(proposed)* confirmed by the owner on 2026-11-27 as proposed: "passt so"; from here on nothing is changed without a written decision).** The panorama chain detects with S2 of A6 today: research only (Soccana pseudo-labels, Wyscout frames), trained on broadcast, and blind to goalkeepers (step 3d). The labelling plan's phase 2 has labelled 500 train frames and the val match by hand (`docs/plans/labelling-plan-soccertrack.md`, "Labelled anyway, the same day"). The question: does RF-DETR Medium fine-tuned from its COCO weights on these frames alone detect on the panorama at least as well as S2, and find the goalkeepers?
 

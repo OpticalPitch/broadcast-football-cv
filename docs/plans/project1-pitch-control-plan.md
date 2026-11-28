@@ -2066,10 +2066,20 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 
 *Tasks* (feature branch `feat/d1-demo-redesign`, no new dependency, tests on synthetic data):
 
-- [ ] R2.1: `kick_shape` (box and six-yard counts, defensive line, marking) with tests; the new columns written by the run; `marked_within_m` in the config
-- [ ] R2.2: top view and panorama drawing (ball, trail, kick cross, goalkeeper squares, slim bars) with tests
-- [ ] R2.3: the page (cards, attacking third first, the panel, the curve following the video) for both pages, with tests
-- [ ] R2.4: `st2_demo` run again, looked at, the counts of the three set pieces written here
+- [x] R2.1: `kick_shape` (box and six-yard counts, defensive line, marking) with tests; the new columns written by the run; `marked_within_m` in the config
+- [x] R2.2: top view and panorama drawing (ball, trail, kick cross, goalkeeper squares, slim bars) with tests
+- [x] R2.3: the page (cards, attacking third first, the panel, the curve following the video) for both pages, with tests
+- [x] R2.4: `st2_demo` run again, looked at, the counts of the three set pieces written here
+
+*The run* (2026-11-28 on the branch, 4 minutes 17 on CPU, nothing committed): the same 12 set pieces and box numbers as the first run. Looked at, not measured: the ball, its trail and the kick cross read clearly on a corner frame; the page lists the three set pieces near a box first.
+
+| Set piece | Box control at the kick | Attackers, defenders in the box | Six-yard box | Defensive line | Marked within 2 m | Nearest defender, median |
+|---|---|---|---|---|---|---|
+| 03, corner, 12:36, red | 44% | 6, 8 | 1 v 3 | 2.1 m | 6 of 6 | 1.05 m |
+| 09, corner, 35:26, red | 49% | 6, 8 | 1 v 3 | 2.1 m | 4 of 6 | 1.25 m |
+| 11, free kick, 40:14, blue | 56% | 5, 10 | 0 v 0 | 13.65 m | 0 of 5 | 3.4 m |
+
+**A finding for the owner, from this run:** GSR's pitch positions of 132877 lie on a grid of 1.05 m in x and 0.68 m in y (105 and 100 steps over the pitch). So distances take coarse steps: two players one cell apart along x are 1.05 m apart, two cells 2.1 m. With `marked_within_m: 2.0` a defender two cells behind an attacker counts as not marked, one diagonal cell (1.25 m) as marked. The counts at the box edges move by up to a cell too. The 2.0 m stays as approved; whether to change it (for example to 2.1 m, two cells along x) is the owner's call.
 
 ## Milestones
 

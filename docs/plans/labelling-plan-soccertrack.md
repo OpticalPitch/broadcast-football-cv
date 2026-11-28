@@ -179,6 +179,20 @@ The owner asked whether all matches must be labelled. Not for a first detector; 
 - **Seen on one frame each, by eye:** the officials on and beside the pitch carry referee seeds and the ball seed sits on the ball; on 128057 one referee seed sits on a person in a pink jacket with a bag on the near touchline, staff rather than an official, to be deleted.
 - **The tilt, known and accepted:** referee and ball labels corrected from T2's boxes may follow T2 where the labeller keeps a near-right seed or misses what T2 missed, and the test numbers of T2 then read high on those two classes (player and goalkeeper labels come from MOT and are not affected). Kept small by labelling every frame for what T2 did not propose (runbook), and made visible by the eval's counts: the share of T2's referee and ball seeds kept unchanged is reported with any test number on those classes.
 - **Next:** the owner labels `test_128057` and `test_132831` in CVAT (runbook, "Val and test"), with the ignore regions; then the checkbox below.
+- **Labelled** (2026-11-28, owner, 13 and 16 minutes, then a second pass for the balls, its minutes not noted; eval on 7439925, `outputs/eval/st2_labels__743992572805.parquet`):
+
+| | `test_128057` | `test_132831` | `val_118578` (COCO seeds) |
+|---|---|---|---|
+| Players kept / moved / removed | 2,400 / 0 / 0 | 2,399 / 0 / 1 | 2,398 / 2 / 0 |
+| Goalkeepers kept | 240 | 240 | 240 |
+| Referee seeds kept / removed, referees drawn | 321 / 0, 42 | 234 / 3, 118 | 214 / 0, 119 |
+| Referee boxes | 363 | 352 | 333 |
+| Ball seeds kept / removed, balls drawn | 31 / 89, 63 | 41 / 79, 66 | 27 / 92, 82 |
+| Frames with a ball | 94 | 107 | 110 |
+| `ignore` regions | 245 | 240 | 313 |
+
+- **The first export left every ball seed as it was** (120 of 120 kept in both tasks); 90 and 81 of them were the dataset's seeds, which lay on empty grass on every one looked at. Found by the counts, sent back, corrected in a second pass. A second slip: the corrected 128057 was exported under the name `st2_test_128067`, so the old file was copied first; the assistant checked the new file's frames against the task and copied it. Two throw-ins with the ball in the thrower's hands (CVAT frames 7 and 32 of 128057) were left without a ball and added after a check of the frames without a ball where T2 saw one; the four other such frames are spare balls or none, as the rule says.
+- **What the counts say about the tilt:** of T2's referee seeds the owner kept 555 of 558 (all 321 on 128057), so T2 proposed almost no false officials; 160 of the 715 referee boxes (22%) were drawn where T2 proposed none, most on 132831 (118 of 352, the geometry T2 never saw). 555 of 715 referee labels (78%) are T2's boxes unchanged, and 72 of the 201 ball labels are kept seeds: the test numbers of T2 on these two classes carry that, and are reported with it.
 
 ### Phase 3: touches
 
@@ -228,7 +242,7 @@ What comes next: step 0 for each match once it lies there; then phase 1 (code an
 - [x] Phase 2, detector seeds: COCO RF-DETR detections on every labelled frame, referee and ball seeds, scored on the pilot frames (2026-11-27, results above)
 - [x] Phase 2, with seeds: the five `ref_<match>` tasks labelled, the minutes per task written here (2026-11-27, all five; about 15 minutes each where noted, results above)
 - [x] Phase 2, val: every 2nd frame of 118578 labelled with ignore regions (2026-11-27, 120 frames, results above; 15 to 20 minutes as the owner noted)
-- [ ] Phase 2, test: every 2nd frame of 128057 and 132831 labelled with ignore regions, before any detector number leaves the repo
+- [x] Phase 2, test: every 2nd frame of 128057 and 132831 labelled with ignore regions, before any detector number leaves the repo (2026-11-28, seeded by T2; results in "Test tasks seeded by T2")
 - [ ] Phase 2: referees, ignore regions and ball boxes on every phase 1 frame
 - [ ] Team or kit classifier: a disclosed round against step 3d
 - [ ] Phase 3: pilot on 117093, then every match

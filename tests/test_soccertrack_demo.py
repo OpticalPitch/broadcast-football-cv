@@ -25,6 +25,7 @@ from bfcv.soccertrack_demo import (
     attacked_goal,
     box_share,
     check_corner_clock,
+    curve_svg,
     defended_goals,
     draw_top,
     footer,
@@ -236,6 +237,12 @@ def test_the_ball_its_trail_and_the_keepers_stand_out() -> None:
     assert np.abs(corner.astype(int) - SIDE_BGR["right"]).max() < 40
 
 
+def test_the_curve_runs_over_the_window_from_full_to_none() -> None:
+    svg = curve_svg("03_corner", [1.0, 0.5, 0.0], "right")
+    assert 'data-curve="03_corner"' in svg and "#d64541" in svg
+    assert 'points="0.0,0.0 300.0,40.0 600.0,80.0"' in svg
+
+
 def test_the_bars_are_slim_and_carry_the_framing() -> None:
     sp = SetPiece("01_free_kick", "free_kick", 100, "left", "test")
     assert header(640, sp, 125, 25.0).shape == (36, 640, 3)
@@ -327,7 +334,14 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
     assert (out / "topview" / "01_free_kick.png").is_file()
     page = (out / "index.html").read_text()
     assert "topview/02_corner.mp4" in page and "live/" not in page
-    assert "none: the ball is not in the attacking third" in page
+    # The corner lies in the attacking third: it comes first, with its numbers and curve;
+    # the free kick from deep folds under the toggle, without either.
+    first, deep = page.split("<details", 1)
+    assert "02_corner" in first and "01_free_kick" not in first
+    assert "01_free_kick" in deep and "Ball not in the attacking third" in deep
+    assert 'data-curve="02_corner"' in first and 'data-curve="01_free_kick"' not in page
+    assert "Attackers in the box" in first and "within 2 m" in first
+    assert "timeupdate" in page and "not validated" in page
     live = (out / "live.html").read_text()
     assert "live/02_corner.mp4" in live and "topview/" not in live and "do not send" in live
     assert (out / "live" / "01_free_kick.png").is_file()

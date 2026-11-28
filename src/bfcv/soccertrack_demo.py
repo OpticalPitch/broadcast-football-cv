@@ -748,58 +748,208 @@ LIVE_BANNER = (
 )
 
 
-def page(cfg: PanoramaDemoConfig, table: pd.DataFrame, fps: float, live: bool = False) -> str:
+SIDE_HEX = {"left": "#266ec9", "right": "#d64541"}  # SIDE_BGR as CSS colours
+CURVE_W, CURVE_H = 600, 80
+
+PAGE_CSS = """
+:root { --bg: #0e1014; --card: #161a21; --line: #262b35; --text: #e8eaed;
+  --muted: #9aa1ab; --blue: #266ec9; --red: #d64541; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1320px; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+.eyebrow { color: var(--muted); font-size: .78rem; letter-spacing: .12em;
+  text-transform: uppercase; margin: 0 0 .4rem; }
+h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 .6rem; letter-spacing: -.01em; }
+h2.section { font-size: 1.05rem; margin: 2.4rem 0 1rem; color: var(--muted);
+  font-weight: 600; }
+.lead { color: var(--muted); max-width: 70ch; margin: 0 0 1.2rem; }
+.note { border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.2rem;
+  color: var(--muted); font-size: .88rem; max-width: 110ch; }
+.note b { color: var(--text); }
+.banner { background: #3a1517; border: 1px solid #7a2a2e; color: #ffd9d9;
+  border-radius: 12px; padding: .9rem 1.2rem; margin: 0 0 1.2rem; }
+.card { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1.4rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 1.2rem; margin: 0 0 1.2rem; }
+.card video { width: 100%; display: block; border-radius: 10px; background: #000; }
+.panel h3 { margin: .1rem 0 .5rem; font-size: 1.35rem; }
+.kind { color: var(--muted); font-size: .78rem; letter-spacing: .1em;
+  text-transform: uppercase; }
+.pill { display: inline-block; border-radius: 999px; padding: .15rem .7rem;
+  font-size: .8rem; font-weight: 600; color: #fff; }
+.pill.left { background: var(--blue); } .pill.right { background: var(--red); }
+.big { font-size: 2.4rem; font-weight: 700; line-height: 1; margin: 1.1rem 0 .2rem; }
+.sub { color: var(--muted); font-size: .82rem; }
+dl { display: grid; grid-template-columns: 1fr auto; gap: .45rem 1rem; margin: 1.1rem 0 0;
+  border-top: 1px solid var(--line); padding-top: 1rem; }
+dt { color: var(--muted); } dd { margin: 0; font-weight: 600; text-align: right; }
+.muted { color: var(--muted); }
+.curve { margin-top: .8rem; }
+.curve svg { width: 100%; height: 80px; display: block; cursor: pointer;
+  background: #0b0d11; border-radius: 8px; }
+.curve .label { display: flex; justify-content: space-between; color: var(--muted);
+  font-size: .75rem; margin-top: .25rem; }
+details { margin-top: 2.4rem; } summary { cursor: pointer; color: var(--muted);
+  font-weight: 600; margin-bottom: 1rem; }
+footer { color: var(--muted); font-size: .8rem; margin-top: 3rem; }
+@media (max-width: 900px) { .card { grid-template-columns: 1fr; } }
+"""
+
+# Moves each curve's marker with its video, and seeks the video on a click on the curve.
+PAGE_JS = """
+document.querySelectorAll("video[data-for]").forEach(function (video) {
+  var svg = document.querySelector('svg[data-curve="' + video.dataset.for + '"]');
+  if (!svg) return;
+  var head = svg.querySelector(".head");
+  function move() {
+    if (video.duration) {
+      var x = (video.currentTime / video.duration) * CURVE_W;
+      head.setAttribute("x1", x); head.setAttribute("x2", x);
+    }
+  }
+  function loop() { move(); if (!video.paused) requestAnimationFrame(loop); }
+  video.addEventListener("timeupdate", move);
+  video.addEventListener("play", loop);
+  svg.addEventListener("click", function (e) {
+    var box = svg.getBoundingClientRect();
+    if (video.duration) {
+      video.currentTime = ((e.clientX - box.left) / box.width) * video.duration;
+      move();
+    }
+  });
+});
+""".replace("CURVE_W", str(CURVE_W))
+
+
+def curve_svg(set_piece: str, shares: Sequence[float], team: str) -> str:
+    """The taking side's box control over the window as an inline SVG, 0 (bottom) to 1
+    (top) over ``CURVE_W`` by ``CURVE_H``, a dashed line at 0.5, and a marker (``.head``)
+    the page's script moves with the video."""
+    a = np.clip(np.asarray(shares, dtype=np.float64), 0, 1)
+    xs = np.linspace(0, CURVE_W, len(a)) if len(a) > 1 else np.zeros(len(a))
+    points = " ".join(f"{x:.1f},{CURVE_H * (1 - y):.1f}" for x, y in zip(xs, a, strict=True))
+    colour = SIDE_HEX[team]
+    half = CURVE_H / 2
+    return (
+        f'<svg data-curve="{html.escape(set_piece)}" viewBox="0 0 {CURVE_W} {CURVE_H}" '
+        'preserveAspectRatio="none" role="img" aria-label="box control over the window">'
+        f'<line x1="0" x2="{CURVE_W}" y1="{half}" y2="{half}" stroke="#3a404c" '
+        'stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>'
+        f'<polyline points="{points}" fill="none" stroke="{colour}" stroke-width="2.5" '
+        'vector-effect="non-scaling-stroke"/>'
+        f'<line class="head" x1="0" x2="0" y1="0" y2="{CURVE_H}" stroke="#fff" '
+        'stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>'
+    )
+
+
+def _metres(v: float) -> str:
+    return "n/a" if not np.isfinite(v) else f"{v:.1f} m"
+
+
+def _card(cfg: PanoramaDemoConfig, r: Any, folder: str, curve: Sequence[float] | None) -> str:
+    """One set piece: the video, the curve under it, and the panel beside it."""
+    key = html.escape(str(r.set_piece))
+    video = (
+        f'<video controls preload="none" data-for="{key}" poster="{folder}/{key}.png" '
+        f'src="{folder}/{key}.mp4"></video>'
+    )
+    side = SIDE_NAMES[r.team]
+    media = video
+    stats = ""
+    if r.attacking_third:
+        if cfg.numbers and curve is not None and len(curve):
+            media += (
+                f'<div class="curve">{curve_svg(str(r.set_piece), curve, r.team)}'
+                f'<div class="label"><span>kick</span><span>box control of {side} over '
+                f"{cfg.window_s:g} s ({NOT_VALIDATED}); dashed: 50%</span>"
+                f"<span>+{cfg.window_s:g} s</span></div></div>"
+            )
+        if cfg.numbers:
+            stats += (
+                f'<div class="big">{100 * r.box_share_kick:.0f}%</div>'
+                f'<div class="sub">control of the attacked box by {side} at the kick, '
+                f"{100 * r.box_share_min:.0f} to {100 * r.box_share_max:.0f}% over the "
+                f"window ({NOT_VALIDATED})</div>"
+            )
+        marked = (
+            f"{int(r.attackers_marked)} of {int(r.attackers_box)}" if r.attackers_box else "n/a"
+        )
+        rows = [
+            ("Attackers in the box", f"{int(r.attackers_box)}"),
+            ("Defenders in the box", f"{int(r.defenders_box)}"),
+            ("In the six-yard box", f"{int(r.attackers_six)} v {int(r.defenders_six)}"),
+            ("Defensive line from goal", _metres(r.line_height_m)),
+            (f"Marked, within {cfg.marked_within_m:g} m", marked),
+            ("Nearest defender, median", _metres(r.nearest_median_m)),
+        ]
+        stats += "<dl>" + "".join(f"<dt>{a}</dt><dd>{b}</dd>" for a, b in rows) + "</dl>"
+    else:
+        stats = '<p class="muted">Ball not in the attacking third at the kick: no box numbers.</p>'
+    return (
+        '<article class="card">'
+        f'<div class="media">{media}</div>'
+        '<aside class="panel">'
+        f'<div class="kind">{html.escape(KIND_NAMES[r.kind])}</div>'
+        f'<h3>{r.game_time} <span class="muted">{cfg.half} half</span></h3>'
+        f'<span class="pill {r.team}">taken by {side}</span>'
+        f"{stats}</aside></article>"
+    )
+
+
+def page(
+    cfg: PanoramaDemoConfig,
+    table: pd.DataFrame,
+    fps: float,
+    live: bool = False,
+    curves: Mapping[str, Sequence[float]] | None = None,
+) -> str:
     """The page over every set piece: by default the one to send, top views only, no
-    video frames; with ``live`` the one to show live, the panorama above the top view."""
+    video frames; with ``live`` the one to show live, the panorama above the top view.
+    The set pieces in the attacking third come first, each with its counts at the kick
+    and, with ``curves`` (the box control per frame of the window), the curve under its
+    video; the others fold under one toggle (D1 revision 2)."""
     folder = "live" if live else "topview"
-    rows = []
-    for r in table.itertuples(index=False):
-        number = (
-            ""
-            if not cfg.numbers
-            else "<td>none: the ball is not in the attacking third</td>"
-            if not r.attacking_third
-            else f"<td>{100 * r.box_share_kick:.0f}% at the kick, {100 * r.box_share_min:.0f} "
-            f"to {100 * r.box_share_max:.0f}% over the window ({NOT_VALIDATED})</td>"
-        )
-        rows.append(
-            "<tr>"
-            f"<td>{html.escape(KIND_NAMES[r.kind])}<br>{r.game_time} of the {cfg.half} half</td>"
-            f"<td>{html.escape(r.team)} ({SIDE_NAMES[r.team]})</td>"
-            f"{number}"
-            f'<td><video controls preload="none" width="{860 if live else 640}" '
-            f'poster="{folder}/{r.set_piece}.png" src="{folder}/{r.set_piece}.mp4"></video></td>'
-            "</tr>"
-        )
-    number_head = "<th>Taking side's control of the attacked box</th>" if cfg.numbers else ""
-    seconds = f"{cfg.window_s:g}"
+    curves = curves or {}
+    near = [r for r in table.itertuples(index=False) if r.attacking_third]
+    deep = [r for r in table.itertuples(index=False) if not r.attacking_third]
+    near_html = "".join(_card(cfg, r, folder, curves.get(r.set_piece)) for r in near)
+    deep_html = "".join(_card(cfg, r, folder, None) for r in deep)
+    if not near:
+        near_html = '<p class="muted">No set piece of the half lies in the attacking third.</p>'
+    folded = (
+        f"<details><summary>Set pieces from deep ({len(deep)}): no box numbers</summary>"
+        f"{deep_html}</details>"
+        if deep
+        else ""
+    )
     banner = f'<p class="banner"><b>{html.escape(LIVE_BANNER)}</b></p>' if live else ""
-    view_head = "Panorama and top view" if live else "Top view"
     title = "Set pieces with Pitch Control" + (", live demo" if live else "")
+    view = "the panorama above the top view" if live else "the top view"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set pieces, Pitch Control: SoccerTrack v2 {html.escape(cfg.match)}</title>
-<style>
-body {{ font-family: system-ui, sans-serif; margin: 2rem; color: #222; max-width: 1300px; }}
-.banner {{ background: #fde8e8; border: 1px solid #e0a0a0; padding: .8rem 1rem; }}
-table {{ border-collapse: collapse; }} td, th {{ border-bottom: 1px solid #ddd; padding: .6rem;
-text-align: left; vertical-align: top; }} .note {{ background: #f4f4f4; padding: .8rem 1rem; }}
-</style></head><body>
+<style>{PAGE_CSS}</style></head><body><main>
+<p class="eyebrow">SoccerTrack v2, match {html.escape(cfg.match)}, {cfg.half} half</p>
 <h1>{title}</h1>
 {banner}
+<p class="lead">Each video shows {view}, {cfg.window_s:g} s from the kick. The shade is the
+share of the pitch the taking side would reach first.</p>
 <p class="note"><b>What this shows.</b> {html.escape(FRAMING)} {html.escape(MODEL_NOTE)}
-Each video runs {seconds} s from the kick. The shade is the share of the pitch the taking
-side would reach first. Arrows: each player's direction of travel over the next second.
-Goalkeepers have a yellow edge. The number, shown only where the ball lies in the
-attacking third at the kick, is the taking side's mean control over the penalty box it
-attacks. It is {NOT_VALIDATED}: not checked against outcomes, and no set piece is rated
-good or bad.</p>
-<table><tr><th>Set piece</th><th>Taken by</th>{number_head}<th>{view_head}</th></tr>
-{chr(10).join(rows)}
-</table>
-<p><small>{html.escape(cfg.attribution)}</small></p>
-</body></html>
+Arrows: each player's direction of travel over the next second. Squares are goalkeepers.
+The white line is the ball's last second, the cross the ball at the kick. Numbers are
+shown only where the ball lies in the attacking third at the kick. Counts are outfield
+players in the penalty box and six-yard box; the defensive line is the second-to-last
+defender's distance from the goal line; an attacker counts as marked with an outfield
+defender within {cfg.marked_within_m:g} m. Box control is the taking side's mean control
+over the box it attacks. It is {NOT_VALIDATED}: not checked against outcomes, and no set
+piece is rated good or bad.</p>
+<h2 class="section">Near the box ({len(near)})</h2>
+{near_html}
+{folded}
+<footer>{html.escape(cfg.attribution)}</footer>
+</main><script>{PAGE_JS}</script></body></html>
 """
 
 

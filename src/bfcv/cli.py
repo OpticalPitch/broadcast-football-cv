@@ -6193,8 +6193,8 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     pd.DataFrame(control_rows, columns=["set_piece", "frame", "box_share"]).to_parquet(
         out / "control.parquet", engine="pyarrow", index=False
     )
-    (out / "index.html").write_text(sd.page(cfg, table, fps))
-    (out / "live.html").write_text(sd.page(cfg, table, fps, live=True))
+    (out / "index.html").write_text(sd.page(cfg, table, fps, curves=shares))
+    (out / "live.html").write_text(sd.page(cfg, table, fps, live=True, curves=shares))
     (out / "live" / "README.txt").write_text(sd.live_note(cfg))
     revision = git_revision(REPO_ROOT)
     sd.write_json(

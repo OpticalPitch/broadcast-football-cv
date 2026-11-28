@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-27 (SoccerTrack v2: the nine other matches fetched, step 0 for all ten read, 117093's offset *d* = 0 decided, phase 1 run, phase 2 pilot labelled, a second pilot with tracks prepared, D1 demo built), on `main` after `29ddf1e`, with the branches `docs/soccertrack-step-0-matches` and `feat/soccertrack-labels-phase-1`.
+Updated 2026-11-28 (SoccerTrack v2: R3 met, step 4 met on the train and val matches, demo only on a chain fully ours), on the branch `feat/st2-r3-round` (PRs #162, #163 stacked on #161).
 
 This page only points. The plans hold every definition, number and decision: `docs/plans/project1-pitch-control-plan.md` (P1 below), `docs/plans/project2-touch-detection-plan.md` (P2), `docs/plans/product-e1-match-plan.md` (E1 plan), and the licence inventory `docs/licensing.md`. If this page and a plan disagree, the plan is right and this page is out of date.
 
@@ -21,7 +21,7 @@ The research pipeline is built and measured: pitch control, touch detection and 
 | Chain without GT (NB, NC, ND) | implemented, ND closed | as its parts | ND, RF-DETR players with RF-DETR Keypoint pose: touch F1 73.4, right player 82.6% | P2, NB, NC; ND |
 | Video input, A5 part 1 | implemented | n/a | round trip on 8 clips holds; Pixabay smoke test runs, calibration wrong | P1, A5 |
 | Milestone M4 (measured error profile off SoccerNet) | **open** | n/a | SoccerTrack v2 brings ground truth for positions and teams on every frame; E1 is a hand check on broadcast, research only | P1, Milestones |
-| Player detector, A6 and L1 | decided: RF-DETR, option (b) | S2 weights **research only** (Soccana pseudo-labels; Wyscout training clips, research only since 2026-11-25) | R2 not met (player recall, `pc_at_ball`), ahead on the ball | P1, A6 and L1 |
+| Player detector, A6, L1 and R3 | decided: RF-DETR, option (b); **R3 met 2026-11-28**: RF-DETR Medium fine-tuned on 500 SoccerTrack v2 frames (T2) | T2: SoccerTrack v2 + COCO start, **UNVERIFIED** (COCO, consent); S2 research only | on the val match (optimistic, one match): player recall 98.3%, goalkeepers 99.2%, referee AP50 0.95, ball recall 50% (S2: 93.9%, 0%, 0.29, 40%) | P1, A5 step 5; L1 |
 | Ball detector | Soccana on tiles | **blocker** (no licence, AGPL base, SoccerNet in training) | ND step B: the full-frame RF-DETR ball missed the resting ball at most corners | E1 plan; L1 |
 | Pose | RF-DETR Keypoint Preview | UNVERIFIED (COCO images) | L1 pose round 2 passed: F1 −1.6, right player +0.8 against Body7 | P2, L1 pose round 2 |
 | Line segmenter | TVCalib `train_59.pt` | **blocker** | own synthetic-only segmenter not met: median 5.00 m against 0.66 m, 50% of frames failed | P1, L1 calibration round |
@@ -50,7 +50,7 @@ None of these needs a build to be answered first; each needs a decision on what 
 
 - SoccerTrack v2: phase 0 done 2026-11-27 (nine matches fetched, step 0 for all ten; 117093's MOT offset is *d* = 0, not step 1b's 1, owner 2026-11-27); step 4 on 117093 run (2026-11-26): no keypoint-only calibration reaches the bound against GSR; the owner's clicked marks agree with the keypoints (2.6 px) and put GSR about 2.5 m off in the middle, so a keypoint calibration is good to about 0.8 m against the picture. Owner 2026-11-26: step 4's bound against clicks (held-out marks, median at most 1.0 m); on 117093 alone 1.02 m (keypoints), informative; next: the train and val matches clicked (st2_marks_<match> configs); the follow-cam clips (use not decided); the consent scope stays UNVERIFIED, the authors not asked for now (owner, 2026-11-26).
 - D1, a demo on SoccerTrack v2 (P1, D1, decided and built 2026-11-27): Pitch Control from the ground truth on the set pieces of 132877's 1st half, top views to send and panorama videos for live only, in `outputs/st2_demo/`. 12 set pieces, 3 of them near a box (2 corners, 1 free kick). Waiting: the owner looks at it, sets the demand check (who, how many, the questions, the signal) and holds the conversations.
-- SoccerTrack v2 phase 2: done for the first detector on 2026-11-27. With seeds from the COCO RF-DETR (rule lifted by the owner) about 11 seconds per frame, against 47 without. Labelled: 500 train frames of all seven train matches and the val match (120 frames, with ignore regions); test (128057, 132831) not yet. Next: round R3 (Project 1 plan, A5, SoccerTrack v2 step 5), RF-DETR Medium from COCO trained on these frames against S2, drafted; the owner sets its bounds, then it trains (about 12 hours).
+- SoccerTrack v2, 2026-11-28: R3 met (T2 beats S2 on every line on the val match; the ball the weak line, 50%). Step 4 calibration from the owner's clicks met on the seven train and val matches (0.80 m), but 1 to 4 m at goal marks and penalty spots. Next: T2 into the panorama configs; the test matches labelled with T2 seeds; a better ball and a calibration accurate in the box.
 - Whether broadcast stays a product goal at all, given that it has no training source now.
 - E1: which match; 25 fps and 520 frames *(proposed)*; the rule for a dead ball in a close-up (blocks task 5 part 2).
 - L1 calibration, next arm: definitions and bounds of the round on real drawn lines.

@@ -859,7 +859,7 @@ The arbiter, the result:
 | Ball recall over all sizes | not more than 3.0 points under T1 |
 
 - **Then:** met, T2 replaces S2 in the panorama configs (new configs, steps 1 to 3e rerun as their own entries), and the test matches are labelled, seeded by T2. Not met, the line that fails says where: the 1,178 unlabelled train frames are seeded by T2 and labelled where it is weakest, and the round runs once more under its own entry. Neither way changes S2 or A6.
-- [ ] Step 5: values set by the owner, `st2_dataset` built and its checksum pinned, `st2_train_rfdetr_medium` trained, R3 scored on val and written here
+- [x] Step 5: values set by the owner, `st2_dataset` built and its checksum pinned, `st2_train_rfdetr_medium` trained, R3 scored on val and written here (2026-11-28: **met**, results below the scoring as built)
 
 Step 5, the dataset as built (2026-11-27, `bfcv run st2_dataset`, 26 s; details the assistant's under the owner's go):
 
@@ -872,6 +872,29 @@ Step 5, the scoring as built (2026-11-27, config `st2_r3`, run kind `panorama_ro
 
 - **Boxes:** each system runs on the 120 whole val frames through `TiledDetector` (1080 px, overlap 0.12, merge per class at IoU 0.7), a person line and a ball line from one loaded checkpoint, every box from score 0.01 up (R2's floor), at 1120 px input; T1 and T2 merge person boxes of different classes at IoU 0.7 within a tile, as `l1_rfdetr_medium_a6`. A card per system (weights checksum, resolution, classes, floor, tiles, device, commit) stops boxes made under other settings from being scored. T2's checksum is pinned from its run card before its boxes are made, and its class ids are checked on val frames first, as A6 did.
 - **Scored** with R2's functions (`bfcv/eval/detection.py`, ignore regions at a share of 0.5): AP50 and AP50:95 on `person`, player recall (class-blind), person recall and precision, per class AP50, recall and precision with the class judged (NaN for a class the system lacks), ball recall by the centre rule, by size bin and at IoU 0.5, ball AP50. Thresholds per line at the best F1 on the same frames, the lowest of a tie. The pass rule rows as set; a number that is missing (NaN) is not met.
+
+Step 5, the training (2026-11-27 19:26 to 2026-11-28 10:49 on afd8713, clean tree, `mps`, dataset `a872e5e5…`): early stop after 16 epochs (0 to 15), best epoch 5, EMA model: validation mAP 50:95 **0.539**, mAP 50 0.811, mAP 75 0.632 on the valid tiles (no ignore regions there). The curve was flat from epoch 1 (0.524 to 0.539). Epochs took about 72 min overnight, when the machine slept on battery, and about 40 min once it was kept awake on power. `checkpoint_best_total.pth` sha256 `9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154` (run card), copied under `RFDETR_WEIGHTS_DIR` as `st2_train_rfdetr_medium.pth` and pinned in `st2_r3`; its class ids checked on 25 valid tiles (player 0: 121 of 121, goalkeeper 1: 24 of 25, referee 2: 23 of 23, ball 3: 5 of 5). Backed up on the SSD.
+
+**R3, the result** (2026-11-28; boxes on 221545b, about 6 min per system on `mps`; eval on 9c9ea7a, `outputs/eval/st2_r3__9c9ea7a24169.parquet`). 120 val frames of 118578: 2,400 players, 240 goalkeepers, 331 referees, 110 balls (87 of them under 8 px). The numbers are on the val match the checkpoint and every threshold were chosen on: optimistic, not for outside the repo.
+
+| Line | T0 (COCO) | T1 (S2, A6) | T2 (new) | Bound, T2 against T1 | Met |
+|---|---|---|---|---|---|
+| Player recall (operating threshold) | 0.814 | 0.939 | **0.983** | not more than 1.0 point under | yes (+4.4) |
+| AP50 on `person` | 0.897 | 0.937 | **0.980** | not more than 1.0 point under | yes (+4.2) |
+| Goalkeeper recall, class judged | n/a | 0.000 | **0.992** | at least 0.80 | yes |
+| Referee AP50 | n/a | 0.288 | **0.946** | not more than 3.0 points under | yes (+65.7) |
+| Ball recall, centre rule | 0.091 | 0.400 | **0.500** | not more than 3.0 points under | yes (+10.0) |
+
+**R3 is met.** Reported, not judged: person precision 0.861, 0.910, **0.964**; AP50:95 on `person` 0.599, 0.419, **0.677**; player AP50 0.863 (T1) and **0.981**, player precision 0.774 and **0.967**; referee recall 0.239 and **0.921**, precision 0.798 and **0.919**; goalkeeper precision **0.992**. Ball recall by size, T1 and T2: under 8 px 0.276 and **0.379** (87 balls), 8 to 11 px 0.812 and **0.938** (16), 12 to 19 px 1.000 and 1.000 (7); ball precision 0.161 and **0.775**; ball AP50 0.023 and **0.312**. Operating thresholds: person 0.61, 0.37, 0.55; ball 0.69, 0.29, 0.38.
+
+What it says, and what not:
+
+- **The detector trained on 500 SoccerTrack v2 frames beats the broadcast-trained S2 on this camera on every line**, most on what S2 never learned: goalkeepers (0.99 against 0.00) and referees (AP50 0.95 against 0.29). Players are found at 98% with 97% precision.
+- **The ball is the weak line:** half the balls are found, under 8 px (four in five of them) only 38%. Its precision went from 0.16 to 0.78, so what it finds is mostly right. For a resting ball at a set piece that is not yet enough on its own.
+- **Why the person numbers are this high, partly:** the val players and goalkeepers are the dataset's MOT boxes (2 of 2,640 moved by the owner), and the train labels are the same MOT boxes, so T2 learned the very box style it is scored on. A box style other labellers would draw differently costs at strict IoU; R3 is judged at IoU 0.5.
+- **Limits:** one val match, one camera system (the eight 4096 px matches; 117092 is in train only), thresholds and checkpoint chosen on it. The test matches 128057 (same geometry) and 132831 (3,840 by 1,504, another geometry) are what may leave the repo.
+- **Licence:** T2 is trained on SoccerTrack v2 (CC BY 4.0, consent UNVERIFIED) from the COCO weights (UNVERIFIED); nothing from SoccerNet, Soccana, Wyscout or the streams. The first detector of the product path, its verdict UNVERIFIED through COCO (D1, owner decision 2026-11-28).
+- **Next, as the round set it:** T2 replaces S2 in the panorama configs (new configs, steps 1 to 3e rerun as their own entries), and the test matches are labelled with T2's boxes as seeds.
 
 
 ## A6: detector fine-tune on event clips (2026-11-16)

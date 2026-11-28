@@ -6104,6 +6104,13 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
         for sp in pieces
     }
     third = {k: sd.in_attacking_third(ball_x[k], goal[k]) for k in goal}
+    shapes = {
+        sp.set_piece: sd.kick_shape(
+            by_frame.get(sp.frame, objects.iloc[:0]), sp.team, goal[sp.set_piece],
+            cfg.marked_within_m,
+        )
+        for sp in pieces
+    }  # fmt: skip
     for sp in pieces:
         where = "in the attacking third" if third[sp.set_piece] else "not in the attacking third"
         print(
@@ -6171,6 +6178,7 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
                 "ball_x_kick_m": ball_x[sp.set_piece],
                 "attacking_third": third[sp.set_piece],
                 **sd.summary(shares[sp.set_piece]),
+                **asdict(shapes[sp.set_piece]),
             }
         )
     table = pd.DataFrame(rows, columns=sd.SET_PIECE_COLUMNS)

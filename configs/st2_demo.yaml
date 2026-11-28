@@ -36,6 +36,9 @@ panorama_demo:
     sigma: 0.45
     attack_team: frame  # not used: the side taking the set piece attacks
   numbers: true  # the taking side's share of the attacked box, marked "not validated"
+  # D1 revision 2 (owner 2026-11-28): an attacker in the box with an outfield defender this
+  # close counts as marked (proposed by the assistant, approved with the design).
+  marked_within_m: 2.0
   width_px: 1280
   attribution: "SoccerTrack v2, Scott et al. (github.com/AtomScott/SoccerTrack-v2), CC BY 4.0 (creativecommons.org/licenses/by/4.0). Changed: Pitch Control and boxes drawn."
   out_dir: outputs/st2_demo

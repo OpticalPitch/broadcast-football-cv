@@ -42,7 +42,8 @@ OBJECT_COLUMNS = [
 SET_PIECE_COLUMNS = [
     "set_piece", "kind", "frame", "end_frame", "game_time", "team", "source",
     "attacked_goal", "ball_x_kick_m", "attacking_third", "box_share_kick", "box_share_min",
-    "box_share_max", "box_share_end",
+    "box_share_max", "box_share_end", "attackers_box", "defenders_box", "attackers_six",
+    "defenders_six", "line_height_m", "attackers_marked", "nearest_median_m",
 ]  # fmt: skip
 
 # BGR, 0 to 255; the side colours of the Streamlit demo (``bfcv.demo.draw.TEAM_RGB``).
@@ -107,6 +108,8 @@ class PanoramaDemoConfig:
         pitch_control: the model's settings (``attack_team`` is not used: the side
             taking the set piece attacks).
         numbers: show the taking side's share of the attacked box (not validated).
+        marked_within_m: an attacker in the box with a defender this close counts as
+            marked (D1 revision 2).
         width_px: width of the videos.
         attribution: the CC BY 4.0 attribution written on every video and the page.
         out_dir: where the run writes, relative to the repo root.
@@ -128,6 +131,7 @@ class PanoramaDemoConfig:
     velocity_span: int
     pitch_control: PitchControlConfig
     numbers: bool
+    marked_within_m: float
     width_px: int
     attribution: str
     out_dir: Path
@@ -153,6 +157,7 @@ class PanoramaDemoConfig:
             velocity_span=int(s["velocity_span"]),
             pitch_control=PitchControlConfig.from_dict(s["pitch_control"]),
             numbers=bool(s["numbers"]),
+            marked_within_m=float(s["marked_within_m"]),
             width_px=int(s["width_px"]),
             attribution=str(s["attribution"]),
             out_dir=Path(s["out_dir"]),
@@ -165,6 +170,8 @@ class PanoramaDemoConfig:
             raise ValueError("panorama_demo: corners need a corners section")
         if cfg.window_s <= 0 or cfg.velocity_span < 1:
             raise ValueError("panorama_demo: window_s over 0, velocity_span at least 1")
+        if not cfg.marked_within_m > 0:
+            raise ValueError("panorama_demo.marked_within_m: over 0 metres")
         if cfg.width_px < 320 or cfg.width_px % 2:
             raise ValueError("panorama_demo.width_px: even, at least 320")
         if not cfg.attribution.strip():
@@ -384,6 +391,77 @@ def box_share(surface: np.ndarray, grid: PitchGrid, goal: str) -> float:
     ``goal``."""
     mask = grid.box_left if goal == "left" else grid.box_right
     return float(surface[mask].mean())
+
+
+@dataclass(frozen=True)
+class KickShape:
+    """The set piece at the kick, from the positions (D1 revision 2). Attackers are the
+    taking side, defenders the other; goalkeepers are not counted.
+
+    Attributes:
+        attackers_box, defenders_box: outfield players in the attacked penalty box.
+        attackers_six, defenders_six: the same in its six-yard box.
+        line_height_m: the second-to-last defender's distance from the attacked goal
+            line, goalkeeper included (the offside line); NaN with fewer than two.
+        attackers_marked: attackers in the box with an outfield defender within
+            ``marked_within_m``.
+        nearest_median_m: the median over the attackers in the box of the distance to
+            the nearest outfield defender; NaN without either.
+    """
+
+    attackers_box: int
+    defenders_box: int
+    attackers_six: int
+    defenders_six: int
+    line_height_m: float
+    attackers_marked: int
+    nearest_median_m: float
+
+
+def depth_from_goal(x_m: np.ndarray, goal: str) -> np.ndarray:
+    """Metres from the goal line of ``goal`` (``left``: x = 0) into the pitch."""
+    x = np.asarray(x_m, dtype=np.float64)
+    return x if goal == "left" else PITCH_M[0] - x
+
+
+def in_area(xy: np.ndarray, goal: str, depth_m: float, width_m: float) -> np.ndarray:
+    """(n,) whether (n, 2) pitch positions lie in the area ``depth_m`` deep and
+    ``width_m`` wide in front of ``goal``, edges included."""
+    p = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+    d = depth_from_goal(p[:, 0], goal)
+    return (d >= 0) & (d <= depth_m) & (np.abs(p[:, 1] - PITCH_M[1] / 2) <= width_m / 2)
+
+
+def kick_shape(
+    frame_objects: pd.DataFrame, team: str, goal: str, marked_within_m: float
+) -> KickShape:
+    """Box and six-yard counts, the defensive line and the marking on the kick's frame
+    (``OBJECT_COLUMNS``), ``team`` attacking ``goal``."""
+    side = frame_objects["side"].to_numpy()
+    outfield = frame_objects["role"].to_numpy() == "player"
+    xy = frame_objects[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
+    attack = side == team
+    defend = (side != team) & np.isin(side, SIDES)
+    box = in_area(xy, goal, BOX_DEPTH_M, BOX_WIDTH_M)
+    six = in_area(xy, goal, SIX_DEPTH_M, SIX_WIDTH_M)
+    depth = np.sort(depth_from_goal(xy[defend, 0], goal))
+    line = float(depth[1]) if len(depth) >= 2 else float("nan")
+    attackers = xy[attack & outfield & box]
+    markers = xy[defend & outfield]
+    if len(attackers) and len(markers):
+        nearest = np.linalg.norm(attackers[:, None] - markers[None], axis=2).min(axis=1)
+        marked, median = int((nearest <= marked_within_m).sum()), float(np.median(nearest))
+    else:
+        marked, median = 0, float("nan")
+    return KickShape(
+        attackers_box=int((attack & outfield & box).sum()),
+        defenders_box=int((defend & outfield & box).sum()),
+        attackers_six=int((attack & outfield & six).sum()),
+        defenders_six=int((defend & outfield & six).sum()),
+        line_height_m=line,
+        attackers_marked=marked,
+        nearest_median_m=median,
+    )
 
 
 def frame_surface(

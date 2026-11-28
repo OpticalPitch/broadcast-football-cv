@@ -16,6 +16,7 @@ from bfcv import cli
 from bfcv.eval.results import Revision
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.soccertrack_demo import (
+    OBJECT_COLUMNS,
     CornerSource,
     PanoramaDemoConfig,
     TopView,
@@ -27,6 +28,7 @@ from bfcv.soccertrack_demo import (
     frame_surface,
     gsr_objects,
     in_attacking_third,
+    kick_shape,
     ms_to_frame,
     set_pieces,
     view_for,
@@ -149,6 +151,44 @@ def test_box_share_is_the_attacking_sides_control_over_the_box() -> None:
     assert box_share(surface, grid, "left") < 0.1
 
 
+def _shape_objects(mirror: bool = False) -> pd.DataFrame:
+    """The taking side (left) attacks the right goal; mirrored, the left goal."""
+    rows = [
+        ("goalkeeper", "left", 5.0, 34.0),
+        ("player", "left", 100.0, 34.0),  # in the six-yard box, 1.41 m from a defender
+        ("player", "left", 95.0, 30.0),  # in the box, 1.5 m from a defender
+        ("player", "left", 88.5, 50.0),  # on the box's edge, 8.5 m from the nearest
+        ("player", "left", 60.0, 34.0),
+        ("goalkeeper", "right", 104.0, 34.0),
+        ("player", "right", 101.0, 35.0),
+        ("player", "right", 96.5, 30.0),
+        ("player", "right", 80.0, 50.0),
+    ]
+    out = []
+    for i, (role, side, x, y) in enumerate(rows, start=1):
+        out.append((1, i, role, side, 105.0 - x if mirror else x, y, 0.0, 0.0, 1.0, 1.0))
+    return pd.DataFrame(out, columns=OBJECT_COLUMNS)
+
+
+def test_kick_shape_counts_the_boxes_the_line_and_the_marking() -> None:
+    for mirror, goal in ((False, "right"), (True, "left")):
+        shape = kick_shape(_shape_objects(mirror), "left", goal, marked_within_m=2.0)
+        assert (shape.attackers_box, shape.defenders_box) == (3, 2)
+        assert (shape.attackers_six, shape.defenders_six) == (1, 1)
+        # Defenders from the goal line: keeper 1 m, then 4 m: the offside line.
+        assert shape.line_height_m == pytest.approx(4.0)
+        assert shape.attackers_marked == 2
+        assert shape.nearest_median_m == pytest.approx(1.5)
+
+
+def test_kick_shape_without_attackers_in_the_box_or_two_defenders() -> None:
+    objects = _shape_objects()
+    far = objects[objects["x_m"] < 70]
+    shape = kick_shape(far, "left", "right", marked_within_m=2.0)
+    assert (shape.attackers_box, shape.attackers_marked) == (0, 0)
+    assert np.isnan(shape.nearest_median_m) and np.isnan(shape.line_height_m)
+
+
 def test_the_top_view_is_turned_as_the_camera_sees_the_pitch(tmp_path: Path) -> None:
     cal = load_released(*_calibration(tmp_path)[:2])
     view = view_for(cal, 640)
@@ -211,6 +251,7 @@ def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
         ("kinds", ["penalty"], "kinds"),
         ("width_px", 641, "width_px"),
         ("attribution", " ", "attribution"),
+        ("marked_within_m", 0, "marked_within_m"),
     ):
         bad = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
         bad["panorama_demo"][key] = value
@@ -236,6 +277,12 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
     assert table["box_share_kick"].between(0, 1).all()
     # The ball lies at x = 10 m: in the third the corner attacks, not the free kick's.
     assert table["attacking_third"].tolist() == [False, True]
+    # At the corner (frame 41) the right side attacks the left goal: no right player in
+    # the left box; the line runs through left's keeper (8.1 m) and player 2 (44.1 m).
+    corner = table.iloc[1]
+    assert (corner["attackers_box"], corner["defenders_box"]) == (0, 0)
+    assert corner["line_height_m"] == pytest.approx(44.1)
+    assert np.isnan(corner["nearest_median_m"])
     control = pd.read_parquet(out / "control.parquet")
     assert len(control) == 2 * 26
     for kind in ("topview", "live"):

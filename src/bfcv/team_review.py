@@ -34,13 +34,23 @@ from bfcv.soccertrack_demo import CornerSource
 from bfcv.soccertrack_positions import ByTrack, KeeperFeature
 from bfcv.tiling import TileConfig
 
-LABELS = ("A", "B", "GK_A", "GK_B", "referee", "other")
+LABELS = ("A", "B", "GK_A", "GK_B", "referee", "other")  # step 9
+ROLE_LABELS = ("A", "B", "GK", "referee", "other")  # step 9b: a goalkeeper as a role only
 TEAM_OF = {"A": 0, "B": 1, "GK_A": 0, "GK_B": 1}
+LEFT_GOAL_X_M = 52.5  # a goalkeeper nearer x = 0 stands in the left goal
+LEGEND = {
+    "A": "A, B: the two teams as the pre-labels split them",
+    "GK": "GK: a goalkeeper of either team (its team: the one defending that goal)",
+    "GK_A": "GK_A, GK_B: the goalkeeper of team A, of team B",
+    "referee": "referee: a match official",
+    "other": "other: anyone not playing (substitutes, ball kids, spectators)",
+}
 COLOURS = {  # BGR
     "A": (255, 128, 0),
     "B": (0, 0, 255),
     "GK_A": (255, 255, 0),
     "GK_B": (255, 0, 255),
+    "GK": (255, 255, 0),
     "referee": (0, 255, 255),
     "other": (160, 160, 160),
 }
@@ -50,8 +60,9 @@ PRELABEL_COLUMNS = [
     "label",
 ]  # fmt: skip
 KEYS_CONFIRM = (13, 32)  # Enter, space
-KEY_BACK, KEY_HOME, KEY_WRITE = ord("b"), ord("h"), ord("w")
+KEY_BACK, KEY_HOME, KEY_WRITE, KEY_LEFT = ord("b"), ord("h"), ord("w"), ord("l")
 KEYS_QUIT = (ord("q"), 27)
+BAR_PX = 78  # the status bar above the frame
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,13 @@ class TeamReviewConfig:
         max_match_m: detections matched to GSR players within this distance.
         pass_rule: ``seconds_median_max``, ``purity_min``, ``pc_grid_above_gsr_max``.
         results_dir: where ``eval`` writes its results table.
+        label_set: ``team`` (step 9: GK_A and GK_B) or ``role`` (step 9b: GK, its team
+            from the goal it stands nearer to and a per-half setting of which team
+            defends the left goal).
+        match_by: ``pitch`` (step 9: players matched on the pitch within
+            ``max_match_m``) or ``image`` (step 9b: labels matched to GSR's image boxes,
+            foot to foot, within ``image_max_px``; Pitch Control stays on the pitch).
+        image_max_px: see ``match_by``.
     """
 
     name: str
@@ -134,6 +152,9 @@ class TeamReviewConfig:
     max_match_m: float
     pass_rule: Mapping[str, float]
     results_dir: Path
+    label_set: str = "team"
+    match_by: str = "pitch"
+    image_max_px: float = 25.0
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> TeamReviewConfig:
@@ -176,7 +197,12 @@ class TeamReviewConfig:
             max_match_m=float(score["max_match_m"]),
             pass_rule={k: float(v) for k, v in score["pass_rule"].items()},
             results_dir=Path(score["results_dir"]),
+            label_set=str(s.get("labels", "team")),
+            match_by=str(score.get("match", "pitch")),
+            image_max_px=float(score.get("image_max_px", 25.0)),
         )
+        if cfg.label_set not in ("team", "role") or cfg.match_by not in ("pitch", "image"):
+            raise ValueError("team_review.labels: team or role; score.match: pitch or image")
         if not set(cfg.kinds) <= {"free_kick", "corner"} or not cfg.kinds:
             raise ValueError("team_review.kinds: free_kick and/or corner")
         if "corner" in cfg.kinds and (
@@ -199,6 +225,15 @@ class TeamReviewConfig:
     @property
     def prelabels(self) -> Path:
         return self.out_dir / "prelabels.parquet"
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        return ROLE_LABELS if self.label_set == "role" else LABELS
+
+    @property
+    def sides(self) -> Path:
+        """Step 9b: per half the label of the team the vote puts in the left goal."""
+        return self.out_dir / "sides.json"
 
     def frame_image(self, half: str, frame: int) -> Path:
         return self.out_dir / "frames" / f"{half}_{frame:06d}.jpg"
@@ -233,16 +268,18 @@ def box_keepers(
 
 def prelabel(team: np.ndarray, keeper_goal: np.ndarray, defender: Mapping[int, int],
              class_id: np.ndarray, off_pitch: np.ndarray, player_class: int,
-             referee_class: int) -> list[str]:  # fmt: skip
+             referee_class: int, role_only: bool = False) -> list[str]:  # fmt: skip
     """The label of each box: a goalkeeper takes the side that defends its goal (``A``
-    for cluster 0); a field player its cluster; a referee box ``referee``; a player box
-    off the pitch, or one without a cluster, ``other``."""
+    for cluster 0), or with ``role_only`` is ``GK``; a field player its cluster; a referee
+    box ``referee``; a player box off the pitch, or one without a cluster, ``other``."""
     out = []
     for t, g, c, off in zip(team, keeper_goal, class_id, off_pitch, strict=True):
         if c == referee_class:
             out.append("referee")
         elif c != player_class or off:
             out.append("other")
+        elif g >= 0 and role_only:
+            out.append("GK")
         elif g >= 0 and g in defender:
             out.append("GK_A" if defender[g] == 0 else "GK_B")
         elif t in (0, 1):
@@ -273,6 +310,9 @@ class ReviewSession:
         states: ``(half, frame)`` -> its labels, time and changes.
         home: half -> ``A`` or ``B``, the home team's label.
         pos: index of the frame on screen.
+        labels: the label set a click cycles through.
+        left: step 9b: half -> ``A`` or ``B``, the team defending the left goal; empty in
+            step 9.
     """
 
     frames: list[tuple[str, int]]
@@ -281,11 +321,19 @@ class ReviewSession:
     home: dict[str, str]
     pos: int = 0
     shown_at: float | None = None
+    labels: tuple[str, ...] = LABELS
+    left: dict[str, str] = field(default_factory=dict)
 
     @classmethod
-    def start(cls, prelabels: pd.DataFrame, saved: Mapping[str, Any] | None) -> ReviewSession:
+    def start(
+        cls,
+        prelabels: pd.DataFrame,
+        saved: Mapping[str, Any] | None,
+        labels: tuple[str, ...] = LABELS,
+        left: Mapping[str, str] | None = None,
+    ) -> ReviewSession:
         """From the pre-labels, or from an earlier session's file, resumed at the first
-        frame not confirmed."""
+        frame not confirmed. ``left`` pre-sets step 9b's side per half."""
         frames, boxes, states = [], {}, {}
         for (half, frame), g in prelabels.groupby(["half", "frame"], sort=False):
             key = (str(half), int(frame))
@@ -293,8 +341,10 @@ class ReviewSession:
             boxes[key] = (g[COORDS].to_numpy(float), g["box"].to_numpy(np.int64))
             states[key] = FrameState(dict(zip(g["box"].astype(int), g["label"], strict=True)))
         home = {str(h): "A" for h in prelabels["half"].unique()}
+        sides = dict(left or {})
         if saved:
             home |= dict(saved.get("home", {}))
+            sides |= dict(saved.get("left", {}))
             for k, v in saved.get("frames", {}).items():
                 half, frame = k.split("/")
                 key = (half, int(frame))
@@ -305,7 +355,7 @@ class ReviewSession:
                         list(v["changes"]),
                         bool(v["confirmed"]),
                     )
-        session = cls(frames, boxes, states, home)
+        session = cls(frames, boxes, states, home, labels=labels, left=sides)
         open_ = [i for i, k in enumerate(frames) if not states[k].confirmed]
         session.pos = open_[0] if open_ else len(frames) - 1
         return session
@@ -334,7 +384,7 @@ class ReviewSession:
         """The box's next label, logged as a change."""
         st = self.states[self.key]
         old = st.labels[box]
-        new = LABELS[(LABELS.index(old) + 1) % len(LABELS)]
+        new = self.labels[(self.labels.index(old) + 1) % len(self.labels)]
         st.labels[box] = new
         st.changes.append({"box": box, "from": old, "to": new})
         return new
@@ -356,6 +406,12 @@ class ReviewSession:
         self.tick(now)
         self.pos = max(self.pos - 1, 0)
 
+    def toggle_left(self) -> str:
+        """Step 9b: switch which team defends the left goal in the half on screen."""
+        half = self.key[0]
+        self.left[half] = "B" if self.left.get(half, "A") == "A" else "A"
+        return self.left[half]
+
     def toggle_home(self) -> str:
         half = self.key[0]
         self.home[half] = "B" if self.home[half] == "A" else "A"
@@ -364,6 +420,7 @@ class ReviewSession:
     def to_json(self) -> dict[str, Any]:
         return {
             "home": self.home,
+            "left": self.left,
             "frames": {
                 f"{h}/{f}": {
                     "labels": {str(b): lab for b, lab in st.labels.items()},
@@ -449,21 +506,27 @@ def draw(image: Image, session: ReviewSession, parts: Sequence[Part], title: str
     body = np.vstack(shown[:-1])
     done = sum(s.confirmed for s in session.states.values())
     half = session.key[0]
+    side = (
+        f"{session.left.get(half, 'A')} defends the LEFT goal (l: switch)"
+        if session.left
+        else f"home = {session.home[half]} (h: switch)"
+    )
     lines = [
         f"{title}  frame {session.pos + 1}/{len(session.frames)} ({done} confirmed)  "
-        f"half {half}, home = {session.home[half]}  changes here: {len(st.changes)}",
-        "click: next label (A, B, GK_A, GK_B, referee, other)   Enter/space: confirm   "
-        "b: back   h: home team   w: write and quit   q: quit (saved)",
+        f"half {half}: {side}  changes here: {len(st.changes)}",
+        "click a box: next label   Enter/space: confirm and next   b: back   "
+        "w: write and quit   q: quit (saved)",
+        "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),
     ]
-    bar = np.zeros((52, body.shape[1], 3), np.uint8)
+    bar = np.zeros((78, body.shape[1], 3), np.uint8)
     for i, line in enumerate(lines):
-        cv2.putText(bar, line, (8, 20 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
-                    (255, 255, 255), 1)  # fmt: skip
+        cv2.putText(bar, line, (8, 20 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5 if i < 2 else 0.42, (255, 255, 255), 1)  # fmt: skip
     x = 8
-    for lab in LABELS:
-        cv2.rectangle(bar, (x + 900, 6), (x + 914, 20), COLOURS[lab], -1)
-        cv2.putText(bar, lab, (x + 918, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
-        x += 80
+    for lab in session.labels:
+        cv2.rectangle(bar, (x + 1250, 6), (x + 1264, 20), COLOURS[lab], -1)
+        cv2.putText(bar, lab, (x + 1268, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+        x += 90
     return np.vstack([bar, body])
 
 
@@ -483,7 +546,7 @@ def run_review_window(
     def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
         if event != cv2.EVENT_LBUTTONDOWN:
             return
-        pt = to_frame(state["parts"], x, y - 52)
+        pt = to_frame(state["parts"], x, y - BAR_PX)
         if pt is not None:
             box = session.box_at(*pt)
             if box is not None:
@@ -509,8 +572,10 @@ def run_review_window(
                     return True
             elif k == KEY_BACK:
                 session.back(time.monotonic())
-            elif k == KEY_HOME:
+            elif k == KEY_HOME and not session.left:
                 session.toggle_home()
+            elif k == KEY_LEFT and session.left:
+                session.toggle_left()
             elif k == KEY_WRITE:
                 session.tick(time.monotonic())
                 save(session)
@@ -526,19 +591,151 @@ def run_review_window(
 # Scoring -------------------------------------------------------------------------
 
 
-def labelled_feet(
-    prelabels: pd.DataFrame, labels: Mapping[tuple[str, int, int], str]
+def with_labels(
+    prelabels: pd.DataFrame,
+    labels: Mapping[tuple[str, int, int], str],
+    left: Mapping[str, str] | None = None,
 ) -> pd.DataFrame:
-    """The pre-label rows with ``label`` replaced by ``labels`` where given, ``team`` (0
-    for A and GK_A, 1 for B and GK_B, -1 else) and ``keeper``; referees and ``other``
-    are left out (the scores match players only)."""
+    """Every pre-label row with ``label`` replaced by ``labels`` where given, and
+    ``team``: 0 for A and GK_A, 1 for B and GK_B, for a step 9b ``GK`` the team that
+    ``left`` says defends the goal it stands nearer to; -1 else."""
     out = prelabels.copy()
     keys = zip(out["half"].astype(str), out["frame"].astype(int), out["box"].astype(int),
                strict=True)  # fmt: skip
     out["label"] = [labels.get(k, lab) for k, lab in zip(keys, out["label"], strict=True)]
-    out = out[out["label"].isin(list(TEAM_OF))].copy()
-    out["team"] = out["label"].map(TEAM_OF).astype(np.int64)
+    team = np.array(out["label"].map(TEAM_OF).fillna(-1), dtype=np.int64)
+    gk = (out["label"] == "GK").to_numpy()
+    if gk.any():
+        if not left:
+            raise ValueError("GK labels need which team defends the left goal per half")
+        defends_left = np.array([TEAM_OF[left[str(h)]] for h in out["half"]], dtype=np.int64)
+        in_left = out["x_m"].to_numpy(float) < LEFT_GOAL_X_M
+        team[gk] = np.where(in_left, defends_left, 1 - defends_left)[gk]
+    out["team"] = team
     out["keeper"] = out["label"].str.startswith("GK")
+    return out
+
+
+def labelled_feet(
+    prelabels: pd.DataFrame,
+    labels: Mapping[tuple[str, int, int], str],
+    left: Mapping[str, str] | None = None,
+) -> pd.DataFrame:
+    """``with_labels`` for the players only (referees and ``other`` left out: the scores
+    match players)."""
+    out = with_labels(prelabels, labels, left)
+    return out[out["team"] >= 0].copy()
+
+
+def gsr_image_feet(labels: Mapping[str, Any], half: str, frames: Sequence[int]) -> pd.DataFrame:
+    """GSR's players and goalkeepers on the given frames with the foot of their image
+    box (projected by the dataset through its calibration): ``half, frame, track_id,
+    role, side, fx, fy`` in video pixels."""
+    wanted = set(int(f) for f in frames)
+    frame_of = {img["image_id"]: int(Path(img["file_name"]).stem) for img in labels["images"]}
+    rows = []
+    for a in labels["annotations"]:
+        attrs = a.get("attributes") or {}
+        frame = frame_of.get(a["image_id"])
+        b = a.get("bbox_image")
+        if (a.get("supercategory") != "object" or frame not in wanted or not b
+                or attrs.get("role") not in ("player", "goalkeeper")):  # fmt: skip
+            continue
+        rows.append((half, frame, int(a["track_id"]), str(attrs["role"]), str(attrs.get("team")),
+                     float(b["x_center"]), float(b["y"]) + float(b["h"])))  # fmt: skip
+    return pd.DataFrame(rows, columns=["half", "frame", "track_id", "role", "side", "fx", "fy"])
+
+
+def image_pairs(boxes: pd.DataFrame, gsr: pd.DataFrame, max_px: float) -> pd.DataFrame:
+    """Every labelled box matched one to one to a GSR person of its frame, foot to foot in
+    video pixels within ``max_px`` (Hungarian): ``half, frame, box, label, team, role,
+    side``; unmatched GSR people and boxes are left out."""
+    from scipy.optimize import linear_sum_assignment
+
+    rows = []
+    by = {k: g for k, g in gsr.groupby(["half", "frame"])}
+    for (half, frame), b in boxes.groupby(["half", "frame"]):
+        g = by.get((half, frame))
+        if g is None or not len(b):
+            continue
+        det = np.c_[(b["x1_px"] + b["x2_px"]) / 2, b["y2_px"]].astype(float)
+        d = np.linalg.norm(det[:, None, :] - g[["fx", "fy"]].to_numpy(float)[None], axis=2)
+        r, c = linear_sum_assignment(np.where(d <= max_px, d, max_px * 1e3))
+        for i, j in zip(r, c, strict=True):
+            if d[i, j] <= max_px:
+                rows.append(
+                    (half, int(frame), int(b["box"].iloc[i]), b["label"].iloc[i],
+                     int(b["team"].iloc[i]), g["role"].iloc[j], g["side"].iloc[j])
+                )  # fmt: skip
+    return pd.DataFrame(rows, columns=["half", "frame", "box", "label", "team", "role", "side"])
+
+
+def image_score_rows(pairs: pd.DataFrame, variant: str) -> list[dict[str, Any]]:
+    """Step 9b's label scores on image-matched pairs: field purity (teams named per half
+    by the better of the two namings over the field players), goalkeeper role recall
+    (GSR goalkeepers marked as one) and precision (marked goalkeepers that are GSR's),
+    and goalkeeper team (marked GSR goalkeepers whose team, named as the field players',
+    is their side)."""
+    field_rows = pairs[
+        (pairs["role"] == "player") & (pairs["team"] >= 0) & ~pairs["label"].str.startswith("GK")
+    ]
+    straight: dict[str, bool] = {}
+    for half, g in field_rows.groupby("half"):
+        agree = int(((g["team"] == 0) == (g["side"] == "left")).sum())
+        straight[str(half)] = agree >= len(g) - agree
+
+    def right(df: pd.DataFrame) -> np.ndarray:
+        named = [("left" if (t == 0) == straight.get(str(h), True) else "right")
+                 for h, t in zip(df["half"], df["team"], strict=True)]  # fmt: skip
+        return np.asarray(named, dtype=object) == df["side"].to_numpy()
+
+    marked = pairs["label"].str.startswith("GK")
+    gsr_gk = pairs["role"] == "goalkeeper"
+    off_field = (pairs["role"] == "player") & pairs["label"].isin(["other", "referee"])
+    both = pairs[marked & gsr_gk & (pairs["team"] >= 0)]
+    rows = [
+        ("purity_player", float(right(field_rows).mean()) if len(field_rows) else np.nan),
+        ("goalkeeper_recall", float(marked[gsr_gk].mean()) if gsr_gk.any() else np.nan),
+        ("goalkeeper_precision", float(gsr_gk[marked].mean()) if marked.any() else np.nan),
+        ("purity_goalkeeper", float(right(both).mean()) if len(both) else np.nan),
+        ("matched", float(len(pairs))),
+        ("field_players_other_or_referee", float(off_field.sum())),
+    ]  # fmt: skip
+    return [{"check": "image", "variant": variant, "metric": m, "value": v} for m, v in rows]
+
+
+def image_pass_rows(
+    rows: Sequence[Mapping[str, Any]], rule: Mapping[str, float]
+) -> list[dict[str, Any]]:
+    """Step 9b's pass rule on the checked labels; a missing number is not met."""
+    v = {(r["check"], r["variant"], r["metric"]): float(r["value"]) for r in rows}
+    above = v.get(("pitch_control", "checked", "pc_mae_grid_median"), np.nan) - v.get(
+        ("pitch_control", "gsr_teams", "pc_mae_grid_median"), np.nan
+    )
+    floor = rule["purity_min"] - 1e-9
+    checks = {
+        "seconds_median": v.get(("time", "checked", "seconds_median"), np.nan),
+        "purity_player": v.get(("image", "checked", "purity_player"), np.nan),
+        "purity_goalkeeper": v.get(("image", "checked", "purity_goalkeeper"), np.nan),
+        "goalkeeper_recall": v.get(("image", "checked", "goalkeeper_recall"), np.nan),
+        "goalkeeper_precision": v.get(("image", "checked", "goalkeeper_precision"), np.nan),
+        "pc_grid_above_gsr": above,
+    }
+    ok = {
+        "seconds_median": checks["seconds_median"] <= rule["seconds_median_max"],
+        "pc_grid_above_gsr": above <= rule["pc_grid_above_gsr_max"] + 1e-9,
+    }
+    for k in ("purity_player", "purity_goalkeeper", "goalkeeper_recall", "goalkeeper_precision"):
+        ok[k] = checks[k] >= floor
+    out = []
+    for k, value in checks.items():
+        out += [
+            {"check": "pass_rule", "variant": "checked", "metric": k, "value": value},
+            {"check": "pass_rule", "variant": "checked", "metric": f"{k}_met",
+             "value": float(bool(ok[k]))},
+        ]  # fmt: skip
+    out.append({"check": "pass_rule", "variant": "checked", "metric": "met",
+                "value": float(all(bool(x) for x in ok.values()))})  # fmt: skip
     return out
 
 

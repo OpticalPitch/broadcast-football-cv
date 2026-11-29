@@ -936,7 +936,7 @@ Step 9 as built (2026-11-29, details the assistant's under the owner's go):
 - **Much of the gap is not teams at all:** on 132831 31% of GSR's players have no box within 3 m (crowded corners, the worse calibration). The step has no lever on that, by design.
 - **What holds:** an analyst's check of one frame per set piece takes about 20 to 30 seconds, 8 to 11 minutes for a match's set pieces with these pre-labels; it removes the referee and bystander boxes and finds the goalkeepers. That is the number for the D1 conversations.
 
-**Step 9b: the check again, with a clearer tool, on two other matches (drafted 2026-11-29; owner's choice of option 3 after step 9, "3"; every value marked *(proposed)* is the owner's to set before anything is built or run).** Step 9 stands as run. What changes is what made it fail for reasons other than the analyst: a goalkeeper label that mixed role and team, a run-through that did not explain it, and a scoring of label errors that also counted calibration errors.
+**Step 9b: the check again, with a clearer tool, on two other matches (drafted 2026-11-29; owner's choice of option 3 after step 9, "3"; every value marked *(proposed)* set by the owner on 2026-11-29 as proposed, "passt so"; from here on nothing is changed without a written decision).** Step 9 stands as run. What changes is what made it fail for reasons other than the analyst: a goalkeeper label that mixed role and team, a run-through that did not explain it, and a scoring of label errors that also counted calibration errors.
 
 - **Labels** *(proposed)*: A, B, GK, referee, other. A goalkeeper is marked as a role only; its team is the team that defends the goal it stands nearer to. Which team defends the left goal is one setting per half: pre-set by step 7's defender vote, shown at the top of the window ("A defends the left goal"), switched with one key. The analyst no longer decides a goalkeeper's team box by box.
 - **The tool** *(proposed)*: the help line names every label and key; a legend says "A and B: the two teams as the pre-labels split them; GK: a goalkeeper of either team; other: anyone not playing". The first frame of each match is a test frame: the owner confirms it and quits, the assistant checks the file, then the owner goes on (its time counts as any frame's).
@@ -946,7 +946,14 @@ Step 9 as built (2026-11-29, details the assistant's under the owner's go):
 - **Cost for the owner** *(estimate)*: 36 frames, about 15 min in all, plus the two test frames.
 - **Code** *(the assistant's, while building)*: `team_review` gets the label set, the per-half side setting and the image-space scoring as options of its config, so step 9's configs and their results stay as they are; new configs `st2_review_118578` and `st2_review_118577`.
 
-- [ ] Step 9b: values set by the owner
+- [x] Step 9b: values set by the owner (2026-11-29, as proposed: "passt so")
+Step 9b as built (2026-11-29, details the assistant's under the owner's go):
+
+- **Configs** `st2_review_118578` and `st2_review_118577`: step 9's `st2_review_128057` value for value but for the match, `labels: role` and `score.match: image` (`image_max_px: 25`); a test checks it. Both free kicks only (no 8-class file).
+- **Run:** a goalkeeper pick is pre-labelled `GK`; `sides.json` holds per half which team the defender vote puts in the left goal, the window's pre-set.
+- **Window:** a third status line names every label ("A, B: the two teams as the pre-labels split them", "GK: a goalkeeper of either team (its team: the one defending that goal)", "referee: a match official", "other: anyone not playing"); the top line says which team defends the left goal in the half, `l` switches it. Step 9's configs keep their labels and the `h` key.
+- **Eval:** a `GK` takes the team that defends the goal it stands nearer to (x under 52.5 m: the left one, by the box's `keypoints` foot). Labels are matched to GSR's image boxes (foot to foot, one to one, within 25 px) for field purity (teams named per half by the better of the two namings over the field players), goalkeeper role recall and precision and goalkeeper team; Pitch Control and step 9's pitch-matched rows stay beside them. Step 9's eval rerun after the change gives its table unchanged (every row, difference 0).
+
 - [ ] Step 9b: built; pre-labels written for 118578 and 118577
 - [ ] Step 9b: checked by the owner, scored, numbers written here
 - [ ] Step 8: the chain on 118578 and 117093 (as first set; now decision (c)'s boxes above)

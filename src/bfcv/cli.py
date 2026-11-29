@@ -6611,6 +6611,7 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
     tracker = ByteTrackTracker(tiled, replace(backend.tracker, frame_rate=cfg.by_track.frame_rate))
     (out / "frames").mkdir(parents=True, exist_ok=True)
     parts, listed = [], []
+    sides: dict[str, str] = {}  # step 9b: the team the vote puts in the left goal
     start = time.perf_counter()
     for half in cfg.halves:
         labels = json.loads((match / half.gsr).read_text())
@@ -6684,7 +6685,9 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
         outfield = t[players & ~off & (goal < 0)][["frame", "x_m", "team"]]
         defender = soccertrack_positions.defending_clusters(outfield)["defender"]
         t["label"] = tr.prelabel(t["team"].to_numpy(), goal, defender, t["class_id"].to_numpy(),
-                                 off, cfg.player_class, cfg.referee_class)  # fmt: skip
+                                 off, cfg.player_class, cfg.referee_class,
+                                 role_only=cfg.label_set == "role")  # fmt: skip
+        sides[half.name] = "A" if defender.get(0, 0) == 0 else "B"
         parts.append(t[tr.PRELABEL_COLUMNS])
         listed += [{"half": half.name, **asdict(sp)} for sp in pieces]
         print(f"  {half.name}: {len(pieces)} set pieces, {len(t)} boxes, "
@@ -6693,6 +6696,8 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
         print("bfcv run: no set piece in the match", file=sys.stderr)
         return 1
     pd.concat(parts, ignore_index=True).to_parquet(REPO_ROOT / cfg.prelabels, index=False)
+    if cfg.label_set == "role":
+        (REPO_ROOT / cfg.sides).write_text(json.dumps(sides, indent=1))
     revision = git_revision(REPO_ROOT)
     (out / "run.json").write_text(json.dumps({
         "config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
@@ -6719,8 +6724,11 @@ def _teams(config: str) -> int:
         print(f"bfcv teams: run `bfcv run {config}` first", file=sys.stderr)
         return 1
     clicks = REPO_ROOT / cfg.clicks
+    left = None
+    if cfg.label_set == "role":
+        left = json.loads((REPO_ROOT / cfg.sides).read_text())
     session = tr.ReviewSession.start(
-        pd.read_parquet(REPO_ROOT / cfg.prelabels), tr.load_session_file(clicks)
+        pd.read_parquet(REPO_ROOT / cfg.prelabels), tr.load_session_file(clicks), cfg.labels, left
     )
     done = sum(s.confirmed for s in session.states.values())
     print(f"{cfg.match}: {done} of {len(session.frames)} set-piece frames confirmed so far")
@@ -6770,7 +6778,14 @@ def _eval_team_review(cfg: TeamReviewConfig) -> int:
     roles = gsr[["half", "frame", "track_id", "role"]]
     rows: list[dict[str, Any]] = []
     checked = tr.checked_labels(saved)
-    variants = {"prelabels": tr.labelled_feet(pre, {}), "checked": tr.labelled_feet(pre, checked)}
+    left_pre = left_checked = None
+    if cfg.label_set == "role":
+        left_pre = json.loads((REPO_ROOT / cfg.sides).read_text())
+        left_checked = {**left_pre, **saved.get("left", {})}
+    variants = {
+        "prelabels": tr.labelled_feet(pre, {}, left_pre),
+        "checked": tr.labelled_feet(pre, checked, left_checked),
+    }
     for variant, feet in variants.items():
         pairs = soccertrack_positions.position_pairs(feet, gsr, cfg.max_match_m, margin)
         names = soccertrack_positions.name_teams(pairs, "swap")
@@ -6801,7 +6816,26 @@ def _eval_team_review(cfg: TeamReviewConfig) -> int:
                  "value": float(missed)},
             ]  # fmt: skip
     rows += tr.time_rows(saved)
-    rows += tr.pass_rows(rows, cfg.pass_rule)
+    if cfg.match_by == "image":
+        # Step 9b: labels against GSR's image boxes, foot to foot; the pitch rows above
+        # are reported beside them.
+        image_gsr = []
+        for half in cfg.halves:
+            frames = pre.loc[pre["half"] == half.name, "frame"].unique()
+            if len(frames):
+                labels = json.loads((match / half.gsr).read_text())
+                image_gsr.append(tr.gsr_image_feet(labels, half.name, list(frames)))
+                del labels
+        image_gsr_all = pd.concat(image_gsr, ignore_index=True)
+        for variant, (given, left) in {
+            "prelabels": ({}, left_pre), "checked": (checked, left_checked),
+        }.items():  # fmt: skip
+            boxes = tr.with_labels(pre, given, left)
+            pairs = tr.image_pairs(boxes, image_gsr_all, cfg.image_max_px)
+            rows += tr.image_score_rows(pairs, variant)
+        rows += tr.image_pass_rows(rows, cfg.pass_rule)
+    else:
+        rows += tr.pass_rows(rows, cfg.pass_rule)
     revision = git_revision(REPO_ROOT)
     df = results_table(rows, cfg.name, revision)
     written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)

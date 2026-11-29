@@ -142,3 +142,76 @@ def test_labelled_feet_applies_checked_labels_and_drops_non_players() -> None:
     first = feet[feet["frame"] == 100]
     assert first["box"].tolist() == [1, 2]
     assert first["team"].tolist() == [1, 0] and first["keeper"].tolist() == [True, True]
+
+
+def test_step_9b_configs_differ_from_step_9_in_labels_scoring_and_match() -> None:
+    old = yaml.safe_load((ROOT / "configs/st2_review_128057.yaml").read_text())
+    for match in ("118578", "118577"):
+        c = _cfg(match)
+        assert (c.label_set, c.match_by, c.image_max_px) == ("role", "image", 25.0)
+        assert c.labels == ("A", "B", "GK", "referee", "other")
+        assert c.pass_rule == _cfg("128057").pass_rule
+        new = yaml.safe_load((ROOT / f"configs/st2_review_{match}.yaml").read_text())
+        a, b = dict(new["team_review"]), dict(old["team_review"])
+        for k in ("match", "match_dir", "halves", "events", "calibration", "clicks", "out_dir",
+                  "labels"):  # fmt: skip
+            a.pop(k, None), b.pop(k, None)
+        assert a == b
+    assert _cfg("128057").label_set == "team" and _cfg("128057").match_by == "pitch"
+
+
+def test_role_gk_takes_the_team_defending_its_goal() -> None:
+    pre = _prelabels()
+    pre.loc[pre["box"] == 2, "label"] = "GK"
+    pre.loc[(pre["box"] == 2) & (pre["frame"] == 100), "x_m"] = 10.0
+    got = tr.with_labels(pre, {}, {"1st": "B"})
+    gk = got[got["label"] == "GK"].sort_values("frame")
+    assert gk["team"].tolist() == [1, 0]  # left goal -> B; right goal -> A
+    with pytest.raises(ValueError, match="left goal"):
+        tr.with_labels(pre, {}, None)
+
+
+def test_session_with_role_labels_toggles_the_left_goal_and_saves_it() -> None:
+    pre = _prelabels()
+    pre.loc[pre["box"] == 2, "label"] = "GK"
+    s = tr.ReviewSession.start(pre, None, tr.ROLE_LABELS, {"1st": "A"})
+    assert s.cycle(1) == "GK" and s.cycle(1) == "referee"
+    assert s.toggle_left() == "B"
+    again = tr.ReviewSession.start(pre, s.to_json(), tr.ROLE_LABELS, {"1st": "A"})
+    assert again.left == {"1st": "B"} and again.labels == tr.ROLE_LABELS
+
+
+def test_image_pairs_and_scores_on_a_synthetic_frame() -> None:
+    boxes = pd.DataFrame({
+        "half": "1st", "frame": 1, "box": [0, 1, 2, 3],
+        "x1_px": [0.0, 100, 200, 300], "x2_px": [20.0, 120, 220, 320],
+        "y1_px": 0.0, "y2_px": 50.0,
+        "label": ["A", "B", "GK", "other"], "team": [0, 1, 0, -1],
+    })  # fmt: skip
+    gsr = pd.DataFrame({
+        "half": "1st", "frame": 1, "track_id": [1, 2, 3, 4],
+        "role": ["player", "player", "goalkeeper", "player"],
+        "side": ["left", "right", "left", "right"],
+        "fx": [10.0, 112, 210, 900], "fy": [50.0, 48, 52, 50],
+    })  # fmt: skip
+    pairs = tr.image_pairs(boxes, gsr, 25)
+    assert sorted(pairs["box"]) == [0, 1, 2]
+    got = {r["metric"]: r["value"] for r in tr.image_score_rows(pairs, "x")}
+    assert got["purity_player"] == 1.0 and got["purity_goalkeeper"] == 1.0
+    assert got["goalkeeper_recall"] == 1.0 and got["goalkeeper_precision"] == 1.0
+
+
+def test_image_pass_rows_need_every_value() -> None:
+    rule = {"seconds_median_max": 20.0, "purity_min": 0.98, "pc_grid_above_gsr_max": 0.01}
+    good = [
+        {"check": "time", "variant": "checked", "metric": "seconds_median", "value": 10.0},
+        {"check": "pitch_control", "variant": "checked", "metric": "pc_mae_grid_median",
+         "value": 0.1},
+        {"check": "pitch_control", "variant": "gsr_teams", "metric": "pc_mae_grid_median",
+         "value": 0.1},
+    ] + [{"check": "image", "variant": "checked", "metric": m, "value": 1.0}
+         for m in ("purity_player", "purity_goalkeeper", "goalkeeper_recall",
+                   "goalkeeper_precision")]  # fmt: skip
+    assert {r["metric"]: r["value"] for r in tr.image_pass_rows(good, rule)}["met"] == 1.0
+    good[-1]["value"] = 0.9
+    assert {r["metric"]: r["value"] for r in tr.image_pass_rows(good, rule)}["met"] == 0.0

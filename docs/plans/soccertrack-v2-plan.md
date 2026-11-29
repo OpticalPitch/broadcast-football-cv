@@ -865,7 +865,23 @@ Step 8, decision (c) as built (2026-11-29, details the assistant's under the own
 - **In the run** (`_panorama_track_teams`, `team_feature.window_keepers`): every player box of a window is cut and embedded as in stage A, a track's feature is the unit-norm mean over its boxes in its window; the goalkeeper picks use the `keypoints` arm's feet, as step 7. `teams_card.json` records τ in place of step 7's colour threshold. The eval is step 7's unchanged.
 - **Not built:** the cache of T2's window boxes named in the draft's code note; the detector runs again per match (about 72 min, as step 7).
 
-- [ ] Step 8, decision (c): built; the chain on 118578 and 117093, numbers written here
+- [x] Step 8, decision (c): built; the chain on 118578, numbers written here (2026-11-29: **118578 misses the gate**, goalkeepers 0.62 and Pitch Control +0.086; 117093 still running when this was written)
+
+**Step 8, decision (c) on 118578, the result** (2026-11-29; run on d81e2b9, clean tree, `mps`, about 2 h, the embedding of every window box included; eval on d81e2b9, `outputs/eval/st2_teams_feat_118578__d81e2b944913.parquet`). 140 frames, as step 7.
+
+| `keypoints` arm (`released`) | step 7, by kit | **step 8 (c), by the learned feature** | Bound |
+|---|---|---|---|
+| Field players right | 0.907 | **0.907** (0.912) | at least 0.90: met |
+| Goalkeepers right | 0.435 | **0.621** (0.529) | at least 0.85: **not met** |
+| Goalkeepers picked: precision, recall | 0.879, 0.238 | **0.990, 0.453** | |
+| Defender vote right, 1st / 2nd half | 1 / 0 | **1 / 1** | |
+| Pitch Control over the grid, median | 0.268 | **0.194** | |
+| the same boxes with GSR's teams | 0.108 | 0.108 | |
+| above GSR's teams | 0.159 | **0.086** | at most 0.05: **not met** |
+
+- **118578 misses two of the three values, so by the rule set the step stops before the test matches**; 128057 and 132831 stay unused for teams.
+- **What got better against step 7, on the same boxes:** the picks are nearly always right (precision 0.99) and twice as many (recall 0.45 against 0.24); the defender vote is right in both halves now (step 7 failed every second half); Pitch Control comes from 0.27 to 0.19 above nothing, from +0.16 to +0.09 above GSR's teams.
+- **What still fails:** one goal per half. The goal at x = 0 gets a pick in 42 of 70 windows in the 1st half and 16 of 70 in the 2nd, the other goal in 66 of 70 both times. Read after the run: GSR's goalkeeper stands in that goal's third in 99% and 84% of the frames, so position does not explain the gap; the learned feature or T2's boxes of that goalkeeper do. An unpicked goalkeeper takes a team cluster by colour, which is wrong about half the time, hence 0.62.
 - [ ] Step 8, decision (c): judged once on 128057 and 132831
 - [ ] Step 8: the chain on 118578 and 117093 (as first set; now decision (c)'s boxes above)
 - [ ] Step 8: judged once on 128057 and 132831 (as first set; now decision (c)'s boxes above)

@@ -2,6 +2,7 @@
 positions and the scoring of detected feet on the pitch."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -936,3 +937,97 @@ def test_step_7_writes_teams_and_its_card(tmp_path: Path, monkeypatch: pytest.Mo
     assert {"colour_threshold", "defender", "vote_share", "votes_consistent"} <= set(card["1st"])
     feet = pd.read_parquet(tmp_path / "out" / "st2" / "feet.parquet")
     assert "goalkeeper" in feet.columns
+
+
+def test_step_8c_configs_differ_from_step_7_only_in_the_goalkeeper_rule() -> None:
+    from bfcv.soccertrack_positions import KeeperFeature
+
+    card = json.loads((REPO_ROOT / "weights/teams/st2_team_feature_b.json").read_text()) if (
+        REPO_ROOT / "weights/teams/st2_team_feature_b.json").is_file() else None  # fmt: skip
+    for match in ("117093", "118578", "128057", "132831"):
+        ours = yaml.safe_load((REPO_ROOT / "configs" / f"st2_teams_feat_{match}.yaml").read_text())
+        step7 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_teams_t2_{match}.yaml").read_text())
+        a, b = ours["panorama_positions"], step7["panorama_positions"]
+        assert a["out_dir"] == f"outputs/st2_teams_feat_{match}"
+        assert {k: v for k, v in a.items() if k not in ("teams", "out_dir")} == {
+            k: v for k, v in b.items() if k not in ("teams", "out_dir")}  # fmt: skip
+        assert {k: v for k, v in a["teams"].items() if k != "goalkeepers"} == {
+            k: v for k, v in b["teams"].items() if k != "goalkeepers"}  # fmt: skip
+        assert ours["score"] == step7["score"]
+        cfg = PanoramaPositionsConfig.from_dict(f"st2_teams_feat_{match}", ours)
+        assert cfg.teams is not None and cfg.teams.keeper_kit is None
+        feature = cfg.teams.keeper_feature
+        assert isinstance(feature, KeeperFeature)
+        assert feature.config == Path("configs/st2_team_feature_b.yaml")
+        assert feature.tau == 0.16 and feature.thirds_m == (35.0, 70.0) and feature.refit
+        if card is not None:
+            assert feature.sha256 == card["sha256"] and feature.tau == card["tau"]
+
+
+def test_step_8c_writes_teams_with_the_learned_goalkeeper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import torch
+    from test_tracking_bytetrack import _Boxes, _InnerStub
+
+    from bfcv import team_feature as tf
+    from bfcv.tracking import ByteTrackTracker
+
+    raw = _synthetic_match(tmp_path, monkeypatch)
+    for name in ("thesis_baseline.yaml", "st2_team_feature_b.yaml"):
+        (tmp_path / "configs" / name).write_text((REPO_ROOT / "configs" / name).read_text())
+    tf_raw = yaml.safe_load((tmp_path / "configs" / "st2_team_feature_b.yaml").read_text())
+    tf_cfg = tf.TeamFeatureConfig.from_dict("st2_team_feature_b", tf_raw)
+    weights = tmp_path / tf_cfg.weights
+    weights.parent.mkdir(parents=True)
+    torch.manual_seed(0)
+    torch.save(tf.TeamFeatureNet(tf_cfg.channels, tf_cfg.dim).state_dict(), weights)
+    sha = tf.sha256_file(weights)
+    (tmp_path / tf_cfg.card).write_text(json.dumps({"sha256": sha, "tau": 0.16}))
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_feat_128057.yaml").read_text())
+    teams = shipped["panorama_positions"]["teams"]
+    teams["goalkeepers"]["by_feature"]["sha256"] = sha
+    raw["panorama_positions"]["teams"] = teams | {
+        "by_track": {"half_window": 4, "step": 2, "frame_rate": 5}
+    }
+    monkeypatch.setattr(
+        cli,
+        "ByteTrackTracker",
+        lambda d, c: ByteTrackTracker(d, c, new_tracker=_InnerStub, new_detections=_Boxes),
+    )
+    cfg = PanoramaPositionsConfig.from_dict("st2_feat", raw)
+    assert cli._run_panorama_positions(cfg) == 1  # the timing, as in step 7's test
+    card = json.loads((tmp_path / "out" / "st2" / "teams_card.json").read_text())
+    assert set(card) == {"1st", "2nd"}
+    assert {"tau", "defender", "vote_share", "votes_consistent"} <= set(card["1st"])
+    assert card["1st"]["tau"] == 0.16
+    feet = pd.read_parquet(tmp_path / "out" / "st2" / "feet.parquet")
+    assert "goalkeeper" in feet.columns
+
+
+def test_step_8c_refuses_a_model_other_than_the_pinned_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import torch
+
+    from bfcv import team_feature as tf
+    from bfcv.soccertrack_positions import KeeperFeature
+
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    (tmp_path / "configs").mkdir()
+    name = "st2_team_feature_b.yaml"
+    (tmp_path / "configs" / name).write_text((REPO_ROOT / "configs" / name).read_text())
+    tf_cfg = tf.TeamFeatureConfig.from_dict(
+        "st2_team_feature_b", yaml.safe_load((tmp_path / "configs" / name).read_text())
+    )
+    weights = tmp_path / tf_cfg.weights
+    weights.parent.mkdir(parents=True)
+    torch.save(tf.TeamFeatureNet(tf_cfg.channels, tf_cfg.dim).state_dict(), weights)
+    sha = tf.sha256_file(weights)
+    (tmp_path / tf_cfg.card).write_text(json.dumps({"sha256": sha, "tau": 0.16}))
+    good = KeeperFeature(Path("configs") / name, sha, 0.16, (35.0, 70.0), True)
+    assert cli._keeper_feature_model(good, "cpu")[0].name == "st2_team_feature_b"
+    with pytest.raises(ValueError, match="sha256"):
+        cli._keeper_feature_model(replace(good, sha256="0" * 64), "cpu")
+    with pytest.raises(ValueError, match="tau"):
+        cli._keeper_feature_model(replace(good, tau=0.2), "cpu")

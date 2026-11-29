@@ -687,6 +687,36 @@ def pick_keepers(
     return picked
 
 
+def window_keepers(
+    tracks: pd.DataFrame,
+    f: NDArray[np.float64],
+    kmeans: KMeansParams,
+    tau: float,
+    thirds_m: tuple[float, float],
+) -> dict[int, dict[int, int]]:
+    """Step 8 (c) in the chain: the goalkeeper per window and goal of one half.
+
+    Args:
+        tracks: one row per track and window, ``window`` (the scored frame), ``uid`` and
+            ``x_m`` (the track's mean foot x in that window).
+        f: (N, D) unit-norm track features, positional with ``tracks``.
+        kmeans, tau, thirds_m: the team fit, threshold and goal thirds.
+
+    Returns:
+        scored frame -> {goal (0 at x = 0, 1 at x = 105): uid}; a goal without a pick is
+        absent.
+    """
+    if len(tracks) < 2:
+        return {}
+    centres, _ = team_fit(f, kmeans, cosine=True)
+    picked = pick_keepers(tracks, f, centres, tau, thirds_m, cosine=True)
+    out: dict[int, dict[int, int]] = {}
+    for r in tracks[picked].itertuples():
+        goal = 0 if r.x_m < thirds_m[0] else 1
+        out.setdefault(int(r.window), {})[goal] = int(r.uid)
+    return out
+
+
 def side_purity(labels: NDArray[np.int64], sides: NDArray[np.str_]) -> float:
     """Share of tracks whose cluster, named by the majority, is their side."""
     if not len(labels):

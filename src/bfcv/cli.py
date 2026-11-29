@@ -4975,7 +4975,7 @@ def _arm_feet(
             on = soccertrack_positions.goalkeepers_by_position(
                 on, cfg.teams.keeper_area, cfg.margin_m
             )
-        if cfg.teams is not None and cfg.teams.keeper_kit is not None:
+        if cfg.teams is not None and cfg.teams.picks_keepers:
             on = on.assign(keeper=on["goalkeeper"].to_numpy(bool))  # picked in the run
         out[arm] = on
     return out
@@ -5048,7 +5048,7 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
         assigner = _panorama_team_stage(cfg.teams, cfg.pipeline_config)
     parts = []
     teams_card: dict[str, Any] = {}
-    kit = cfg.teams is not None and cfg.teams.keeper_kit is not None
+    kit = cfg.teams is not None and cfg.teams.picks_keepers
     start = time.perf_counter()
     for half in cfg.halves:
         if cfg.teams is not None and cfg.teams.by_track is not None:
@@ -5137,7 +5137,9 @@ def _panorama_track_teams(
     HSV. Frames are decoded once, in order; one window is held at a time. Step 7
     (``goalkeepers.by_kit``): each goal's goalkeeper picked per window by kit and
     position on the pitch (``to_pitch``), the clusters fitted again without them, and
-    the defending cluster of each goal by vote; what it chose goes into ``card``."""
+    the defending cluster of each goal by vote; what it chose goes into ``card``. Step 8
+    (``goalkeepers.by_feature``): the same with the goalkeeper picked by the learned team
+    feature of each track (``team_feature.window_keepers``), the teams staying HSV's."""
     assert cfg.teams is not None and cfg.teams.by_track is not None
     assert cfg.teams.team_config is not None
     by = cfg.teams.by_track
@@ -5156,7 +5158,14 @@ def _panorama_track_teams(
         raise ValueError("teams.by_track: the windows of two scored frames overlap")
     samples: dict[int, list[np.ndarray]] = {}
     kit = cfg.teams.keeper_kit
-    feet: dict[int, list[tuple[int, float, float]]] | None = {} if kit is not None else None
+    feature = cfg.teams.keeper_feature
+    picks = cfg.teams.picks_keepers
+    feet: dict[int, list[tuple[int, float, float]]] | None = {} if picks else None
+    learned: dict[int, np.ndarray] = {}
+    if feature is not None:
+        from bfcv import team_feature as tf
+
+        tf_cfg, net = _keeper_feature_model(feature, cfg.device)
     window_uids: dict[int, range] = {}
     scored: dict[int, tuple[Tracks, np.ndarray]] = {}
     buffer: dict[int, Any] = {}
@@ -5171,9 +5180,21 @@ def _panorama_track_teams(
         tracker.reset()
         tracked = [(w, tracker.update(buffer[w], w)) for w in windows[f]]
         first = next_uid
+        frame_uids: dict[int, np.ndarray] | None = {} if feature is not None else None
         own, rows, uids, next_uid = soccertrack_positions.window_samples(
-            tracked, buffer, team.crop, cfg.player_class, f, next_uid, feet
+            tracked, buffer, team.crop, cfg.player_class, f, next_uid, feet, frame_uids
         )
+        if feature is not None and frame_uids is not None:
+            crops, owners = [], []
+            for w, t in tracked:
+                boxes = t.detections.bbox_xyxy_px
+                for k in np.flatnonzero(t.detections.class_id == cfg.player_class):
+                    crops.append(tf.context_crop(buffer[w], boxes[k], tf_cfg.crop_hw,
+                                                 tf_cfg.context))  # fmt: skip
+                    owners.append(int(frame_uids[w][k]))
+            if crops:
+                for u, z in zip(owners, tf.embed(net, np.stack(crops), tf_cfg), strict=True):
+                    learned[u] = learned.get(u, 0.0) + z.astype(np.float64)
         window_uids[f] = range(first, next_uid)
         samples |= own
         scored[f] = (rows, uids)
@@ -5181,9 +5202,8 @@ def _panorama_track_teams(
     centroids, label_map = fit_global_kmeans(samples, kmeans)
     picked: dict[int, dict[int, int]] = {}
     defender: dict[int, int] = {}
-    if kit is not None:
+    if picks:
         assert to_pitch is not None and feet is not None
-        means = soccertrack_positions.track_means(samples)
         on_pitch = []
         mean_x: dict[int, float] = {}
         for uid, points in feet.items():
@@ -5193,11 +5213,25 @@ def _panorama_track_teams(
             on_pitch.append(pd.DataFrame({"uid": uid, "frame": arr[:, 0].astype(np.int64),
                                           "x_m": xy[:, 0]}))  # fmt: skip
         in_window = {f: {u: mean_x[u] for u in window_uids[f] if u in mean_x} for f in frames}
-        picked, threshold = soccertrack_positions.kit_keepers(
-            means, centroids, label_map, in_window, kit
-        )
+        if kit is not None:
+            means = soccertrack_positions.track_means(samples)
+            picked, threshold = soccertrack_positions.kit_keepers(
+                means, centroids, label_map, in_window, kit
+            )
+            refit = kit.refit
+        else:
+            assert feature is not None
+            table = pd.DataFrame(
+                [(f, u, x) for f, xs in in_window.items() for u, x in xs.items() if u in learned],
+                columns=["window", "uid", "x_m"],
+            )
+            vectors = np.array([learned[int(u)] for u in table["uid"]]).reshape(len(table), -1)
+            vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+            with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+                picked = tf.window_keepers(table, vectors, kmeans, feature.tau, feature.thirds_m)
+            threshold, refit = feature.tau, feature.refit
         keeper_uids = {u for goals in picked.values() for u in goals.values()}
-        if kit.refit and keeper_uids:
+        if refit and keeper_uids:
             centroids, label_map = fit_global_kmeans(
                 {u: v for u, v in samples.items() if u not in keeper_uids}, kmeans
             )
@@ -5212,7 +5246,7 @@ def _panorama_track_teams(
         defender = vote["defender"]
         if card is not None:
             card[half] = {
-                "colour_threshold": threshold,
+                ("colour_threshold" if kit is not None else "tau"): threshold,
                 "windows_with_keeper": {
                     str(g): sum(g in v for v in picked.values()) for g in (0, 1)
                 },
@@ -5263,6 +5297,24 @@ def _panorama_track_teams(
             )
         )
     return parts
+
+
+def _keeper_feature_model(feature: Any, device: str) -> tuple[TeamFeatureConfig, Any]:
+    """Step 8 (c): the final model of ``feature.config``, checked against the sha256 and
+    the τ pinned in the positions config and against its own card."""
+    from bfcv import team_feature as tf
+
+    path = REPO_ROOT / feature.config
+    tf_cfg = TeamFeatureConfig.from_dict(path.stem, yaml.safe_load(path.read_text()))
+    weights, card_path = REPO_ROOT / tf_cfg.weights, REPO_ROOT / tf_cfg.card
+    if not weights.is_file() or not card_path.is_file():
+        raise ValueError(f"{tf_cfg.weights} or its card is missing; run {tf_cfg.name} first")
+    card = json.loads(card_path.read_text())
+    if tf.sha256_file(weights) != feature.sha256 or card["sha256"] != feature.sha256:
+        raise ValueError(f"{tf_cfg.weights} is not the model pinned by sha256")
+    if card.get("tau") is None or abs(float(card["tau"]) - feature.tau) > 1e-9:
+        raise ValueError(f"tau {feature.tau} is not the one in {tf_cfg.card}: {card.get('tau')}")
+    return tf_cfg, tf.load_model(weights, tf_cfg, device)
 
 
 def _panorama_teams(
@@ -5344,12 +5396,12 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
                 rows.append(
                     {"check": "teams", "variant": arm, "metric": f"purity_{role}", "value": value}
                 )
-            if cfg.teams.keeper_area is not None or cfg.teams.keeper_kit is not None:
+            if cfg.teams.keeper_area is not None or cfg.teams.picks_keepers:
                 rows += soccertrack_positions.keeper_score_rows(
                     arm, arm_feet[arm], pairs[arm], roles
                 )
-        if cfg.teams.keeper_kit is not None:
-            # Step 7: the defender vote against GSR, and Pitch Control from the same boxes
+        if cfg.teams.picks_keepers:
+            # Steps 7 and 8: the defender vote against GSR, and Pitch Control from the same boxes
             # with GSR's teams (what right teams give), next to the stage's.
             if not (REPO_ROOT / cfg.teams_card).is_file():
                 print(f"bfcv eval: missing input: {cfg.teams_card}", file=sys.stderr)

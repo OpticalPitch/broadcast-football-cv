@@ -850,5 +850,22 @@ Step 8, stage A as built (2026-11-29, details the assistant's under the owner's 
 - **The goalkeeper half got better and holds everywhere but on 117092's AUC:** mean AUC 0.991 against HSV's 0.946, F1 at τ 0.86 to 1.00 on every held-out match (117092 0.69 to 0.90), 1.000 on 118578.
 - **What it says:** on MOT boxes, track colour already splits the two field teams about as well as anything here (HSV 0.88 to 1.00); the learned feature does not beat it there across cameras. Where the learned feature is clearly better is the goalkeeper, the very part step 7 failed on (its picks found 24% to 29% of the goalkeepers).
 - **By the rule set, the step stops here.** The next written decision is between the learned feature next to HSV (option (c)) and leaving the learned team stage, as set for this case.
-- [ ] Step 8: the chain on 118578 and 117093, numbers written here
-- [ ] Step 8: judged once on 128057 and 132831
+
+**Decision (c), owner 2026-11-29 ("ja"), written before anything of it is built or run:** the learned feature next to HSV, each where stage A showed it holds. Written after both stage A runs were seen; the chain's development and test matches are unused by it.
+
+- **Field teams:** HSV per track, step 7 value for value (torso HSV mean per track, KMeans k = 2 per half, step 3c's windows and ByteTrack, T2's boxes at 0.25, T2's referees left out).
+- **Goalkeepers:** the learned feature of decision (b) (`weights/teams/st2_team_feature_b.pt`, sha256 `43f079b5f287…`, pinned in the configs), each track's feature the unit-norm mean over its boxes in the window; KMeans k = 2 on the half's track features for the team centres of this feature; passes 1 and 2 as set above with τ = 0.16 (decision (b)'s, pinned) and the goal thirds of step 7.
+- **Then as set:** the HSV clusters fitted again without the goalkeeper tracks; step 7's defender vote with the goalkeepers out; a goalkeeper takes the side that defends its goal.
+- **Matches, order, pass rule:** as set for step 8: 118578 gates (any of the three values missed there stops the step before the test matches), 117093 reported, then 128057 and 132831 once; step 7's pass rule on the `keypoints` arm (field players at least 0.90, goalkeepers at least 0.85, Pitch Control over the grid at most 0.05 above GSR's teams). Configs `st2_teams_feat_<match>`, step 7's `st2_teams_t2_<match>` but for `goalkeepers.by_feature` and `out_dir`.
+- **Known risk, disclosed:** step 7's HSV field purity in the chain was 0.84 on 117093 and 0.91 on 118578; right goalkeepers do not lift that by much, so the 0.90 can fail even if the goalkeepers hold.
+
+Step 8, decision (c) as built (2026-11-29, details the assistant's under the owner's go):
+
+- **Configs** `st2_teams_feat_<match>` for 117093, 118578, 128057 and 132831: step 7's `st2_teams_t2_<match>` with `goalkeepers.by_feature` (the `team_feature` config, the model's sha256 and τ pinned) in place of `by_kit`, and their own `out_dir`; a test checks that nothing else differs. The run refuses a model whose sha256 or card τ is not the pinned one.
+- **In the run** (`_panorama_track_teams`, `team_feature.window_keepers`): every player box of a window is cut and embedded as in stage A, a track's feature is the unit-norm mean over its boxes in its window; the goalkeeper picks use the `keypoints` arm's feet, as step 7. `teams_card.json` records τ in place of step 7's colour threshold. The eval is step 7's unchanged.
+- **Not built:** the cache of T2's window boxes named in the draft's code note; the detector runs again per match (about 72 min, as step 7).
+
+- [ ] Step 8, decision (c): built; the chain on 118578 and 117093, numbers written here
+- [ ] Step 8, decision (c): judged once on 128057 and 132831
+- [ ] Step 8: the chain on 118578 and 117093 (as first set; now decision (c)'s boxes above)
+- [ ] Step 8: judged once on 128057 and 132831 (as first set; now decision (c)'s boxes above)

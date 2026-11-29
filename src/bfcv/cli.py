@@ -186,6 +186,8 @@ from bfcv.soccertrack_marks import PanoramaMarksConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
 from bfcv.soccertrack_seeds import SeedDetectionConfig
 from bfcv.team import HsvKMeansConfig, fit_global_kmeans
+from bfcv.team_feature import TeamFeatureConfig
+from bfcv.team_review import TeamReviewConfig
 from bfcv.tiling import TileConfig, TiledDetector, tile_origins
 from bfcv.touch import pass_reception, pressure
 from bfcv.touch.annotate import TouchSession, run_annotate_window
@@ -394,6 +396,7 @@ COMMANDS = {
     "render": "Render pitch-view visuals for a run.",
     "click": "Click the resting ball of one clip, the fallback when none is found.",
     "annotate": "Label the ball touches of one clip by hand (window, player, body part).",
+    "teams": "Check the teams at every set piece of a team_review config (window, timed).",
 }
 
 
@@ -511,6 +514,10 @@ def _run(config: str) -> int:
             file=sys.stderr,
         )
         return 1
+    if "team_feature" in raw:
+        return _run_team_feature(TeamFeatureConfig.from_dict(path.stem, raw))
+    if "team_review" in raw:
+        return _run_team_review(TeamReviewConfig.from_dict(path.stem, raw))
     if "soccertrack_seeds" in raw:
         return _run_soccertrack_seeds(SeedDetectionConfig.from_dict(path.stem, raw))
     if "soccertrack_dataset" in raw:
@@ -4972,7 +4979,7 @@ def _arm_feet(
             on = soccertrack_positions.goalkeepers_by_position(
                 on, cfg.teams.keeper_area, cfg.margin_m
             )
-        if cfg.teams is not None and cfg.teams.keeper_kit is not None:
+        if cfg.teams is not None and cfg.teams.picks_keepers:
             on = on.assign(keeper=on["goalkeeper"].to_numpy(bool))  # picked in the run
         out[arm] = on
     return out
@@ -5045,7 +5052,7 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
         assigner = _panorama_team_stage(cfg.teams, cfg.pipeline_config)
     parts = []
     teams_card: dict[str, Any] = {}
-    kit = cfg.teams is not None and cfg.teams.keeper_kit is not None
+    kit = cfg.teams is not None and cfg.teams.picks_keepers
     start = time.perf_counter()
     for half in cfg.halves:
         if cfg.teams is not None and cfg.teams.by_track is not None:
@@ -5134,7 +5141,9 @@ def _panorama_track_teams(
     HSV. Frames are decoded once, in order; one window is held at a time. Step 7
     (``goalkeepers.by_kit``): each goal's goalkeeper picked per window by kit and
     position on the pitch (``to_pitch``), the clusters fitted again without them, and
-    the defending cluster of each goal by vote; what it chose goes into ``card``."""
+    the defending cluster of each goal by vote; what it chose goes into ``card``. Step 8
+    (``goalkeepers.by_feature``): the same with the goalkeeper picked by the learned team
+    feature of each track (``team_feature.window_keepers``), the teams staying HSV's."""
     assert cfg.teams is not None and cfg.teams.by_track is not None
     assert cfg.teams.team_config is not None
     by = cfg.teams.by_track
@@ -5153,7 +5162,14 @@ def _panorama_track_teams(
         raise ValueError("teams.by_track: the windows of two scored frames overlap")
     samples: dict[int, list[np.ndarray]] = {}
     kit = cfg.teams.keeper_kit
-    feet: dict[int, list[tuple[int, float, float]]] | None = {} if kit is not None else None
+    feature = cfg.teams.keeper_feature
+    picks = cfg.teams.picks_keepers
+    feet: dict[int, list[tuple[int, float, float]]] | None = {} if picks else None
+    learned: dict[int, np.ndarray] = {}
+    if feature is not None:
+        from bfcv import team_feature as tf
+
+        tf_cfg, net = _keeper_feature_model(feature, cfg.device)
     window_uids: dict[int, range] = {}
     scored: dict[int, tuple[Tracks, np.ndarray]] = {}
     buffer: dict[int, Any] = {}
@@ -5168,9 +5184,21 @@ def _panorama_track_teams(
         tracker.reset()
         tracked = [(w, tracker.update(buffer[w], w)) for w in windows[f]]
         first = next_uid
+        frame_uids: dict[int, np.ndarray] | None = {} if feature is not None else None
         own, rows, uids, next_uid = soccertrack_positions.window_samples(
-            tracked, buffer, team.crop, cfg.player_class, f, next_uid, feet
+            tracked, buffer, team.crop, cfg.player_class, f, next_uid, feet, frame_uids
         )
+        if feature is not None and frame_uids is not None:
+            crops, owners = [], []
+            for w, t in tracked:
+                boxes = t.detections.bbox_xyxy_px
+                for k in np.flatnonzero(t.detections.class_id == cfg.player_class):
+                    crops.append(tf.context_crop(buffer[w], boxes[k], tf_cfg.crop_hw,
+                                                 tf_cfg.context))  # fmt: skip
+                    owners.append(int(frame_uids[w][k]))
+            if crops:
+                for u, z in zip(owners, tf.embed(net, np.stack(crops), tf_cfg), strict=True):
+                    learned[u] = learned.get(u, 0.0) + z.astype(np.float64)
         window_uids[f] = range(first, next_uid)
         samples |= own
         scored[f] = (rows, uids)
@@ -5178,9 +5206,8 @@ def _panorama_track_teams(
     centroids, label_map = fit_global_kmeans(samples, kmeans)
     picked: dict[int, dict[int, int]] = {}
     defender: dict[int, int] = {}
-    if kit is not None:
+    if picks:
         assert to_pitch is not None and feet is not None
-        means = soccertrack_positions.track_means(samples)
         on_pitch = []
         mean_x: dict[int, float] = {}
         for uid, points in feet.items():
@@ -5190,11 +5217,25 @@ def _panorama_track_teams(
             on_pitch.append(pd.DataFrame({"uid": uid, "frame": arr[:, 0].astype(np.int64),
                                           "x_m": xy[:, 0]}))  # fmt: skip
         in_window = {f: {u: mean_x[u] for u in window_uids[f] if u in mean_x} for f in frames}
-        picked, threshold = soccertrack_positions.kit_keepers(
-            means, centroids, label_map, in_window, kit
-        )
+        if kit is not None:
+            means = soccertrack_positions.track_means(samples)
+            picked, threshold = soccertrack_positions.kit_keepers(
+                means, centroids, label_map, in_window, kit
+            )
+            refit = kit.refit
+        else:
+            assert feature is not None
+            table = pd.DataFrame(
+                [(f, u, x) for f, xs in in_window.items() for u, x in xs.items() if u in learned],
+                columns=["window", "uid", "x_m"],
+            )
+            vectors = np.array([learned[int(u)] for u in table["uid"]]).reshape(len(table), -1)
+            vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+            with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+                picked = tf.window_keepers(table, vectors, kmeans, feature.tau, feature.thirds_m)
+            threshold, refit = feature.tau, feature.refit
         keeper_uids = {u for goals in picked.values() for u in goals.values()}
-        if kit.refit and keeper_uids:
+        if refit and keeper_uids:
             centroids, label_map = fit_global_kmeans(
                 {u: v for u, v in samples.items() if u not in keeper_uids}, kmeans
             )
@@ -5209,7 +5250,7 @@ def _panorama_track_teams(
         defender = vote["defender"]
         if card is not None:
             card[half] = {
-                "colour_threshold": threshold,
+                ("colour_threshold" if kit is not None else "tau"): threshold,
                 "windows_with_keeper": {
                     str(g): sum(g in v for v in picked.values()) for g in (0, 1)
                 },
@@ -5260,6 +5301,24 @@ def _panorama_track_teams(
             )
         )
     return parts
+
+
+def _keeper_feature_model(feature: Any, device: str) -> tuple[TeamFeatureConfig, Any]:
+    """Step 8 (c): the final model of ``feature.config``, checked against the sha256 and
+    the τ pinned in the positions config and against its own card."""
+    from bfcv import team_feature as tf
+
+    path = REPO_ROOT / feature.config
+    tf_cfg = TeamFeatureConfig.from_dict(path.stem, yaml.safe_load(path.read_text()))
+    weights, card_path = REPO_ROOT / tf_cfg.weights, REPO_ROOT / tf_cfg.card
+    if not weights.is_file() or not card_path.is_file():
+        raise ValueError(f"{tf_cfg.weights} or its card is missing; run {tf_cfg.name} first")
+    card = json.loads(card_path.read_text())
+    if tf.sha256_file(weights) != feature.sha256 or card["sha256"] != feature.sha256:
+        raise ValueError(f"{tf_cfg.weights} is not the model pinned by sha256")
+    if card.get("tau") is None or abs(float(card["tau"]) - feature.tau) > 1e-9:
+        raise ValueError(f"tau {feature.tau} is not the one in {tf_cfg.card}: {card.get('tau')}")
+    return tf_cfg, tf.load_model(weights, tf_cfg, device)
 
 
 def _panorama_teams(
@@ -5341,12 +5400,12 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
                 rows.append(
                     {"check": "teams", "variant": arm, "metric": f"purity_{role}", "value": value}
                 )
-            if cfg.teams.keeper_area is not None or cfg.teams.keeper_kit is not None:
+            if cfg.teams.keeper_area is not None or cfg.teams.picks_keepers:
                 rows += soccertrack_positions.keeper_score_rows(
                     arm, arm_feet[arm], pairs[arm], roles
                 )
-        if cfg.teams.keeper_kit is not None:
-            # Step 7: the defender vote against GSR, and Pitch Control from the same boxes
+        if cfg.teams.picks_keepers:
+            # Steps 7 and 8: the defender vote against GSR, and Pitch Control from the same boxes
             # with GSR's teams (what right teams give), next to the stage's.
             if not (REPO_ROOT / cfg.teams_card).is_file():
                 print(f"bfcv eval: missing input: {cfg.teams_card}", file=sys.stderr)
@@ -6253,6 +6312,542 @@ def _pilot_seeds(
     return refs, moved
 
 
+def _team_feature_rows(cfg: TeamFeatureConfig) -> tuple[pd.DataFrame, dict[str, Path]] | str:
+    """Step 8's boxes: the MOT boxes with GSR's roles and sides of the train and report
+    matches, plus the pilots' referees cleaned as for R3's dataset, and each frame's image.
+    Returns an error message instead when an input is missing or wrong."""
+    from bfcv import team_feature as tf
+
+    labels_path = REPO_ROOT / cfg.labels_config
+    labels = SoccerTrackLabelsConfig.from_dict(
+        labels_path.stem, yaml.safe_load(labels_path.read_text())
+    )
+    data_path = REPO_ROOT / cfg.dataset_config
+    dataset = SoccerTrackDatasetConfig.from_dict(
+        data_path.stem, yaml.safe_load(data_path.read_text())
+    )
+    for path in (labels.derived, labels.frames, labels.prelabel_boxes):
+        if not (REPO_ROOT / path).is_file():
+            return f"missing input: {path}"
+    derived = pd.read_parquet(REPO_ROOT / labels.derived)
+    frames = pd.read_parquet(REPO_ROOT / labels.frames)
+    split_of = {m.name: m.split for m in labels.matches}
+    for m in cfg.train_matches:
+        if split_of.get(m) != "train":
+            return f"train match {m} is not of the train split of {labels.name}"
+    for m in cfg.report_matches:
+        if split_of.get(m) != "valid":
+            return f"report match {m} is not of the valid split of {labels.name}"
+    pilots = {p.name: p for p in labels.pilots}
+    every_seed = pd.read_parquet(REPO_ROOT / labels.prelabel_boxes)
+    refs = []
+    for name in cfg.referee_pilots:
+        if name not in pilots:
+            return f"{cfg.labels_config} has no pilot {name}"
+        folder = REPO_ROOT / labels.pilot_dir(pilots[name])
+        chosen = pd.read_parquet(folder / "frames.parquet")
+        if set(chosen["split"]) != {"train"}:
+            return f"pilot {name} is not of the train split"
+        own_seeds = folder / "prelabels.parquet"
+        seeds = pd.read_parquet(own_seeds) if own_seeds.is_file() else every_seed
+        seeds = seeds[(seeds["class"] == "referee") & seeds["image"].isin(set(chosen["image"]))]
+        found, _ = import_corrected(
+            json.loads((folder / "corrected.json").read_text()),
+            chosen,
+            labels.classes,
+            labels.ignore_class,
+        )
+        kept, _ = soccertrack_dataset.clean_referees(
+            found[found["class"] != labels.ignore_class],
+            seeds,
+            dataset.referee_merge_iou,
+            dataset.referee_inside_share,
+            dataset.seed_tol_px,
+        )
+        refs.append(kept[kept["class"] == "referee"][["image", *tf.COORDS]])
+    rows = tf.label_rows(
+        derived, pd.concat(refs, ignore_index=True), cfg.train_matches + cfg.report_matches
+    )
+    rows.insert(0, "row", np.arange(len(rows)))
+    images = {
+        str(r.image): REPO_ROOT / labels.out_dir / str(r.split) / str(r.image)
+        for r in frames.itertuples()
+    }
+    return rows, images
+
+
+def _run_team_feature(cfg: TeamFeatureConfig) -> int:
+    """Step 8: the crops once, one model per held-out train match and one on all of them,
+    the held-out and report matches' features; resumes over finished models."""
+    import torch
+
+    from bfcv import team_feature as tf
+
+    if cfg.train.device == "mps" and not torch.backends.mps.is_available():
+        print("bfcv run: device mps is not available", file=sys.stderr)
+        return 1
+    out = REPO_ROOT / cfg.out_dir
+    settings = cfg.settings()
+    manifest = REPO_ROOT / cfg.manifest
+    old = json.loads(manifest.read_text()) if manifest.is_file() else None
+    if old is not None and old["settings"] != settings:
+        print(f"bfcv run: {cfg.out_dir} holds another run's crops; use another out_dir",
+              file=sys.stderr)  # fmt: skip
+        return 1
+    if old is None:
+        got = _team_feature_rows(cfg)
+        if isinstance(got, str):
+            print(f"bfcv run: {got}", file=sys.stderr)
+            return 1
+        rows, images = got
+        team_path = REPO_ROOT / cfg.stage_a.team_config
+        band = HsvKMeansConfig.from_dict(yaml.safe_load(team_path.read_text())["team"]).crop
+        start = time.monotonic()
+        crops, hsv = tf.cut_crops(images, rows, cfg, band)
+        rows[["hsv_h", "hsv_s", "hsv_v"]] = hsv
+        out.mkdir(parents=True, exist_ok=True)
+        np.save(REPO_ROOT / cfg.crops, crops)
+        rows.to_parquet(REPO_ROOT / cfg.crop_table, index=False)
+        checksum = hashlib.sha256(
+            (tf.sha256_file(REPO_ROOT / cfg.crops) + tf.sha256_file(REPO_ROOT / cfg.crop_table))
+            .encode()
+        ).hexdigest()  # fmt: skip
+        counts = rows.groupby(["match", "group"]).size()
+        manifest.write_text(json.dumps({
+            "settings": settings,
+            "crop_checksum": checksum,
+            "counts": {f"{m}/{g}": int(n) for (m, g), n in counts.items()},
+        }, indent=2))  # fmt: skip
+        print(f"crops: {len(rows)} boxes of {rows['image'].nunique()} frames in "
+              f"{time.monotonic() - start:.0f} s; checksum {checksum[:12]}")  # fmt: skip
+        old = json.loads(manifest.read_text())
+    checksum = old["crop_checksum"]
+    crops = np.load(REPO_ROOT / cfg.crops)
+    rows = pd.read_parquet(REPO_ROOT / cfg.crop_table)
+    rows["match"] = rows["match"].astype(str)
+    revision = git_revision(REPO_ROOT)
+
+    def fit(train: Sequence[str], label: str) -> tf.TeamFeatureNet:
+        part = rows[rows["match"].isin(set(train))]
+        print(f"  {label}: {len(part)} boxes of {part['image'].nunique()} frames", flush=True)
+        start = time.monotonic()
+        net = tf.train_model(crops[part.index.to_numpy()], part, cfg)
+        print(f"  {label}: trained in {time.monotonic() - start:.0f} s", flush=True)
+        return net
+
+    def write_features(net: tf.TeamFeatureNet, match: str) -> None:
+        pos = rows.index[rows["match"] == match].to_numpy()
+        path = REPO_ROOT / cfg.features(match)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(path, tf.embed(net, crops[pos], cfg))
+
+    for m in cfg.train_matches:
+        if (REPO_ROOT / cfg.features(m)).is_file():
+            print(f"  fold {m}: done before, kept")
+            continue
+        net = fit([t for t in cfg.train_matches if t != m], f"fold {m}")
+        weights = REPO_ROOT / cfg.fold_weights(m)
+        weights.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(net.state_dict(), weights)
+        write_features(net, m)
+    card_path = REPO_ROOT / cfg.card
+    if card_path.is_file() and all(
+        (REPO_ROOT / cfg.features(m)).is_file() for m in cfg.report_matches
+    ):
+        print(f"  final: done before, kept ({cfg.weights})")
+        return 0
+    net = fit(cfg.train_matches, "final")
+    weights = REPO_ROOT / cfg.weights
+    weights.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(net.state_dict(), weights)
+    card_path.write_text(json.dumps({
+        "config": cfg.name,
+        "commit": revision.commit,
+        "dirty": revision.dirty,
+        "crop_checksum": checksum,
+        "sha256": tf.sha256_file(weights),
+        "trained_on": list(cfg.train_matches),
+        "settings": settings,
+        "tau": None,
+    }, indent=2))  # fmt: skip
+    for m in cfg.report_matches:
+        write_features(net, m)
+    print(f"wrote: {cfg.weights} and {cfg.card}")
+    return 0
+
+
+def _eval_team_feature(cfg: TeamFeatureConfig) -> int:
+    """Step 8, stage A: the feature alone on MOT boxes, per held-out train match against
+    step 3d's torso HSV mean, the goalkeeper threshold from the folds, the gate, and the
+    report matches with the final model. Writes the threshold into the model's card."""
+    # NumPy on Apple's Accelerate warns in matmul on finite input (the features are
+    # checked below); those floating point warnings are silenced for this eval only.
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        return _stage_a(cfg)
+
+
+def _stage_a(cfg: TeamFeatureConfig) -> int:
+    from bfcv import team_feature as tf
+
+    manifest = REPO_ROOT / cfg.manifest
+    card_path = REPO_ROOT / cfg.card
+    needed = [cfg.manifest, cfg.crop_table, cfg.card]
+    needed += [cfg.features(m) for m in cfg.train_matches + cfg.report_matches]
+    missing = [p for p in needed if not (REPO_ROOT / p).is_file()]
+    if missing:
+        print(f"bfcv eval: missing input: {missing[0]}; run the config first", file=sys.stderr)
+        return 1
+    card = json.loads(card_path.read_text())
+    crops_sum = json.loads(manifest.read_text())["crop_checksum"]
+    if card["crop_checksum"] != crops_sum or card["settings"] != cfg.settings():
+        print("bfcv eval: the model card does not match the crops or the config", file=sys.stderr)
+        return 1
+    if tf.sha256_file(REPO_ROOT / cfg.weights) != card["sha256"]:
+        print(f"bfcv eval: {cfg.weights} does not match its card", file=sys.stderr)
+        return 1
+    rows = pd.read_parquet(REPO_ROOT / cfg.crop_table)
+    rows["match"] = rows["match"].astype(str)
+    labels_path = REPO_ROOT / cfg.labels_config
+    labels = SoccerTrackLabelsConfig.from_dict(
+        labels_path.stem, yaml.safe_load(labels_path.read_text())
+    )
+    try:
+        root = video_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    team_path = REPO_ROOT / cfg.stage_a.team_config
+    kmeans = HsvKMeansConfig.from_dict(yaml.safe_load(team_path.read_text())["team"]).kmeans
+    sa = cfg.stage_a
+    by_name = {m.name: m for m in labels.matches}
+    tracks: dict[str, tuple[tf.Tracks, tf.Tracks]] = {}
+    for m in cfg.train_matches + cfg.report_matches:
+        lm = by_name[m]
+        folder = root / lm.match_dir
+        arm = soccertrack_positions.calibration_arms(
+            folder / lm.intrinsics,
+            folder / lm.homography,
+            folder / sa.keypoints.format(match=m),
+            sa.smoothing,
+        )["keypoints"]
+        own = rows[rows["match"] == m].reset_index(drop=True)
+        feet = np.c_[(own["x1_px"] + own["x2_px"]) / 2, own["y2_px"]].astype(float)
+        own["x_m"] = arm(feet)[:, 0]
+        learned = np.load(REPO_ROOT / cfg.features(m))
+        if learned.shape[0] != len(own) or not np.isfinite(learned).all():
+            print(f"bfcv eval: {cfg.features(m)} does not fit the crop table", file=sys.stderr)
+            return 1
+        hsv = own[["hsv_h", "hsv_s", "hsv_v"]].to_numpy(float)
+        tracks[m] = (
+            tf.window_tracks(own, learned, sa.window_frames, unit=True),
+            tf.window_tracks(own, hsv, sa.window_frames, unit=False),
+        )
+    taus = sa.taus
+    curves = [tf.f1_curve(tracks[m][0], kmeans, taus, sa.thirds_m) for m in cfg.train_matches]
+    tau = tf.choose_tau(curves, taus)
+    out: list[dict[str, Any]] = [
+        {"check": "tau", "variant": "folds", "metric": "tau", "value": tau},
+        {"check": "tau", "variant": "folds", "metric": "mean_f1",
+         "value": float(np.mean(np.vstack(curves), axis=0).max())},
+    ]  # fmt: skip
+    for m in cfg.train_matches + cfg.report_matches:
+        out += tf.stage_a_rows(m, *tracks[m], kmeans, tau, sa.thirds_m)
+    out += tf.gate_rows(out, cfg.train_matches)
+    revision = git_revision(REPO_ROOT)
+    df = results_table(out, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    card["tau"] = tau
+    card["tau_from"] = f"bfcv eval {cfg.name} at {revision.commit[:12]}"
+    card_path.write_text(json.dumps(card, indent=2))
+    wide = df[df["check"] == "stage_a"].pivot(index="metric", columns="variant", values="value")
+    with pd.option_context("display.width", 200):
+        print(wide[list(cfg.train_matches + cfg.report_matches)].to_string(
+            float_format=lambda v: f"{v:.3f}"))  # fmt: skip
+    gate = df[df["check"] == "gate"].set_index("metric")["value"]
+    print(f"tau {tau:.2f} (mean goalkeeper F1 over the folds "
+          f"{float(np.mean(np.vstack(curves), axis=0).max()):.3f})")  # fmt: skip
+    verdict = "met" if gate["met"] else "NOT met"
+    print(
+        f"gate: field purity {gate['learned_field_purity']:.3f} vs HSV "
+        f"{gate['hsv_field_purity']:.3f}; goalkeeper AUC "
+        f"{gate['learned_goalkeeper_auc']:.3f} vs HSV {gate['hsv_goalkeeper_auc']:.3f}: {verdict}"
+    )
+    print(f"wrote: {written}; tau written to {cfg.card}")
+    return 0
+
+
+def _run_team_review(cfg: TeamReviewConfig) -> int:
+    """Step 9: pre-labels and frames for every set piece of the match."""
+    from bfcv import soccertrack_demo
+    from bfcv import team_feature as tf
+    from bfcv import team_review as tr
+
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    out = REPO_ROOT / cfg.out_dir
+    if (REPO_ROOT / cfg.prelabels).is_file():
+        print(f"bfcv run: {cfg.prelabels} exists; the pre-labels are written once", file=sys.stderr)
+        return 1
+    arm = soccertrack_positions.calibration_arms(
+        match / cfg.intrinsics, match / cfg.homography, match / cfg.keypoints, cfg.smoothing
+    )["keypoints"]
+    bas = json.loads((match / cfg.events).read_text())
+    eight = json.loads((match / cfg.corners_file).read_text()) if cfg.corners_file else None
+    tf_cfg, net = _keeper_feature_model(cfg.keepers, cfg.device)
+    team = load_config(REPO_ROOT / cfg.team_config).team
+    if not isinstance(team, HsvKMeansConfig):
+        print(f"bfcv run: {cfg.team_config} needs an hsv_kmeans team section", file=sys.stderr)
+        return 1
+    kmeans = replace(team.kmeans, n_clusters=2)
+    detectors = _panorama_detectors(cfg.pipeline_config, cfg.device, cfg.tiles, None)
+    if detectors is None:
+        return 1
+    _, tiled = detectors
+    backend = load_config(REPO_ROOT / cfg.pipeline_config).detector
+    assert backend is not None
+    tracker = ByteTrackTracker(tiled, replace(backend.tracker, frame_rate=cfg.by_track.frame_rate))
+    (out / "frames").mkdir(parents=True, exist_ok=True)
+    parts, listed = [], []
+    sides: dict[str, str] = {}  # step 9b: the team the vote puts in the left goal
+    start = time.perf_counter()
+    for half in cfg.halves:
+        labels = json.loads((match / half.gsr).read_text())
+        last = soccertrack_positions.gsr_frame_count(labels)
+        del labels
+        pieces = soccertrack_demo.set_pieces(bas, eight, half.name, cfg.kinds, cfg.corners(half),
+                                             25.0)  # fmt: skip
+        if not pieces:
+            continue
+        windows = {sp.frame: cfg.by_track.frames(sp.frame, last) for sp in pieces}
+        needed = sorted({w for ws in windows.values() for w in ws})
+        pending = sorted(windows)
+        buffer: dict[int, Any] = {}
+        samples: dict[int, list[np.ndarray]] = {}
+        event_rows: dict[int, tuple[Tracks, np.ndarray]] = {}
+        next_uid = 0
+        for frame, image in soccertrack.iter_frames(match / half.video, needed):
+            buffer[frame] = image
+            while pending and windows[pending[0]][-1] <= frame:
+                f = pending.pop(0)
+                tracker.reset()
+                tracked = [(w, tracker.update(buffer[w], w)) for w in windows[f]]
+                own, rows, uids, next_uid = soccertrack_positions.window_samples(
+                    tracked, buffer, team.crop, cfg.player_class, f, next_uid
+                )
+                samples |= own
+                event_rows[f] = (rows, uids)
+                cv2.imwrite(str(REPO_ROOT / cfg.frame_image(half.name, f)), buffer[f],
+                            [cv2.IMWRITE_JPEG_QUALITY, 95])  # fmt: skip
+                keep_from = windows[pending[0]][0] if pending else frame + 1
+                for w in [w for w in buffer if w < keep_from]:
+                    del buffer[w]
+        _, label_map = fit_global_kmeans(samples, kmeans)
+        # Per box on the event frames: the learned feature, its team centres over the
+        # half's event frames, the goalkeeper per frame and goal.
+        table, crops = [], []
+        for sp in pieces:
+            rows, uids = event_rows[sp.frame]
+            d = rows.detections
+            image = cv2.imread(str(REPO_ROOT / cfg.frame_image(half.name, sp.frame)))
+            feet = np.c_[(d.bbox_xyxy_px[:, 0] + d.bbox_xyxy_px[:, 2]) / 2, d.bbox_xyxy_px[:, 3]]
+            xy = arm(feet) if len(feet) else np.zeros((0, 2))
+            for k in range(len(d)):
+                if int(d.class_id[k]) not in (cfg.player_class, cfg.referee_class):
+                    continue
+                table.append({
+                    "half": half.name, "set_piece": sp.set_piece, "kind": sp.kind,
+                    "frame": sp.frame, "box": k, "x1_px": d.bbox_xyxy_px[k, 0],
+                    "y1_px": d.bbox_xyxy_px[k, 1], "x2_px": d.bbox_xyxy_px[k, 2],
+                    "y2_px": d.bbox_xyxy_px[k, 3], "score": float(d.score[k]),
+                    "class_id": int(d.class_id[k]), "x_m": float(xy[k, 0]),
+                    "y_m": float(xy[k, 1]), "team": label_map.get(int(uids[k]), -1),
+                })  # fmt: skip
+                if int(d.class_id[k]) == cfg.player_class:
+                    crops.append(tf.context_crop(image, d.bbox_xyxy_px[k], tf_cfg.crop_hw,
+                                                 tf_cfg.context))  # fmt: skip
+        t = pd.DataFrame(table)
+        players = (t["class_id"] == cfg.player_class).to_numpy()
+        off = ~soccertrack_positions.on_pitch(t["x_m"].to_numpy(), t["y_m"].to_numpy(),
+                                              cfg.pitch_margin_m)  # fmt: skip
+        score = np.full(len(t), -np.inf)
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            z = tf.embed(net, np.stack(crops), tf_cfg).astype(np.float64)
+            on = ~off[players]
+            centres, _ = tf.team_fit(z[on], kmeans, cosine=True)
+            score[np.flatnonzero(players)] = tf.outlier_scores(z, centres, cosine=True)
+        score[off] = -np.inf  # a box off the pitch is no goalkeeper candidate
+        goal = tr.box_keepers(t["frame"].to_numpy(), t["x_m"].to_numpy(), score,
+                              cfg.keepers.tau, cfg.keepers.thirds_m)  # fmt: skip
+        goal[~players] = -1
+        outfield = t[players & ~off & (goal < 0)][["frame", "x_m", "team"]]
+        defender = soccertrack_positions.defending_clusters(outfield)["defender"]
+        t["label"] = tr.prelabel(t["team"].to_numpy(), goal, defender, t["class_id"].to_numpy(),
+                                 off, cfg.player_class, cfg.referee_class,
+                                 role_only=cfg.label_set == "role")  # fmt: skip
+        sides[half.name] = "A" if defender.get(0, 0) == 0 else "B"
+        parts.append(t[tr.PRELABEL_COLUMNS])
+        listed += [{"half": half.name, **asdict(sp)} for sp in pieces]
+        print(f"  {half.name}: {len(pieces)} set pieces, {len(t)} boxes, "
+              f"labels {t['label'].value_counts().to_dict()}", flush=True)  # fmt: skip
+    if not parts:
+        print("bfcv run: no set piece in the match", file=sys.stderr)
+        return 1
+    pd.concat(parts, ignore_index=True).to_parquet(REPO_ROOT / cfg.prelabels, index=False)
+    if cfg.label_set == "role":
+        (REPO_ROOT / cfg.sides).write_text(json.dumps(sides, indent=1))
+    revision = git_revision(REPO_ROOT)
+    (out / "run.json").write_text(json.dumps({
+        "config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
+        "set_pieces": listed, "seconds": round(time.perf_counter() - start, 1),
+    }, indent=2))  # fmt: skip
+    print(f"wrote: {cfg.prelabels} and frames/ ({len(listed)} set pieces); "
+          f"check them with `bfcv teams {cfg.name}`")  # fmt: skip
+    return 0
+
+
+def _teams(config: str) -> int:
+    """Step 9: the owner checks the teams at every set piece, timed."""
+    from bfcv import team_review as tr
+
+    path = _config_path("teams", config)
+    if path is None:
+        return 1
+    raw = yaml.safe_load(path.read_text())
+    if "team_review" not in raw:
+        print(f"bfcv teams: {config} is not a team_review config", file=sys.stderr)
+        return 1
+    cfg = TeamReviewConfig.from_dict(path.stem, raw)
+    if not (REPO_ROOT / cfg.prelabels).is_file():
+        print(f"bfcv teams: run `bfcv run {config}` first", file=sys.stderr)
+        return 1
+    clicks = REPO_ROOT / cfg.clicks
+    left = None
+    if cfg.label_set == "role":
+        left = json.loads((REPO_ROOT / cfg.sides).read_text())
+    session = tr.ReviewSession.start(
+        pd.read_parquet(REPO_ROOT / cfg.prelabels), tr.load_session_file(clicks), cfg.labels, left
+    )
+    done = sum(s.confirmed for s in session.states.values())
+    print(f"{cfg.match}: {done} of {len(session.frames)} set-piece frames confirmed so far")
+    finished = tr.run_review_window(
+        session,
+        lambda half, frame: cv2.imread(str(REPO_ROOT / cfg.frame_image(half, frame))),
+        cfg.display,
+        lambda s: tr.save_session_file(clicks, s),
+        cfg.match,
+    )
+    done = sum(s.confirmed for s in session.states.values())
+    print(f"{cfg.match}: {done} of {len(session.frames)} confirmed -> {cfg.clicks}"
+          + ("" if finished else " (quit; run again to go on)"))  # fmt: skip
+    return 0
+
+
+def _eval_team_review(cfg: TeamReviewConfig) -> int:
+    """Step 9: the pre-labels and the checked labels against GSR, the time, the rule."""
+    from bfcv import team_review as tr
+
+    for p in (cfg.prelabels, cfg.clicks):
+        if not (REPO_ROOT / p).is_file():
+            print(f"bfcv eval: missing input: {p}", file=sys.stderr)
+            return 1
+    saved = json.loads((REPO_ROOT / cfg.clicks).read_text())
+    if not all(v["confirmed"] for v in saved["frames"].values()):
+        print("bfcv eval: not every set-piece frame is confirmed yet", file=sys.stderr)
+        return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    pre = pd.read_parquet(REPO_ROOT / cfg.prelabels)
+    gsr_parts = []
+    for half in cfg.halves:
+        frames = pre.loc[pre["half"] == half.name, "frame"].unique()
+        if len(frames):
+            labels = json.loads((match / half.gsr).read_text())
+            gsr_parts.append(soccertrack_positions.gsr_positions(
+                labels, half.name, frames, ("player", "goalkeeper")))  # fmt: skip
+            del labels
+    gsr = pd.concat(gsr_parts, ignore_index=True)
+    pc = load_config(REPO_ROOT / cfg.pipeline_config).pitch_control
+    grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
+    margin = cfg.pitch_margin_m
+    roles = gsr[["half", "frame", "track_id", "role"]]
+    rows: list[dict[str, Any]] = []
+    checked = tr.checked_labels(saved)
+    left_pre = left_checked = None
+    if cfg.label_set == "role":
+        left_pre = json.loads((REPO_ROOT / cfg.sides).read_text())
+        left_checked = {**left_pre, **saved.get("left", {})}
+    variants = {
+        "prelabels": tr.labelled_feet(pre, {}, left_pre),
+        "checked": tr.labelled_feet(pre, checked, left_checked),
+    }
+    for variant, feet in variants.items():
+        pairs = soccertrack_positions.position_pairs(feet, gsr, cfg.max_match_m, margin)
+        names = soccertrack_positions.name_teams(pairs, "swap")
+        with_role = pairs.merge(roles, on=["half", "frame", "track_id"], how="left")
+        rows.append({"check": "teams", "variant": variant, "metric": "purity",
+                     "value": soccertrack_positions.team_purity(pairs, names)})  # fmt: skip
+        for role in ("player", "goalkeeper"):
+            rows.append({"check": "teams", "variant": variant, "metric": f"purity_{role}",
+                         "value": soccertrack_positions.team_purity(
+                             with_role[with_role["role"] == role], names)})  # fmt: skip
+        control = soccertrack_positions.pitch_control_rows(feet, gsr, names, grid, pc, margin)
+        rows += [r for r in soccertrack_positions.team_score_rows({variant: np.nan},
+                                                                   {variant: control})
+                 if r["check"] == "pitch_control"]  # fmt: skip
+        if variant == "checked":
+            by_gsr = soccertrack_positions.gsr_teams(feet, pairs)
+            sides = {(str(h), i): s for h in gsr["half"].unique()
+                     for i, s in enumerate(soccertrack_positions.SIDES)}  # fmt: skip
+            ref = soccertrack_positions.pitch_control_rows(by_gsr, gsr, sides, grid, pc, margin)
+            rows += [r for r in soccertrack_positions.team_score_rows({"gsr_teams": np.nan},
+                                                                       {"gsr_teams": ref})
+                     if r["check"] == "pitch_control"]  # fmt: skip
+            missed = int((pairs["kind"] == "missed").sum())
+            rows += [
+                {"check": "boxes", "variant": "checked", "metric": "gsr_players",
+                 "value": float(len(gsr))},
+                {"check": "boxes", "variant": "checked", "metric": "gsr_players_no_box_3m",
+                 "value": float(missed)},
+            ]  # fmt: skip
+    rows += tr.time_rows(saved)
+    if cfg.match_by == "image":
+        # Step 9b: labels against GSR's image boxes, foot to foot; the pitch rows above
+        # are reported beside them.
+        image_gsr = []
+        for half in cfg.halves:
+            frames = pre.loc[pre["half"] == half.name, "frame"].unique()
+            if len(frames):
+                labels = json.loads((match / half.gsr).read_text())
+                image_gsr.append(tr.gsr_image_feet(labels, half.name, list(frames)))
+                del labels
+        image_gsr_all = pd.concat(image_gsr, ignore_index=True)
+        for variant, (given, left) in {
+            "prelabels": ({}, left_pre), "checked": (checked, left_checked),
+        }.items():  # fmt: skip
+            boxes = tr.with_labels(pre, given, left)
+            pairs = tr.image_pairs(boxes, image_gsr_all, cfg.image_max_px)
+            rows += tr.image_score_rows(pairs, variant)
+        rows += tr.image_pass_rows(rows, cfg.pass_rule)
+    else:
+        rows += tr.pass_rows(rows, cfg.pass_rule)
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    dirty = " (dirty)" if revision.dirty else ""
+    print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
+    wide = df.pivot(index=["check", "metric"], columns="variant", values="value")
+    with pd.option_context("display.width", 200, "display.max_rows", 200):
+        print(wide.to_string(float_format=lambda v: f"{v:.3f}"))
+    print(f"results: {written}")
+    return 0
+
+
 def _eval_goalkeeper_rule(cfg: GoalkeeperRuleConfig) -> int:
     """Step 6b: per match, the goalkeeper boxes of a seed run with and without the rule,
     against the MOT boxes with GSR's goalkeeper role, and the bound on the judged matches."""
@@ -6592,6 +7187,10 @@ def _eval(config: str) -> int:
         return _eval_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
     if "goalkeeper_rule" in raw:
         return _eval_goalkeeper_rule(GoalkeeperRuleConfig.from_dict(path.stem, raw))
+    if "team_feature" in raw:
+        return _eval_team_feature(TeamFeatureConfig.from_dict(path.stem, raw))
+    if "team_review" in raw:
+        return _eval_team_review(TeamReviewConfig.from_dict(path.stem, raw))
     if "soccertrack_seeds" in raw:
         print(
             f"bfcv eval: {config} writes detections; `bfcv eval` of its labels config "
@@ -6786,6 +7385,8 @@ def main(argv: list[str] | None = None) -> int:
         return _click(args.config, args.clip_id, args.frame)
     if args.command == "annotate":
         return _annotate(args.config, args.clip_id, args.frame)
+    if args.command == "teams":
+        return _teams(args.config)
     print(f"bfcv {args.command}: not implemented yet (config={args.config})", file=sys.stderr)
     return 1
 

@@ -823,6 +823,37 @@ class KeeperKit:
         return kit
 
 
+@dataclass(frozen=True)
+class KeeperFeature:
+    """Step 8, decision (c): each goal's goalkeeper picked per window by the learned team
+    feature of a ``team_feature`` config (passes 1 and 2 of ``team_feature.pick_keepers``),
+    the field teams staying HSV's.
+
+    Attributes:
+        config: the ``team_feature`` config whose final model is used.
+        sha256: the model's checksum, pinned; the run refuses another file.
+        tau: the goalkeeper threshold, pinned; it must equal the one in the model's card.
+        thirds_m: a track whose mean foot lies under the first (goal at x = 0) or from the
+            second (goal at x = 105) pitch x is a candidate for that goal.
+        refit: fit the HSV team clusters again without the goalkeeper tracks.
+    """
+
+    config: Path
+    sha256: str
+    tau: float
+    thirds_m: tuple[float, float]
+    refit: bool
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> KeeperFeature:
+        low, high = (float(v) for v in d["thirds_m"])
+        out = cls(Path(d["config"]), str(d["sha256"]), float(d["tau"]), (low, high),
+                  bool(d["refit"]))  # fmt: skip
+        if not (0 < low < high < PITCH_M[0]) or len(out.sha256) != 64 or out.tau < 0:
+            raise ValueError(f"teams.goalkeepers.by_feature: thirds, sha256 or tau: {out}")
+        return out
+
+
 def track_means(samples: Mapping[int, Sequence[np.ndarray]]) -> dict[int, np.ndarray]:
     """Track id -> (3,) mean of its valid HSV samples; tracks without one are left out."""
     out = {}
@@ -947,13 +978,15 @@ def window_samples(
     scored_frame: int,
     first_uid: int,
     feet: dict[int, list[tuple[int, float, float]]] | None = None,
+    uids_out: dict[int, np.ndarray] | None = None,
 ) -> tuple[dict[int, list[np.ndarray]], Tracks, np.ndarray, int]:
     """One window's torso HSV samples per track, and the scored frame's rows.
 
     Track ids of the window are renumbered from ``first_uid`` so they stay unique over a
     half; a row without a track (-1) is a track of its own. Only rows of
     ``player_class`` give samples. With ``feet``, each such row's foot (frame, x px,
-    y px) is appended to its track's list there (step 7).
+    y px) is appended to its track's list there (step 7). With ``uids_out``, each window
+    frame's (n,) uid per row goes there (step 8).
 
     Returns:
         samples (uid -> HSV samples in frame order), the scored frame's ``Tracks``, (n,)
@@ -972,6 +1005,8 @@ def window_samples(
                 if tid not in uid_of:
                     uid_of[tid], next_uid = next_uid, next_uid + 1
                 uids[k] = uid_of[tid]
+        if uids_out is not None:
+            uids_out[int(frame)] = uids
         xywh = thesis_xywh(tracks.detections.bbox_xyxy_px)
         boxes = tracks.detections.bbox_xyxy_px
         for k in np.flatnonzero(tracks.detections.class_id == player_class):
@@ -1011,6 +1046,8 @@ class TeamStage:
         keeper_kit: step 7: each goal's goalkeeper picked per window by kit and position
             in the run (``kit_keepers``), its side from ``defending_clusters``; None for
             no such rule.
+        keeper_feature: step 8 (c): the same with the learned feature in place of kit;
+            None for no such rule.
     """
 
     stage: str
@@ -1021,6 +1058,12 @@ class TeamStage:
     goalkeeper_model_class: int | None = None
     keeper_area: KeeperArea | None = None
     keeper_kit: KeeperKit | None = None
+    keeper_feature: KeeperFeature | None = None
+
+    @property
+    def picks_keepers(self) -> bool:
+        """Goalkeepers picked per window in the run and sided by vote (steps 7 and 8)."""
+        return self.keeper_kit is not None or self.keeper_feature is not None
 
     @classmethod
     def from_value(cls, value: Any) -> TeamStage | None:
@@ -1045,6 +1088,8 @@ class TeamStage:
             raise ValueError("teams.goalkeepers needs by_track and n_clusters 2")
         if keepers is not None and "by_kit" in keepers and set(keepers) != {"by_kit"}:
             raise ValueError("teams.goalkeepers.by_kit takes no model_class or by_position")
+        if keepers is not None and "by_feature" in keepers and set(keepers) != {"by_feature"}:
+            raise ValueError("teams.goalkeepers.by_feature takes no other rule")
         return cls(
             stage,
             Path(value["team_config"]),
@@ -1060,6 +1105,9 @@ class TeamStage:
             None
             if keepers is None or "by_kit" not in keepers
             else KeeperKit.from_dict(keepers["by_kit"]),
+            None
+            if keepers is None or "by_feature" not in keepers
+            else KeeperFeature.from_dict(keepers["by_feature"]),
         )
 
     def build(self, team: HsvKMeansConfig | Any) -> Any:
@@ -1205,8 +1253,10 @@ class PanoramaPositionsConfig:
             keys = {"arm", "purity_player_min", "purity_goalkeeper_min", "pc_grid_above_gsr_max"}
             if set(cfg.pass_rule) != keys:
                 raise ValueError(f"score.pass_rule takes exactly {sorted(keys)}")
-            if cfg.teams is None or cfg.teams.keeper_kit is None:
-                raise ValueError("score.pass_rule is step 7's: it needs teams.goalkeepers.by_kit")
+            if cfg.teams is None or not cfg.teams.picks_keepers:
+                raise ValueError(
+                    "score.pass_rule is step 7's: it needs teams.goalkeepers.by_kit or by_feature"
+                )
         if not cfg.halves or cfg.every < 1 or cfg.span < 1 or low >= high:
             raise ValueError("panorama_positions: halves, frames, timing and thirds must be set")
         if cfg.timing_arm not in ("released", "keypoints"):

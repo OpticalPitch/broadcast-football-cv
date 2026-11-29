@@ -1400,7 +1400,7 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 **Tasks:**
 
 - [x] D1: owner decisions (match and half, numbers shown, form, showing outside, the demand check): decided 2026-11-27 as proposed, the demand check's values still open
-- [ ] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner
+- [x] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner (revision 2 pages, 2026-11-29)
 - [x] D1: the demand check's values set by the owner (2026-11-27, as proposed)
 - [ ] D1: conversations held, the result written here
 
@@ -1449,6 +1449,8 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 | 11, free kick, 40:14, blue | 56% | 5, 10 | 0 v 0 | 13.65 m | 0 of 5 | 3.4 m |
 
 **A finding for the owner, from this run:** GSR's pitch positions of 132877 lie on a grid of 1.05 m in x and 0.68 m in y (105 and 100 steps over the pitch). So distances take coarse steps: two players one cell apart along x are 1.05 m apart, two cells 2.1 m. With `marked_within_m: 2.0` a defender two cells behind an attacker counts as not marked, one diagonal cell (1.25 m) as marked. The counts at the box edges move by up to a cell too. The 2.0 m stays as approved; whether to change it (for example to 2.1 m, two cells along x) is the owner's call.
+
+**Owner decision, 2026-11-29: one D1 top view on the public website.** Asked whether opticalpitch.com reflects the project, the assistant found that it promised more than the project delivers (broadcast and YouTube footage, automatic set-piece detection, first contact, target players, second balls) and proposed to scope it to what a pilot can deliver today, with one D1 top view as a labelled example. The owner agreed ("machen wir das so. punkt 4 auch aber mit klarer beschriftung. Broadcast als planned lassen"). This widens D1's showing from "the page to send" to a public page, for the top view only: set piece 03 (corner, 12:36), the video as rendered by revision 2 (header, CC BY 4.0 attribution and the line "Positions and teams: SoccerTrack v2 annotations, not our detection" burned in, no person shown, no numbers), re-encoded for the web. The caption on the site repeats the framing and links the dataset and the licence; it says the video shows the view, not the pipeline's accuracy. The panorama videos stay live only. This is not the new demo the decision of 2026-11-28 defers. The site's scope rules are in the frontend repo's `CLAUDE.md` ("Claims"); its pull request is opticalpitch-frontend #1.
 
 ## Milestones
 

@@ -726,4 +726,20 @@ Step 6b as built (2026-11-29, details the assistant's under the owner's go):
 
 - **Boxes:** `st2_gk_t2`, a `soccertrack_seeds` run of T2 exactly as `st2_seeds_t2` (as R3) on all 2,398 labelled frames of the ten matches, from 0.1.
 - **Rule and score:** new run kind `goalkeeper_rule` (`bfcv/goalkeeper_rule.py`, config `st2_gk_rule`), scored only: per match the `keypoints` arm from the released files and the keypoints, the rule on the boxes at 0.55, and goalkeeper recall and precision (class judged, IoU 0.5) with and without it against the MOT goalkeeper boxes of `derived.parquet`; the rule's picks, on a goalkeeper or not; the bound on 118578, 128057 and 132831. Every value as set; a test checks the config against them and the boxes' settings against R3's T2.
-- [ ] Step 6b: the rule, T2 on the labelled frames, numbers written here
+- [x] Step 6b: the rule, T2 on the labelled frames, numbers written here (2026-11-29: **not met**, 132831's precision 0.592; results below)
+
+**Step 6b, the result** (2026-11-29; T2's boxes on 47edab4, `mps`, 2 h 22 min for 2,398 frames; their counts on 128057 and 132831 equal `st2_seeds_t2`'s; eval once on 47edab4, `outputs/eval/st2_gk_rule__47edab498eb3.parquet`). 478 to 480 MOT goalkeeper boxes per match.
+
+| Goalkeeper, class judged, IoU 0.5 | 118578 (val) | 128057 (test) | 132831 (test) | the seven train matches |
+|---|---|---|---|---|
+| Recall without / **with** the rule | 0.992 / **0.992** | 0.515 / **0.810** | 0.885 / **0.885** | 0.944 to 1.000, unchanged but 118577 (0.944 to 0.946) |
+| Precision without / **with** the rule | 0.983 / **0.983** | 0.992 / **0.965** | 0.592 / **0.592** | 0.948 to 0.994 |
+| Rule picks (on a goalkeeper) | 0 | 154 (142) | 0 | 5 on 118577 (1), none elsewhere |
+| Bound (recall 0.80, precision 0.90) | met | met | **not met** | reported |
+
+**Step 6b is not met**, on 132831's precision, which the rule cannot touch. What it says, and what not:
+
+- **The rule does what it was written for:** on 128057 it gives back 142 of the goalkeepers T2 called referees, recall 0.515 to 0.810, at 12 wrong picks (precision 0.992 to 0.965). It fires nowhere else but 5 times on 118577 (4 wrong). 128057 reads kind to the rule, as disclosed.
+- **132831 fails the other way round.** Diagnosis after the run, nothing changed by it: of T2's 718 `goalkeeper` boxes there at 0.55, 427 lie on the two goalkeepers (green and red) and **262 on field players of the left team, who play in yellow**; 29 on no MOT box. A field kit that looks like a goalkeeper's is called goalkeeper, as on 128057 a goalkeeper in the referee's black is called referee. T2's goalkeeper class reads the kit, in both directions, on kits outside its seven train matches.
+- **Consequence:** T2's `goalkeeper` class is not a goalkeeper detector on unseen kits, with or without the rule. Its person boxes are (player recall 0.97 on test, class-blind). The chain does not use the class (goalkeepers are merged into players), so step 6a's numbers stand.
+- **Proposed next, for the owner:** take the goalkeeper role out of the detector: `player` and `goalkeeper` as one class, and the role decided where the teams are (the team stage the chain still takes from GSR), from position and team over a track, not from one box's kit. That is the team stage's entry, which M4 needs anyway. A detector trained on more kits is the other way, and needs labels from footage outside the ten matches, which there is none of now.

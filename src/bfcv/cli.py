@@ -5380,7 +5380,8 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     dirty = " (dirty)" if revision.dirty else ""
     print(f"config {cfg.name}  commit {revision.commit[:12]}{dirty}")
     print(f"{feet[['half', 'frame']].drop_duplicates().shape[0]} frames")
-    wide = df.pivot(index="metric", columns="variant", values="value")
+    # check and metric: step 7's pass rule rows reuse the teams metric names
+    wide = df.pivot(index=["check", "metric"], columns="variant", values="value")
     print(wide.to_string(float_format=lambda v: f"{v:.3f}"))
     print(f"results: {written}")
     return 0

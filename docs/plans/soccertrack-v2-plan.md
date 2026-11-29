@@ -835,6 +835,20 @@ Step 8, stage A as built (2026-11-29, details the assistant's under the owner's 
 - **Disclosed:** written after 117092's numbers were seen, so its fold reads kind now; the six other folds and 118578 less so (the change was not chosen on them). The test matches stay unused for teams. If the gate holds, the chain runs as set, with the τ of this run.
 - **If it fails again:** the step stops, and the next written decision is between the learned feature next to HSV (option (c)) and leaving the learned team stage.
 
-- [ ] Step 8, decision (b): stage A again, numbers written here
+- [x] Step 8, decision (b): stage A again, numbers written here (2026-11-29: **gate not met again**, field purity; results below)
+
+**Step 8, decision (b), the result** (2026-11-29; run on ac5e6e1, clean tree, `mps`, about 3 min per model; the crops identical to the first run, checksum `6e79f6aa0422`; eval on ac5e6e1, `outputs/eval/st2_team_feature_b__ac5e6e169a93.parquet`; final model `weights/teams/st2_team_feature_b.pt`). HSV's numbers are the first run's (same tracks).
+
+| learned, first run / **(b)** (HSV) | 117092 | 117093 | 118575 | 118576 | 118577 | 128058 | 132877 | mean of the seven | 118578 (val) |
+|---|---|---|---|---|---|---|---|---|---|
+| Field purity | 0.694 / **0.743** (0.880) | 0.933 / **0.907** (0.916) | 0.998 / **0.999** (0.997) | 0.982 / **0.948** (0.964) | 0.985 / **0.985** (0.985) | 1.000 / **0.999** (0.996) | 0.979 / **0.979** (0.976) | 0.939 / **0.937** (0.959) | 0.999 / **0.995** (0.984) |
+| Goalkeeper AUC | 0.894 / **0.958** (0.997) | 1.000 / **1.000** (0.867) | 0.999 / **1.000** (0.989) | 1.000 / **1.000** (0.984) | 0.980 / **0.979** (0.886) | 1.000 / **1.000** (0.966) | 0.998 / **1.000** (0.934) | 0.982 / **0.991** (0.946) | 1.000 / **1.000** (0.914) |
+| Goalkeeper F1 at τ | 0.688 / **0.904** | 0.995 / **0.995** | 0.990 / **0.995** | 0.939 / **0.939** | 0.865 / **0.859** | 1.000 / **1.000** | 0.979 / **0.962** | 0.922 / **0.951** | 1.000 / **1.000** |
+
+- **τ = 0.16** (mean goalkeeper F1 over the folds 0.951), no longer the grid's lowest value.
+- **The gate is not met again**, on field purity: 0.937 against HSV's 0.959. The change helped 117092 (0.694 to 0.743, still far under HSV's 0.880) and cost 117093 (0.933 to 0.907) and 118576 (0.982 to 0.948), both now under HSV.
+- **The goalkeeper half got better and holds everywhere but on 117092's AUC:** mean AUC 0.991 against HSV's 0.946, F1 at τ 0.86 to 1.00 on every held-out match (117092 0.69 to 0.90), 1.000 on 118578.
+- **What it says:** on MOT boxes, track colour already splits the two field teams about as well as anything here (HSV 0.88 to 1.00); the learned feature does not beat it there across cameras. Where the learned feature is clearly better is the goalkeeper, the very part step 7 failed on (its picks found 24% to 29% of the goalkeepers).
+- **By the rule set, the step stops here.** The next written decision is between the learned feature next to HSV (option (c)) and leaving the learned team stage, as set for this case.
 - [ ] Step 8: the chain on 118578 and 117093, numbers written here
 - [ ] Step 8: judged once on 128057 and 132831

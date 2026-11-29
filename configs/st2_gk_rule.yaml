@@ -1,0 +1,30 @@
+# Step 6b (docs/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-28 as
+# proposed, "passt so"): the goalkeeper by a rule on T2's boxes. Where T2 finds no
+# goalkeeper in a half of the pitch, its referee box in that half's penalty area nearest
+# the goal line becomes the goalkeeper. Scored only, against the MOT boxes with GSR's
+# goalkeeper role on every labelled frame of st2_labels (all ten matches).
+#
+#   uv run --group rfdetr --inexact bfcv run st2_gk_t2   # T2's boxes first
+#   uv run bfcv eval st2_gk_rule
+#
+# Disclosed: the goalkeeper in the referee's colour was seen on 128057 (step 5b) before
+# the rule was written, so 128057 reads kind to the rule. The train matches are reported,
+# not judged (T2 trained on 500 of their frames).
+goalkeeper_rule:
+  labels_config: configs/st2_labels.yaml
+  detections: outputs/st2_gk_t2/detections.parquet
+  keypoints: raw/{match}_keypoints.json  # relative to the match folder
+  smoothing: 1.0  # the keypoints arm, as steps 2 to 4 and 6a
+  keeper_class: goalkeeper
+  referee_class: referee
+  score: 0.55  # T2's person threshold of R3, fixed on val
+  area:  # the penalty area of the Laws of the Game, as step 3e
+    depth_m: 16.5
+    width_m: 40.32
+    behind_m: 2  # as the scores' pitch margin
+  match_iou: 0.5
+  bound:  # with the rule, on each of these matches
+    matches: ["118578", "128057", "132831"]
+    recall_min: 0.80
+    precision_min: 0.90
+  results_dir: outputs/eval

@@ -115,6 +115,7 @@ from bfcv.eval.results import (
     write_results,
     write_run_card,
 )
+from bfcv.goalkeeper_rule import GoalkeeperRuleConfig
 from bfcv.heldout import HELDOUT, STANDARD, HeldoutConfig, combine, read_part, write_part
 from bfcv.interfaces import (
     Detections,
@@ -503,6 +504,13 @@ def _run(config: str) -> int:
         return _run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
     if "panorama_demo" in raw:
         return _run_panorama_demo(PanoramaDemoConfig.from_dict(path.stem, raw))
+    if "goalkeeper_rule" in raw:
+        print(
+            f"bfcv run: {path.stem} is scored only: run the soccertrack_seeds config of its "
+            f"detections first, then `bfcv eval {path.stem}`",
+            file=sys.stderr,
+        )
+        return 1
     if "soccertrack_seeds" in raw:
         return _run_soccertrack_seeds(SeedDetectionConfig.from_dict(path.stem, raw))
     if "soccertrack_dataset" in raw:
@@ -6141,6 +6149,64 @@ def _pilot_seeds(
     return refs, moved
 
 
+def _eval_goalkeeper_rule(cfg: GoalkeeperRuleConfig) -> int:
+    """Step 6b: per match, the goalkeeper boxes of a seed run with and without the rule,
+    against the MOT boxes with GSR's goalkeeper role, and the bound on the judged matches."""
+    from bfcv import goalkeeper_rule
+
+    labels_path = REPO_ROOT / cfg.labels_config
+    labels = SoccerTrackLabelsConfig.from_dict(
+        labels_path.stem, yaml.safe_load(labels_path.read_text())
+    )
+    for path in (labels.derived, cfg.detections):
+        if not (REPO_ROOT / path).is_file():
+            print(f"bfcv eval: missing input: {path}", file=sys.stderr)
+            return 1
+    derived = pd.read_parquet(REPO_ROOT / labels.derived)
+    found = pd.read_parquet(REPO_ROOT / cfg.detections)
+    missing = sorted(set(derived["image"]) - set(found["image"]))
+    if missing:
+        print(f"bfcv eval: {len(missing)} labelled frames have no detections in "
+              f"{cfg.detections}, first {missing[0]}", file=sys.stderr)  # fmt: skip
+        return 1
+    try:
+        root = video_root(REPO_ROOT / ".env")
+    except RuntimeError as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    unknown = sorted(set(cfg.judged) - {m.name for m in labels.matches})
+    if unknown:
+        print(f"bfcv eval: judged matches {unknown} are not in {labels.name}", file=sys.stderr)
+        return 1
+    rows: list[dict[str, Any]] = []
+    for m in labels.matches:
+        folder = root / m.match_dir
+        arms = soccertrack_positions.calibration_arms(
+            folder / m.intrinsics,
+            folder / m.homography,
+            folder / cfg.keypoints.format(match=m.name),
+            cfg.smoothing,
+        )
+        truth = derived[derived["match"] == m.name]
+        own = found[found["match"].astype(str) == m.name]
+        picked = goalkeeper_rule.keepers(own, arms["keypoints"], cfg)
+        rows += goalkeeper_rule.match_rows(m.name, truth, picked, cfg)
+    rows += goalkeeper_rule.bound_rows(rows, cfg)
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    wide = df[df["check"] == "goalkeeper"].pivot(index="metric", columns="variant", values="value")
+    with pd.option_context("display.width", 200):
+        print(wide.to_string(float_format=lambda v: f"{v:.3f}"))
+    bound = df[df["check"] == "bound"].set_index("variant")["value"]
+    print(
+        f"bound (recall >= {cfg.recall_min}, precision >= {cfg.precision_min} with the rule): "
+        + ", ".join(f"{k} {'met' if v else 'not met'}" for k, v in bound.items())
+    )
+    print(f"wrote: {written}")
+    return 0
+
+
 def _write_pilot(
     cfg: SoccerTrackLabelsConfig,
     pilot: soccertrack_labels.Pilot,
@@ -6420,6 +6486,8 @@ def _eval(config: str) -> int:
         return 1
     if "soccertrack_labels" in raw:
         return _eval_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
+    if "goalkeeper_rule" in raw:
+        return _eval_goalkeeper_rule(GoalkeeperRuleConfig.from_dict(path.stem, raw))
     if "soccertrack_seeds" in raw:
         print(
             f"bfcv eval: {config} writes detections; `bfcv eval` of its labels config "

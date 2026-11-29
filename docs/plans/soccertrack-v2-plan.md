@@ -915,7 +915,7 @@ Step 9 as built (2026-11-29, details the assistant's under the owner's go):
 - **`bfcv teams <config>`:** the event frame as two stacked parts (left and right, 64 px overlap, cut to the boxes' rows), each 1800 px wide; a click on a box cycles A, B, GK_A, GK_B, referee, other; Enter or space confirms and moves on, b goes back, h sets which colour is the home team for the half, q saves and quits (resumable), w writes. Seconds count while a frame is on screen. Checked labels go to `data/clicks/st2_review_<match>.json`, saved after every confirmed frame.
 - **`bfcv eval`:** only once every frame is confirmed. Pre-labels and checked labels scored the same way (players matched to GSR within 3 m on the `keypoints` arm, clusters named per half by the better of the two namings, purity per role, Pitch Control against GSR's own over the grid and each box), the same boxes with GSR's teams as the reference, GSR players without a box within 3 m, seconds and net changes per kind, the pass rule.
 
-- [ ] Step 9: built; pre-labels written for 128057 and 132831
+- [x] Step 9: built; pre-labels written for 128057 and 132831 (2026-11-29, on 47d5e81, clean tree, about 15 min per match on `mps`: 128057 22 free kicks, 618 boxes; 132831 15 set pieces (9 free kicks, 6 corners), 608 boxes; the corner clock check held)
 - [ ] Step 9: checked by the owner, scored, numbers written here
 - [ ] Step 8: the chain on 118578 and 117093 (as first set; now decision (c)'s boxes above)
 - [ ] Step 8: judged once on 128057 and 132831 (as first set; now decision (c)'s boxes above)

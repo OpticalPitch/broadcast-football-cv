@@ -4972,6 +4972,8 @@ def _arm_feet(
             on = soccertrack_positions.goalkeepers_by_position(
                 on, cfg.teams.keeper_area, cfg.margin_m
             )
+        if cfg.teams is not None and cfg.teams.keeper_kit is not None:
+            on = on.assign(keeper=on["goalkeeper"].to_numpy(bool))  # picked in the run
         out[arm] = on
     return out
 
@@ -5042,11 +5044,20 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     if cfg.teams is not None and not by_gsr:
         assigner = _panorama_team_stage(cfg.teams, cfg.pipeline_config)
     parts = []
+    teams_card: dict[str, Any] = {}
+    kit = cfg.teams is not None and cfg.teams.keeper_kit is not None
     start = time.perf_counter()
     for half in cfg.halves:
         if cfg.teams is not None and cfg.teams.by_track is not None:
             parts += _panorama_track_teams(
-                cfg, match / half.video, half.name, frames_of[half.name], last_of[half.name], tiled
+                cfg,
+                match / half.video,
+                half.name,
+                frames_of[half.name],
+                last_of[half.name],
+                tiled,
+                arms["keypoints"] if kit else None,
+                teams_card if kit else None,
             )
             print(f"  teams by track {half.name}: {len(frames_of[half.name])} windows", flush=True)
             continue
@@ -5066,6 +5077,8 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     seconds = time.perf_counter() - start
     feet = pd.concat(parts, ignore_index=True)
     feet.to_parquet(REPO_ROOT / cfg.feet, index=False)
+    if kit:  # step 7: what the goalkeeper rule chose, per half (the keypoints arm's pitch)
+        (REPO_ROOT / cfg.teams_card).write_text(json.dumps(teams_card, indent=2))
     n_frames = sum(len(f) for f in frames_of.values())
     print(f"{n_frames} frames, {len(feet)} boxes in {seconds:.0f} s on {cfg.device}", flush=True)
     timing_feet = _arm_feet(cfg, {cfg.timing_arm: arms[cfg.timing_arm]}, feet)
@@ -5113,10 +5126,15 @@ def _panorama_track_teams(
     frames: list[int],
     last_frame: int,
     tiled: TiledDetector,
+    to_pitch: Callable[[np.ndarray], np.ndarray] | None = None,
+    card: dict[str, Any] | None = None,
 ) -> list[pd.DataFrame]:
     """Step 3c: the tiled boxes of each scored frame with the team of their track, tracked
     over a window around the frame and clustered once per half on the tracks' mean torso
-    HSV. Frames are decoded once, in order; one window is held at a time."""
+    HSV. Frames are decoded once, in order; one window is held at a time. Step 7
+    (``goalkeepers.by_kit``): each goal's goalkeeper picked per window by kit and
+    position on the pitch (``to_pitch``), the clusters fitted again without them, and
+    the defending cluster of each goal by vote; what it chose goes into ``card``."""
     assert cfg.teams is not None and cfg.teams.by_track is not None
     assert cfg.teams.team_config is not None
     by = cfg.teams.by_track
@@ -5134,6 +5152,9 @@ def _panorama_track_teams(
     if len(owner) != sum(len(ws) for ws in windows.values()):
         raise ValueError("teams.by_track: the windows of two scored frames overlap")
     samples: dict[int, list[np.ndarray]] = {}
+    kit = cfg.teams.keeper_kit
+    feet: dict[int, list[tuple[int, float, float]]] | None = {} if kit is not None else None
+    window_uids: dict[int, range] = {}
     scored: dict[int, tuple[Tracks, np.ndarray]] = {}
     buffer: dict[int, Any] = {}
     next_uid = 0
@@ -5146,13 +5167,57 @@ def _panorama_track_teams(
             continue
         tracker.reset()
         tracked = [(w, tracker.update(buffer[w], w)) for w in windows[f]]
+        first = next_uid
         own, rows, uids, next_uid = soccertrack_positions.window_samples(
-            tracked, buffer, team.crop, cfg.player_class, f, next_uid
+            tracked, buffer, team.crop, cfg.player_class, f, next_uid, feet
         )
+        window_uids[f] = range(first, next_uid)
         samples |= own
         scored[f] = (rows, uids)
         buffer.clear()
-    _, label_map = fit_global_kmeans(samples, kmeans)
+    centroids, label_map = fit_global_kmeans(samples, kmeans)
+    picked: dict[int, dict[int, int]] = {}
+    defender: dict[int, int] = {}
+    if kit is not None:
+        assert to_pitch is not None and feet is not None
+        means = soccertrack_positions.track_means(samples)
+        on_pitch = []
+        mean_x: dict[int, float] = {}
+        for uid, points in feet.items():
+            arr = np.asarray(points, dtype=np.float64)
+            xy = to_pitch(arr[:, 1:3])
+            mean_x[uid] = float(np.nanmean(xy[:, 0]))
+            on_pitch.append(pd.DataFrame({"uid": uid, "frame": arr[:, 0].astype(np.int64),
+                                          "x_m": xy[:, 0]}))  # fmt: skip
+        in_window = {f: {u: mean_x[u] for u in window_uids[f] if u in mean_x} for f in frames}
+        picked, threshold = soccertrack_positions.kit_keepers(
+            means, centroids, label_map, in_window, kit
+        )
+        keeper_uids = {u for goals in picked.values() for u in goals.values()}
+        if kit.refit and keeper_uids:
+            centroids, label_map = fit_global_kmeans(
+                {u: v for u, v in samples.items() if u not in keeper_uids}, kmeans
+            )
+        outfield = (
+            pd.concat(on_pitch, ignore_index=True)
+            if on_pitch
+            else pd.DataFrame(columns=["uid", "frame", "x_m"])
+        )
+        outfield = outfield[~outfield["uid"].isin(keeper_uids)]
+        outfield = outfield.assign(team=[label_map.get(int(u), -1) for u in outfield["uid"]])
+        vote = soccertrack_positions.defending_clusters(outfield)
+        defender = vote["defender"]
+        if card is not None:
+            card[half] = {
+                "colour_threshold": threshold,
+                "windows_with_keeper": {
+                    str(g): sum(g in v for v in picked.values()) for g in (0, 1)
+                },
+                "windows": len(frames),
+                "defender": {str(g): c for g, c in defender.items()},
+                "vote_share": {str(g): v for g, v in vote["share"].items()},
+                "votes_consistent": vote["consistent"],
+            }
     keeper = soccertrack_positions.GOALKEEPER_CLASS
     labels_of, field_x, field_team, keeper_x = {}, [], [], []
     for f in frames:
@@ -5166,6 +5231,15 @@ def _panorama_track_teams(
         field_x.append(foot_x[players])
         field_team.append(labels_of[f][players])
         keeper_x.append(foot_x[rows.detections.class_id == keeper])
+    kit_keeper: dict[int, np.ndarray] = {}
+    for f in frames:
+        uids = scored[f][1]
+        is_kit = np.zeros(len(uids), dtype=bool)
+        for goal, uid in picked.get(f, {}).items():
+            hit = uids == uid
+            is_kit |= hit
+            labels_of[f][hit] = defender.get(goal, -1)
+        kit_keeper[f] = is_kit
     if cfg.teams.goalkeeper_model_class is not None:
         keeper_team = soccertrack_positions.goalkeeper_clusters(
             np.concatenate(field_x), np.concatenate(field_team), np.concatenate(keeper_x), width
@@ -5178,8 +5252,8 @@ def _panorama_track_teams(
     parts = []
     for f in frames:
         d = scored[f][0].detections
-        is_keeper = d.class_id == keeper
-        class_id = np.where(is_keeper, cfg.player_class, d.class_id)
+        is_keeper = (d.class_id == keeper) | kit_keeper[f]
+        class_id = np.where(d.class_id == keeper, cfg.player_class, d.class_id)
         parts.append(
             soccertrack_positions.foot_rows(
                 half, f, d.bbox_xyxy_px, d.score, class_id, labels_of[f], is_keeper
@@ -5267,10 +5341,39 @@ def _eval_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
                 rows.append(
                     {"check": "teams", "variant": arm, "metric": f"purity_{role}", "value": value}
                 )
-            if cfg.teams.keeper_area is not None:
+            if cfg.teams.keeper_area is not None or cfg.teams.keeper_kit is not None:
                 rows += soccertrack_positions.keeper_score_rows(
                     arm, arm_feet[arm], pairs[arm], roles
                 )
+        if cfg.teams.keeper_kit is not None:
+            # Step 7: the defender vote against GSR, and Pitch Control from the same boxes
+            # with GSR's teams (what right teams give), next to the stage's.
+            if not (REPO_ROOT / cfg.teams_card).is_file():
+                print(f"bfcv eval: missing input: {cfg.teams_card}", file=sys.stderr)
+                return 1
+            card = json.loads((REPO_ROOT / cfg.teams_card).read_text())
+            sides = {
+                (str(h), i): s for h in card for i, s in enumerate(soccertrack_positions.SIDES)
+            }
+            for arm in arms:
+                names = soccertrack_positions.name_teams(pairs[arm], cfg.teams.naming)
+                for half, v in soccertrack_positions.defender_right(card, scored, names).items():
+                    rows.append({"check": "teams", "variant": arm,
+                                 "metric": f"defender_right_{half}", "value": v})  # fmt: skip
+                by_gsr_teams = soccertrack_positions.gsr_teams(arm_feet[arm], pairs[arm])
+                reference = soccertrack_positions.pitch_control_rows(
+                    by_gsr_teams, scored, sides, grid, pc, cfg.margin_m
+                )
+                ref = f"{arm}_gsr_teams"
+                rows += [
+                    r
+                    for r in soccertrack_positions.team_score_rows(
+                        {ref: float("nan")}, {ref: reference}
+                    )
+                    if r["check"] == "pitch_control"
+                ]
+            if cfg.pass_rule is not None:
+                rows += soccertrack_positions.kit_pass_rows(rows, cfg.pass_rule)
     revision = git_revision(REPO_ROOT)
     df = results_table(rows, cfg.name, revision)
     written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)

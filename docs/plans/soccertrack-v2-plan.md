@@ -763,5 +763,26 @@ Step 7 as built (2026-11-29, details the assistant's under the owner's go):
 - **In the run** (`_panorama_track_teams`, `soccertrack_positions.kit_keepers`, `defending_clusters`): the tracks' feet go to the pitch by the `keypoints` arm (also for scoring `released`: the goalkeeper and the vote are chosen once, on step 4's arm); the colour threshold is the 95th percentile over every track of the half with a cluster, the goalkeeper candidates included (a few among hundreds). If both goals' votes name the same cluster, the goal with the clearer majority keeps it and the other takes the other cluster; `teams_card.json` records the threshold, the windows with a goalkeeper per goal, the votes and whether they agreed.
 - **In the eval:** goalkeepers picked and their precision and recall against GSR's roles (step 3e's rows); `defender_right_<half>`, the voted defender of the goal at x = 0 against the side whose GSR goalkeeper stands nearer it; Pitch Control from the same boxes with GSR's teams as variant `<arm>_gsr_teams`, the reference of the pass rule; the pass rule rows on `keypoints`.
 - **Run time, corrected:** the draft's 30 min per match was wrong: 21 detector frames per scored frame at about 3 s each on `mps` (step 6a: 137 frames in 415 s) is about 2.4 h per match, about 5 h for the two development matches and 5 h for the test.
-- [ ] Step 7: built; run on 117093 and 118578, numbers written here
-- [ ] Step 7: judged once on 128057 and 132831, numbers written here
+- [x] Step 7: built; run on 117093 and 118578, numbers written here (2026-11-29: **fails on both development matches; stopped before the test matches**, results below)
+
+**Step 7 on the development matches, the result** (2026-11-29; runs on 769d223, `mps`, 72 min per match, not the corrected 2.4 h; evals on 10b86c3, `outputs/eval/st2_teams_t2_{117093,118578}__10b86c334a39.parquet`; the first eval of 117093 on 769d223 wrote its table and then failed printing it, step 7's pass rule rows sharing metric names with the teams rows, fixed in 10b86c3, numbers unchanged). 137 and 140 frames.
+
+| `keypoints` arm (`released`) | 117093 (train) | 118578 (val) | Bound |
+|---|---|---|---|
+| Field players right | 0.838 (0.901) | **0.907** (0.911) | at least 0.90 |
+| Goalkeepers right | 0.335 (0.449) | 0.435 (0.512) | at least 0.85 |
+| Goalkeepers picked: precision, recall | 0.954, 0.288 | 0.879, 0.238 | |
+| Defender vote right, 1st / 2nd half | 1 / 0 | 1 / 0 | |
+| Pitch Control over the grid, median | 0.375 | 0.268 | |
+| the same boxes with GSR's teams | 0.097 | 0.108 | |
+| above GSR's teams | 0.278 | 0.159 | at most 0.05 |
+| over the left / right box, median | 0.706 / 0.285 | 0.171 / 0.461 | |
+
+**Step 7 fails on both development matches**, so by the rule set it stops here: the test matches were not run and stay unused by it.
+
+- **The goalkeeper by kit is precise but rare:** 88 to 95% of the picks are goalkeepers, but they cover 24 to 29% of the goalkeeper frames; per half a goal gets a pick in 13 to 25 of about 70 windows on one side and 48 to 59 on the other. The goalkeepers' torso colour lies within the spread of the field tracks often enough that the 95th percentile keeps them out.
+- **The defender vote fails because of that,** right in every first half and wrong in every second half on both matches, and the two goals' votes never agreed (in all four halves both goals voted the same cluster; the tie rule decided). Read after the run on the scored frames: the deepest box at a goal that the rule did not pick is a GSR goalkeeper in 30% to 90% of the frames (per goal and half) and otherwise often a person matched to no player (off the pitch, an official). So the vote mostly measured which kit the unpicked goalkeepers resemble, the failure of step 3e moved into the vote.
+- **Field players are where step 3d had them:** 0.84 to 0.91, T2 leaving the referees out moved little. Colour of torso crops per track holds about 0.9 on this rig and no more.
+- **What it says:** rules on colour clusters do not give the teams or the goalkeepers on this camera, with S2's boxes (steps 3 to 3e) or with T2's (step 7). The chain's teams stay GSR's.
+- **Proposed next, for the owner, as the step had set for this case:** a learned team signal: an embedding of torso crops trained on the seven train matches with GSR's sides as pairs (same team or not within a frame), clustered per match, so it learns to separate kits rather than the kits themselves; the goalkeeper then as the track far from both clusters in that embedding, and the vote taken only after the goalkeepers are out. Its own entry, values the owner's; developed on train and val, judged once on the test matches, which are still unused for teams.
+- [ ] Step 7: judged once on 128057 and 132831 (not run: stopped on the development matches)

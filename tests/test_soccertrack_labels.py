@@ -191,11 +191,15 @@ def _gsr_json(frames: range) -> dict[str, Any]:
 
 
 def _write_video(path: Path, n_frames: int, size: tuple[int, int]) -> None:
-    """Frame i has brightness 3 * i + 10."""
+    """Frame i has brightness 4 * i + 10 (at most 246 for 60 frames).
+
+    Four levels apart, read back as luma: the MJPG decoder of the Linux OpenCV wheel tints
+    neutral grey (B and R about 2 low, luma 1 low after the JPEG write), which at three
+    levels apart and the mean over channels read frame 8 as 7 on CI."""
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, size)
     assert writer.isOpened()
     for i in range(n_frames):
-        writer.write(np.full((size[1], size[0], 3), 3 * i + 10, dtype=np.uint8))
+        writer.write(np.full((size[1], size[0], 3), 4 * i + 10, dtype=np.uint8))
     writer.release()
 
 
@@ -265,7 +269,8 @@ def test_run_writes_the_a6_layout_and_eval_its_checks(
     assert sorted(frames["frame_idx"].unique()) == [4, 9, 14, 19, 24, 29, 34, 39]
     train = frames[frames["split"] == "train"].iloc[1]
     image = cv2.imread(str(out / "train" / train["image"]))
-    assert round((image.mean() - 10) / 3) == train["frame_idx"] - 1  # video frame 9 is index 8
+    luma = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).mean()
+    assert round((luma - 10) / 4) == train["frame_idx"] - 1  # video frame 9 is index 8
     manifest = json.loads((out / "manifest.json").read_text())
     assert manifest["dataset_sha256"] is None and manifest["split_frozen"] is False
     coco = json.loads((out / "prelabels" / "valid.json").read_text())

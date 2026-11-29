@@ -235,3 +235,28 @@ def test_train_model_runs_one_epoch_on_cpu() -> None:
     net = tf.train_model(np.stack(crops), pd.DataFrame(table), cfg, log=lambda _: None)
     z = tf.embed(net, np.stack(crops), cfg)
     assert z.shape == (12, 64) and np.allclose(np.linalg.norm(z, axis=1), 1, atol=1e-5)
+
+
+def _cfg_b() -> tf.TeamFeatureConfig:
+    raw = yaml.safe_load((ROOT / "configs/st2_team_feature_b.yaml").read_text())
+    return tf.TeamFeatureConfig.from_dict("st2_team_feature_b", raw)
+
+
+def test_config_b_differs_from_the_first_only_in_the_augmentation_and_paths() -> None:
+    a, b = _cfg(), _cfg_b()
+    assert b.augment.saturation == (0.2, 1.4) and b.augment.value == (0.4, 1.4)
+    assert (b.augment.low_res_p, b.augment.low_res_min) == (0.5, 0.6)
+    assert replace(b, name=a.name, augment=a.augment, weights=a.weights, out_dir=a.out_dir) == a
+    assert b.out_dir != a.out_dir and b.weights != a.weights
+
+
+def test_first_config_keeps_its_settings_without_the_low_res_key() -> None:
+    assert "low_res_p" not in _cfg().settings()["augment"]
+    assert _cfg_b().settings()["augment"]["low_res_p"] == 0.5
+
+
+def test_shrink_keeps_the_size_and_loses_detail() -> None:
+    view = np.zeros((64, 32, 3), np.uint8)
+    view[::2] = 255  # stripes one pixel high
+    out = tf.shrink(view, 0.5)
+    assert out.shape == view.shape and out.std() < view.std() / 2

@@ -828,5 +828,13 @@ Step 8, stage A as built (2026-11-29, details the assistant's under the owner's 
 - **The gate is not met**, on field purity: 0.939 against HSV's 0.959. The goalkeeper half holds (0.982 against 0.946). Both are carried by one match: on 117092 the learned feature falls to 0.694 (HSV 0.880) and its goalkeeper AUC to 0.894 (HSV 0.997). On each of the other six held-out matches the learned feature is at least HSV's on field purity (0.933 to 1.000 against 0.916 to 0.997) and above it on the goalkeepers (0.980 to 1.000 against 0.867 to 0.989); on 118578 it gives 0.999 and 1.000.
 - **Read after the run, nothing changed by it:** 117092 is the match reported apart since step 0 (3840 by 1906, a floodlit night match stitched from two cameras, calibration error three times 117093's). Its boxes are the smallest (41 px median against 44 to 51 px) and its kits are dark and pale with little colour (torso saturation 49 and 19 against 63 to 158 on the others, value 93 and 146). The six matches the model learned from have none of that; HSV separates the two kits by brightness. So the held-out estimate says the feature does not carry to a camera and light it has not seen. That bears on 132831, the other test match of another geometry (3840 by 1504).
 - **By the rule set, the step stops here:** the chain was not run; 118578 and the test matches stay unused by it. A written decision says what changes.
+
+**Decision (b), owner 2026-11-29 ("b"), written before the rerun:** one change, then stage A again on all seven held-out train matches with the same gate, τ fixed the same way; everything else as set. Config `st2_team_feature_b` (`st2_team_feature` stays as run, the record of the failed gate):
+
+- **The change:** the augmentation covers a darker camera with paler kits and smaller boxes. Per batch, saturation scaled from 0.2 (was 0.6) to 1.4 and value from 0.4 (was 0.6) to 1.4; per crop, with probability 0.5, the box shrunk by a factor from 0.6 to 1 and grown back to 64 by 32 (a box of about 28 to 46 px where the train boxes are 44 to 51 px at the median). A test checks that the config differs from `st2_team_feature` in nothing else.
+- **Disclosed:** written after 117092's numbers were seen, so its fold reads kind now; the six other folds and 118578 less so (the change was not chosen on them). The test matches stay unused for teams. If the gate holds, the chain runs as set, with the τ of this run.
+- **If it fails again:** the step stops, and the next written decision is between the learned feature next to HSV (option (c)) and leaving the learned team stage.
+
+- [ ] Step 8, decision (b): stage A again, numbers written here
 - [ ] Step 8: the chain on 118578 and 117093, numbers written here
 - [ ] Step 8: judged once on 128057 and 132831

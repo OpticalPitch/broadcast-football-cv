@@ -61,6 +61,9 @@ class Augment:
         shift: the box moved by up to this share of its width and height, per crop.
         scale: the box scaled by up to this share, per crop.
         blur_p, blur_sigma: probability and sigma of a 3 by 3 Gaussian blur, per crop.
+        low_res_p, low_res_min: probability, per crop, of a smaller box: the view shrunk
+            by a factor from ``low_res_min`` to 1 and grown back (step 8, decision (b));
+            0 for none, which draws nothing from the generator.
     """
 
     hue: bool
@@ -71,6 +74,8 @@ class Augment:
     scale: float
     blur_p: float
     blur_sigma: float
+    low_res_p: float = 0.0
+    low_res_min: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -178,6 +183,8 @@ class TeamFeatureConfig:
                 scale=float(aug["scale"]),
                 blur_p=float(aug["blur"]["p"]),
                 blur_sigma=float(aug["blur"]["sigma"]),
+                low_res_p=float(aug.get("low_res", {}).get("p", 0.0)),
+                low_res_min=float(aug.get("low_res", {}).get("min_scale", 1.0)),
             ),
             train=TrainParams(
                 batch_frames=int(tr["batch_frames"]),
@@ -208,6 +215,9 @@ class TeamFeatureConfig:
             raise ValueError("team_feature: crop sizes, channels and dim > 0, context >= 1")
         if cfg.train.batch_frames < 1 or cfg.train.epochs < 1 or cfg.train.temperature <= 0:
             raise ValueError("team_feature.train: batch_frames, epochs >= 1, temperature > 0")
+        a = cfg.augment
+        if not (0 <= a.low_res_p <= 1 and 0 < a.low_res_min <= 1):
+            raise ValueError("team_feature.augment.low_res: p in [0, 1], min_scale in (0, 1]")
         if cfg.stage_a.window_frames < 1 or not cfg.stage_a.taus.size:
             raise ValueError("team_feature.stage_a: window_frames >= 1 and a tau grid")
         return cfg
@@ -243,6 +253,9 @@ class TeamFeatureConfig:
         out = asdict(self)
         for k in ("name", "weights", "out_dir", "results_dir"):
             out.pop(k)
+        if self.augment.low_res_p == 0:  # configs from before the key keep their settings
+            for k in ("low_res_p", "low_res_min"):
+                out["augment"].pop(k)
         return json.loads(json.dumps(out, default=str))
 
 
@@ -359,8 +372,20 @@ def augment_batch(
         )
         if rng.random() < aug.blur_p:
             view = cv2.GaussianBlur(view, (3, 3), aug.blur_sigma)
+        if aug.low_res_p > 0 and rng.random() < aug.low_res_p:
+            view = shrink(view, float(rng.uniform(aug.low_res_min, 1.0)))
         out.append(view)
     return np.stack(out)
+
+
+def shrink(view: NDArray[np.uint8], factor: float) -> NDArray[np.uint8]:
+    """The view at ``factor`` of its size and back, as a box that many times smaller
+    would look after the resize to the network's input."""
+    h, w = view.shape[:2]
+    small = cv2.resize(
+        view, (max(1, round(w * factor)), max(1, round(h * factor))), interpolation=cv2.INTER_AREA
+    )
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
 def to_tensor(views: NDArray[np.uint8]) -> torch.Tensor:

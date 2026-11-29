@@ -1,0 +1,51 @@
+# Step 8, decision (b) of 2026-11-29 (docs/plans/soccertrack-v2-plan.md): stage A again
+# on all seven held-out train matches with the same gate, st2_team_feature value for value
+# but the augmentation: saturation and value scaled further down per batch, and smaller
+# boxes per crop, for a camera and light the train matches lack (117092 failed the gate in
+# st2_team_feature). Written after 117092's numbers were seen: its fold reads kind.
+#
+#   uv run bfcv run st2_team_feature_b
+#   uv run bfcv eval st2_team_feature_b
+#
+# SoccerTrack v2 is CC BY 4.0 (docs/licensing.md), consent scope UNVERIFIED; no
+# pretrained weights. The test matches 128057 and 132831 are not read.
+team_feature:
+  labels_config: configs/st2_labels.yaml
+  dataset_config: configs/st2_dataset.yaml  # its two referee cleaning rules, as for R3
+  referee_pilots: [pilot, pilot_tracks, ref_117092, ref_118576, ref_118577, ref_128058, ref_132877]
+  train_matches: ["117092", "117093", "118575", "118576", "118577", "128058", "132877"]
+  report_matches: ["118578"]  # val: scored once with the model trained on all seven
+  crop:
+    height_px: 64  # the whole box: shirt, shorts and socks
+    width_px: 32
+    context: 1.25  # cut 1.25 times the box, for the shift and scale of the augmentation
+  model:
+    channels: [32, 64, 128, 128]  # 4 conv blocks, about 0.25 M parameters
+    dim: 64
+  augment:
+    hue: true  # one hue rotation per batch, full circle
+    saturation: [0.2, 1.4]  # one scale per batch; (b): from 0.2, was 0.6
+    value: [0.4, 1.4]  # one scale per batch; (b): from 0.4, was 0.6
+    flip: 0.5  # per crop
+    shift: 0.1  # per crop, share of the box
+    scale: 0.1  # per crop
+    blur: {p: 0.3, sigma: 0.6}  # per crop, 3 by 3
+    low_res: {p: 0.5, min_scale: 0.6}  # (b): per crop, the box shrunk to 0.6 to 1 and back
+  train:
+    batch_frames: 8  # frames of one match per batch
+    temperature: 0.1  # SupCon
+    epochs: 40  # the last epoch is the model
+    lr: 0.001  # AdamW, cosine schedule
+    weight_decay: 0.0001
+    seed: 42
+    device: mps
+  stage_a:
+    window_frames: 5  # a track: one MOT track over 5 labelled frames (4 s)
+    thirds_m: [35, 70]  # the goal's third, as step 7
+    keypoints: raw/{match}_keypoints.json  # the keypoints arm for the feet, as step 7
+    smoothing: 1.0
+    tau_grid: {start: 0.01, stop: 1.0, step: 0.01}  # cosine distance
+    team_config: configs/thesis_baseline.yaml  # torso band and KMeans of the HSV reference
+  weights: weights/teams/st2_team_feature_b.pt  # card st2_team_feature_b.json next to it
+  out_dir: outputs/st2_team_feature_b
+  results_dir: outputs/eval

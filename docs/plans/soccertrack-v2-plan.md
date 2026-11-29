@@ -954,7 +954,26 @@ Step 9b as built (2026-11-29, details the assistant's under the owner's go):
 - **Window:** a third status line names every label ("A, B: the two teams as the pre-labels split them", "GK: a goalkeeper of either team (its team: the one defending that goal)", "referee: a match official", "other: anyone not playing"); the top line says which team defends the left goal in the half, `l` switches it. Step 9's configs keep their labels and the `h` key.
 - **Eval:** a `GK` takes the team that defends the goal it stands nearer to (x under 52.5 m: the left one, by the box's `keypoints` foot). Labels are matched to GSR's image boxes (foot to foot, one to one, within 25 px) for field purity (teams named per half by the better of the two namings over the field players), goalkeeper role recall and precision and goalkeeper team; Pitch Control and step 9's pitch-matched rows stay beside them. Step 9's eval rerun after the change gives its table unchanged (every row, difference 0).
 
-- [ ] Step 9b: built; pre-labels written for 118578 and 118577
-- [ ] Step 9b: checked by the owner, scored, numbers written here
+- [x] Step 9b: built; pre-labels written for 118578 and 118577 (2026-11-29, on da0e916, clean tree, about 15 min per match: 20 and 16 free kicks)
+- [x] Step 9b: checked by the owner, scored, numbers written here (2026-11-29: **not met on either match**, on field purity and goalkeeper precision; results below)
+
+**Step 9b, the result** (2026-11-29; the owner did the test frame of 118578, the assistant checked the file, then both matches; evals on da0e916 with the tree clean, `outputs/eval/st2_review_{118578,118577}__da0e916a0456.parquet`; an editor settings file was set aside for the evals). Labels matched to GSR's image boxes within 25 px, as set.
+
+| Checked labels | 118578 (20 free kicks, night) | 118577 (16 free kicks) | Bound |
+|---|---|---|---|
+| Seconds per set-piece frame, median (total) | **14.6** (7.6 min) | **13.3** (3.9 min) | at most 20: met |
+| Boxes changed (net) | 20 (9 referee to other, 4 to GK, 2 B to A, ...) | 15 (8 B to other, 5 B to GK, 2 referee to other) | |
+| Field purity, pre-labels / **checked** | 0.949 / **0.956** | 0.955 / **0.958** | at least 0.98: **not met** |
+| Goalkeeper team | **1.000** | **1.000** | at least 0.98: met |
+| Goalkeeper role: recall, precision | **1.000**, 0.947 | 0.864, 0.950 | at least 0.98: **not met** |
+| Pitch Control over the grid, median: checked / same boxes with GSR's teams | 0.050 / 0.104 | 0.046 / 0.063 | at most +0.01: met |
+| GSR players with no box within 3 m | 94 of 440 | 41 of 352 | |
+
+**Step 9b is not met on either match**: field purity is about 0.96 against 0.98 on both, goalkeeper precision 0.95 on both (one wrong GK label per match), and on 118577 three of 22 GSR goalkeepers were not marked (recall 0.86). What it says, and what not, read after the eval (scripts outside the repo, nothing changed):
+
+- **The fix of step 9 worked.** With the goalkeeper as a role and its team from the side setting, every goalkeeper marked as one has the right team (1.000 on both matches, against 0.54 in step 9), and Pitch Control from the checked teams is as close to GSR's as with GSR's own teams on the same boxes, closer in fact, since the reference drops boxes GSR does not match.
+- **The check is fast:** 13 to 15 s per set piece, 4 to 8 min per match, net 15 to 20 boxes changed, mostly bystanders and officials set to `other` and goalkeepers marked.
+- **The last 4% of field purity are partly the reference.** GSR's image boxes are projected from its tracking positions, which have their own error (step 4: about 2.5 m in the middle of 117093). Tightening the match does not raise purity (118578: 0.959 at 5 px, 0.941 at 10 px, 0.956 at 25 px). Crops of the field players labelled against GSR's side within 10 px: on 118578 all 7 look labelled right by kit, with GSR's projected foot of an opponent landing on them; on 118577 at least 2 of 8 look like labels left wrong (a red player marked with the beige team's letter, one the other way), the rest like the 118578 cases. So the check leaves a few errors, and GSR at crowded set pieces is not a reference good to 0.98.
+- **What it does not say:** whether the checked teams are right to 0.98; the reference cannot tell. A reference for that would be the owner's labels checked a second time by another person, which is not in hand.
 - [ ] Step 8: the chain on 118578 and 117093 (as first set; now decision (c)'s boxes above)
 - [ ] Step 8: judged once on 128057 and 132831 (as first set; now decision (c)'s boxes above)

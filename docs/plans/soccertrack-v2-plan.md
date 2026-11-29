@@ -916,6 +916,24 @@ Step 9 as built (2026-11-29, details the assistant's under the owner's go):
 - **`bfcv eval`:** only once every frame is confirmed. Pre-labels and checked labels scored the same way (players matched to GSR within 3 m on the `keypoints` arm, clusters named per half by the better of the two namings, purity per role, Pitch Control against GSR's own over the grid and each box), the same boxes with GSR's teams as the reference, GSR players without a box within 3 m, seconds and net changes per kind, the pass rule.
 
 - [x] Step 9: built; pre-labels written for 128057 and 132831 (2026-11-29, on 47d5e81, clean tree, about 15 min per match on `mps`: 128057 22 free kicks, 618 boxes; 132831 15 set pieces (9 free kicks, 6 corners), 608 boxes; the corner clock check held)
-- [ ] Step 9: checked by the owner, scored, numbers written here
+- [x] Step 9: checked by the owner, scored, numbers written here (2026-11-29: **not met on either match**; results below)
+
+**Step 9, the result** (2026-11-29; the owner checked both matches the same afternoon; evals on fb2a8ad, `outputs/eval/st2_review_{128057,132831}__fb2a8ad66583.parquet`). Players matched to GSR within 3 m on the `keypoints` arm, as set.
+
+| | 128057 (22 free kicks) | 132831 (9 free kicks, 6 corners) | Bound |
+|---|---|---|---|
+| Seconds per set-piece frame, median (total) | **19.3** (11.4 min) | 29.8 (7.7 min) | at most 20 |
+| Boxes changed (net) | 67: 32 referee to other, 19 referee to goalkeeper, 12 goalkeeper side | 64: 43 to other, 9 to goalkeeper, 8 to referee | |
+| Field players right, pre-labels / **checked** | 0.931 / **0.931** | 0.767 / **0.761** | at least 0.98 |
+| Goalkeepers right, pre-labels / **checked** | 0.957 / **0.538** | 0.789 / **0.842** | at least 0.98 |
+| Pitch Control over the grid, median: checked / same boxes with GSR's teams | 0.254 / 0.065 (+0.189) | 0.081 / 0.134 (-0.053) | at most +0.01 |
+| GSR players with no box within 3 m | 41 of 484 | 102 of 330 | |
+
+**Step 9 is not met on either match.** Only 128057's time holds. What it says, and what not, read after the eval (scripts outside the repo, nothing changed):
+
+- **The goalkeeper column measures an instruction I left out, not the check.** The tool and the run-through never said that GK_A means the goalkeeper of team A. The owner marked the goalkeeper at the left goal GK_A and the one at the right goal GK_B in every frame of 128057 (39 of 39). The side of every goalkeeper is then right in one half and wrong in the other, hence 0.54; and on 128057 the goalkeeper on the wrong side is why Pitch Control after the check is worse than before (0.254 against 0.096). As a role, the check worked: goalkeepers marked as goalkeepers rose from 50% to 89% (128057) and from 56% to 85% (132831), at a precision of 0.96 to 1.00 (matched in image pixels to GSR's boxes).
+- **The field players were hardly changed, and stay at 0.93 and 0.76 against GSR.** One or two A and B swaps per match. Matched in image pixels instead of on the pitch (GSR's image boxes, foot to foot, within 25 px) they read 0.92 and 0.85, so the pitch matching costs part of 132831's number (its `keypoints` arm is the worse one, step 6a) but not all of it. Crops of the disagreements (label against GSR's side, matched within 10 px: 18 of 144 on 128057, 11 of 63 on 132831) show both kinds by eye: a few look like labels left wrong, others like a box matched to a neighbour in a crowd. Whether the check missed errors or GSR's sides disagree with what is visible was not settled.
+- **Much of the gap is not teams at all:** on 132831 31% of GSR's players have no box within 3 m (crowded corners, the worse calibration). The step has no lever on that, by design.
+- **What holds:** an analyst's check of one frame per set piece takes about 20 to 30 seconds, 8 to 11 minutes for a match's set pieces with these pre-labels; it removes the referee and bystander boxes and finds the goalkeepers. That is the number for the D1 conversations.
 - [ ] Step 8: the chain on 118578 and 117093 (as first set; now decision (c)'s boxes above)
 - [ ] Step 8: judged once on 128057 and 132831 (as first set; now decision (c)'s boxes above)

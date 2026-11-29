@@ -1,0 +1,19 @@
+# Step 6b (docs/plans/soccertrack-v2-plan.md; owner 2026-11-28, "passt so", after 6a): T2
+# exactly as round R3 runs it (as st2_seeds_t2) on every labelled frame of st2_labels, all
+# ten matches, for the goalkeeper rule (st2_gk_rule). Needs the rfdetr group:
+#
+#   uv run --group rfdetr --inexact bfcv run st2_gk_t2
+#
+# Resumes per match (outputs/st2_gk_t2/parts/). `bfcv eval` refuses it; st2_gk_rule scores.
+soccertrack_seeds:
+  labels_config: configs/st2_labels.yaml
+  weights:  # under RFDETR_WEIGHTS_DIR; T2 of R3 (st2_train_rfdetr_medium), as st2_r3 pins it
+    file: st2_train_rfdetr_medium.pth
+    sha256: 9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154
+  resolution: 1120  # as R3
+  class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}  # rfdetr's 0-based ids, as R3
+  agnostic_nms_iou: 0.7  # person classes merged across within a tile, as R3
+  device: mps  # seeds need no bit-exact rerun
+  tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}  # as R3 and A5 step 1
+  score_floor: 0.1  # boxes kept from here; the rule's threshold picks from them
+  out_dir: outputs/st2_gk_t2

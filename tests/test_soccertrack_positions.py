@@ -745,7 +745,9 @@ def test_teams_from_gsr_give_each_matched_box_its_players_side() -> None:
     assert gsr_teams(feet, pairs)["team"].tolist() == [0, 1, -1]
 
 
-def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables() -> None:
+def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     from bfcv.soccertrack_positions import TeamStage
 
     raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
@@ -756,6 +758,181 @@ def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
     cfg = PanoramaPositionsConfig.from_dict("st2_teams_gsr", raw)
     assert cfg.teams is not None and cfg.teams.stage == "gsr"
-    assert cli._run_panorama_positions(cfg) == 1  # refused before anything is read
+    # A gsr config runs only into an empty out_dir: on step 3d's tables it is scored only.
+    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    (tmp_path / cfg.feet).parent.mkdir(parents=True)
+    (tmp_path / cfg.feet).touch()
+    assert cli._run_panorama_positions(cfg) == 1
+    assert "holds tables already" in capsys.readouterr().err
+    (tmp_path / cfg.feet).unlink()
+    monkeypatch.setenv("VIDEO_LOCAL_DIR", str(tmp_path / "nowhere"))
+    cli._run_panorama_positions(cfg)  # goes on to the match (missing here)
+    assert "holds tables already" not in capsys.readouterr().err
     with pytest.raises(ValueError, match="no other key"):
         TeamStage.from_value({"stage": "gsr", "n_clusters": 2})
+
+
+def test_the_chain_arms_differ_only_by_the_detector() -> None:
+    """Step 6a: per test match, the T2 and S2 configs are the same but for the pipeline
+    config and the out_dir; the T2 pipeline is S2's but for its weights and paths."""
+    for match in ("128057", "132831"):
+        t2 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_chain_t2_{match}.yaml").read_text())
+        s2 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_chain_s2_{match}.yaml").read_text())
+        assert t2["panorama_positions"].pop("pipeline_config") == "configs/st2_pipeline_t2.yaml"
+        assert s2["panorama_positions"].pop("pipeline_config") == "configs/l1_rfdetr_medium_a6.yaml"
+        assert t2["panorama_positions"].pop("out_dir") != s2["panorama_positions"].pop("out_dir")
+        assert t2 == s2
+        assert "gsr_fit" not in t2["panorama_positions"]["calibration"]
+    new = yaml.safe_load((REPO_ROOT / "configs" / "st2_pipeline_t2.yaml").read_text())
+    old = yaml.safe_load((REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text())
+    r3 = yaml.safe_load((REPO_ROOT / "configs" / "st2_r3.yaml").read_text())["panorama_round"]
+    assert new["detector"].pop("weights") == r3["systems"]["T2"]["weights"]
+    old["detector"].pop("weights")
+    for cfg in (new, old):
+        cfg.pop("outputs")
+        cfg["pitch_control"].pop("track")
+    assert new == old
+
+
+def _kit() -> Any:
+    from bfcv.soccertrack_positions import KeeperKit
+
+    return KeeperKit((35.0, 70.0), 95.0, True)
+
+
+def test_step_7_picks_the_goalkeeper_by_kit_in_its_third() -> None:
+    from bfcv.soccertrack_positions import kit_keepers
+
+    centroids = np.array([[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]])
+    # 200 field tracks near their centres (as many as a half has), two in neither kit.
+    means = {u: np.array([float(u % 5), 0.0, 0.0]) for u in range(100)}
+    means |= {u: np.array([100.0 - u % 5, 0.0, 0.0]) for u in range(100, 200)}
+    means[500] = np.array([50.0, 80.0, 0.0])
+    means[501] = np.array([50.0, 80.0, 0.0])
+    labels = {u: int(u >= 100) for u in range(200)} | {500: 0, 501: 1}
+    windows = {
+        10: {1: 10.0, 101: 20.0, 500: 3.0, 501: 50.0},  # 500 in the left third; 501 mid-pitch
+        20: {2: 80.0, 501: 101.0, 3: 2.0},  # 501 in the right third; only kit 0 in the left
+    }
+    picked, threshold = kit_keepers(means, centroids, labels, windows, _kit())
+    assert picked == {10: {0: 500}, 20: {1: 501}}
+    assert 0 < threshold < 10
+    none, at = kit_keepers(means, centroids[:1], labels, windows, _kit())
+    assert none == {} and np.isnan(at)  # one cluster: no team to tell a goalkeeper from
+
+
+def test_step_7_the_deepest_outfield_player_votes_for_the_defender() -> None:
+    from bfcv.soccertrack_positions import defending_clusters
+
+    rows = pd.DataFrame(
+        {
+            "frame": [1, 1, 1, 2, 2, 2, 3, 3],
+            "x_m": [5.0, 50.0, 100.0, 10.0, 60.0, 90.0, 20.0, 80.0],
+            "team": [1, 0, 0, 1, 1, 0, 0, 0],
+        }
+    )
+    vote = defending_clusters(rows)
+    # Goal 0: frames vote 1, 1, 0; goal 1: 0, 0, 0.
+    assert vote["defender"] == {0: 1, 1: 0} and vote["consistent"]
+    assert vote["share"] == {0: pytest.approx(2 / 3), 1: 1.0}
+    same = defending_clusters(rows.assign(team=0))
+    assert same["defender"] == {0: 0, 1: 1} and not same["consistent"]
+    assert defending_clusters(rows.assign(team=-1))["defender"] == {}
+
+
+def test_step_7_defender_check_and_pass_rule() -> None:
+    from bfcv.soccertrack_positions import defender_right, kit_pass_rows
+
+    gsr = pd.DataFrame(
+        {
+            "half": ["1st"] * 4,
+            "role": ["goalkeeper", "goalkeeper", "player", "goalkeeper"],
+            "side": ["right", "left", "left", "right"],
+            "x_m": [100.0, 3.0, 2.0, 98.0],
+        }
+    )
+    card = {"1st": {"defender": {"0": 1, "1": 0}}, "2nd": {"defender": {}}}
+    right = defender_right(card, gsr, {("1st", 1): "left", ("1st", 0): "right"})
+    assert right["1st"] == 1.0 and np.isnan(right["2nd"])
+    assert defender_right(card, gsr, {("1st", 1): "right"})["1st"] == 0.0
+    rule = {"arm": "keypoints", "purity_player_min": 0.9, "purity_goalkeeper_min": 0.85,
+            "pc_grid_above_gsr_max": 0.05}  # fmt: skip
+    rows = [
+        {"check": "teams", "variant": "keypoints", "metric": "purity_player", "value": 0.93},
+        {"check": "teams", "variant": "keypoints", "metric": "purity_goalkeeper", "value": 0.9},
+        {"check": "pitch_control", "variant": "keypoints", "metric": "pc_mae_grid_median",
+         "value": 0.12},
+        {"check": "pitch_control", "variant": "keypoints_gsr_teams",
+         "metric": "pc_mae_grid_median", "value": 0.08},
+    ]  # fmt: skip
+    out = {r["metric"]: r["value"] for r in kit_pass_rows(rows, rule)}
+    assert out["met"] == 1.0 and out["pc_grid_above_gsr"] == pytest.approx(0.04)
+    rows[2]["value"] = 0.14
+    assert {r["metric"]: r["value"] for r in kit_pass_rows(rows, rule)}["met"] == 0.0
+    assert {r["metric"]: r["value"] for r in kit_pass_rows(rows[:1], rule)}["met"] == 0.0
+
+
+def test_the_step_7_configs_differ_only_by_match() -> None:
+    from bfcv.soccertrack_positions import TeamStage
+
+    t2 = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_t2_128057.yaml").read_text())
+    cfg = PanoramaPositionsConfig.from_dict("st2_teams_t2_128057", t2)
+    assert cfg.teams is not None and cfg.teams.keeper_kit == _kit()
+    assert cfg.teams.n_clusters == 2 and cfg.teams.goalkeeper_model_class is None
+    assert cfg.pipeline_config == Path("configs/st2_pipeline_t2.yaml")
+    assert cfg.pass_rule == {
+        "arm": "keypoints",
+        "purity_player_min": 0.9,
+        "purity_goalkeeper_min": 0.85,
+        "pc_grid_above_gsr_max": 0.05,
+    }
+    chain = yaml.safe_load((REPO_ROOT / "configs" / "st2_chain_t2_128057.yaml").read_text())
+    for key in (
+        "halves",
+        "frames",
+        "calibration",
+        "timing",
+        "pipeline_config",
+        "tiles",
+        "player_class",
+        "match_dir",
+    ):
+        assert t2["panorama_positions"][key] == chain["panorama_positions"][key], key
+    gk = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    ours, theirs = t2["panorama_positions"]["teams"], gk["panorama_positions"]["teams"]
+    assert {k: v for k, v in ours.items() if k != "goalkeepers"} == {
+        k: v for k, v in theirs.items() if k != "goalkeepers"}  # fmt: skip
+    for match in ("117093", "118578", "132831"):
+        other = yaml.safe_load((REPO_ROOT / "configs" / f"st2_teams_t2_{match}.yaml").read_text())
+        assert other["panorama_positions"]["teams"] == ours
+        assert other["score"] == t2["score"]
+    with pytest.raises(ValueError, match="no model_class"):
+        TeamStage.from_value(ours | {"goalkeepers": {"by_kit": ours["goalkeepers"]["by_kit"],
+                                                     "model_class": 1}})  # fmt: skip
+
+
+def test_step_7_writes_teams_and_its_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_tracking_bytetrack import _Boxes, _InnerStub
+
+    from bfcv.tracking import ByteTrackTracker
+
+    raw = _synthetic_match(tmp_path, monkeypatch)
+    (tmp_path / "configs" / "thesis_baseline.yaml").write_text(
+        (REPO_ROOT / "configs" / "thesis_baseline.yaml").read_text()
+    )
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_t2_128057.yaml").read_text())
+    raw["panorama_positions"]["teams"] = shipped["panorama_positions"]["teams"] | {
+        "by_track": {"half_window": 4, "step": 2, "frame_rate": 5}
+    }
+    monkeypatch.setattr(
+        cli,
+        "ByteTrackTracker",
+        lambda d, c: ByteTrackTracker(d, c, new_tracker=_InnerStub, new_detections=_Boxes),
+    )
+    cfg = PanoramaPositionsConfig.from_dict("st2_kit", raw)
+    assert cli._run_panorama_positions(cfg) == 1  # the timing, as above
+    card = json.loads((tmp_path / "out" / "st2" / "teams_card.json").read_text())
+    assert set(card) == {"1st", "2nd"}
+    assert {"colour_threshold", "defender", "vote_share", "votes_consistent"} <= set(card["1st"])
+    feet = pd.read_parquet(tmp_path / "out" / "st2" / "feet.parquet")
+    assert "goalkeeper" in feet.columns

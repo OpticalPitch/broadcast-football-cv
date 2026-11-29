@@ -1,0 +1,49 @@
+# Step 9 (docs/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-29 as
+# proposed, "passt so"): teams checked by a person at every set piece of test match 128057.
+# Pre-labels per event frame: T2's boxes, field teams by HSV per track over the frame plus
+# and minus 50 frames (step 7's track stage), goalkeepers per box by step 8's learned
+# feature, T2's referees apart. GSR is not shown in the tool.
+#
+#   uv run --group rfdetr bfcv run st2_review_128057    # pre-labels and frames
+#   uv run bfcv teams st2_review_128057                 # the owner checks, timed
+#   uv run bfcv eval st2_review_128057
+#
+# 128057 has no 8-class file, so no corners: free kicks only.
+# SoccerTrack v2 is CC BY 4.0 (docs/licensing.md), consent scope UNVERIFIED.
+team_review:
+  match: "128057"
+  match_dir: soccertrack_v2/128057  # under VIDEO_LOCAL_DIR
+  halves:
+    - {name: 1st, video: 128057_panorama_1st_half.mp4, gsr: 128057_1st.json}
+    - {name: 2nd, video: 128057_panorama_2nd_half.mp4, gsr: 128057_2nd.json}
+  events: 128057_12_class_events.json  # FREE KICK with its frame and team
+  kinds: [free_kick]
+  calibration:  # the keypoints arm, as steps 6a to 8; rvecs/tvecs never loaded
+    intrinsics: raw/128057_camera_intrinsics.npz
+    homography: raw/128057_homography.npy
+    keypoints: raw/128057_keypoints.json
+    smoothing: 1.0
+  pipeline_config: configs/st2_pipeline_t2.yaml  # T2, as steps 6a to 8
+  tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}
+  device: mps
+  player_class: 0  # goalkeepers merged into players
+  referee_class: 2
+  by_track: {half_window: 50, step: 5, frame_rate: 5}  # step 3c's windows
+  team_config: configs/thesis_baseline.yaml  # torso band and KMeans (k set to 2)
+  goalkeepers:  # step 8's learned feature, per box on the event frame
+    config: configs/st2_team_feature_b.yaml
+    sha256: 43f079b5f28700cd3509ab2e38742d2aa6112b0ca3d715cf4f60fb040a769321
+    tau: 0.16
+    thirds_m: [35, 70]
+  pitch_margin_m: 2  # a player box with its foot farther off the pitch is "other"
+  display: {width_px: 1800, overlap_px: 64, margin_px: 40}
+  clicks: data/clicks/st2_review_128057.json
+  out_dir: outputs/st2_review_128057
+
+score:
+  max_match_m: 3
+  results_dir: outputs/eval
+  pass_rule:  # owner 2026-11-29, on each test match
+    seconds_median_max: 20  # per set-piece frame
+    purity_min: 0.98  # field players and goalkeepers, after the check
+    pc_grid_above_gsr_max: 0.01  # Pitch Control over the grid, median, above GSR's teams

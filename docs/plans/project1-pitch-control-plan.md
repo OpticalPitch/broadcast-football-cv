@@ -1400,7 +1400,7 @@ Decided by the repo owner on 2026-11-25, after the Hudl note above and a reading
 **Tasks:**
 
 - [x] D1: owner decisions (match and half, numbers shown, form, showing outside, the demand check): decided 2026-11-27 as proposed, the demand check's values still open
-- [ ] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner
+- [x] D1: built and run on the decided match (done 2026-11-27, results above), looked at by the owner (revision 2 pages, 2026-11-29)
 - [x] D1: the demand check's values set by the owner (2026-11-27, as proposed)
 - [ ] D1: conversations held, the result written here
 

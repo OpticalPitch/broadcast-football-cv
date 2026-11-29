@@ -718,6 +718,55 @@ def gsr_teams(feet: pd.DataFrame, pairs: pd.DataFrame) -> pd.DataFrame:
     return feet.assign(team=team)
 
 
+def defender_right(
+    card: Mapping[str, Any], gsr: pd.DataFrame, names: Mapping[tuple[str, int], str]
+) -> dict[str, float]:
+    """Step 7: per half, 1 if the cluster voted defender of the goal at x = 0 is named
+    the side whose GSR goalkeeper stands nearer that goal on average, else 0; NaN without
+    both GSR goalkeepers or a vote."""
+    out = {}
+    keepers = gsr[gsr["role"] == "goalkeeper"]
+    for half, info in card.items():
+        by_side = keepers[keepers["half"] == half].groupby("side")["x_m"].mean()
+        voted = info.get("defender", {}).get("0")
+        if len(by_side) != 2 or voted is None:
+            out[half] = float("nan")
+            continue
+        out[half] = float(names.get((half, int(voted))) == by_side.idxmin())
+    return out
+
+
+def kit_pass_rows(
+    rows: Sequence[Mapping[str, Any]], rule: Mapping[str, Any]
+) -> list[dict[str, object]]:
+    """Step 7's pass rule on one arm: field and goalkeeper purity, and Pitch Control over
+    the grid (median) at most ``pc_grid_above_gsr_max`` above the same boxes with GSR's
+    teams. A missing number is not met."""
+    arm = str(rule["arm"])
+    value = {(r["check"], r["variant"], r["metric"]): float(r["value"]) for r in rows}
+    nan = float("nan")
+    player = value.get(("teams", arm, "purity_player"), nan)
+    keeper = value.get(("teams", arm, "purity_goalkeeper"), nan)
+    above = value.get(("pitch_control", arm, "pc_mae_grid_median"), nan) - value.get(
+        ("pitch_control", f"{arm}_gsr_teams", "pc_mae_grid_median"), nan
+    )
+    lines = [
+        ("purity_player", player, player >= float(rule["purity_player_min"]) - 1e-9),
+        ("purity_goalkeeper", keeper, keeper >= float(rule["purity_goalkeeper_min"]) - 1e-9),
+        ("pc_grid_above_gsr", above, above <= float(rule["pc_grid_above_gsr_max"]) + 1e-9),
+    ]
+    out: list[dict[str, object]] = []
+    for metric, v, ok in lines:
+        out += [
+            {"check": "pass_rule", "variant": arm, "metric": metric, "value": v},
+            {"check": "pass_rule", "variant": arm, "metric": f"{metric}_met",
+             "value": float(bool(ok) and not np.isnan(v))},
+        ]  # fmt: skip
+    met = all(r["value"] == 1.0 for r in out if str(r["metric"]).endswith("_met"))
+    out.append({"check": "pass_rule", "variant": arm, "metric": "met", "value": float(met)})
+    return out
+
+
 def keeper_score_rows(
     arm: str, feet: pd.DataFrame, pairs: pd.DataFrame, roles: pd.DataFrame
 ) -> list[dict[str, object]]:
@@ -744,6 +793,123 @@ def keeper_score_rows(
         "keeper_recall": float(hit[is_keeper].mean()) if is_keeper.any() else float("nan"),
     }
     return [{"check": "teams", "variant": arm, "metric": m, "value": v} for m, v in values.items()]
+
+
+@dataclass(frozen=True)
+class KeeperKit:
+    """Step 7: each goal's goalkeeper picked per window by kit and position.
+
+    Attributes:
+        thirds_m: a track whose mean foot lies under the first (goal at x = 0) or from the
+            second (goal at x = 105) pitch x is a candidate for that goal.
+        percentile: the candidate farthest in colour from both team centres is the
+            goalkeeper if that distance exceeds this percentile of the field tracks'
+            distances to their own centre in the half.
+        refit: fit the team clusters again without the goalkeeper tracks.
+    """
+
+    thirds_m: tuple[float, float]
+    percentile: float
+    refit: bool
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> KeeperKit:
+        low, high = (float(v) for v in d["thirds_m"])
+        kit = cls((low, high), float(d["percentile"]), bool(d["refit"]))
+        if not (0 < low < high < PITCH_M[0] and 0 < kit.percentile < 100):
+            raise ValueError(
+                f"teams.goalkeepers.by_kit: thirds within the pitch, percentile in (0, 100): {kit}"
+            )
+        return kit
+
+
+def track_means(samples: Mapping[int, Sequence[np.ndarray]]) -> dict[int, np.ndarray]:
+    """Track id -> (3,) mean of its valid HSV samples; tracks without one are left out."""
+    out = {}
+    for uid, rows in samples.items():
+        stacked = np.asarray(rows, dtype=np.float64).reshape(-1, 3)
+        valid = ~np.isnan(stacked).any(axis=1)
+        if valid.any():
+            out[int(uid)] = stacked[valid].mean(axis=0)
+    return out
+
+
+def kit_keepers(
+    means: Mapping[int, np.ndarray],
+    centroids: np.ndarray,
+    labels: Mapping[int, int],
+    windows: Mapping[int, Mapping[int, float]],
+    kit: KeeperKit,
+) -> tuple[dict[int, dict[int, int]], float]:
+    """Step 7: per window and goal, the goalkeeper track by kit and position.
+
+    Args:
+        means: track id -> mean HSV.
+        centroids: (2, 3) team centres of the half.
+        labels: track id -> team cluster of the half's fit.
+        windows: scored frame -> {track id: mean foot pitch x of the track in the window}.
+        kit: the rule's values.
+
+    Returns:
+        scored frame -> {goal (0 at x = 0, 1 at x = 105): track id}, and the colour
+        threshold (the field tracks' percentile); a goal without a pick is absent.
+    """
+    own = [
+        float(np.linalg.norm(means[u] - centroids[c]))
+        for u, c in labels.items()
+        if u in means and 0 <= c < len(centroids)
+    ]
+    if len(centroids) < 2 or not own:
+        return {}, float("nan")
+    threshold = float(np.percentile(own, kit.percentile))
+    picked: dict[int, dict[int, int]] = {}
+    for frame, xs in windows.items():
+        for goal in (0, 1):
+            cand = [
+                u
+                for u, x in xs.items()
+                if u in means and (x < kit.thirds_m[0] if goal == 0 else x >= kit.thirds_m[1])
+            ]
+            if not cand:
+                continue
+            far = [float(np.linalg.norm(centroids - means[u], axis=1).min()) for u in cand]
+            best = int(np.argmax(far))
+            if far[best] > threshold:
+                picked.setdefault(frame, {})[goal] = cand[best]
+    return picked, threshold
+
+
+def defending_clusters(rows: pd.DataFrame) -> dict[str, Any]:
+    """Step 7: which cluster defends which goal in a half, by vote.
+
+    In every frame the outfield box nearest each goal line votes for its cluster as that
+    goal's defender; the majority decides. If both goals come out the same cluster, the
+    goal with the clearer majority keeps it and the other goal takes the other cluster.
+
+    Args:
+        rows: ``frame``, ``x_m`` (pitch x) and ``team`` (0 or 1; other rows are left
+            out) of the outfield boxes of a half.
+
+    Returns:
+        ``defender`` ({goal: cluster}), the vote shares per goal and whether the two
+        votes agreed (``consistent``); ``defender`` is empty without votes.
+    """
+    known = rows[rows["team"].isin([0, 1])]
+    votes: dict[int, np.ndarray] = {0: np.zeros(2), 1: np.zeros(2)}
+    for _, g in known.groupby("frame", sort=False):
+        x = g["x_m"].to_numpy(float)
+        team = g["team"].to_numpy(np.int64)
+        votes[0][team[int(np.argmin(x))]] += 1
+        votes[1][team[int(np.argmax(x))]] += 1
+    if votes[0].sum() == 0:
+        return {"defender": {}, "share": {}, "consistent": False}
+    share = {g: float(v.max() / v.sum()) for g, v in votes.items()}
+    choice = {g: int(np.argmax(v)) for g, v in votes.items()}
+    consistent = choice[0] != choice[1]
+    if not consistent:
+        keep = 0 if share[0] >= share[1] else 1
+        choice[1 - keep] = 1 - choice[keep]
+    return {"defender": choice, "share": share, "consistent": consistent}
 
 
 @dataclass(frozen=True)
@@ -780,12 +946,14 @@ def window_samples(
     player_class: int,
     scored_frame: int,
     first_uid: int,
+    feet: dict[int, list[tuple[int, float, float]]] | None = None,
 ) -> tuple[dict[int, list[np.ndarray]], Tracks, np.ndarray, int]:
     """One window's torso HSV samples per track, and the scored frame's rows.
 
     Track ids of the window are renumbered from ``first_uid`` so they stay unique over a
     half; a row without a track (-1) is a track of its own. Only rows of
-    ``player_class`` give samples.
+    ``player_class`` give samples. With ``feet``, each such row's foot (frame, x px,
+    y px) is appended to its track's list there (step 7).
 
     Returns:
         samples (uid -> HSV samples in frame order), the scored frame's ``Tracks``, (n,)
@@ -805,10 +973,14 @@ def window_samples(
                     uid_of[tid], next_uid = next_uid, next_uid + 1
                 uids[k] = uid_of[tid]
         xywh = thesis_xywh(tracks.detections.bbox_xyxy_px)
+        boxes = tracks.detections.bbox_xyxy_px
         for k in np.flatnonzero(tracks.detections.class_id == player_class):
             hsv = jersey_hsv(images[frame], xywh[k], crop)
             if not np.isnan(hsv).any():
                 samples.setdefault(int(uids[k]), []).append(hsv)
+            if feet is not None:
+                foot = (int(frame), float((boxes[k, 0] + boxes[k, 2]) / 2), float(boxes[k, 3]))
+                feet.setdefault(int(uids[k]), []).append(foot)
         if frame == scored_frame:
             scored = (tracks, uids)
     if scored is None:
@@ -836,6 +1008,9 @@ class TeamStage:
             given a cluster by ``goalkeeper_clusters``; None merges it into players.
         keeper_area: step 3e: each goal's goalkeeper picked by position on the pitch
             (``goalkeepers_by_position``) before scoring; None for no such rule.
+        keeper_kit: step 7: each goal's goalkeeper picked per window by kit and position
+            in the run (``kit_keepers``), its side from ``defending_clusters``; None for
+            no such rule.
     """
 
     stage: str
@@ -845,6 +1020,7 @@ class TeamStage:
     n_clusters: int | None = None
     goalkeeper_model_class: int | None = None
     keeper_area: KeeperArea | None = None
+    keeper_kit: KeeperKit | None = None
 
     @classmethod
     def from_value(cls, value: Any) -> TeamStage | None:
@@ -867,6 +1043,8 @@ class TeamStage:
         n_clusters = value.get("n_clusters")
         if keepers is not None and (by_track is None or n_clusters != 2):
             raise ValueError("teams.goalkeepers needs by_track and n_clusters 2")
+        if keepers is not None and "by_kit" in keepers and set(keepers) != {"by_kit"}:
+            raise ValueError("teams.goalkeepers.by_kit takes no model_class or by_position")
         return cls(
             stage,
             Path(value["team_config"]),
@@ -879,6 +1057,9 @@ class TeamStage:
             None
             if keepers is None or "by_position" not in keepers
             else KeeperArea.from_dict(keepers["by_position"]),
+            None
+            if keepers is None or "by_kit" not in keepers
+            else KeeperKit.from_dict(keepers["by_kit"]),
         )
 
     def build(self, team: HsvKMeansConfig | Any) -> Any:
@@ -954,6 +1135,8 @@ class PanoramaPositionsConfig:
         gsr_fit: step 2b's arm, or None.
         teams: steps 3 and 3b: the team stage of the detections (``TeamStage``); with it,
             team purity and Pitch Control by the model of ``pipeline_config``.
+        pass_rule: step 7 (``score.pass_rule``): ``arm``, ``purity_player_min``,
+            ``purity_goalkeeper_min``, ``pc_grid_above_gsr_max``; None for none.
     """
 
     name: str
@@ -981,6 +1164,7 @@ class PanoramaPositionsConfig:
     results_dir: Path
     gsr_fit: GsrFit | None = None
     teams: TeamStage | None = None
+    pass_rule: Mapping[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaPositionsConfig:
@@ -1015,7 +1199,14 @@ class PanoramaPositionsConfig:
             results_dir=Path(score["results_dir"]),
             gsr_fit=GsrFit.from_dict(c["gsr_fit"]) if "gsr_fit" in c else None,
             teams=TeamStage.from_value(p.get("teams")),
+            pass_rule=score.get("pass_rule"),
         )
+        if cfg.pass_rule is not None:
+            keys = {"arm", "purity_player_min", "purity_goalkeeper_min", "pc_grid_above_gsr_max"}
+            if set(cfg.pass_rule) != keys:
+                raise ValueError(f"score.pass_rule takes exactly {sorted(keys)}")
+            if cfg.teams is None or cfg.teams.keeper_kit is None:
+                raise ValueError("score.pass_rule is step 7's: it needs teams.goalkeepers.by_kit")
         if not cfg.halves or cfg.every < 1 or cfg.span < 1 or low >= high:
             raise ValueError("panorama_positions: halves, frames, timing and thirds must be set")
         if cfg.timing_arm not in ("released", "keypoints"):
@@ -1033,6 +1224,11 @@ class PanoramaPositionsConfig:
     @property
     def timing(self) -> Path:
         return self.out_dir / "timing.json"
+
+    @property
+    def teams_card(self) -> Path:
+        """Step 7: the goalkeeper rule's threshold, picks and defender vote per half."""
+        return self.out_dir / "teams_card.json"
 
     @property
     def fit_pairs(self) -> Path:

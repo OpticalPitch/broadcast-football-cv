@@ -1,0 +1,31 @@
+# Roadmap B5 (2026-12-01): the pilot report, run on SoccerTrack v2 match 118578 (val), the
+# match whose teams the owner checked in step 9b (st2_review_118578, labels in
+# data/clicks/st2_review_118578.json). Per checked set piece: box shape, box control and a
+# top view at the kick from the chain's own positions (T2 on tiles, the keypoints arm), a
+# clip around the kick, and report.pdf. The direction of attack comes from the events
+# here; for a club's match it is the analyst's CSV (attacks: path to half,set_piece,attacks).
+#
+#   uv run bfcv run pilot_118578
+#
+# SoccerTrack v2 is CC BY 4.0. The clips show players whose consent scope is not stated:
+# internal only. The PDF shows no video frame (show_frames: false) and may be shown.
+pilot_report:
+  review_config: configs/st2_review_118578.yaml
+  attacks: events
+  title: Set-piece report
+  pitch_control:  # the model of st2_demo (D1)
+    track: gsr  # not used here: the positions are the chain's
+    grid_nx: 60
+    grid_ny: 40
+    max_speed: 5.0
+    reaction_time: 0.7
+    sigma: 0.45
+    attack_team: frame  # not used: the side taking the set piece attacks
+  display_grid_m: 0.25
+  levels: [0.5, 0.8]
+  marked_within_m: 2.0
+  duplicate_overlap: 0.5  # a part box inside a stronger box of the same team is dropped
+  clips: {before_s: 3.0, after_s: 7.0, width_px: 1280, margin_px: 120}
+  show_frames: false
+  source_note: "SoccerTrack v2 match 118578 (Scott et al., CC BY 4.0), university football, one fixed panoramic camera. Positions from our detection and calibration; teams checked by an analyst."
+  out_dir: outputs/pilot_118578

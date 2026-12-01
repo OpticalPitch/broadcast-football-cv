@@ -5461,9 +5461,15 @@ def _run_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
     out.mkdir(parents=True, exist_ok=True)
     print(f"config {cfg.name}  {len(cfg.matches)} match(es)", flush=True)
     positions, keypoints, cards, clicked = [], [], {}, []
-    for m in cfg.matches:
+    releases = [
+        soccertrack_positions.load_released(
+            root / m.match_dir / m.intrinsics, root / m.match_dir / m.homography
+        )
+        for m in cfg.matches
+    ]
+    for index, m in enumerate(cfg.matches):
         match = root / m.match_dir
-        released = soccertrack_positions.load_released(match / m.intrinsics, match / m.homography)
+        released = releases[index]
         pitch, px = soccertrack_positions.load_keypoints(match / m.keypoints)
         start = time.perf_counter()
         arms, loo, card = soccertrack_calibration.refit_arms(
@@ -5501,17 +5507,39 @@ def _run_panorama_calibration(cfg: PanoramaCalibrationConfig) -> int:
             ).to_pitch
             overall = table[table["fold"] == -1].set_index("smoothing")["median_m"]
             card |= {"gsr_fit_smoothing": smoothing, "gsr_fit_cv_median_m": overall.to_dict()}
-        positions.append(soccertrack_calibration.position_rows(m.name, scored, pairs))
-        keypoints.append(soccertrack_calibration.keypoint_rows(m.name, fitted, loo, pitch, px))
+        own = None
         if m.clicks is not None:
             own = _match_clicks(m.clicks, m.name)
             if own is None:
                 print(f"bfcv run: no clicks of {m.name} in {m.clicks}", file=sys.stderr)
                 return 1
+        if cfg.marks is not None:
+            # Roadmap B1: the product's calibration, from every mark in hand.
+            start = releases[index - 1] if cfg.marks.start == "other" else released
+            mp, mq = pitch, px
+            if own is not None:
+                means = soccertrack_calibration.mark_means(own)
+                mp = np.vstack([pitch, means[["x_m", "y_m"]].to_numpy(float)])
+                mq = np.vstack([px, means[["x_px", "y_px"]].to_numpy(float)])
+            scored["marks"] = soccertrack_calibration.marks_fit(
+                start, mp, mq, cfg.refit, cfg.marks.smoothing
+            )
+            card["marks_start"] = (
+                cfg.matches[index - 1].name if cfg.marks.start == "other" else m.name
+            )
+        positions.append(soccertrack_calibration.position_rows(m.name, scored, pairs))
+        keypoints.append(soccertrack_calibration.keypoint_rows(m.name, fitted, loo, pitch, px))
+        if own is not None:
             held = soccertrack_calibration.held_out_arms(
                 released, pitch, px, cfg.refit, cfg.keypoint_smoothing, card["tps_smoothing"]
             )
             clicked.append(soccertrack_calibration.click_rows(m.name, own, pitch, fitted, held))
+            if cfg.marks is not None:
+                clicked.append(
+                    soccertrack_calibration.marks_click_rows(
+                        m.name, own, pitch, px, start, cfg.refit, cfg.marks.smoothing
+                    )
+                )
             card["clicks"] = len(own)
         cards[m.name] = card
         print(

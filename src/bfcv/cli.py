@@ -6909,6 +6909,11 @@ def _eval_team_review(cfg: TeamReviewConfig) -> int:
         }.items():  # fmt: skip
             boxes = tr.with_labels(pre, given, left)
             pairs = tr.image_pairs(boxes, image_gsr_all, cfg.image_max_px)
+            if cfg.image_align == "frame_median":
+                raw_rows = tr.image_score_rows(pairs, variant)
+                rows += [r | {"check": "image_raw"} for r in raw_rows]
+                aligned = tr.align_gsr(boxes, image_gsr_all)
+                pairs = tr.image_pairs(boxes, aligned, cfg.image_max_px)
             rows += tr.image_score_rows(pairs, variant)
         rows += tr.image_pass_rows(rows, cfg.pass_rule)
     else:

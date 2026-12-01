@@ -208,6 +208,8 @@ class TeamReviewConfig:
             ``max_match_m``) or ``image`` (step 9b: labels matched to GSR's image boxes,
             foot to foot, within ``image_max_px``; Pitch Control stays on the pitch).
         image_max_px: see ``match_by``.
+        image_align: ``frame_median``: the image scores against GSR's feet shifted per
+            frame (``align_gsr``), the unshifted ones as ``image_raw``; None: unshifted.
         side_from_takers_m: the side per half from the corner takers within this many
             metres of a flag (``taker_sides``), the goal-line vote over the other set
             pieces where a half has no corner; None: the goal-line vote over all.
@@ -246,6 +248,7 @@ class TeamReviewConfig:
     kicks: Path | None = None
     marks: MarksCalibration | None = None
     side_from_takers_m: float | None = None
+    image_align: str | None = None
     ball_corners: BallCorners | None = None
 
     @classmethod
@@ -310,6 +313,7 @@ class TeamReviewConfig:
             image_max_px=float(score.get("image_max_px", 25.0)),
             kicks=None if s.get("kicks") is None else Path(s["kicks"]),
             marks=MarksCalibration.from_dict(cal["marks"]) if "marks" in cal else None,
+            image_align=None if score.get("image_align") is None else str(score["image_align"]),
             side_from_takers_m=None
             if s.get("side_from_takers_m") is None
             else float(s["side_from_takers_m"]),
@@ -318,6 +322,8 @@ class TeamReviewConfig:
             raise ValueError("team_review: either events (SoccerTrack v2) or kicks (a CSV)")
         if cfg.kicks is not None and cfg.corners_file is not None:
             raise ValueError("team_review: corners come from the kicks CSV, not a corners file")
+        if cfg.image_align not in (None, "frame_median"):
+            raise ValueError("score.image_align: frame_median, or leave it out")
         if cfg.label_set not in ("team", "role") or cfg.match_by not in ("pitch", "image"):
             raise ValueError("team_review.labels: team or role; score.match: pitch or image")
         if not set(cfg.kinds) <= {"free_kick", "corner"} or not cfg.kinds:
@@ -927,10 +933,35 @@ def gsr_image_feet(labels: Mapping[str, Any], half: str, frames: Sequence[int]) 
     return pd.DataFrame(rows, columns=["half", "frame", "track_id", "role", "side", "fx", "fy"])
 
 
+def align_gsr(boxes: pd.DataFrame, gsr: pd.DataFrame) -> pd.DataFrame:
+    """GSR's feet moved, per frame, by the median offset from the boxes' feet (team boxes
+    paired one to one, Hungarian, no limit): GSR's projection sits off the picture by a
+    common shift in places (118578's right end: about 20 px right and 28 px up), which a
+    fixed radius reads as missing players. Frames without a team box stay as they are."""
+    from scipy.optimize import linear_sum_assignment
+
+    out = gsr.copy()
+    teams = boxes[boxes["team"] >= 0] if "team" in boxes else boxes
+    by = {k: g for k, g in teams.groupby(["half", "frame"])}
+    for (half, frame), g in gsr.groupby(["half", "frame"]):
+        b = by.get((half, frame))
+        if b is None or not len(b):
+            continue
+        det = np.c_[(b["x1_px"] + b["x2_px"]) / 2, b["y2_px"]].astype(float)
+        ref = g[["fx", "fy"]].to_numpy(float)
+        r, c = linear_sum_assignment(np.linalg.norm(det[:, None] - ref[None], axis=2))
+        dx, dy = np.median(ref[c] - det[r], axis=0)
+        out.loc[g.index, "fx"] = g["fx"] - dx
+        out.loc[g.index, "fy"] = g["fy"] - dy
+    return out
+
+
 def image_pairs(boxes: pd.DataFrame, gsr: pd.DataFrame, max_px: float) -> pd.DataFrame:
     """Every labelled box matched one to one to a GSR person of its frame, foot to foot in
     video pixels within ``max_px`` (Hungarian): ``half, frame, box, label, team, role,
-    side``; unmatched GSR people and boxes are left out."""
+    side, ambiguous``; unmatched GSR people and boxes are left out. ``ambiguous``: GSR
+    players of both sides stand within ``max_px`` of the box's foot, so the picture
+    cannot say whose box it is (at corners, one box often covers two players)."""
     from scipy.optimize import linear_sum_assignment
 
     rows = []
@@ -942,13 +973,18 @@ def image_pairs(boxes: pd.DataFrame, gsr: pd.DataFrame, max_px: float) -> pd.Dat
         det = np.c_[(b["x1_px"] + b["x2_px"]) / 2, b["y2_px"]].astype(float)
         d = np.linalg.norm(det[:, None, :] - g[["fx", "fy"]].to_numpy(float)[None], axis=2)
         r, c = linear_sum_assignment(np.where(d <= max_px, d, max_px * 1e3))
+        player = (g["role"] == "player").to_numpy()
+        sides = g["side"].to_numpy()
         for i, j in zip(r, c, strict=True):
             if d[i, j] <= max_px:
+                near = player & (d[i] <= max_px)
                 rows.append(
                     (half, int(frame), int(b["box"].iloc[i]), b["label"].iloc[i],
-                     int(b["team"].iloc[i]), g["role"].iloc[j], g["side"].iloc[j])
+                     int(b["team"].iloc[i]), g["role"].iloc[j], g["side"].iloc[j],
+                     len(set(sides[near])) > 1)
                 )  # fmt: skip
-    return pd.DataFrame(rows, columns=["half", "frame", "box", "label", "team", "role", "side"])
+    columns = ["half", "frame", "box", "label", "team", "role", "side", "ambiguous"]
+    return pd.DataFrame(rows, columns=columns)
 
 
 def image_score_rows(pairs: pd.DataFrame, variant: str) -> list[dict[str, Any]]:
@@ -956,7 +992,9 @@ def image_score_rows(pairs: pd.DataFrame, variant: str) -> list[dict[str, Any]]:
     by the better of the two namings over the field players), goalkeeper role recall
     (GSR goalkeepers marked as one) and precision (marked goalkeepers that are GSR's),
     and goalkeeper team (marked GSR goalkeepers whose team, named as the field players',
-    is their side)."""
+    is their side). ``purity_player_clear``: field purity on the pairs that are not
+    ``ambiguous`` (``ambiguous_share`` of them are): the field purity over all pairs is a
+    lower bound in a crowd, this one leaves the crowd out."""
     field_rows = pairs[
         (pairs["role"] == "player") & (pairs["team"] >= 0) & ~pairs["label"].str.startswith("GK")
     ]
@@ -974,8 +1012,12 @@ def image_score_rows(pairs: pd.DataFrame, variant: str) -> list[dict[str, Any]]:
     gsr_gk = pairs["role"] == "goalkeeper"
     off_field = (pairs["role"] == "player") & pairs["label"].isin(["other", "referee"])
     both = pairs[marked & gsr_gk & (pairs["team"] >= 0)]
+    clear = field_rows[~field_rows["ambiguous"].astype(bool)]
     rows = [
         ("purity_player", float(right(field_rows).mean()) if len(field_rows) else np.nan),
+        ("purity_player_clear", float(right(clear).mean()) if len(clear) else np.nan),
+        ("ambiguous_share",
+         float(field_rows["ambiguous"].astype(bool).mean()) if len(field_rows) else np.nan),
         ("goalkeeper_recall", float(marked[gsr_gk].mean()) if gsr_gk.any() else np.nan),
         ("goalkeeper_precision", float(gsr_gk[marked].mean()) if marked.any() else np.nan),
         ("purity_goalkeeper", float(right(both).mean()) if len(both) else np.nan),

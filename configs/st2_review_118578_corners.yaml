@@ -54,6 +54,9 @@ score:
   max_match_m: 3  # Pitch Control and the pitch-matched rows, as step 9
   match: image  # step 9b: labels against GSR's image boxes, foot to foot
   image_max_px: 25
+  # GSR's feet shifted per frame by their median offset from the boxes (118578's right
+  # end: about 20 px right, 28 px up); the unshifted scores stay as image_raw
+  image_align: frame_median
   results_dir: outputs/eval
   pass_rule:  # owner 2026-11-29 (step 9b), on each match
     seconds_median_max: 20  # per set-piece frame

@@ -388,3 +388,48 @@ def test_half_defender_prefers_the_takers_and_falls_back_without_corners() -> No
     fallback, fb_source = tr.half_defender(no_taker, 3.0)
     assert fb_source == {"by": "goal-line vote", "frames": 1}  # the corner left out
     assert fallback == {0: 1, 1: 0}
+
+
+def _crowd() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Four player boxes; GSR's feet sit 20 px right and 28 px up of them, and next to the
+    third box stands a GSR player of the other side (two players, one box)."""
+    boxes = pd.DataFrame({
+        "half": "1st", "frame": 1, "box": [0, 1, 2, 3],
+        "x1_px": [0.0, 100, 200, 300], "x2_px": [20.0, 120, 220, 320],
+        "y1_px": 0.0, "y2_px": 50.0,
+        "label": ["A", "B", "A", "B"], "team": [0, 1, 0, 1],
+    })  # fmt: skip
+    gsr = pd.DataFrame({
+        "half": "1st", "frame": 1, "track_id": [1, 2, 3, 4, 5],
+        "role": "player", "side": ["left", "right", "right", "right", "left"],
+        "fx": [30.0, 130, 230, 330, 240], "fy": [22.0, 22, 22, 22, 24],
+    })  # fmt: skip
+    return boxes, gsr
+
+
+def test_align_gsr_removes_a_frame_s_common_offset() -> None:
+    boxes, gsr = _crowd()
+    assert tr.image_pairs(boxes, gsr, 25).empty  # 34 px apart: nothing matches
+    aligned = tr.align_gsr(boxes, gsr)
+    assert aligned["fx"].iloc[0] == pytest.approx(10.0) and aligned["fy"].iloc[0] == 50.0
+    assert len(tr.image_pairs(boxes, aligned, 25)) == 4
+
+
+def test_a_box_with_both_sides_at_its_foot_is_ambiguous() -> None:
+    boxes, gsr = _crowd()
+    pairs = tr.image_pairs(boxes, tr.align_gsr(boxes, gsr), 25)
+    assert pairs.set_index("box")["ambiguous"].to_dict() == {0: False, 1: False, 2: True, 3: False}
+    got = {r["metric"]: r["value"] for r in tr.image_score_rows(pairs, "x")}
+    # box 2 (A) is paired with GSR's right player behind the left one: wrong on all pairs,
+    # left out of the clear ones
+    assert got["purity_player"] == 0.75 and got["purity_player_clear"] == 1.0
+    assert got["ambiguous_share"] == 0.25
+
+
+def test_image_align_is_a_score_setting() -> None:
+    raw = yaml.safe_load((ROOT / "configs/st2_review_118578_corners.yaml").read_text())
+    assert tr.TeamReviewConfig.from_dict("c", raw).image_align == "frame_median"
+    assert _cfg("118578").image_align is None
+    raw["score"]["image_align"] = "affine"
+    with pytest.raises(ValueError, match="image_align"):
+        tr.TeamReviewConfig.from_dict("c", raw)

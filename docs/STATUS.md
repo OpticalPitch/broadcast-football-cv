@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; B1 not taken, B2 taken (small gain), B3 dropped, B5 version 1 built (the pilot report, at the kick and, for free kicks, over the 6 s after it); checked on a match with corners: zoom in the team check, tracking at corners is the next gap (B7).
+Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; B1 not taken, B2 taken (small gain), B3 dropped, B5 version 1 built (the pilot report, at the kick and, for free kicks, over the 6 s after it); checked on a match with corners: zoom in the team check, tracking at corners is the next gap (B7). B8: the report and the demo page redesigned in the brand; the demo page shows the real clip next to the animated top view.
 
 This page points; the plan is `docs/plans/product-roadmap.md`. If the two disagree, the roadmap is right.
 
@@ -18,7 +18,7 @@ The product is a set-piece report for clubs with a fixed or panoramic camera tha
 | Teams (pre-labels and analyst check) | built, zoom for crowds | free kicks 13 to 20 s, corners 1 to 2.5 min; field purity 0.96 (118578), 0.974 (132877) | |
 | Ball | T2 ball class | recall 0.50 | B4 |
 | Box control and shape | built | scored on GSR positions only | B0 |
-| Pilot report (`pilot_report`) | version 1: kick times and clicked marks in, analyst check (with zoom), PDF and clips out; after the kick for free kicks | 132877 with corners: check with zoom 0.974 field purity, about 15 min per match | B5 done; B7: tracking at corners |
+| Pilot report (`pilot_report`) | version 1: kick times and clicked marks in, analyst check (with zoom), the report in the OpticalPitch brand (dark HTML for the screen, light PDF for print, B8) and clips out; after the kick for free kicks | 132877 with corners: check with zoom 0.974 field purity, about 15 min per match | B5 done; B7: tracking at corners |
 | Scorecard | defined, targets proposed | | B0; targets: owner |
 
 ## Waiting for the owner

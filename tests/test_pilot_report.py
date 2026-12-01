@@ -10,7 +10,6 @@ import yaml
 from bfcv.pilot_report import (
     ATTACK,
     DEFENCE,
-    SET_PIECE_COLUMNS,
     PilotReportConfig,
     analyse_kick,
     attacks_from_event,
@@ -18,7 +17,6 @@ from bfcv.pilot_report import (
     drop_duplicates,
     kick_objects,
     taking_team,
-    write_pdf,
 )
 from bfcv.pitch_control import PitchControlConfig
 
@@ -106,37 +104,27 @@ def test_the_clip_crop_holds_the_players_at_16_by_9_inside_the_frame() -> None:
     assert clip_box(boxes, (1700, 430), 50)[3] <= 430
 
 
-def test_the_pdf_has_a_summary_a_page_per_set_piece_near_the_box_and_a_method_page(
-    tmp_path: Path,
-) -> None:
-    objects = kick_objects(drop_duplicates(_labelled(), 0.5), "A")
-    a = analyse_kick(objects, "right", PC, 0.5, (0.5, 0.8), 2.0)
-    base = {"half": "1st", "kind": "free_kick", "frame": 100, "game_time": "00:04",
-            "attacks": "right", "taking": "A", "attackers_box": 3, "defenders_box": 4,
-            "attackers_six": 1, "defenders_six": 1, "line_height_m": 4.0,
-            "attackers_marked": 2, "box_control": 0.3, "players": 8, "keepers": 1,
-            "dropped_duplicates": 1, "near_box": True, "team_over_11": False,
-            "control_peak": np.nan, "control_peak_s": np.nan, "tracked_share": np.nan}  # fmt: skip
-    table = pd.DataFrame(
-        [base | {"set_piece": "01_free_kick"},
-         base | {"set_piece": "02_free_kick", "near_box": False, "team_over_11": True}]
-    )[SET_PIECE_COLUMNS]  # fmt: skip
-    analyses = {("1st", "01_free_kick"): a, ("1st", "02_free_kick"): a}
-    (tmp_path / "pages").mkdir()
-    (tmp_path / "pages" / "page_09.png").write_bytes(b"from a longer report before")
-    pages = write_pdf(tmp_path / "r.pdf", "Report", "Match x", "note", table, analyses, None,
-                      2.0, tmp_path / "pages")  # fmt: skip
-    assert pages == 3
-    assert (tmp_path / "r.pdf").read_bytes()[:4] == b"%PDF"
-    assert sorted(p.name for p in (tmp_path / "pages").iterdir()) == [
-        "page_01.png", "page_02.png", "page_03.png",
-    ]  # fmt: skip
+def test_render_redraws_the_report_from_its_document_without_chrome(tmp_path: Path, capsys) -> None:
+    import json
+
+    from test_render_report import parts as parts_fixture
+
+    from bfcv import cli
+    from bfcv.render.report import build_report_doc, doc_to_json
+
+    table, analyses, after = parts_fixture.__wrapped__()
+    doc = build_report_doc("Report", "Match x", "note", table, analyses, after, None)
+    (tmp_path / "report_doc.json").write_text(json.dumps(doc_to_json(doc)))
+    assert cli._render_report_files(tmp_path, None) == 0
+    assert (tmp_path / "report.html").is_file() and (tmp_path / "report_print.html").is_file()
+    assert not (tmp_path / "report.pdf").exists()
+    assert "PDF skipped" in capsys.readouterr().out
 
 
 def test_the_shipped_config_reads_and_refuses_what_it_cannot_make() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
     cfg = PilotReportConfig.from_dict("pilot_118578", raw)
-    assert cfg.attacks == "events" and cfg.clips is not None and not cfg.show_frames
+    assert cfg.attacks == "events" and cfg.clips is not None and cfg.show_frames  # owner, B8
     for key, value, message in (
         ("levels", [0.4], "levels"),
         ("duplicate_overlap", 0, "duplicate_overlap"),
@@ -243,3 +231,39 @@ def test_the_curve_follows_the_box_over_the_seconds_after_the_kick() -> None:
     bad = dict(raw["pilot_report"]["after_kick"]) | {"snapshots_s": [7.0]}
     with pytest.raises(ValueError, match="snapshots_s"):
         AfterKickConfig.from_dict(bad)
+
+
+def test_report_doc_lists_the_stills_it_saved(tmp_path) -> None:
+    from test_render_report import parts as parts_fixture
+
+    from bfcv import cli
+
+    table, analyses, after = parts_fixture.__wrapped__()
+    frame = np.full((400, 1200, 3), 90, np.uint8)
+    boxes = {("1st", "03_corner"): np.array([[500.0, 100, 540, 200], [600, 120, 640, 220]])}
+    doc = cli._pilot_report_doc(
+        "Report", "Match x", "note", table, analyses, after,
+        {("1st", "03_corner"): frame}, boxes, tmp_path, 40,
+    )  # fmt: skip
+    pages = {p.key: p for p in doc.pages}
+    assert pages["1st_03_corner"].still == "stills/1st_03_corner.jpg"
+    assert (tmp_path / "stills" / "1st_03_corner.jpg").is_file()
+    assert pages["1st_05_free_kick"].still is None  # no frame given for it
+    assert len(doc.pages) == 2
+
+
+def test_the_still_frames_the_attacked_end_only() -> None:
+    from bfcv import cli
+
+    players = pd.DataFrame(
+        {
+            "team": [0, 1, 0, 1, -1],
+            "x_m": [100.0, 98.0, 40.0, 95.0, 101.0],
+            "x1_px": [10.0, 20, 900, 30, 40], "y1_px": 0.0, "x2_px": [15.0, 25, 905, 35, 45],
+            "y2_px": 10.0,
+        }
+    )  # fmt: skip
+    boxes = cli._attacked_end_boxes(players, "right")
+    assert sorted(boxes[:, 0]) == [10.0, 20.0, 30.0]  # not the midfielder, not the referee
+    few = cli._attacked_end_boxes(players, "left")  # nobody near the left goal: all players
+    assert len(few) == 4

@@ -19,9 +19,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SHA = "fedcba9876543210fedcba9876543210fedcba98"
 
 
-def test_render_reports_not_implemented(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["render", "baseline"]) == 1
-    assert "bfcv render: not implemented yet (config=baseline)" in capsys.readouterr().err
+def test_render_takes_report_configs_only(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["render", "thesis_baseline"]) == 1
+    assert (
+        "bfcv render: thesis_baseline is not a pilot_report or panorama_demo config"
+        in capsys.readouterr().err
+    )
+    assert main(["render", "no_such_config"]) == 1
+    assert "config not found" in capsys.readouterr().err
 
 
 def test_missing_config_is_a_usage_error() -> None:

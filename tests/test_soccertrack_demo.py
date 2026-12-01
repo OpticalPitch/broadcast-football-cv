@@ -2,6 +2,7 @@
 GSR positions, and the videos and page the run writes."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,11 @@ from bfcv.soccertrack_demo import (
     CornerSource,
     PanoramaDemoConfig,
     SetPiece,
+    StillConfig,
     TopView,
+    area_grid,
     attacked_goal,
+    band_paths,
     box_share,
     check_corner_clock,
     curve_svg,
@@ -36,6 +40,9 @@ from bfcv.soccertrack_demo import (
     kick_shape,
     ms_to_frame,
     set_pieces,
+    still_scene,
+    to_still,
+    to_still_vector,
     view_for,
     with_velocity,
 )
@@ -276,6 +283,7 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
           "gsr": "gsr.json", "ball": "ball.npz", "intrinsics": "raw/intrinsics.npz",
           "homography": "raw/h.npy", "events": "bas.json", "window_s": 1.0, "velocity_span": 3,
           "width_px": 640, "out_dir": "out/st2_demo"}  # fmt: skip
+    s["still"]["set_piece"] = "02_corner"
     s["corners"]["file"] = "eight.json"
     monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
@@ -302,6 +310,72 @@ def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
     bad["panorama_demo"].pop("corners")
     with pytest.raises(ValueError, match="corners"):
         PanoramaDemoConfig.from_dict("x", bad)
+    assert cfg.still == StillConfig("03_corner", 36.0, 0.25, (0.5, 0.8))
+    for key, value in (
+        ("depth_m", 10.0),
+        ("grid_step_m", 0.0),
+        ("levels", [0.4, 0.8]),
+        ("levels", [0.8, 0.5]),
+        ("levels", [0.5, 1.0]),
+    ):
+        bad = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+        bad["panorama_demo"]["still"][key] = value
+        with pytest.raises(ValueError, match=key):
+            PanoramaDemoConfig.from_dict("x", bad)
+    bad = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+    bad["panorama_demo"].pop("still")
+    assert PanoramaDemoConfig.from_dict("x", bad).still is None
+
+
+def test_the_still_turns_the_pitch_without_mirroring_it() -> None:
+    pts = np.array([[0.0, 0.0], [0.0, 68.0], [16.5, 34.0], [105.0, 0.0]])
+    left = to_still(pts, "left")
+    # The left goal line is v = 0; the corner at y = 0 lands at u = 68; 16.5 m deep at v.
+    assert left[:3].tolist() == [[68.0, 0.0], [0.0, 0.0], [34.0, 16.5]]
+    right = to_still(pts, "right")
+    assert right[3].tolist() == [0.0, 0.0] and right[0].tolist() == [0.0, 105.0]
+    rng = np.random.default_rng(0)
+    p, v = rng.uniform(0, 60, (5, 2)), rng.normal(0, 3, (5, 2))
+    for goal in ("left", "right"):
+        # A rotation: the determinant of the map is +1, and velocities turn with it.
+        a, b, c = to_still(np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), goal)
+        assert np.linalg.det(np.column_stack([b - a, c - a])) == pytest.approx(1.0)
+        assert to_still_vector(v, goal) == pytest.approx(to_still(p + v, goal) - to_still(p, goal))
+
+
+def test_the_bands_cover_the_box_where_the_taking_side_controls_it() -> None:
+    grid = area_grid("left", 16.5, 40.32, 0.5)
+    assert grid.xx.min() == 0.0 and grid.xx.max() == pytest.approx(16.5)
+    assert grid.yy.min() == pytest.approx(13.84) and grid.yy.max() == pytest.approx(54.16)
+    surface = np.where(grid.xx <= 8.0, 0.95, np.where(grid.xx <= 10.0, 0.6, 0.1))
+    low, high = band_paths(surface, grid, "left", [0.5, 0.8])
+    assert (low["from"], low["to"], high["from"], high["to"]) == (0.5, 0.8, 0.8, 1.0)
+    for band in (low, high):
+        assert band["d"].startswith("M") and band["d"].endswith("Z")
+    # In the still's frame the strong band runs from the goal line to about 8 m.
+    vs = [float(v) for v in re.findall(r"[ML][-\d.]+ ([-\d.]+)", high["d"])]
+    assert min(vs) == 0.0 and max(vs) == pytest.approx(8.0, abs=0.5)
+    nothing = band_paths(np.zeros_like(surface), grid, "left", [0.5])
+    assert nothing == [{"from": 0.5, "to": 1.0, "d": ""}]
+
+
+def test_the_still_scene_keeps_the_players_in_view_with_the_kicks_shape() -> None:
+    objects = _shape_objects(mirror=True).assign(vx_mps=1.0, vy_mps=0.0)
+    sp = SetPiece("03_corner", "corner", 1, "left", "test")
+    shape = kick_shape(objects, "left", "left", marked_within_m=2.0)
+    cfg = PitchControlConfig("gsr", 60, 40, 5.0, 0.7, 0.45)
+    still = StillConfig("03_corner", 36.0, 0.5, (0.5, 0.8))
+    scene = still_scene(still, sp, objects, (0.0, 0.0), "left", shape, cfg, "1", "1st", "12:36")
+    # Mirrored, the left side attacks the left goal; x of 5 m becomes 100 m, beyond view.
+    assert scene["players_beyond_view"] == 2
+    assert {p["team"] for p in scene["players"]} == {"attack", "defence"}
+    keeper = next(p for p in scene["players"] if p["role"] == "goalkeeper")
+    assert (keeper["u"], keeper["v"], keeper["team"]) == (34.0, 1.0, "defence")
+    assert all((p["du"], p["dv"]) == (0.0, 1.0) for p in scene["players"])
+    assert scene["ball"] == {"u": 68.0, "v": 0.0}
+    assert scene["shape"]["attackers_box"] == 3 and scene["shape"]["line_height_m"] == 4.0
+    assert scene["validated"] is False and "not our detection" in scene["framing"]
+    assert [b["from"] for b in scene["bands"]] == [0.5, 0.8]
 
 
 def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
@@ -351,6 +425,11 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
         "left": "left",
         "right": "right",
     }
+    still = json.loads((out / "still" / "02_corner.json").read_text())
+    assert (still["set_piece"], still["match"], still["half"]) == ("02_corner", "900001", "1st")
+    assert still["source"] == {"config": "st2_demo", "commit": "c" * 40, "dirty": False}
+    assert "CC BY 4.0" in still["attribution"] and still["shape"]["attackers_box"] == 0
+    assert not (out / "still" / "01_free_kick.json").exists()
     # The live video is taller: the panorama sits above the top view.
     top = cv2.imread(str(out / "topview" / "01_free_kick.png"))
     capture = cv2.VideoCapture(str(out / "live" / "01_free_kick.mp4"))
@@ -361,6 +440,16 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
 def test_eval_refuses_a_demo(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli._eval("st2_demo") == 1
     assert "nothing to score" in capsys.readouterr().err
+
+
+def test_a_still_of_a_set_piece_the_run_does_not_have_stops_it_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    raw = _synthetic(tmp_path, monkeypatch)
+    raw["panorama_demo"]["still"]["set_piece"] = "09_corner"
+    assert cli._run_panorama_demo(PanoramaDemoConfig.from_dict("st2_demo", raw)) == 1
+    assert "no set piece '09_corner'" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
 
 
 def test_a_wrong_corner_clock_stops_the_run_before_anything_is_written(

@@ -6611,6 +6611,27 @@ def _stage_a(cfg: TeamFeatureConfig) -> int:
     return 0
 
 
+def _review_arm(cfg: TeamReviewConfig, root: Path) -> Any:
+    """Video pixels to pitch metres for a ``team_review`` run: a club's camera from the
+    marks the analyst clicked for the venue (roadmap B5), else the dataset's keypoints."""
+    match = root / cfg.match_dir
+    if cfg.marks is not None:
+        clicks = pd.read_csv(REPO_ROOT / cfg.marks.clicks)
+        means = soccertrack_calibration.mark_means(clicks)
+        start_cal = soccertrack_positions.load_released(
+            root / cfg.marks.start_intrinsics, root / cfg.marks.start_homography
+        )
+        print(f"  calibration: {len(means)} clicked marks", flush=True)
+        return soccertrack_calibration.marks_fit(
+            start_cal, means[["x_m", "y_m"]].to_numpy(float),
+            means[["x_px", "y_px"]].to_numpy(float), cfg.marks.refit, cfg.marks.smoothing,
+        )  # fmt: skip
+    assert cfg.intrinsics and cfg.homography and cfg.keypoints
+    return soccertrack_positions.calibration_arms(
+        match / cfg.intrinsics, match / cfg.homography, match / cfg.keypoints, cfg.smoothing
+    )["keypoints"]
+
+
 def _run_team_review(cfg: TeamReviewConfig) -> int:
     """Step 9: pre-labels and frames for every set piece of the match."""
     from bfcv import soccertrack_demo
@@ -6627,23 +6648,7 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
     if (REPO_ROOT / cfg.prelabels).is_file():
         print(f"bfcv run: {cfg.prelabels} exists; the pre-labels are written once", file=sys.stderr)
         return 1
-    if cfg.marks is not None:
-        # A club's camera (roadmap B5): the marks the analyst clicked for the venue.
-        clicks = pd.read_csv(REPO_ROOT / cfg.marks.clicks)
-        means = soccertrack_calibration.mark_means(clicks)
-        start_cal = soccertrack_positions.load_released(
-            root / cfg.marks.start_intrinsics, root / cfg.marks.start_homography
-        )
-        arm = soccertrack_calibration.marks_fit(
-            start_cal, means[["x_m", "y_m"]].to_numpy(float),
-            means[["x_px", "y_px"]].to_numpy(float), cfg.marks.refit, cfg.marks.smoothing,
-        )  # fmt: skip
-        print(f"  calibration: {len(means)} clicked marks", flush=True)
-    else:
-        assert cfg.intrinsics and cfg.homography and cfg.keypoints
-        arm = soccertrack_positions.calibration_arms(
-            match / cfg.intrinsics, match / cfg.homography, match / cfg.keypoints, cfg.smoothing
-        )["keypoints"]
+    arm = _review_arm(cfg, root)
     bas = json.loads((match / cfg.events).read_text()) if cfg.events else None
     eight = json.loads((match / cfg.corners_file).read_text()) if cfg.corners_file else None
     tf_cfg, net = _keeper_feature_model(cfg.keepers, cfg.device)
@@ -7366,6 +7371,109 @@ def _eval_tracklets(cfg: TrackletsConfig) -> int:
     return 0
 
 
+def _pilot_after_kick(
+    cfg: PilotReportConfig,
+    review: TeamReviewConfig,
+    videos: Mapping[str, Path],
+    fps: float,
+    near_rows: Sequence[Mapping[str, Any]],
+    checked: Mapping[tuple[str, str], tuple[pd.DataFrame, str, str]],
+    cache: Path,
+) -> dict[tuple[str, str], Any]:
+    """Roadmap B5, second step: each set piece near the box from its kick to
+    ``after_kick.seconds`` later, T2 on tiles (cached per set piece), ByteTrack, roadmap
+    B2's linking, feet to the pitch by the review's calibration, and the team checked at
+    the kick carried along each track."""
+    from bfcv import pilot_report as pr
+
+    ak = cfg.after_kick
+    assert ak is not None
+    cache.mkdir(parents=True, exist_ok=True)
+    span = int(round(ak.seconds * fps))
+    planned = {
+        (r["half"], r["set_piece"]): list(range(r["frame"], r["frame"] + span + 1, ak.every))
+        for r in near_rows
+    }
+    detections: dict[tuple[str, str], pd.DataFrame] = {}
+    for key in planned:
+        path = cache / f"{key[0]}_{key[1]}.parquet"
+        if path.is_file():
+            detections[key] = pd.read_parquet(path)
+    todo = [k for k in planned if k not in detections]
+    if todo:
+        detectors = _panorama_detectors(review.pipeline_config, review.device, review.tiles, None)
+        if detectors is None:
+            raise RuntimeError("no detector for the seconds after the kick")
+        _, tiled = detectors
+        for half, video in videos.items():
+            mine = {k: set(planned[k]) for k in todo if k[0] == half}
+            if not mine:
+                continue
+            got: dict[tuple[str, str], list] = {k: [] for k in mine}
+            start = time.perf_counter()
+            for frame, image in soccertrack.iter_frames(video, sorted(set().union(*mine.values()))):
+                found = tiled.detect(image, frame)
+                keep = found.class_id == review.player_class
+                boxes = found.bbox_xyxy_px[keep]
+                scores = found.score[keep]
+                for k, fs in mine.items():
+                    if frame in fs:
+                        got[k] += [(frame, float(sc), review.player_class, *map(float, b))
+                                   for b, sc in zip(boxes, scores, strict=True)]  # fmt: skip
+            for k, rows in got.items():
+                df = pd.DataFrame(
+                    rows, columns=["frame", "score", "class_id", "x1_px", "y1_px", "x2_px", "y2_px"]
+                )
+                df.to_parquet(cache / f"{k[0]}_{k[1]}.parquet", index=False)
+                detections[k] = df
+            print(f"  after the kick, {half}: {len(mine)} set pieces in "
+                  f"{time.perf_counter() - start:.0f} s", flush=True)  # fmt: skip
+    root = video_root(REPO_ROOT / ".env")
+    arm = _review_arm(review, root)
+    blank = np.zeros((1, 1, 3), dtype=np.uint8)
+    out: dict[tuple[str, str], Any] = {}
+    for r in near_rows:
+        key = (r["half"], r["set_piece"])
+        det = detections[key]
+        tracker = ByteTrackTracker(
+            _Replay({int(f): g for f, g in det.groupby("frame")}),  # type: ignore[arg-type]
+            ak.bytetrack,
+        )
+        parts = []
+        for frame in planned[key]:
+            t = tracker.update(blank, frame)
+            if not len(t.detections):
+                continue
+            b = t.detections.bbox_xyxy_px
+            xy = arm(np.column_stack([(b[:, 0] + b[:, 2]) / 2, b[:, 3]]))
+            parts.append(pd.DataFrame({
+                "window": "w", "frame": frame, "track_id": t.track_id,
+                "x1_px": b[:, 0], "y1_px": b[:, 1], "x2_px": b[:, 2], "y2_px": b[:, 3],
+                "x_m": xy[:, 0], "y_m": xy[:, 1],
+            }))  # fmt: skip
+        tracks = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+        players, taking, goal = checked[key]
+        if tracks.empty:
+            out[key] = pr.after_kick(
+                pr.window_objects(pd.DataFrame(columns=["frame", "player", "x_m", "y_m"]), {},
+                                  taking),
+                goal, r["frame"], fps, cfg.pitch_control, ak, cfg.display_grid_m, cfg.levels,
+                cfg.marked_within_m, 0.0,
+            )  # fmt: skip
+            continue
+        linked = tracklets.associate(tracks, fps, ak.association)
+        tracks = tracks[tracks["track_id"].isin(list(linked))]
+        tracks = tracks.assign(player=tracks["track_id"].map(linked))
+        teams = pr.carry_teams(tracks[tracks["frame"] == r["frame"]], players, ak.min_iou)
+        share = len(teams) / max(len(players), 1)
+        objects = pr.window_objects(tracks, teams, taking)
+        a = pr.after_kick(objects, goal, r["frame"], fps, cfg.pitch_control, ak,
+                          cfg.display_grid_m, cfg.levels, cfg.marked_within_m, share)  # fmt: skip
+        a.curve.to_csv(cache / f"{key[0]}_{key[1]}_curve.csv", index=False)
+        out[key] = a
+    return out
+
+
 def _run_pilot_report(cfg: PilotReportConfig) -> int:
     """Roadmap B5: the pilot report of one match from the analyst's checked teams: per set
     piece the box shape, box control and a top view at the kick, a clip, and a PDF."""
@@ -7410,6 +7518,7 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     videos = {h.name: match / h.video for h in review.halves}
     fps = probe(next(iter(videos.values()))).fps
     rows, analyses, frames = [], {}, {}
+    checked: dict[tuple[str, str], tuple[pd.DataFrame, str, str]] = {}
     skipped = []
     for p in pieces:
         key = (p["half"], p["set_piece"])
@@ -7419,6 +7528,7 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
         here = labelled[(labelled["half"] == p["half"]) & (labelled["set_piece"] == p["set_piece"])]
         taking = pr.taking_team(attacks[key], left[p["half"]])
         players = pr.drop_duplicates(here, cfg.duplicate_overlap)
+        checked[key] = (players, taking, attacks[key])
         objects = pr.kick_objects(players, taking)
         a = pr.analyse_kick(objects, attacks[key], cfg.pitch_control, cfg.display_grid_m,
                             cfg.levels, cfg.marked_within_m)  # fmt: skip
@@ -7442,6 +7552,24 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     if not rows:
         print("bfcv run: no confirmed set piece with a direction of attack", file=sys.stderr)
         return 1
+    out.mkdir(parents=True, exist_ok=True)
+    after: dict[tuple[str, str], Any] = {}
+    if cfg.after_kick is not None:
+        near_rows = [r for r in rows if r["near_box"]]
+        try:
+            after = _pilot_after_kick(cfg, review, videos, fps, near_rows, checked,
+                                      out / "after_kick")  # fmt: skip
+        except RuntimeError as e:
+            print(f"bfcv run: {e}", file=sys.stderr)
+            return 1
+    for r in rows:
+        ak = after.get((r["half"], r["set_piece"]))
+        if ak is None or ak.curve.empty:
+            r |= {"control_peak": np.nan, "control_peak_s": np.nan, "tracked_share": np.nan}
+            continue
+        peak = ak.curve.loc[ak.curve["box_control"].idxmax()]
+        r |= {"control_peak": float(peak["box_control"]), "control_peak_s": float(peak["t_s"]),
+              "tracked_share": ak.tracked_share}  # fmt: skip
     table = pd.DataFrame(rows)[pr.SET_PIECE_COLUMNS]
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / "set_pieces.csv", index=False)
@@ -7489,7 +7617,7 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     )
     pages = pr.write_pdf(
         out / "report.pdf", cfg.title, subtitle, cfg.source_note, table, analyses,
-        frames if cfg.show_frames else None, cfg.marked_within_m, out / "pages",
+        frames if cfg.show_frames else None, cfg.marked_within_m, out / "pages", after,
     )  # fmt: skip
     revision = git_revision(REPO_ROOT)
     soccertrack_demo.write_json(

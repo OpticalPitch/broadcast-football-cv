@@ -24,6 +24,7 @@ from typing import Any
 import contourpy
 import numpy as np
 import pandas as pd
+from scipy.optimize import linear_sum_assignment
 
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.soccertrack_demo import (
@@ -37,6 +38,8 @@ from bfcv.soccertrack_demo import (
     to_still,
 )
 from bfcv.soccertrack_positions import PITCH_M
+from bfcv.tracking import ByteTrackConfig
+from bfcv.tracklets import Association
 
 GOALS = ("left", "right")
 TEAM_INDEX = {"A": 0, "B": 1}
@@ -46,6 +49,7 @@ SET_PIECE_COLUMNS = [
     "half", "set_piece", "kind", "frame", "game_time", "attacks", "taking", "attackers_box",
     "defenders_box", "attackers_six", "defenders_six", "line_height_m", "attackers_marked",
     "box_control", "players", "keepers", "dropped_duplicates", "near_box", "team_over_11",
+    "control_peak", "control_peak_s", "tracked_share",
 ]  # fmt: skip
 
 INK = "#100f16"
@@ -74,6 +78,46 @@ class ClipConfig:
 
 
 @dataclass(frozen=True)
+class AfterKickConfig:
+    """Box control over the seconds after the kick (roadmap B5, second step): the players
+    of a set piece near the box tracked from the kick on, each track taking the team the
+    analyst checked for its box at the kick.
+
+    Attributes:
+        seconds: how long after the kick.
+        every: every this many frames are run.
+        snapshots_s: top views at these seconds after the kick.
+        min_iou: a track's box on the kick's frame takes a checked box's team from this
+            overlap on (the same detector on the same frame gives the same boxes).
+        bytetrack: the tracker (its ``frame_rate`` the rate after ``every``).
+        association: roadmap B2's linking of tracklets.
+    """
+
+    seconds: float
+    every: int
+    snapshots_s: tuple[float, ...]
+    min_iou: float
+    bytetrack: ByteTrackConfig
+    association: Association
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> AfterKickConfig:
+        cfg = cls(
+            seconds=float(d["seconds"]),
+            every=int(d["every"]),
+            snapshots_s=tuple(float(v) for v in d["snapshots_s"]),
+            min_iou=float(d["min_iou"]),
+            bytetrack=ByteTrackConfig.from_dict(d["bytetrack"]),
+            association=Association.from_dict(d["association"]),
+        )
+        if cfg.seconds <= 0 or cfg.every < 1 or not 0 < cfg.min_iou <= 1:
+            raise ValueError("pilot_report.after_kick: seconds > 0, every >= 1, min_iou in (0, 1]")
+        if any(not 0 < t <= cfg.seconds for t in cfg.snapshots_s):
+            raise ValueError("pilot_report.after_kick.snapshots_s: within (0, seconds]")
+        return cfg
+
+
+@dataclass(frozen=True)
 class PilotReportConfig:
     """A ``pilot_report:`` run (roadmap B5).
 
@@ -94,6 +138,7 @@ class PilotReportConfig:
         duplicate_overlap: a box whose overlap with a higher-scored box of the same team
             covers more than this share of the smaller one is the same player twice.
         clips: the clips, or None for none.
+        after_kick: box control over the seconds after the kick, or None for the kick only.
         show_frames: put the kick's video frame on each set-piece page (customer footage:
             yes; footage whose players' consent is not stated: no).
         source_note: one line on where the footage comes from, printed on every page.
@@ -110,6 +155,7 @@ class PilotReportConfig:
     marked_within_m: float
     duplicate_overlap: float
     clips: ClipConfig | None
+    after_kick: AfterKickConfig | None
     show_frames: bool
     source_note: str
     out_dir: Path
@@ -128,6 +174,9 @@ class PilotReportConfig:
             marked_within_m=float(s["marked_within_m"]),
             duplicate_overlap=float(s["duplicate_overlap"]),
             clips=None if s.get("clips") is None else ClipConfig.from_dict(s["clips"]),
+            after_kick=None
+            if s.get("after_kick") is None
+            else AfterKickConfig.from_dict(s["after_kick"]),
             show_frames=bool(s["show_frames"]),
             source_note=str(s["source_note"]),
             out_dir=Path(s["out_dir"]),
@@ -280,6 +329,123 @@ def clip_box(
     return int(x1), int(y1), int(x2), int(y2)
 
 
+def box_iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """(n, m) IoU of (n, 4) and (m, 4) boxes ``x1, y1, x2, y2``."""
+    a = np.asarray(a, dtype=np.float64).reshape(-1, 4)
+    b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
+    iw = np.clip(
+        np.minimum(a[:, None, 2], b[None, :, 2]) - np.maximum(a[:, None, 0], b[None, :, 0]), 0, None
+    )
+    ih = np.clip(
+        np.minimum(a[:, None, 3], b[None, :, 3]) - np.maximum(a[:, None, 1], b[None, :, 1]), 0, None
+    )
+    inter = iw * ih
+    area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
+    area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+    return inter / np.maximum(area_a[:, None] + area_b[None, :] - inter, 1e-9)
+
+
+def carry_teams(
+    kick_tracks: pd.DataFrame, checked: pd.DataFrame, min_iou: float
+) -> dict[int, tuple[int, bool]]:
+    """Per tracked player id, the team and goalkeeper flag of the checked box its box on
+    the kick's frame overlaps most (one to one, from ``min_iou``). ``kick_tracks``: rows
+    with ``player`` and the box; ``checked``: ``drop_duplicates`` rows."""
+    cols = ["x1_px", "y1_px", "x2_px", "y2_px"]
+    if kick_tracks.empty or checked.empty:
+        return {}
+    iou = box_iou(kick_tracks[cols].to_numpy(float), checked[cols].to_numpy(float))
+    rows, cols_ = linear_sum_assignment(-iou)
+    out = {}
+    for r, c in zip(rows, cols_, strict=True):
+        if iou[r, c] >= min_iou:
+            out[int(kick_tracks["player"].iloc[r])] = (
+                int(checked["team"].iloc[c]),
+                bool(checked["keeper"].iloc[c]),
+            )
+    return out
+
+
+def window_objects(
+    tracks: pd.DataFrame, teams: Mapping[int, tuple[int, bool]], taking: str
+) -> pd.DataFrame:
+    """The tracked players with a carried team, per frame, as ``kick_shape`` and
+    ``frame_surface`` read them (plus ``frame`` and ``player``)."""
+    t = tracks[tracks["player"].isin(list(teams))]
+    team = np.array([teams[int(p)][0] for p in t["player"]], dtype=np.int64)
+    keeper = np.array([teams[int(p)][1] for p in t["player"]], dtype=bool)
+    return pd.DataFrame(
+        {
+            "frame": t["frame"].to_numpy(),
+            "player": t["player"].to_numpy(),
+            "role": np.where(keeper, "goalkeeper", "player"),
+            "side": np.where(team == TEAM_INDEX[taking], ATTACK, DEFENCE),
+            "x_m": t["x_m"].to_numpy(float),
+            "y_m": t["y_m"].to_numpy(float),
+        }
+    )
+
+
+@dataclass(frozen=True)
+class AfterKick:
+    """A set piece over the seconds after its kick.
+
+    Attributes:
+        curve: per frame ``frame, t_s, box_control, attackers_box, defenders_box,
+            players`` (players with a carried team on that frame).
+        snapshots: ``(t_s, KickAnalysis)`` at the configured times.
+        tracked_share: the share of the kick's checked players whose track carried a team.
+    """
+
+    curve: pd.DataFrame
+    snapshots: list[tuple[float, KickAnalysis]]
+    tracked_share: float
+
+
+def after_kick(
+    objects: pd.DataFrame,
+    goal: str,
+    kick_frame: int,
+    fps: float,
+    pc: PitchControlConfig,
+    cfg: AfterKickConfig,
+    display_grid_m: float,
+    levels: Sequence[float],
+    marked_within_m: float,
+    tracked_share: float,
+) -> AfterKick:
+    """The curve of box control and the box counts per frame, and the snapshots, from
+    ``window_objects`` rows."""
+    grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
+    rows = []
+    by_frame = dict(tuple(objects.groupby("frame")))
+    for frame in sorted(by_frame):
+        o = by_frame[frame]
+        shape = kick_shape(o, ATTACK, goal, marked_within_m)
+        rows.append(
+            {
+                "frame": int(frame),
+                "t_s": (int(frame) - kick_frame) / fps,
+                "box_control": box_share(frame_surface(o, ATTACK, grid, pc), grid, goal),
+                "attackers_box": shape.attackers_box,
+                "defenders_box": shape.defenders_box,
+                "players": len(o),
+            }
+        )
+    curve = pd.DataFrame(
+        rows, columns=["frame", "t_s", "box_control", "attackers_box", "defenders_box", "players"]
+    )
+    snapshots = []
+    for t in cfg.snapshots_s:
+        if curve.empty:
+            break
+        frame = int(curve.iloc[(curve["t_s"] - t).abs().argmin()]["frame"])
+        o = by_frame[frame].drop(columns=["frame", "player"])
+        a = analyse_kick(o, goal, pc, display_grid_m, levels, marked_within_m)
+        snapshots.append(((frame - kick_frame) / fps, a))
+    return AfterKick(curve, snapshots, tracked_share)
+
+
 # ---- drawing -----------------------------------------------------------------------------
 
 
@@ -387,6 +553,7 @@ def write_pdf(
     frames: Mapping[tuple[str, str], np.ndarray] | None,
     marked_within_m: float,
     png_dir: Path | None = None,
+    after: Mapping[tuple[str, str], AfterKick] | None = None,
 ) -> int:
     """The report as a PDF: a summary page, one page per set piece near the box
     (``near_box``), a method page. ``frames``: per set piece an RGB image of the kick, or
@@ -409,8 +576,54 @@ def write_pdf(
             fig.savefig(png_dir / f"page_{page:02d}.png", dpi=110)
         plt.close(fig)
 
+    def save_after(pdf: Any, ak: AfterKick, heading: str, r: Any, note: str, n: int) -> None:
+        fig = plt.figure(figsize=A4_LANDSCAPE)
+        fig.text(0.05, 0.92, f"{heading}: the seconds after the kick", fontsize=18,
+                 weight="bold")  # fmt: skip
+        fig.text(0.05, 0.885, f"Team {r.taking} attacks the {r.attacks} goal. Players tracked "
+                 f"from the kick on, each with the team checked at the kick "
+                 f"({100 * ak.tracked_share:.0f}% of them carried).", fontsize=10,
+                 color=MUTED)  # fmt: skip
+        ax = fig.add_axes((0.07, 0.56, 0.86, 0.27))
+        c = ak.curve
+        ax.plot(c["t_s"], 100 * c["box_control"], color=ACCENT, lw=2)
+        ax.set_ylabel("box control, attacking side (%)", fontsize=8, color=INK)
+        ax.set_xlabel("seconds after the kick", fontsize=8, color=INK)
+        ax.set_ylim(0, 100)
+        ax.set_xlim(0, max(float(c["t_s"].max()), 0.1) if len(c) else 1)
+        ax.tick_params(labelsize=8, colors=INK)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        twin = ax.twinx()
+        twin.step(c["t_s"], c["attackers_box"], where="post", color=INK, lw=1)
+        twin.step(c["t_s"], c["defenders_box"], where="post", color=INK, lw=1, ls=(0, (3, 2)))
+        twin.set_ylabel("in the box: attackers (solid), defenders (dashed)", fontsize=8)
+        twin.set_ylim(0, max(12, int(c[["attackers_box", "defenders_box"]].max().max()) + 1)
+                      if len(c) else 12)  # fmt: skip
+        twin.tick_params(labelsize=8)
+        twin.spines["top"].set_visible(False)
+        for t, _ in ak.snapshots:
+            ax.axvline(t, color=MUTED, lw=0.6, ls=":")
+        width = 0.94 / max(len(ak.snapshots), 1)
+        for i, (t, a) in enumerate(ak.snapshots):
+            sub = fig.add_axes((0.03 + i * width, 0.14, width - 0.02, 0.32))
+            draw_top_view(sub, a, depth_m=25.0)
+            sub.set_title(f"+{t:.1f} s:  {a.shape.attackers_box} v {a.shape.defenders_box} in "
+                          f"the box, control {100 * a.box_control:.0f}%", fontsize=9,
+                          color=INK)  # fmt: skip
+        fig.text(0.05, 0.075, "Players are followed by tracking. In a crowd a track can jump to "
+                 "another player, so a team or goalkeeper label a few seconds after the kick can "
+                 "be wrong; trust the first seconds most.", fontsize=8, color=MUTED)  # fmt: skip
+        _footer(fig, note, n)
+        save(pdf, fig)
+
     near = table[table["near_box"]]
-    page_of = {(r.half, r.set_piece): 2 + i for i, r in enumerate(near.itertuples())}
+    after = after or {}
+    page_of: dict[tuple[str, str], int] = {}
+    next_page = 2
+    for r in near.itertuples():
+        page_of[(r.half, r.set_piece)] = next_page
+        next_page += 2 if (r.half, r.set_piece) in after else 1
     with PdfPages(path) as pdf:
         fig = plt.figure(figsize=A4_LANDSCAPE)
         fig.text(0.05, 0.9, title, fontsize=24, weight="bold")
@@ -492,6 +705,9 @@ def write_pdf(
             page += 1
             _footer(fig, note, page)
             save(pdf, fig)
+            if key in after:
+                page += 1
+                save_after(pdf, after[key], heading, r, note, page)
 
         fig = plt.figure(figsize=A4_LANDSCAPE)
         fig.text(0.05, 0.9, "How the numbers are made", fontsize=18, weight="bold")

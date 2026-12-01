@@ -17,7 +17,9 @@ Built and measured on [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-
 
 **Experimental:** the ball (found in half the frames), tracking through the crowded box, pre-labelling with foundation models.
 
-**Planned:** one command from match video to pilot report (PDF and clips), the scorecard command, broadcast footage, automatic set-piece detection.
+**Implemented, version 1: the pilot report.** From a club's match video, the kick times (a CSV) and the pitch marks clicked once for the camera: pre-labels of the teams (`bfcv run <review config>`), the analyst's check (`bfcv teams <review config>`), then `bfcv run <report config>` writes `report.pdf` and one clip per set piece. Worked example: `configs/pilot_review_118578_club.yaml` and `configs/pilot_118578_club.yaml`.
+
+**Planned:** box control over the seconds after the kick, the scorecard command, broadcast footage, automatic set-piece detection.
 
 ## Setup and use
 

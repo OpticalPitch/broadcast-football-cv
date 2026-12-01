@@ -5,9 +5,11 @@
 #
 #   uv run bfcv run st2_demo
 #
-# Writes outputs/st2_demo/: index.html and topview/ (no person shown: the ones to send),
-# live/ (the panorama with the players: show live only, consent scope UNVERIFIED),
-# set_pieces.csv, control.parquet, run.json, and still/ (the website still).
+# Writes outputs/st2_demo/ (B8): index.html, one page per half: per set piece near the box
+# the panorama clip (clips/) and the animated top view in sync, the box numbers and the
+# control curve; demo_doc.json (`bfcv render st2_demo`), set_pieces.csv, control.parquet,
+# run.json, and still/ (the website still). Owner 2026-12-01: the real video may go to
+# clubs with this page; not on the website or in public posts (consent scope UNVERIFIED).
 panorama_demo:
   match: "132877"
   match_dir: soccertrack_v2/132877  # under VIDEO_LOCAL_DIR
@@ -50,3 +52,8 @@ panorama_demo:
     grid_step_m: 0.25  # the display grid the control bands are drawn from
     levels: [0.5, 0.8]  # band edges of the taking side's control; the last band runs to 1
   out_dir: outputs/st2_demo
+  animation:  # B8: the page's top view
+    every: 2  # video frames per animation step (12.5 steps per second at 25 fps)
+    bands_every: 5  # video frames per box-control band update
+    levels: [0.5, 0.65, 0.8]  # band edges of the taking side's control
+    grid_m: 1.0  # grid the bands are drawn from (display only)

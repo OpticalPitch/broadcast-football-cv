@@ -396,7 +396,7 @@ SHOT_COLUMNS = [
 COMMANDS = {
     "run": "Run the pipeline for an experiment config.",
     "eval": "Evaluate a run against ground truth and write a results table.",
-    "render": "Render pitch-view visuals for a run.",
+    "render": "Redraw a run's report or pages from its saved document (B8).",
     "click": "Click the resting ball of one clip, the fallback when none is found.",
     "annotate": "Label the ball touches of one clip by hand (window, player, body part).",
     "teams": "Check the teams at every set piece of a team_review config (window, timed).",
@@ -7067,7 +7067,6 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     by_frame = {int(f): g for f, g in objects.groupby("frame")}
     ball = soccertrack_labels.load_ball(match / cfg.ball).set_index("frame_idx")
     cal = soccertrack_positions.load_released(match / cfg.intrinsics, match / cfg.homography)
-    view = sd.view_for(cal, cfg.width_px)
     grid = PitchGrid.build(cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny)
     goal = {sp.set_piece: sd.attacked_goal(sp.team, defended) for sp in pieces}
     crops = {
@@ -7084,7 +7083,6 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
         sp.set_piece: tuple(ball_xy_m.loc[sp.frame]) if sp.frame in ball.index else None
         for sp in pieces
     }
-    trail_frames = int(round(fps))  # the ball's last second, from the kick on
     shapes = {
         sp.set_piece: sd.kick_shape(
             by_frame.get(sp.frame, objects.iloc[:0]), sp.team, goal[sp.set_piece],
@@ -7101,18 +7099,21 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
         )
 
     empty = objects.iloc[:0]
-    writers: dict[tuple[str, str], cv2.VideoWriter] = {}
+    writers: dict[str, cv2.VideoWriter] = {}
     shares: dict[str, list[float]] = {sp.set_piece: [] for sp in pieces}
     control_rows = []
-    footer = sd.footer(cfg.width_px, cfg.attribution)
+    near = {sp.set_piece for sp in pieces if third[sp.set_piece]}
+    clip_crops = {
+        sp.set_piece: _demo_clip_crop(
+            by_frame.get(sp.frame, empty), goal[sp.set_piece],
+            (info.width_px, info.height_px), crops[sp.set_piece],
+        )
+        for sp in pieces
+        if sp.set_piece in near
+    }  # fmt: skip
     frames = sorted({f for sp in pieces for f in range(sp.frame, last[sp.set_piece] + 1)})
     for frame, image in soccertrack.iter_frames(video, frames):
         here = by_frame.get(frame, empty)
-        b = ball.loc[frame] if frame in ball.index else None
-        ball_xy = None if b is None else (float(b["ball_x_m"]), float(b["ball_y_m"]))
-        ball_px = None
-        if ball_xy is not None and np.isfinite(ball_xy).all():
-            ball_px = tuple(soccertrack_calibration.to_video(cal, np.array([ball_xy]))[0])
         for sp in pieces:
             key = sp.set_piece
             if not sp.frame <= frame <= last[key]:
@@ -7121,26 +7122,17 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
             share = sd.box_share(surface, grid, goal[key])
             shares[key].append(share)
             control_rows.append((key, frame, share))
-            trail = ball_xy_m.reindex(range(max(sp.frame, frame - trail_frames), frame + 1))
-            top = sd.draw_top(
-                view, here, ball_xy, surface, sp.team, trail=trail.to_numpy(float),
-                kick_xy=kick_xy[key],
-            )  # fmt: skip
-            head = sd.header(cfg.width_px, sp, frame, fps)
-            send = np.vstack([head, top, footer])
-            pano = sd.draw_panorama(image, here, ball_px, crops[key], cfg.width_px)
-            live = np.vstack([head, pano, top, footer])
-            for kind, img in (("topview", send), ("live", live)):
-                if (key, kind) not in writers:
-                    path = out / kind / f"{key}.mp4"
-                    writers[key, kind] = sd.open_writer(path, fps, (img.shape[1], img.shape[0]))
-                writers[key, kind].write(img)
-            if frame == sp.frame:
-                cv2.imwrite(str(out / "topview" / f"{key}.png"), send)
-                cv2.imwrite(str(out / "live" / f"{key}.png"), live)
+            if key not in near:
+                continue
+            # B8: the plain match video around the attacked third, at its own resolution
+            crop = clip_crops[key]
+            pano = sd.draw_panorama(image, empty, None, crop, crop[2] - crop[0])
+            if key not in writers:
+                path = out / "clips" / f"{key}.mp4"
+                writers[key] = sd.open_writer(path, fps, (pano.shape[1], pano.shape[0]))
+            writers[key].write(pano)
             if frame == last[key]:
-                for kind in ("topview", "live"):
-                    writers.pop((key, kind)).release()
+                writers.pop(key).release()
                 print(f"  {key}: {frame - sp.frame + 1} frames written", flush=True)
     for w in writers.values():
         w.release()
@@ -7170,17 +7162,193 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     )
     if cfg.still is not None:
         _write_still(cfg, cfg.still, pieces, by_frame, kick_xy, goal, shapes, fps, out)
-    (out / "index.html").write_text(sd.page(cfg, table, fps, curves=shares))
-    (out / "live.html").write_text(sd.page(cfg, table, fps, live=True, curves=shares))
-    (out / "live" / "README.txt").write_text(sd.live_note(cfg))
+    doc = _demo_doc(cfg, pieces, by_frame, ball_xy_m, goal, third, shapes, shares, last, fps)
+    _write_demo_page(doc, out)
     revision = git_revision(REPO_ROOT)
     sd.write_json(
         out / "run.json",
         {"config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
          "defended_goals": defended, "fps": fps},
     )  # fmt: skip
-    print(f"wrote: {out / 'index.html'} (top views, to send) and {out / 'live.html'} (live only)")
+    print(f"wrote: {out / 'index.html'} (the clip and the top view per set piece)")
     return 0
+
+
+def _demo_clip_crop(
+    kick: pd.DataFrame,
+    goal: str,
+    size: tuple[int, int],
+    half_crop: tuple[int, int, int, int],
+    depth_m: float = 30.0,
+    margin_px: int = 60,
+) -> tuple[int, int, int, int]:
+    """B8: the clip's part of the video, ``(x1, y1, x2, y2)`` with even sides: 16:9
+    around the image boxes of the players within ``depth_m`` of the attacked goal line at
+    the kick (``pilot_report.clip_box``); ``half_crop`` when nobody stands there."""
+    from bfcv import pilot_report as pr
+
+    x = kick["x_m"].to_numpy(float)
+    near = x <= depth_m if goal == "left" else x >= soccertrack_demo.PITCH_M[0] - depth_m
+    if near.sum() == 0:
+        return half_crop
+    boxes = kick.loc[near, ["x1_px", "y1_px", "x2_px", "y2_px"]].to_numpy(float)
+    x1, y1, x2, y2 = pr.clip_box(boxes, size, margin_px)
+    return x1, y1, x2 - (x2 - x1) % 2, y2 - (y2 - y1) % 2
+
+
+def _demo_side_objects(frame_objects: pd.DataFrame, taking_side: str) -> pd.DataFrame:
+    """GSR objects of one frame as ``pilot_report.analyse_kick`` reads them (``side``
+    ATTACK for the taking side), with their ``track_id``."""
+    from bfcv import pilot_report as pr
+
+    side = np.where(frame_objects["side"].to_numpy() == taking_side, pr.ATTACK, pr.DEFENCE)
+    return pd.DataFrame(
+        {
+            "track_id": frame_objects["track_id"].to_numpy(),
+            "role": frame_objects["role"].to_numpy(),
+            "side": side,
+            "x_m": frame_objects["x_m"].to_numpy(float),
+            "y_m": frame_objects["y_m"].to_numpy(float),
+        }
+    )
+
+
+def _demo_doc(
+    cfg: PanoramaDemoConfig,
+    pieces: Sequence[soccertrack_demo.SetPiece],
+    by_frame: Mapping[int, pd.DataFrame],
+    ball_xy_m: pd.DataFrame,
+    goal: Mapping[str, str],
+    third: Mapping[str, bool],
+    shapes: Mapping[str, soccertrack_demo.KickShape],
+    shares: Mapping[str, Sequence[float]],
+    last: Mapping[str, int],
+    fps: float,
+) -> Any:
+    """B8: the demo page's document. Team A is GSR's left side of the half, team B its
+    right side; each set piece near the box gets its tracks (one marker per GSR track),
+    their positions every ``anim_every`` frames, the bands every ``bands_every``."""
+    from bfcv import pilot_report as pr
+    from bfcv.render import demo as rd
+    from bfcv.render.topview import BoxScene, Marker, scene_from_analysis
+
+    sd = soccertrack_demo
+    team_of = {"left": "A", "right": "B"}
+    empty = next(iter(by_frame.values())).iloc[:0] if by_frame else pd.DataFrame()
+    near, deep = [], []
+    for sp in pieces:
+        key, g = sp.set_piece, goal[sp.set_piece]
+        when = f"{cfg.half} half {sd.game_time(sp.frame, fps)}"
+        taking = team_of.get(sp.team, "A")
+        if not third[key]:
+            deep.append((when, sd.KIND_NAMES[sp.kind], taking))
+            continue
+        window = range(sp.frame, last[key] + 1)
+        anim = list(window[:: cfg.anim_every])
+        ids, positions = rd.track_positions(by_frame, anim, g)
+        info = {}
+        for f in window:
+            for t, role, side in by_frame.get(f, empty)[["track_id", "role", "side"]].itertuples(
+                index=False
+            ):
+                info.setdefault(int(t), (str(role), str(side)))
+
+        def analyse(f: int, g: str = g, team: str = sp.team) -> tuple[Any, pd.DataFrame]:
+            o = _demo_side_objects(by_frame.get(f, empty), team)
+            a = pr.analyse_kick(o.drop(columns="track_id"), g, cfg.pitch_control,
+                                cfg.band_grid_m, cfg.band_levels, cfg.marked_within_m)  # fmt: skip
+            return a, o
+
+        kick, kick_objects = analyse(sp.frame)
+        index = {t: i for i, t in enumerate(ids)}
+        kick_ids = kick_objects["track_id"].astype(int).tolist()
+        marks = tuple(
+            (index[kick_ids[a]], index[kick_ids[b]])
+            for a, b in kick.marks
+            if kick_ids[a] in index and kick_ids[b] in index
+        )
+        first_seen = [next((row[i] for row in positions if row[i] is not None), (0.0, 0.0))
+                      for i in range(len(ids))]  # fmt: skip
+        markers = tuple(
+            Marker(
+                float(first_seen[i][0]),
+                float(first_seen[i][1]),
+                team_of.get(info[t][1], "A"),
+                info[t][1] == sp.team,
+                info[t][0] == "goalkeeper",
+            )  # fmt: skip
+            for i, t in enumerate(ids)
+        )
+        if positions:
+            markers = tuple(
+                Marker(p[0], p[1], m.team, m.attacking, m.keeper) if p is not None else m
+                for m, p in zip(markers, positions[0], strict=True)
+            )
+        balls = []
+        for f in anim:
+            xy = ball_xy_m.loc[f].to_numpy(float) if f in ball_xy_m.index else None
+            ok = xy is not None and np.isfinite(xy).all()
+            balls.append(tuple(float(v) for v in sd.to_still(xy, g)[0]) if ok else None)
+        band_frames = tuple(
+            scene_from_analysis(analyse(f)[0], taking).bands for f in window[:: cfg.bands_every]
+        )
+        scene = BoxScene(
+            markers, scene_from_analysis(kick, taking).bands, marks, balls[0] if balls else None
+        )
+        near.append(
+            rd.DemoSetPiece(
+                key=key,
+                heading=f"{sd.KIND_NAMES[sp.kind]}, {when}",
+                taking=taking,
+                clip=f"clips/{key}.mp4",
+                fps=fps / cfg.anim_every,
+                scene=scene,
+                positions=positions,
+                ball=tuple(balls),
+                bands_fps=fps / cfg.bands_every,
+                band_frames=band_frames,
+                curve_t_s=tuple((f - sp.frame) / fps for f in window),
+                curve=tuple(float(v) for v in shares[key]),
+                stats=rd.stats_lines(shapes[key], float(shares[key][0]), cfg.marked_within_m),
+            )
+        )
+    n_near = len(near)
+    return rd.DemoDoc(
+        title=f"Set pieces, {cfg.half} half",
+        eyebrow=f"SoccerTrack v2, match {cfg.match}",
+        intro=(
+            "Each set piece near the box: the match video and the top view of the box, in "
+            f"step, for {cfg.window_s:g} s from the kick, with the share of the box the "
+            "attacking side reaches first."
+        ),
+        note=(
+            f"{sd.FRAMING} {sd.MODEL_NOTE} Team A is the side that defends the left goal in "
+            "this half, team B the other. Counts are outfield players in the penalty box and "
+            "six-yard box at the kick; the defensive line is the second-to-last defender's "
+            f"distance from the goal line; an attacker is marked with an outfield defender "
+            f"within {cfg.marked_within_m:g} m. Box control is {sd.NOT_VALIDATED}: not checked "
+            "against outcomes, and no set piece is rated good or bad."
+        ),
+        attribution=cfg.attribution,
+        team_names={"A": "Team A", "B": "Team B"},
+        key_figures=(
+            (str(len(pieces)), "Set pieces"),
+            (str(n_near), "Near the box"),
+            (str(sum(sp.kind == "corner" for sp in pieces)), "Corners"),
+            (str(sum(sp.kind == "free_kick" for sp in pieces)), "Free kicks"),
+        ),
+        near=tuple(near),
+        deep=tuple(deep),
+    )
+
+
+def _write_demo_page(doc: Any, out: Path) -> None:
+    """B8: ``demo_doc.json`` and ``index.html`` (dark)."""
+    from bfcv.render.demo import demo_html, doc_to_json
+    from bfcv.render.theme import DARK
+
+    soccertrack_demo.write_json(out / "demo_doc.json", doc_to_json(doc))
+    (out / "index.html").write_text(demo_html(doc, DARK))
 
 
 def _write_still(
@@ -7487,6 +7655,119 @@ def _pilot_after_kick(
     return out
 
 
+def _pilot_report_doc(
+    title: str,
+    subtitle: str,
+    note: str,
+    table: pd.DataFrame,
+    analyses: Mapping[tuple[str, str], Any],
+    after: Mapping[tuple[str, str], Any],
+    frames: Mapping[tuple[str, str], np.ndarray],
+    boxes: Mapping[tuple[str, str], np.ndarray],
+    out: Path,
+    margin_px: int,
+) -> Any:
+    """B8: the report document; each kick frame (RGB) is cut to its checked boxes
+    (``pilot_report.clip_box``) and saved as ``stills/<half>_<set_piece>.jpg`` under
+    ``out``."""
+    from bfcv import pilot_report as pr
+    from bfcv.render.report import build_report_doc
+
+    stills = {}
+    for key, image in frames.items():
+        if key not in boxes or not len(boxes[key]):
+            continue
+        h, w = image.shape[:2]
+        x1, y1, x2, y2 = pr.clip_box(boxes[key], (w, h), margin_px)
+        # the video's own pixels, never scaled up: the page scales it, sharp on any screen
+        crop = cv2.cvtColor(image[y1:y2, x1:x2], cv2.COLOR_RGB2BGR)
+        rel = f"stills/{key[0]}_{key[1]}.jpg"
+        (out / "stills").mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(out / rel), crop, [cv2.IMWRITE_JPEG_QUALITY, 94])
+        stills[key] = rel
+    return build_report_doc(title, subtitle, note, table, analyses, after, stills)
+
+
+def _attacked_end_boxes(players: pd.DataFrame, goal: str, depth_m: float = 30.0) -> np.ndarray:
+    """B8: the image boxes (pixels) of the checked players whose feet lie within
+    ``depth_m`` of the attacked goal line, for the still; all of them when fewer than two
+    do."""
+    team = players[players["team"] >= 0]
+    x = team["x_m"].to_numpy(float)
+    near = x <= depth_m if goal == "left" else x >= soccertrack_demo.PITCH_M[0] - depth_m
+    chosen = team[near] if near.sum() >= 2 else team
+    return chosen[["x1_px", "y1_px", "x2_px", "y2_px"]].to_numpy(float)
+
+
+def _write_report_html(doc: Any, out: Path) -> int:
+    """B8: ``report_doc.json``, ``report.html`` (dark) and ``report_print.html`` (light);
+    returns the number of pages."""
+    from bfcv.render.report import doc_to_json, report_html
+    from bfcv.render.theme import DARK, LIGHT
+
+    soccertrack_demo.write_json(out / "report_doc.json", doc_to_json(doc))
+    dark = report_html(doc, DARK, base=out)
+    (out / "report.html").write_text(dark)
+    (out / "report_print.html").write_text(report_html(doc, LIGHT, base=out))
+    return dark.count('<section class="page')
+
+
+def _print_report_pdf(out: Path, chrome: Path | None) -> str:
+    """B8: ``report_print.html`` printed to ``report.pdf``; the line that says so."""
+    from bfcv.render.pdf import print_pdf
+
+    if print_pdf(out / "report_print.html", out / "report.pdf", chrome):
+        return "report.pdf"
+    return "no report.pdf (PDF skipped: no Chrome found or it failed; set CHROME_BIN)"
+
+
+def _render_report_files(out: Path, chrome: Path | None) -> int:
+    """B8, ``bfcv render``: the report redrawn from ``report_doc.json`` without the
+    pipeline."""
+    from bfcv.render.report import doc_from_json
+
+    path = out / "report_doc.json"
+    if not path.is_file():
+        print(f"bfcv render: no {path}; `bfcv run` the config first", file=sys.stderr)
+        return 1
+    pages = _write_report_html(doc_from_json(json.loads(path.read_text())), out)
+    print(
+        f"wrote: report.html, report_print.html ({pages} pages), {_print_report_pdf(out, chrome)}"
+    )
+    return 0
+
+
+def _render_demo_files(out: Path) -> int:
+    """B8, ``bfcv render``: the demo page redrawn from ``demo_doc.json``."""
+    from bfcv.render.demo import doc_from_json
+
+    path = out / "demo_doc.json"
+    if not path.is_file():
+        print(f"bfcv render: no {path}; `bfcv run` the config first", file=sys.stderr)
+        return 1
+    _write_demo_page(doc_from_json(json.loads(path.read_text())), out)
+    print(f"wrote: {out / 'index.html'}")
+    return 0
+
+
+def _render(config: str) -> int:
+    """B8: redraw a run's pages from its saved document (``pilot_report`` and
+    ``panorama_demo`` configs)."""
+    from bfcv.render.pdf import chrome_binary
+
+    path = _config_path("render", config)
+    if path is None:
+        return 1
+    raw = yaml.safe_load(path.read_text())
+    if "pilot_report" in raw:
+        cfg = PilotReportConfig.from_dict(path.stem, raw)
+        return _render_report_files(REPO_ROOT / cfg.out_dir, chrome_binary())
+    if "panorama_demo" in raw:
+        return _render_demo_files(REPO_ROOT / PanoramaDemoConfig.from_dict(path.stem, raw).out_dir)
+    print(f"bfcv render: {config} is not a pilot_report or panorama_demo config", file=sys.stderr)
+    return 1
+
+
 def _run_pilot_report(cfg: PilotReportConfig) -> int:
     """Roadmap B5: the pilot report of one match from the analyst's checked teams: per set
     piece the box shape, box control and a top view at the kick, a clip, and a PDF."""
@@ -7628,10 +7909,22 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     subtitle = f"Match {review.match} ({halves}): {len(table)} set pieces with checked teams" + (
         f"; {len(skipped)} left out (not checked or no direction)" if skipped else ""
     )
-    pages = pr.write_pdf(
-        out / "report.pdf", cfg.title, subtitle, cfg.source_note, table, analyses,
-        frames if cfg.show_frames else None, cfg.marked_within_m, out / "pages", after,
+    near_keys = {(r.half, r.set_piece) for r in table.itertuples() if r.near_box}
+    kick_boxes = {
+        k: _attacked_end_boxes(players, goal)
+        for k, (players, _, goal) in checked.items()
+        if k in near_keys
+    }
+    doc = _pilot_report_doc(
+        cfg.title, subtitle, cfg.source_note, table, analyses, after,
+        {k: f for k, f in frames.items() if k in near_keys} if cfg.show_frames else {},
+        kick_boxes, out,
+        cfg.clips.margin_px if cfg.clips is not None else 40,
     )  # fmt: skip
+    pages = _write_report_html(doc, out)
+    from bfcv.render.pdf import chrome_binary
+
+    pdf_line = _print_report_pdf(out, chrome_binary())
     revision = git_revision(REPO_ROOT)
     soccertrack_demo.write_json(
         out / "run.json",
@@ -7642,7 +7935,7 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     print(f"config {cfg.name}  {len(table)} set pieces, {clips} clips, {pages} pages")
     if skipped:
         print(f"  left out: {', '.join(skipped)}")
-    print(f"wrote: {cfg.out_dir / 'report.pdf'}, {cfg.out_dir / 'set_pieces.csv'}")
+    print(f"wrote: {cfg.out_dir}/report.html, report_print.html, set_pieces.csv; {pdf_line}")
     return 0
 
 
@@ -7942,6 +8235,8 @@ def main(argv: list[str] | None = None) -> int:
         return _annotate(args.config, args.clip_id, args.frame)
     if args.command == "teams":
         return _teams(args.config)
+    if args.command == "render":
+        return _render(args.config)
     print(f"bfcv {args.command}: not implemented yet (config={args.config})", file=sys.stderr)
     return 1
 

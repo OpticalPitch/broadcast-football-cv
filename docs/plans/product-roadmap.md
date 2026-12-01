@@ -58,7 +58,7 @@ The targets are the assistant's proposal; the owner sets them once, and then the
 
 ## Backlog, in order
 
-- [ ] **B1. Calibration in the box.** The fisheye fit spreads its error evenly over the pitch; set pieces need it small at the goals. More clicked marks around both boxes (box and six-yard corners, penalty spots, arc ends, goal posts) and a fit weighted to them, or a local correction per goal area, judged on held-out box marks (S3). Started 2026-12-01.
+- [ ] **B1. Calibration in the box.** First result 2026-12-01 in the log: not taken; the next step needs an independent reference in the box.
 - [ ] **B2. Offline tracklet association at set pieces.** The report is made after the match, so tracks may be joined over the whole window: short tracks linked by time gap, motion and kit, after the idea of GTATrack, the SoccerTrack Challenge 2025 winner (Deep-EIoU plus global tracklet association, arXiv 2602.00484; code and licence not found, so own code). Judged on S4 and S2 against the MOT tracks. Started 2026-12-01.
 - [ ] **B3. Pre-labelling with SAM 2.** SAM 2 (Apache 2.0) carries a box through a window as a mask track; seeds from T2. For the labels still missing (boxes through occlusions, tracks, the ball), to cut the 56 s per frame of the phase 2 pilot. Used offline as a teacher, never shipped. Judged on the correction time per frame. Started 2026-12-01.
 - [ ] **B0. Scorecard command.** `bfcv scorecard <config>`: S1 to S8 for one match from the chain's outputs, one table. Until it stands, each item reports the metrics it moves.
@@ -71,3 +71,9 @@ Later, each needing its own owner decision: broadcast footage (needs footage the
 ## Log
 
 - 2026-12-01: reorientation (decisions above). Research line frozen at `research-freeze-2026-12-01`. The website still of D1 corner 03 built.
+- 2026-12-01, B1 (`st2_calib_marks`, commit 50918e3, `outputs/eval/st2_calib_marks__50918e369aee.parquet`): the `marks` arm fits the fisheye camera on every mark in hand (65 dataset keypoints and the owner's 19 clicked marks) from another match's calibration, as at a new venue, then a spline smoothed at 1000 (chosen on the train matches). What it shows:
+  - **A new venue can be calibrated from marks alone:** the fit lands in the same place whichever camera it starts from (checked with the match's own and another match's calibration as start).
+  - **At the held-out clicked marks in the box it is better:** val 118578 median 0.86 m against 1.03 m for the chain's `keypoints` arm, worst mark 1.96 m against 5.23 m; train 1.18 against 1.29 m. Outside the box the medians are level (val 0.32 against 0.34 m), the mean worse (0.58 against 0.37 m).
+  - **Against GSR's positions of the MOT feet in the box it is worse:** val 2.33 m against 1.15 m, train 2.07 against 1.40 m. GSR was made through the dataset's own calibration, which the `keypoints` arm starts from, so the two agree partly by construction. The clicks are independent but sit on line marks only, not where players stand.
+  - **Pixel size sets a floor:** at the goals one pixel covers 0.3 to 0.6 m of pitch (0.15 to 0.3 m in the middle); clicks and keypoints differ by about 2.6 px, so no reference here is better than about 1 m at the goals.
+  - **Decision under the scorecard rule: not taken;** the chain keeps the `keypoints` arm. The arm stays in the code for a new venue. Next for B1: an independent reference where players stand in the box (points clicked along the box lines between the marks, held out, about 10 minutes per match, owner), then judge again.

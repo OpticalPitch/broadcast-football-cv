@@ -33,9 +33,9 @@ from bfcv.soccertrack_positions import (
     third_labels,
 )
 
-ARMS = ("released", "keypoints", "refit", "refit_tps", "gsr_fit")
+ARMS = ("released", "keypoints", "refit", "refit_tps", "gsr_fit", "marks")
 # Arms fitted on the keypoints, whose keypoint errors are in sample.
-KEYPOINT_FITTED = ("keypoints", "refit", "refit_tps")
+KEYPOINT_FITTED = ("keypoints", "refit", "refit_tps", "marks")
 GROUPS = ("far_line", "near_line", "left_goal", "right_goal", "middle")
 POSITION_COLUMNS = [
     "match", "arm", "frame", "gsr_track", "x_px", "y_px", "gt_x_m", "gt_y_m", "x_m", "y_m",
@@ -432,6 +432,87 @@ class ClickBound:
 
 
 @dataclass(frozen=True)
+class MarksFit:
+    """The product's calibration (roadmap B1): the fisheye camera and homography fitted on
+    every mark in hand (the dataset's keypoints and the clicked marks), then a thin-plate
+    spline on the residuals, smoothed hard so the two sources of marks, a few pixels apart,
+    do not make it wiggle.
+
+    Attributes:
+        start: ``other`` starts the fit from another match's released calibration, as at
+            a new venue without a calibration of its own (the previous match of the
+            config, cyclically); ``own`` from the match's own.
+        smoothing: the spline's smoothing.
+    """
+
+    start: str
+    smoothing: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> MarksFit:
+        cfg = cls(str(d["start"]), float(d["smoothing"]))
+        if cfg.start not in ("other", "own"):
+            raise ValueError("panorama_calibration.marks.start: other or own")
+        if not cfg.smoothing > 0:
+            raise ValueError("panorama_calibration.marks.smoothing: over 0")
+        return cfg
+
+
+def marks_fit(
+    start: FisheyeCalibration,
+    pitch: np.ndarray,
+    px: np.ndarray,
+    settings: Refit,
+    smoothing: float,
+) -> ToPitch:
+    """Video pixels to pitch metres from (n, 2) marks in metres and their (n, 2) pixels:
+    ``refit`` from ``start``, then the spline on its residuals."""
+    fitted = refit(start, pitch, px, settings)
+    return keypoint_corrected(fitted.to_pitch, pitch, px, smoothing).to_pitch
+
+
+def mark_means(clicks: pd.DataFrame) -> pd.DataFrame:
+    """One row per clicked mark (``mark, x_m, y_m, x_px, y_px``): its pixel averaged over
+    the frames it was clicked on."""
+    return clicks.groupby("mark", sort=True)[["x_m", "y_m", "x_px", "y_px"]].mean().reset_index()
+
+
+def marks_click_rows(
+    match: str,
+    clicks: pd.DataFrame,
+    keypoints_pitch: np.ndarray,
+    keypoints_px: np.ndarray,
+    start: FisheyeCalibration,
+    settings: Refit,
+    smoothing: float,
+) -> pd.DataFrame:
+    """``CLICK_ROW_COLUMNS`` for the ``marks`` arm: each clicked mark held out, the arm
+    fitted on the keypoints (but one at that mark) and the other marks, and every click of
+    the held-out mark mapped by that fit."""
+    means = mark_means(clicks)
+    mp = means[["x_m", "y_m"]].to_numpy(float)
+    mq = means[["x_px", "y_px"]].to_numpy(float)
+    rows = []
+    for i, mark in enumerate(means["mark"]):
+        kp_keep = np.linalg.norm(keypoints_pitch - mp[i], axis=1) > 0.02
+        others = np.arange(len(means)) != i
+        f = marks_fit(
+            start,
+            np.vstack([keypoints_pitch[kp_keep], mp[others]]),
+            np.vstack([keypoints_px[kp_keep], mq[others]]),
+            settings,
+            smoothing,
+        )
+        own = clicks[clicks["mark"] == mark]
+        pitch = own[["x_m", "y_m"]].to_numpy(float)
+        xy = f(own[["x_px", "y_px"]].to_numpy(float))
+        group = mark_groups(pitch[:1])[0]
+        for d in xy - pitch:
+            rows.append((match, "marks", mark, group, True, float(np.hypot(*d)), *d))
+    return pd.DataFrame(rows, columns=CLICK_ROW_COLUMNS)
+
+
+@dataclass(frozen=True)
 class CalibrationMatch:
     """One match of step 4: its MOT minutes, GSR half and released calibration, relative
     to its directory. ``gsr_fit`` also fits step 2b's arm (a ceiling, not a candidate).
@@ -487,6 +568,7 @@ class PanoramaCalibrationConfig:
         bound: the bound against GSR (the step's until 2026-11-26; reported since).
         click_bound: the step's bound against the owner's clicks, or None.
         results_dir: directory of the eval results tables.
+        marks: the ``marks`` arm (roadmap B1), or None for none.
     """
 
     name: str
@@ -504,6 +586,7 @@ class PanoramaCalibrationConfig:
     bound: Bound
     results_dir: Path
     click_bound: ClickBound | None = None
+    marks: MarksFit | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaCalibrationConfig:
@@ -527,12 +610,15 @@ class PanoramaCalibrationConfig:
             click_bound=ClickBound.from_dict(score["click_bound"])
             if "click_bound" in score
             else None,
+            marks=MarksFit.from_dict(p["marks"]) if p.get("marks") else None,
         )
         names = [m.name for m in cfg.matches]
         if not names or len(set(names)) != len(names):
             raise ValueError("panorama_calibration.matches: none, or a match twice")
         if any(a not in ARMS for a in cfg.bound.arms):
             raise ValueError(f"score.bound.arms must be among {ARMS}")
+        if cfg.marks is not None and cfg.marks.start == "other" and len(names) < 2:
+            raise ValueError("panorama_calibration.marks.start other needs two matches")
         if cfg.click_bound is not None:
             if any(a not in KEYPOINT_FITTED for a in cfg.click_bound.arms):
                 raise ValueError(f"score.click_bound.arms must be among {KEYPOINT_FITTED}")

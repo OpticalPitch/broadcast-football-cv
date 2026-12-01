@@ -1,0 +1,98 @@
+# Roadmap B1 (2026-12-01): the product's calibration, the `marks` arm, next to step 4's
+# arms on the train and val matches. `marks` fits the fisheye camera on every mark in hand
+# (the dataset's 65 keypoints and the owner's clicked marks) from another match's released
+# calibration, as at a new venue without one, then a hard-smoothed spline on the residuals
+# (1000, chosen on the train matches in the exploration of 2026-12-01). Each clicked mark
+# is scored by a fit made without it. Scorecard: S3 on held-out marks in the box, val
+# 118578 to choose. SoccerTrack v2 is CC BY 4.0 (docs/licensing.md). No detector runs.
+panorama_calibration:
+  matches:
+    - match_dir: soccertrack_v2/117093  # under VIDEO_LOCAL_DIR; train
+      half: 1st  # the half of the MOT clip (step 0 for the ten matches)
+      gsr: 117093_1st-002.json  # GSR of that half
+      mot: mot/117093.txt  # MOT frames of the clip
+      offset: 0  # MOT frame m is video and GSR frame m + 1 + 0 (owner decision 2026-11-27: d = 0, not step 1b's 1)
+      intrinsics: raw/117093_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/117093_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/117093_keypoints.json  # 65 pitch points with their video pixel
+      gsr_fit: true  # step 2b's arm as a ceiling: its keypoint errors only (117093 only)
+      clicks: data/clicks/soccertrack_117093_marks.csv  # the owner's 19 marks (bfcv click st2_marks_117093 117093)
+    - match_dir: soccertrack_v2/118575  # under VIDEO_LOCAL_DIR; train
+      half: 1st  # the half of the MOT clip (step 0 for the ten matches)
+      gsr: 118575_1st.json  # GSR of that half
+      mot: mot/118575.txt  # MOT frames of the clip
+      offset: 6000  # MOT frame m is video and GSR frame m + 1 + 6000 (step 0)
+      intrinsics: raw/118575_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118575_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/118575_keypoints.json  # 65 pitch points with their video pixel
+      clicks: data/clicks/soccertrack_118575_marks.csv  # the owner's 19 marks (bfcv click st2_marks_118575 118575)
+    - match_dir: soccertrack_v2/118576  # under VIDEO_LOCAL_DIR; train
+      half: 2nd  # the half of the MOT clip (step 0 for the ten matches)
+      gsr: 118576_2nd.json  # GSR of that half
+      mot: mot/118576.txt  # MOT frames of the clip
+      offset: 9000  # MOT frame m is video and GSR frame m + 1 + 9000 (step 0; GSR about 3 frames late in this half)
+      intrinsics: raw/118576_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118576_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/118576_keypoints.json  # 65 pitch points with their video pixel
+      clicks: data/clicks/soccertrack_118576_marks.csv  # the owner's 19 marks (bfcv click st2_marks_118576 118576)
+    - match_dir: soccertrack_v2/118577  # under VIDEO_LOCAL_DIR; train
+      half: 1st  # the half of the MOT clip (step 0 for the ten matches)
+      gsr: 118577_1st.json  # GSR of that half
+      mot: mot/118577.txt  # MOT frames of the clip
+      offset: 9000  # MOT frame m is video and GSR frame m + 1 + 9000 (step 0)
+      intrinsics: raw/118577_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118577_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/118577_keypoints.json  # 65 pitch points with their video pixel
+      clicks: data/clicks/soccertrack_118577_marks.csv  # the owner's 19 marks (bfcv click st2_marks_118577 118577)
+    - match_dir: soccertrack_v2/128058  # under VIDEO_LOCAL_DIR; train
+      half: 1st  # the half of the MOT clip (step 0 for the ten matches)
+      gsr: 128058_1st.json  # GSR of that half
+      mot: mot/128058.txt  # MOT frames of the clip
+      offset: 5950  # MOT frame m is video and GSR frame m + 1 + 5950 (step 0)
+      intrinsics: raw/128058_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/128058_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/128058_keypoints.json  # 65 pitch points with their video pixel
+      clicks: data/clicks/soccertrack_128058_marks.csv  # the owner's 19 marks (bfcv click st2_marks_128058 128058)
+    - match_dir: soccertrack_v2/132877  # under VIDEO_LOCAL_DIR; train
+      half: 1st  # the half of the MOT clip (step 0 for the ten matches)
+      gsr: 132877_1st.json  # GSR of that half
+      mot: mot/132877.txt  # MOT frames of the clip
+      offset: 9000  # MOT frame m is video and GSR frame m + 1 + 9000 (step 0)
+      intrinsics: raw/132877_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/132877_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/132877_keypoints.json  # 65 pitch points with their video pixel
+      clicks: data/clicks/soccertrack_132877_marks.csv  # the owner's 19 marks (bfcv click st2_marks_132877 132877)
+    - match_dir: soccertrack_v2/118578  # under VIDEO_LOCAL_DIR; valid
+      half: 2nd  # the half of the MOT clip (step 0 for the ten matches)
+      gsr: 118578_2nd.json  # GSR of that half
+      mot: mot/118578.txt  # MOT frames of the clip
+      offset: 9000  # MOT frame m is video and GSR frame m + 1 + 9000 (step 0)
+      intrinsics: raw/118578_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/118578_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/118578_keypoints.json  # 65 pitch points with their video pixel
+      clicks: data/clicks/soccertrack_118578_marks.csv  # the owner's 19 marks (bfcv click st2_marks_118578 118578)
+  roles: [player, goalkeeper]  # the GSR roles MOT tracks are tied to
+  every: 25  # every 25th MOT frame, the labelling plan's frames: 240 on 117093
+  keypoint_smoothing: 1.0  # the keypoints arm of step 2
+  refit:  # K (fx, fy, cx, cy), D (k1..k4) and the homography, fitted together from released
+    loss: soft_l1  # robust to a keypoint clicked wrong
+    f_scale_px: 5  # the released reprojection error is 8.6 px
+    max_nfev: 5000  # the fit stops with an error if it does not converge within this
+  tps_smoothings: [0.1, 1, 10, 100, 1000]  # refit_tps, chosen by leave-one-out on the keypoints
+  gsr_fit: {smoothings: [0.1, 1, 10, 100, 1000], folds: 5}  # step 2b's cross-validation
+  marks:  # roadmap B1
+    start: other  # the previous match's released calibration: a new venue's start
+    smoothing: 1000
+  out_dir: outputs/st2_calib_marks
+
+score:
+  within_m: [1, 2, 3]
+  thirds_m: [35, 70]  # pitch thirds in x
+  bound:  # against GSR, set before the first run; reported since the owner's decision of 2026-11-26
+    arms: [refit, refit_tps]
+    within_m: 3
+    share: 0.9  # in every third, on the median match
+  click_bound:  # the step's bound (owner, 2026-11-26): held-out clicked marks, median match
+    arms: [keypoints, refit_tps, marks]
+    max_median_m: 1.0
+  results_dir: outputs/eval

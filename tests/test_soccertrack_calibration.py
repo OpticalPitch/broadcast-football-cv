@@ -271,3 +271,58 @@ def test_run_and_eval_score_the_clicks(
     out = capsys.readouterr().out
     assert "[reported; the step's bound is against the clicks]" in out
     assert "click bound (median of the held-out clicked marks at most 1 m" in out
+
+
+def _other_venue() -> FisheyeCalibration:
+    """A camera of another venue: off in focal length, distortion and homography."""
+    return FisheyeCalibration(
+        K * np.array([[1.08], [0.94], [1.0]]),
+        D + np.array([[0.04], [-0.02], [0.0], [0.0]]),
+        K,
+        H @ np.array([[1.0, 0.02, 5.0], [0.0, 0.98, -4.0], [0.0, 0.0, 1.0]]),
+    )
+
+
+def test_marks_fit_calibrates_a_new_venue_from_its_marks_alone() -> None:
+    from bfcv.soccertrack_calibration import marks_fit
+
+    px = _video_px(GRID)
+    f = marks_fit(_other_venue(), GRID, px, SETTINGS, 1000.0)
+    between = np.array([[11.0, 34.0], [94.0, 34.0], [40.0, 20.0]])
+    np.testing.assert_allclose(f(_video_px(between)), between, atol=0.05)
+
+
+def test_marks_arm_holds_out_each_clicked_mark_and_all_its_clicks() -> None:
+    from bfcv.soccertrack_calibration import mark_means, marks_click_rows
+
+    marks = [("spot_l", 11.0, 34.0), ("spot_r", 94.0, 34.0), ("box", 16.5, 13.84)]
+    rows = []
+    for frame in (1, 2):
+        for name, x, y in marks:
+            u, v = _video_px([x, y])[0] + (frame - 1.5)  # half a pixel either way
+            rows.append({"mark": name, "x_m": x, "y_m": y, "x_px": u, "y_px": v})
+    clicks = pd.DataFrame(rows)
+    means = mark_means(clicks)
+    assert len(means) == 3
+    np.testing.assert_allclose(means.set_index("mark").loc["spot_l", ["x_px", "y_px"]],
+                               _video_px([11.0, 34.0])[0])  # fmt: skip
+    out = marks_click_rows("m", clicks, GRID, _video_px(GRID), _other_venue(), SETTINGS, 1000.0)
+    assert len(out) == 6 and out["held_out"].all() and set(out["arm"]) == {"marks"}
+    assert out.groupby("mark")["error_m"].max().max() < 0.3
+    assert out.set_index("mark").loc["spot_l", "group"].iloc[0] == "penalty_spot"
+
+
+def test_the_marks_config_reads_and_refuses_what_it_cannot_fit() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_marks.yaml").read_text())
+    cfg = PanoramaCalibrationConfig.from_dict("st2_calib_marks", raw)
+    assert cfg.marks is not None and (cfg.marks.start, cfg.marks.smoothing) == ("other", 1000.0)
+    assert "marks" in cfg.click_bound.arms  # type: ignore[union-attr]
+    for key, value, message in (("start", "neighbour", "other or own"), ("smoothing", 0, "over 0")):
+        bad = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_marks.yaml").read_text())
+        bad["panorama_calibration"]["marks"][key] = value
+        with pytest.raises(ValueError, match=message):
+            PanoramaCalibrationConfig.from_dict("x", bad)
+    one = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_marks.yaml").read_text())
+    one["panorama_calibration"]["matches"] = one["panorama_calibration"]["matches"][:1]
+    with pytest.raises(ValueError, match="needs two matches"):
+        PanoramaCalibrationConfig.from_dict("x", one)

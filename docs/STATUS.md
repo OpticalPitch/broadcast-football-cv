@@ -1,12 +1,12 @@
 # Status
 
-Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; B1 not taken, B2 taken (small gain), B3 dropped.
+Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; B1 not taken, B2 taken (small gain), B3 dropped, B5 version 1 built (the pilot report).
 
 This page points; the plan is `docs/plans/product-roadmap.md`. If the two disagree, the roadmap is right.
 
 ## In short
 
-The product is a set-piece report for clubs with a fixed or panoramic camera that sees the whole pitch. Every stage of the chain exists on SoccerTrack v2: detection (T2, players 0.97 to 0.98), calibration from clicked marks (0.80 m median), teams by a 15 s analyst check per set piece, box control and box shape. Three things keep it from a pilot report on a new match: positions in the box are off by 1 to 4 m at the goals and about a fifth of the players go missing in the crowded box (B1, B2), the ball is found half the time (B4), and there is no single command from video to report (B5). Whether clubs want it is the open question of the demand check (B6).
+The product is a set-piece report for clubs with a fixed or panoramic camera that sees the whole pitch. Every stage of the chain exists on SoccerTrack v2: detection (T2, players 0.97 to 0.98), calibration from clicked marks (0.80 m median), teams by a 15 s analyst check per set piece, box control and box shape. A first pilot report runs from a club's inputs (kick times, clicked marks) through the analyst's check to a PDF (B5, version 1). What limits it: positions at the goals are good to about 1 m at best, the ball is found half the time (B4), the report covers the kick's frame only, and a venue needs about 40 clicked marks. Whether clubs want it is the open question of the demand check (B6).
 
 ## Product chain
 
@@ -18,7 +18,7 @@ The product is a set-piece report for clubs with a fixed or panoramic camera tha
 | Teams (pre-labels and analyst check) | built | 13 to 15 s per set piece; field purity 0.96 | |
 | Ball | T2 ball class | recall 0.50 | B4 |
 | Box control and shape | built | scored on GSR positions only | B0 |
-| Pilot report | D1 pages and the website still only | | B5 |
+| Pilot report (`pilot_report`) | version 1: kick times and clicked marks in, analyst check, PDF and clips out | 118578 run as a club's match: 20 free kicks, 13 min to pre-labels on a laptop | B5: over the seconds after the kick next |
 | Scorecard | defined, targets proposed | | B0; targets: owner |
 
 ## Waiting for the owner

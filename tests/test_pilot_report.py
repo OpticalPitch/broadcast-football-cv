@@ -1,0 +1,185 @@
+"""Roadmap B5: the pilot report from the analyst's checked teams."""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from bfcv.pilot_report import (
+    ATTACK,
+    DEFENCE,
+    SET_PIECE_COLUMNS,
+    PilotReportConfig,
+    analyse_kick,
+    attacks_from_event,
+    clip_box,
+    drop_duplicates,
+    kick_objects,
+    taking_team,
+    write_pdf,
+)
+from bfcv.pitch_control import PitchControlConfig
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PC = PitchControlConfig("gsr", 60, 40, 5.0, 0.7, 0.45)
+
+
+def _labelled() -> pd.DataFrame:
+    """A kick frame: team A (0) attacks the right goal with three in the box, team B (1)
+    defends with four in the box and its goalkeeper, a referee, and a part box on one
+    B player."""
+    rows = [
+        # team, keeper, x_m, y_m, box
+        (0, False, 95.0, 30.0, (100, 100, 120, 160)),
+        (0, False, 94.0, 38.0, (200, 100, 220, 160)),
+        (0, False, 100.0, 34.0, (300, 100, 320, 160)),  # in the six-yard box
+        (0, False, 70.0, 34.0, (400, 100, 420, 160)),
+        (1, False, 95.5, 31.0, (500, 100, 520, 160)),  # marks the first attacker (1.1 m)
+        (1, False, 94.5, 39.0, (600, 100, 620, 160)),  # marks the second (1.1 m)
+        (1, False, 101.0, 30.0, (700, 100, 720, 160)),
+        (1, False, 90.0, 34.0, (800, 100, 820, 160)),
+        (1, True, 104.0, 34.0, (900, 100, 920, 160)),
+        (1, False, 90.0, 34.1, (802, 105, 818, 150)),  # a part box inside the one above
+        (-1, False, 60.0, 20.0, (1000, 100, 1020, 160)),  # referee
+    ]
+    out = []
+    for i, (team, keeper, x, y, (x1, y1, x2, y2)) in enumerate(rows):
+        out.append({"box": i, "team": team, "keeper": keeper, "x_m": x, "y_m": y,
+                    "x1_px": float(x1), "y1_px": float(y1), "x2_px": float(x2),
+                    "y2_px": float(y2), "score": 0.9 - 0.5 * (i == 9)})  # fmt: skip
+    return pd.DataFrame(out)
+
+
+def test_the_taking_team_follows_the_attacked_goal_and_the_left_defender() -> None:
+    assert taking_team("right", "A") == "A" and taking_team("left", "A") == "B"
+    assert taking_team("left", "B") == "A"
+    assert attacks_from_event("left") == "right" and attacks_from_event("right") == "left"
+    with pytest.raises(ValueError):
+        taking_team("up", "A")
+
+
+def test_a_part_box_of_the_same_team_is_dropped_but_not_a_close_opponent() -> None:
+    kept = drop_duplicates(_labelled(), 0.5)
+    assert 9 not in set(kept["box"]) and 10 not in set(kept["box"])  # part box, referee
+    assert len(kept) == 9
+    # Two players of different teams in the same spot are both kept.
+    two = _labelled().iloc[[0, 4]].copy()
+    two.loc[two.index[1], ["x1_px", "x2_px"]] = [100.0, 120.0]
+    assert len(drop_duplicates(two, 0.5)) == 2
+
+
+def test_the_kick_is_analysed_from_the_taking_sides_view() -> None:
+    objects = kick_objects(drop_duplicates(_labelled(), 0.5), "A")
+    assert (objects["side"] == ATTACK).sum() == 4 and (objects["side"] == DEFENCE).sum() == 5
+    assert (objects["role"] == "goalkeeper").sum() == 1
+    a = analyse_kick(objects, "right", PC, 0.5, (0.5, 0.8), 2.0)
+    assert (a.shape.attackers_box, a.shape.defenders_box) == (3, 4)
+    assert (a.shape.attackers_six, a.shape.defenders_six) == (1, 1)
+    assert a.shape.attackers_marked == 2 and len(a.marks) == 2
+    assert 0 < a.box_control < 1
+    assert [round(lo, 1) for lo, _, _ in a.bands] == [0.5, 0.8]
+    # The still's frame: the attacked goal line at v = 0.
+    keeper = a.players[a.players["role"] == "goalkeeper"].iloc[0]
+    assert keeper["v"] == pytest.approx(1.0)
+
+
+def test_the_clip_crop_holds_the_players_at_16_by_9_inside_the_frame() -> None:
+    boxes = np.array([[1000.0, 300.0, 1100.0, 400.0], [1500.0, 320.0, 1600.0, 420.0]])
+    x1, y1, x2, y2 = clip_box(boxes, (4000, 1200), 50)
+    assert x1 <= 950 and x2 >= 1650 and y1 <= 250 and y2 >= 470
+    assert (x2 - x1) / (y2 - y1) == pytest.approx(16 / 9, rel=0.02)
+    assert clip_box(np.zeros((0, 4)), (640, 360), 10) == (0, 0, 640, 360)
+    assert clip_box(boxes, (1700, 430), 50)[3] <= 430
+
+
+def test_the_pdf_has_a_summary_a_page_per_set_piece_near_the_box_and_a_method_page(
+    tmp_path: Path,
+) -> None:
+    objects = kick_objects(drop_duplicates(_labelled(), 0.5), "A")
+    a = analyse_kick(objects, "right", PC, 0.5, (0.5, 0.8), 2.0)
+    base = {"half": "1st", "kind": "free_kick", "frame": 100, "game_time": "00:04",
+            "attacks": "right", "taking": "A", "attackers_box": 3, "defenders_box": 4,
+            "attackers_six": 1, "defenders_six": 1, "line_height_m": 4.0,
+            "attackers_marked": 2, "box_control": 0.3, "players": 8, "keepers": 1,
+            "dropped_duplicates": 1, "near_box": True, "team_over_11": False}  # fmt: skip
+    table = pd.DataFrame(
+        [base | {"set_piece": "01_free_kick"},
+         base | {"set_piece": "02_free_kick", "near_box": False, "team_over_11": True}]
+    )[SET_PIECE_COLUMNS]  # fmt: skip
+    analyses = {("1st", "01_free_kick"): a, ("1st", "02_free_kick"): a}
+    pages = write_pdf(tmp_path / "r.pdf", "Report", "Match x", "note", table, analyses, None,
+                      2.0, tmp_path / "pages")  # fmt: skip
+    assert pages == 3
+    assert (tmp_path / "r.pdf").read_bytes()[:4] == b"%PDF"
+    assert sorted(p.name for p in (tmp_path / "pages").iterdir()) == [
+        "page_01.png", "page_02.png", "page_03.png",
+    ]  # fmt: skip
+
+
+def test_the_shipped_config_reads_and_refuses_what_it_cannot_make() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
+    cfg = PilotReportConfig.from_dict("pilot_118578", raw)
+    assert cfg.attacks == "events" and cfg.clips is not None and not cfg.show_frames
+    for key, value, message in (
+        ("levels", [0.4], "levels"),
+        ("duplicate_overlap", 0, "duplicate_overlap"),
+        ("title", " ", "title"),
+    ):
+        bad = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
+        bad["pilot_report"][key] = value
+        with pytest.raises(ValueError, match=message):
+            PilotReportConfig.from_dict("x", bad)
+    bad = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
+    bad["pilot_report"]["clips"]["width_px"] = 641
+    with pytest.raises(ValueError, match="width_px"):
+        PilotReportConfig.from_dict("x", bad)
+
+
+def test_kick_times_become_set_pieces_of_their_half_in_time_order(tmp_path: Path) -> None:
+    from bfcv.team_review import read_kicks
+
+    path = tmp_path / "kicks.csv"
+    path.write_text(
+        "half,time,kind,attacks\n"
+        "1st,12:36,corner,left\n"
+        "1st,04:06.12,free_kick,right\n"
+        "2nd,00:10,free_kick,left\n"
+    )
+    got = read_kicks(path, "1st", 25.0, ("free_kick", "corner"))
+    assert [(sp.set_piece, sp.frame, a) for sp, a in got] == [
+        ("01_free_kick", 6154, "right"),  # 246.12 s at 25 fps, frame 1-based
+        ("02_corner", 18901, "left"),
+    ]
+    assert len(read_kicks(path, "2nd", 25.0, ("free_kick",))) == 1
+    with pytest.raises(ValueError, match="not allowed"):
+        read_kicks(path, "1st", 25.0, ("free_kick",))  # a corner, not asked for
+    path.write_text("half,time,kind\n1st,00:10,free_kick\n")
+    with pytest.raises(ValueError, match="attacks"):
+        read_kicks(path, "1st", 25.0, ("free_kick",))
+    path.write_text("half,time,kind,attacks\n1st,ten,free_kick,left\n")
+    with pytest.raises(ValueError, match="mm:ss"):
+        read_kicks(path, "1st", 25.0, ("free_kick",))
+
+
+def test_a_clubs_review_takes_kick_times_and_clicked_marks_in_place_of_the_dataset() -> None:
+    from bfcv.team_review import TeamReviewConfig
+
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
+    cfg = TeamReviewConfig.from_dict("pilot_review_118578_club", raw)
+    assert cfg.kicks == Path("data/kicks/118578_kicks.csv") and cfg.events is None
+    assert cfg.marks is not None and cfg.marks.smoothing == 1000.0 and cfg.keypoints is None
+    assert all(h.gsr is None for h in cfg.halves)
+    both = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
+    both["team_review"]["events"] = "events.json"
+    with pytest.raises(ValueError, match="either events"):
+        TeamReviewConfig.from_dict("x", both)
+    neither = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
+    del neither["team_review"]["kicks"]
+    with pytest.raises(ValueError, match="either events"):
+        TeamReviewConfig.from_dict("x", neither)
+    # The SoccerTrack v2 review keeps its events and the dataset's calibration.
+    st = yaml.safe_load((REPO_ROOT / "configs" / "st2_review_118578.yaml").read_text())
+    old = TeamReviewConfig.from_dict("st2_review_118578", st)
+    assert old.events is not None and old.marks is None and old.keypoints is not None

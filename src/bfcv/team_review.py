@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from bfcv.interfaces import Image
+from bfcv.soccertrack_calibration import Refit
 from bfcv.soccertrack_demo import CornerSource
 from bfcv.soccertrack_positions import ByTrack, KeeperFeature
 from bfcv.tiling import TileConfig
@@ -68,12 +69,82 @@ BAR_PX = 78  # the status bar above the frame
 @dataclass(frozen=True)
 class Half:
     """One half's files, relative to the match folder; ``corner_offset_ms`` shifts the
-    8-class clock onto the 12-class one in this half (None: no corners)."""
+    8-class clock onto the 12-class one in this half (None: no corners). ``gsr`` is None
+    for a match without the dataset's annotations (a club's match)."""
 
     name: str
     video: str
-    gsr: str
+    gsr: str | None
     corner_offset_ms: float | None
+
+
+@dataclass(frozen=True)
+class MarksCalibration:
+    """The calibration of a camera without the dataset's (roadmap B1, B5): the fisheye
+    camera fitted on the pitch marks an analyst clicked once for the venue, started from
+    another camera's calibration.
+
+    Attributes:
+        clicks: the clicked marks (``bfcv click`` CSV: ``mark, x_m, y_m, x_px, y_px``,
+            one row per mark and frame), relative to the repo root.
+        start_intrinsics, start_homography: a calibration of a camera of the same kind to
+            start from, relative to ``VIDEO_LOCAL_DIR``.
+        smoothing: the spline on the residuals.
+        refit: the least-squares settings.
+    """
+
+    clicks: Path
+    start_intrinsics: str
+    start_homography: str
+    smoothing: float
+    refit: Refit
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> MarksCalibration:
+        return cls(
+            clicks=Path(d["clicks"]),
+            start_intrinsics=str(d["start_intrinsics"]),
+            start_homography=str(d["start_homography"]),
+            smoothing=float(d["smoothing"]),
+            refit=Refit.from_dict(d["refit"]),
+        )
+
+
+KICK_COLUMNS = ("half", "time", "kind", "attacks")
+
+
+def read_kicks(path: Path, half: str, fps: float, kinds: Sequence[str]) -> list[tuple[Any, str]]:
+    """The analyst's kick times of one half as ``(SetPiece, attacks)``: a CSV with
+    ``half, time, kind, attacks``; ``time`` is ``mm:ss`` (or seconds) from the half's
+    start, ``kind`` ``free_kick`` or ``corner``, ``attacks`` the goal attacked as seen in
+    the camera, ``left`` or ``right``. Ids number the half's set pieces in time order.
+
+    Raises:
+        ValueError: on a missing column, an unknown kind or goal, or a bad time.
+    """
+    from bfcv.soccertrack_demo import SetPiece
+
+    table = pd.read_csv(path, dtype=str)
+    if missing := set(KICK_COLUMNS) - set(table.columns):
+        raise ValueError(f"{path}: columns {sorted(missing)} missing")
+    rows = []
+    for r in table[table["half"].str.strip() == half].itertuples():
+        kind, attacks, t = r.kind.strip(), r.attacks.strip(), r.time.strip()
+        if kind not in kinds or attacks not in ("left", "right"):
+            raise ValueError(f"{path}: kind {kind!r} or attacks {attacks!r} not allowed")
+        try:
+            mm, _, ss = t.rpartition(":")
+            seconds = float(ss) + (60 * float(mm) if mm else 0.0)
+        except ValueError as e:
+            raise ValueError(f"{path}: time {t!r} is not mm:ss") from e
+        if seconds < 0:
+            raise ValueError(f"{path}: time {t!r} before the half")
+        rows.append((int(round(seconds * fps)) + 1, kind, attacks))
+    rows.sort()
+    return [
+        (SetPiece(f"{i:02d}_{kind}", kind, frame, "", f"kicks {path.name}"), attacks)
+        for i, (frame, kind, attacks) in enumerate(rows, start=1)
+    ]
 
 
 @dataclass(frozen=True)
@@ -129,13 +200,13 @@ class TeamReviewConfig:
     match: str
     match_dir: Path
     halves: tuple[Half, ...]
-    events: str
+    events: str | None
     corners_file: str | None
     corner_tolerance_frames: int
     kinds: tuple[str, ...]
-    intrinsics: str
-    homography: str
-    keypoints: str
+    intrinsics: str | None
+    homography: str | None
+    keypoints: str | None
     smoothing: float
     pipeline_config: Path
     tiles: TileConfig
@@ -155,6 +226,8 @@ class TeamReviewConfig:
     label_set: str = "team"
     match_by: str = "pitch"
     image_max_px: float = 25.0
+    kicks: Path | None = None
+    marks: MarksCalibration | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> TeamReviewConfig:
@@ -164,7 +237,7 @@ class TeamReviewConfig:
             Half(
                 str(h["name"]),
                 str(h["video"]),
-                str(h["gsr"]),
+                None if h.get("gsr") is None else str(h["gsr"]),
                 None if h.get("corner_offset_ms") is None else float(h["corner_offset_ms"]),
             )
             for h in s["halves"]
@@ -174,14 +247,14 @@ class TeamReviewConfig:
             match=str(s["match"]),
             match_dir=Path(s["match_dir"]),
             halves=halves,
-            events=str(s["events"]),
+            events=None if s.get("events") is None else str(s["events"]),
             corners_file=None if corners is None else str(corners["file"]),
             corner_tolerance_frames=0 if corners is None else int(corners["tolerance_frames"]),
             kinds=tuple(str(k) for k in s["kinds"]),
-            intrinsics=str(cal["intrinsics"]),
-            homography=str(cal["homography"]),
-            keypoints=str(cal["keypoints"]),
-            smoothing=float(cal["smoothing"]),
+            intrinsics=None if "marks" in cal else str(cal["intrinsics"]),
+            homography=None if "marks" in cal else str(cal["homography"]),
+            keypoints=None if "marks" in cal else str(cal["keypoints"]),
+            smoothing=0.0 if "marks" in cal else float(cal["smoothing"]),
             pipeline_config=Path(s["pipeline_config"]),
             tiles=TileConfig.from_dict(s["tiles"]),
             device=str(s["device"]),
@@ -200,13 +273,21 @@ class TeamReviewConfig:
             label_set=str(s.get("labels", "team")),
             match_by=str(score.get("match", "pitch")),
             image_max_px=float(score.get("image_max_px", 25.0)),
+            kicks=None if s.get("kicks") is None else Path(s["kicks"]),
+            marks=MarksCalibration.from_dict(cal["marks"]) if "marks" in cal else None,
         )
+        if (cfg.events is None) == (cfg.kicks is None):
+            raise ValueError("team_review: either events (SoccerTrack v2) or kicks (a CSV)")
+        if cfg.kicks is not None and cfg.corners_file is not None:
+            raise ValueError("team_review: corners come from the kicks CSV, not a corners file")
         if cfg.label_set not in ("team", "role") or cfg.match_by not in ("pitch", "image"):
             raise ValueError("team_review.labels: team or role; score.match: pitch or image")
         if not set(cfg.kinds) <= {"free_kick", "corner"} or not cfg.kinds:
             raise ValueError("team_review.kinds: free_kick and/or corner")
-        if "corner" in cfg.kinds and (
-            cfg.corners_file is None or any(h.corner_offset_ms is None for h in halves)
+        if (
+            "corner" in cfg.kinds
+            and cfg.events is not None
+            and (cfg.corners_file is None or any(h.corner_offset_ms is None for h in halves))
         ):
             raise ValueError("team_review: corners need corners.file and every half's offset")
         if set(cfg.pass_rule) != {"seconds_median_max", "purity_min", "pc_grid_above_gsr_max"}:

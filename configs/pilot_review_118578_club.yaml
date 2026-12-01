@@ -1,0 +1,49 @@
+# Roadmap B5 (2026-12-01): the product path end to end, on SoccerTrack v2 match 118578
+# (val) run as a club's match would be: no dataset events (the analyst's kick times,
+# data/kicks/118578_kicks.csv: half, time mm:ss, kind, attacks), no dataset calibration
+# (the owner's 19 clicked marks, the fit started from another match's camera, 117093),
+# no GSR. Pre-labels for the analyst's check (`bfcv teams pilot_review_118578_club`), then
+# the report (pilot_118578_club).
+#
+#   uv run --group rfdetr bfcv run pilot_review_118578_club
+#
+# SoccerTrack v2 is CC BY 4.0 (docs/licensing.md). Nothing from the footage is committed.
+team_review:
+  match: "118578"
+  match_dir: soccertrack_v2/118578  # under VIDEO_LOCAL_DIR
+  halves:
+    - {name: 1st, video: 118578_panorama_1st_half.mp4}
+    - {name: 2nd, video: 118578_panorama_2nd_half.mp4}
+  kicks: data/kicks/118578_kicks.csv  # the analyst's kick times
+  kinds: [free_kick, corner]
+  labels: role  # A, B, GK, referee, other
+  calibration:
+    marks:  # roadmap B1's fit, from the venue's clicked marks alone
+      clicks: data/clicks/soccertrack_118578_marks.csv
+      start_intrinsics: soccertrack_v2/117093/raw/117093_camera_intrinsics.npz  # another camera
+      start_homography: soccertrack_v2/117093/raw/117093_homography.npy
+      smoothing: 1000
+      refit: {loss: soft_l1, f_scale_px: 5, max_nfev: 5000}
+  pipeline_config: configs/st2_pipeline_t2.yaml  # T2
+  tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}
+  device: mps
+  player_class: 0  # goalkeepers merged into players
+  referee_class: 2
+  by_track: {half_window: 50, step: 5, frame_rate: 5}
+  team_config: configs/thesis_baseline.yaml  # torso band and KMeans (k set to 2)
+  goalkeepers:  # the learned feature, per box on the kick's frame
+    config: configs/st2_team_feature_b.yaml
+    sha256: 43f079b5f28700cd3509ab2e38742d2aa6112b0ca3d715cf4f60fb040a769321
+    tau: 0.16
+    thirds_m: [35, 70]
+  pitch_margin_m: 2
+  display: {width_px: 1800, overlap_px: 64, margin_px: 40}
+  clicks: data/clicks/pilot_review_118578_club.json  # the analyst's checked labels
+  out_dir: outputs/pilot_review_118578_club
+
+score:  # scoring needs GSR; a club's match has none (bfcv eval is for SoccerTrack only)
+  max_match_m: 3
+  match: image
+  image_max_px: 25
+  results_dir: outputs/eval
+  pass_rule: {seconds_median_max: 20, purity_min: 0.98, pc_grid_above_gsr_max: 0.01}

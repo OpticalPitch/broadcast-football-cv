@@ -365,7 +365,8 @@ def _pipeline_config_paths() -> list[Path]:
     (``test_detector_round.py``), ``l1_*`` are
     ``a2_team_colour`` with another detector backend (``test_pipeline_rfdetr.py``), and
     ``explore_*`` are explorations on video files, outside the plan's numbers
-    (``test_explore_configs_are_a2_team_colour_on_video``)."""
+    (``test_explore_configs_are_a2_team_colour_on_video``), and ``pilot_*`` are pilot
+    reports (``test_pilot_report.py``)."""
     paths = sorted((REPO_ROOT / "configs").glob("*.yaml"))
     return [
         p
@@ -383,6 +384,7 @@ def _pipeline_config_paths() -> list[Path]:
                 "ndt_",
                 "e1_",
                 "st2_",
+                "pilot_",
                 "app_",
                 "demo",
                 "a5_",

@@ -125,6 +125,73 @@ def test_zoom_shows_the_crowd_around_the_pointer_and_clicks_map_back() -> None:
     assert (edge.x1, edge.y0) == (4096, 0)
 
 
+def test_zoom_at_a_lower_scale_shows_a_larger_part() -> None:
+    display = tr.Display(1800, 64, 40)
+    (p,) = tr.zoom_layout(4096, 1080, (3010.0, 420.0), display, scale=1.5)
+    assert (p.x1 - p.x0, p.y1 - p.y0) == (1200, 600) and p.scale == 1.5
+
+
+def _corner_rows(half: str, frame: int, kind: str, feet_x_m: list[float]) -> pd.DataFrame:
+    n = len(feet_x_m)
+    x1 = 700.0 + 25.0 * np.arange(n)
+    return pd.DataFrame({
+        "half": half, "set_piece": f"01_{kind}", "kind": kind, "frame": frame,
+        "box": np.arange(n), "x1_px": x1, "y1_px": 200.0, "x2_px": x1 + 20, "y2_px": 240.0,
+        "score": 0.9, "class_id": 0, "x_m": feet_x_m, "y_m": 34.0, "label": "A",
+    })  # fmt: skip
+
+
+def test_corner_focus_frames_the_crowd_in_the_attacked_end() -> None:
+    corner = _corner_rows("1st", 100, "corner", [3.0, 8.0, 12.0, 16.0, 19.0, 60.0, 101.0])
+    corner.loc[5:, ["x1_px", "x2_px"]] = [[2600.0, 2620.0], [3900.0, 3920.0]]
+    free = _corner_rows("1st", 300, "free_kick", [3.0, 8.0, 12.0])
+    focus = tr.corner_focus(pd.concat([corner, free]), 20.0, 24.0)
+    assert set(focus) == {("1st", 100)}
+    assert focus[("1st", 100)] == (700.0, 200.0, 820.0, 240.0)
+    taker = _corner_rows("1st", 100, "corner", [1.0, 3.0, 8.0])
+    taker.loc[0, ["y_m", "x1_px", "x2_px"]] = [0.5, 90.0, 110.0]
+    assert tr.corner_focus(taker, 20.0, 24.0)[("1st", 100)][0] == 725.0
+    right = _corner_rows("2nd", 50, "corner", [2.0, 90.0, 95.0, 100.0])
+    assert tr.corner_focus(right, 20.0, 24.0)[("2nd", 50)] == (725.0, 200.0, 795.0, 240.0)
+
+
+def test_focus_layout_fits_the_crowd_and_caps_at_the_zoom() -> None:
+    display = tr.Display(1800, 64, 40)
+    (small,) = tr.focus_layout(4096, 1080, (800.0, 200.0, 1000.0, 260.0), display)
+    assert small.scale == 3.0 and small.x0 <= 760 and small.x1 >= 1040
+    (wide,) = tr.focus_layout(4096, 1080, (2900.0, 200.0, 4020.0, 580.0), display)
+    assert wide.scale == pytest.approx(1800 / 1200)
+    assert (wide.x0, wide.x1) == (2860, 4060) and wide.y0 <= 160 and wide.y1 >= 620
+
+
+def test_window_opens_a_corner_on_its_focus_and_z_goes_to_the_overview(monkeypatch) -> None:
+    corner = _corner_rows("1st", 100, "corner", [3.0, 8.0, 12.0, 16.0, 19.0])
+    free = _corner_rows("1st", 300, "free_kick", [3.0, 8.0, 12.0])
+    prelabels = pd.concat([corner, free], ignore_index=True)
+    session = tr.ReviewSession.start(prelabels, None)
+    display = tr.Display(1800, 64, 40, corner_focus=(20.0, 24.0))
+    focus = tr.corner_focus(prelabels, *display.corner_focus)
+    keys = iter([-1, ord("z"), -1, 13, -1, ord("z"), -1, ord("q")])
+    shown: list[tuple[tuple[str, int], int]] = []
+    for name in ("namedWindow", "setMouseCallback", "destroyWindow"):
+        monkeypatch.setattr(tr.cv2, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        tr.cv2, "imshow", lambda _w, img: shown.append((session.key, img.shape[0] - tr.BAR_PX))
+    )
+    monkeypatch.setattr(tr.cv2, "waitKey", lambda _ms: next(keys))
+    image = np.full((1080, 4096, 3), 90, np.uint8)
+    tr.run_review_window(session, lambda h, f: image, display, lambda s: None, "t", focus)
+
+    def overview(key: tuple[str, int]) -> int:
+        parts = tr.layout(4096, 1080, session.boxes[key][0], display)
+        return sum(round((p.y1 - p.y0) * p.scale) + 4 for p in parts) - 4
+
+    corner_key, free_key = ("1st", 100), ("1st", 300)
+    assert shown[:2] == [(corner_key, 900)] * 2  # the corner opens on its focus
+    assert shown[2:4] == [(corner_key, overview(corner_key))] * 2  # z: the overview
+    assert shown[4:] == [(free_key, overview(free_key))] * 4  # z without a pointer: stays
+
+
 def test_draw_keeps_box_lines_thin_when_zoomed() -> None:
     session = tr.ReviewSession.start(_prelabels(), None)
     xyxy = session.boxes[session.key][0]

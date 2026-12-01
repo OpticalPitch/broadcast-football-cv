@@ -6796,9 +6796,10 @@ def _teams(config: str) -> int:
     left = None
     if cfg.label_set == "role":
         left = json.loads((REPO_ROOT / cfg.sides).read_text())
-    session = tr.ReviewSession.start(
-        pd.read_parquet(REPO_ROOT / cfg.prelabels), tr.load_session_file(clicks), cfg.labels, left
-    )
+    prelabels = pd.read_parquet(REPO_ROOT / cfg.prelabels)
+    session = tr.ReviewSession.start(prelabels, tr.load_session_file(clicks), cfg.labels, left)
+    at = cfg.display.corner_focus
+    focus = {} if at is None else tr.corner_focus(prelabels, *at)
     done = sum(s.confirmed for s in session.states.values())
     print(f"{cfg.match}: {done} of {len(session.frames)} set-piece frames confirmed so far")
     finished = tr.run_review_window(
@@ -6807,6 +6808,7 @@ def _teams(config: str) -> int:
         cfg.display,
         lambda s: tr.save_session_file(clicks, s),
         cfg.match,
+        focus,
     )
     done = sum(s.confirmed for s in session.states.values())
     print(f"{cfg.match}: {done} of {len(session.frames)} confirmed -> {cfg.clicks}"

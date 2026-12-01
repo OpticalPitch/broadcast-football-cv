@@ -37,7 +37,10 @@ team_review:
     tau: 0.16
     thirds_m: [35, 70]
   pitch_margin_m: 2
-  display: {width_px: 1800, overlap_px: 64, margin_px: 40}
+  display: {width_px: 1800, overlap_px: 64, margin_px: 40,
+             # a corner opens zoomed on the crowd: feet within 20 m of the goal line and
+             # 24 m of the long axis (the box is 16.5 m deep, 20.2 m each side)
+             corner_focus: {end_m: 20, half_width_m: 24}}
   clicks: data/clicks/pilot_review_118578_club.json  # the analyst's checked labels
   out_dir: outputs/pilot_review_118578_club
 

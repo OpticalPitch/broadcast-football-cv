@@ -7,7 +7,7 @@
 # to its label boxes, by the bottom centre of every ground-truth player box.
 # Needs TVCALIB_DIR (the TVCalib checkout) as the A5 and H1 runs do.
 #
-# Definitions and expectation: docs/plans/project2-touch-detection-plan.md, NC. Fixed on
+# Definitions and expectation: docs/archive/plans/project2-touch-detection-plan.md, NC. Fixed on
 # 2026-10-16 before the run.
 seed: 10  # random, numpy, torch; set before every clip
 

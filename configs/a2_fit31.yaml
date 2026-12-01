@@ -1,6 +1,6 @@
 # H1f: track only the frames that are used. Everything is a2_attack_fallback; the one
 # change is `windows.fitting_window`, 31 instead of 250. The tables are expected to be
-# the same, cell for cell (docs/plans/project1-pitch-control-plan.md, H1f).
+# the same, cell for cell (docs/archive/plans/project1-pitch-control-plan.md, H1f).
 seed: 10  # random, numpy, torch; same as the TVCalib seed
 device: cpu  # mps/cuda float reductions are not bit-deterministic
 

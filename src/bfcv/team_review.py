@@ -1,4 +1,4 @@
-"""Step 9 on SoccerTrack v2 (docs/plans/soccertrack-v2-plan.md): teams checked by a person
+"""Step 9 on SoccerTrack v2 (docs/archive/plans/soccertrack-v2-plan.md): teams checked by a person
 at each set piece.
 
 A ``team_review:`` config names one match. ``bfcv run`` writes pre-labels for the event

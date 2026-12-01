@@ -1,7 +1,7 @@
 # L1 pose round (Project 2): `nb_attr_track` without the pose features, so that no pose table
 # is read and no pose model runs; nothing else changes (tests/test_nb_chain_configs.py).
 # Comments below are those of the original.
-# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, L1 pose round.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, L1 pose round.
 
 paths:
   # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.

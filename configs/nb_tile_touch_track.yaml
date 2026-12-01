@@ -1,7 +1,7 @@
 # NB (Project 2), step D2: `nb_touch_track` on the tracker's boxes plus the boxes of a tile around
 # the ball (`nb_tile_boxes_track`), with the paths moved; nothing else changes
 # (tests/test_nb_chain_configs.py). Comments below are those of the original.
-# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB step D2.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB step D2.
 
 paths:
   # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.

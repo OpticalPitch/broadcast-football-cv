@@ -5,7 +5,7 @@
 # Otherwise `app_pass_reception_track_stacked` (level L0), value for value; its comments follow.
 # The eval names the labelled players by the pipeline box paired with their ground-truth
 # box on the frame (IoU 0.5, the label bridge of NB step B).
-# Definitions and rule: docs/plans/project2-touch-detection-plan.md, NC. Fixed on
+# Definitions and rule: docs/archive/plans/project2-touch-detection-plan.md, NC. Fixed on
 # 2026-10-16 before the run.
 #
 # Chain rerun of 2026-10-09 on the touches of the stacked-tree detector

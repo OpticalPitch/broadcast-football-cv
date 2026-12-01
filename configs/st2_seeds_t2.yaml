@@ -1,6 +1,6 @@
 # Seeds for the test tasks of the labelling plan (test_128057, test_132831; Phase 2, test).
 # Round R3 met on 2026-11-28 and set what follows: the test matches are labelled, seeded by
-# T2 (docs/plans/soccertrack-v2-plan.md, step 5, "Then"). T2 runs here exactly as R3 ran it
+# T2 (docs/archive/plans/soccertrack-v2-plan.md, step 5, "Then"). T2 runs here exactly as R3 ran it
 # (checkpoint, resolution, classes, person merge, tiles; checked by a test against
 # st2_r3.yaml), on every labelled frame of the two test matches. st2_labels' two test
 # pilots read this table through their own detector_seeds. Needs the rfdetr group:

@@ -1,4 +1,4 @@
-"""Step 8 on SoccerTrack v2 (docs/plans/soccertrack-v2-plan.md): a learned team feature.
+"""Step 8 on SoccerTrack v2 (docs/archive/plans/soccertrack-v2-plan.md): a learned team feature.
 
 A small CNN, trained from scratch, maps a player box to a unit vector such that, within
 one frame of one match, boxes of the same kit lie close together and boxes of different

@@ -1,4 +1,4 @@
-# Step 6a (docs/plans/soccertrack-v2-plan.md; owner 2026-11-28, "passt so"): the chain end
+# Step 6a (docs/archive/plans/soccertrack-v2-plan.md; owner 2026-11-28, "passt so"): the chain end
 # to end on test match 128057 (M4), detector S2 of A6, the reference arm (research only). Both halves, every 1000th frame;
 # feet to the pitch by the released calibration and by the keypoints arm (step 4's choice;
 # no gsr_fit); teams from GSR's sides (decision 2026-11-26); scored against GSR's positions

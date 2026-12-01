@@ -1,4 +1,4 @@
-# Step 6a (docs/plans/soccertrack-v2-plan.md; owner 2026-11-28, "passt so"): the pipeline
+# Step 6a (docs/archive/plans/soccertrack-v2-plan.md; owner 2026-11-28, "passt so"): the pipeline
 # with T2 of round R3 in place of S2. l1_rfdetr_medium_a6 value for value but for the
 # weights, the Pitch Control track name and the output paths. Used by the st2_chain_*
 # configs for the detector, its tracker settings and Pitch Control; its own SoccerNet

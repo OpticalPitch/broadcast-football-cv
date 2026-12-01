@@ -1,4 +1,4 @@
-# Step 6b (docs/plans/soccertrack-v2-plan.md; owner 2026-11-28, "passt so", after 6a): T2
+# Step 6b (docs/archive/plans/soccertrack-v2-plan.md; owner 2026-11-28, "passt so", after 6a): T2
 # exactly as round R3 runs it (as st2_seeds_t2) on every labelled frame of st2_labels, all
 # ten matches, for the goalkeeper rule (st2_gk_rule). Needs the rfdetr group:
 #

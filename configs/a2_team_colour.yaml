@@ -1,7 +1,7 @@
 # H1g on the cohort: what the colour team feature does to pitch control. Everything is
 # a2_fit31 (the tables of a2_attack_fallback, H1f); the one change is `team.colour`.
 # Scored with the six checks next to a2_attack_fallback, no pass rule
-# (docs/plans/project1-pitch-control-plan.md, H1g).
+# (docs/archive/plans/project1-pitch-control-plan.md, H1g).
 seed: 10  # random, numpy, torch; same as the TVCalib seed
 device: cpu  # mps/cuda float reductions are not bit-deterministic
 # torch threads of the detector. Floats differ with the thread count and the machine

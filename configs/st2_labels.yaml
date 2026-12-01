@@ -1,4 +1,4 @@
-# Labelling plan on SoccerTrack v2 (docs/plans/labelling-plan-soccertrack.md), phase 1: the
+# Labelling plan on SoccerTrack v2 (docs/archive/plans/labelling-plan-soccertrack.md), phase 1: the
 # labels the dataset already has. On every 25th MOT frame of each match, the MOT person
 # boxes with the role and side of their tied GSR track, as pre-labels in the A6 dataset
 # layout; phase 2 adds referees, the ball and ignore regions by hand on the same frames.

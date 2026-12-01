@@ -5,7 +5,7 @@
 # side of the ground-truth box it is paired with. `bfcv eval nc_window_teams` scores
 # purity and lift per clip (as H1) and the team of the touching player's box.
 #
-# Definitions and expectation: docs/plans/project2-touch-detection-plan.md, NC. Fixed on
+# Definitions and expectation: docs/archive/plans/project2-touch-detection-plan.md, NC. Fixed on
 # 2026-10-16 before the run.
 seed: 10  # random, numpy, torch; set before every clip
 

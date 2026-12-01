@@ -4,7 +4,7 @@
 # over the threshold is now treated as a frame without a homography.
 #
 # Definition, what was known before the run and the pass rule:
-# docs/plans/project1-pitch-control-plan.md, H1c. Fixed on 2026-10-13 before the run.
+# docs/archive/plans/project1-pitch-control-plan.md, H1c. Fixed on 2026-10-13 before the run.
 #
 # The homographies are the H1 table, so every clip counts as calibrated and `run` only
 # runs the pipeline. 138 of the 164 clips lose no frame and give the tables of H1 bit

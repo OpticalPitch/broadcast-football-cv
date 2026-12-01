@@ -1,7 +1,7 @@
 # NB (Project 2), the chain without ground-truth boxes: `b5_touch_track_stacked` with the player
 # boxes taken from the pipeline (`pipeline_boxes`) and the paths moved; nothing else
 # changes (tests/test_nb_chain_configs.py). Comments below are those of the original.
-# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB.
 
 paths:
   # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.

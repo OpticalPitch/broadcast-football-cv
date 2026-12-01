@@ -3,7 +3,7 @@
 # in the screening), and `windows.fitting_window: 31` (H1f, same tables, faster). It runs
 # on the homographies of the H1 run.
 #
-# Variants, selection and pass rule: docs/plans/project1-pitch-control-plan.md, H1g.
+# Variants, selection and pass rule: docs/archive/plans/project1-pitch-control-plan.md, H1g.
 seed: 10  # random, numpy, torch; same as the TVCalib seed
 device: cpu  # mps/cuda float reductions are not bit-deterministic
 

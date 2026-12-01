@@ -2,7 +2,7 @@
 # (`nb_tile_touch_track`);
 # the player boxes and poses stay the tracker's. Outputs moved, nothing else changes
 # (tests/test_nb_chain_configs.py). Comments below are those of the original.
-# Definitions and rule: docs/plans/project2-touch-detection-plan.md, NB step D5.
+# Definitions and rule: docs/archive/plans/project2-touch-detection-plan.md, NB step D5.
 
 paths:
   # Box cache, tracklet settings and window camera motion: those of the round 3 ball track.

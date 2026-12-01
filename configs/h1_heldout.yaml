@@ -6,7 +6,7 @@
 # all 164 clips, so both groups are on the same calibration path. The held-out classes
 # have no ball stage: players, teams and positions, no resting ball, no pitch control.
 #
-# Definitions, expectation and limits: docs/plans/project1-pitch-control-plan.md, H1.
+# Definitions, expectation and limits: docs/archive/plans/project1-pitch-control-plan.md, H1.
 # They were fixed on 2026-10-12, before the first run on the held-out clips.
 #
 # `bfcv run h1_heldout` calibrates one clip at a time (a clip in the homography table is

@@ -3,7 +3,7 @@
 # the table read. `bfcv run nb_tilelink_boxes_gt` writes the table,
 # `bfcv eval nb_tilelink_boxes_gt` scores it as nb_player_boxes is scored.
 #
-# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB step D3.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB step D3.
 # Fixed on 2026-10-13 before the run.
 
 paths:

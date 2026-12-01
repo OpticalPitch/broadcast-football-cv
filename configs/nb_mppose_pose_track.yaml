@@ -3,7 +3,7 @@
 # NB (Project 2), the chain without ground-truth boxes: `b3_pose_track` with the player
 # boxes taken from the pipeline (`pipeline_boxes`) and the paths moved; nothing else
 # changes (tests/test_nb_chain_configs.py). Comments below are those of the original.
-# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB.
 
 paths:
   ball_track: outputs/b3_ball_track_stab/ball_track.parquet

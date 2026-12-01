@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import contourpy
 import cv2
 import numpy as np
 import pandas as pd
@@ -91,6 +92,43 @@ class CornerSource:
 
 
 @dataclass(frozen=True)
+class StillConfig:
+    """The website still (P1 plan, D1, owner 2026-11-29): one set piece at the kick, the
+    attacked goal at the top, the taking side's control inside the box as bands.
+
+    Attributes:
+        set_piece: the set piece's id (``03_corner``).
+        depth_m: how far from the attacked goal line the still reaches, metres.
+        grid_step_m: spacing of the display grid the bands are drawn from, metres. For
+            display only: the box share of the run stays on ``pitch_control``'s grid.
+        levels: band edges of the taking side's control, increasing in [0.5, 1); a band
+            runs from each edge to the next, the last to 1.
+    """
+
+    set_piece: str
+    depth_m: float
+    grid_step_m: float
+    levels: tuple[float, ...]
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> StillConfig:
+        cfg = cls(
+            set_piece=str(d["set_piece"]),
+            depth_m=float(d["depth_m"]),
+            grid_step_m=float(d["grid_step_m"]),
+            levels=tuple(float(v) for v in d["levels"]),
+        )
+        if not BOX_DEPTH_M <= cfg.depth_m <= PITCH_M[0]:
+            raise ValueError(f"panorama_demo.still.depth_m: {BOX_DEPTH_M} to {PITCH_M[0]} m")
+        if not 0 < cfg.grid_step_m <= 1:
+            raise ValueError("panorama_demo.still.grid_step_m: over 0, at most 1 m")
+        lv = np.asarray(cfg.levels)
+        if not len(lv) or lv[0] < 0.5 or lv[-1] >= 1 or (len(lv) > 1 and np.diff(lv).min() <= 0):
+            raise ValueError("panorama_demo.still.levels: increasing, in [0.5, 1)")
+        return cfg
+
+
+@dataclass(frozen=True)
 class PanoramaDemoConfig:
     """A ``panorama_demo:`` run (Project 1 plan, D1).
 
@@ -113,6 +151,7 @@ class PanoramaDemoConfig:
         width_px: width of the videos.
         attribution: the CC BY 4.0 attribution written on every video and the page.
         out_dir: where the run writes, relative to the repo root.
+        still: the website still, written to ``still/<set_piece>.json``; None for none.
     """
 
     name: str
@@ -135,6 +174,7 @@ class PanoramaDemoConfig:
     width_px: int
     attribution: str
     out_dir: Path
+    still: StillConfig | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaDemoConfig:
@@ -161,6 +201,7 @@ class PanoramaDemoConfig:
             width_px=int(s["width_px"]),
             attribution=str(s["attribution"]),
             out_dir=Path(s["out_dir"]),
+            still=None if s.get("still") is None else StillConfig.from_dict(s["still"]),
         )
         if cfg.half not in HALVES:
             raise ValueError(f"panorama_demo.half must be one of {tuple(HALVES)}")
@@ -972,6 +1013,134 @@ def summary(shares: Sequence[float]) -> dict[str, float]:
         "box_share_min": float(a.min()),
         "box_share_max": float(a.max()),
         "box_share_end": float(a[-1]),
+    }
+
+
+def to_still(xy: np.ndarray, goal: str) -> np.ndarray:
+    """(n, 2) pitch metres to the still's frame: ``u`` across the pitch (0 to 68), ``v``
+    metres from the attacked goal line into the pitch. A rotation, never a mirror, so the
+    scene keeps its handedness; drawn with ``v`` downwards, the goal is at the top."""
+    p = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+    if goal == "left":
+        return np.column_stack([PITCH_M[1] - p[:, 1], p[:, 0]])
+    return np.column_stack([p[:, 1], PITCH_M[0] - p[:, 0]])
+
+
+def to_still_vector(v: np.ndarray, goal: str) -> np.ndarray:
+    """(n, 2) velocities in pitch axes, metres per second, turned as ``to_still``."""
+    p = np.asarray(v, dtype=np.float64).reshape(-1, 2)
+    if goal == "left":
+        return np.column_stack([-p[:, 1], p[:, 0]])
+    return np.column_stack([p[:, 1], -p[:, 0]])
+
+
+def area_grid(goal: str, depth_m: float, width_m: float, step_m: float) -> PitchGrid:
+    """A grid over the area ``depth_m`` deep and ``width_m`` wide in front of ``goal``,
+    edges included, points at most ``step_m`` apart; its zone masks are all False."""
+    x0 = 0.0 if goal == "left" else PITCH_M[0] - depth_m
+    y0 = PITCH_M[1] / 2 - width_m / 2
+    nx = int(np.ceil(depth_m / step_m)) + 1
+    ny = int(np.ceil(width_m / step_m)) + 1
+    xx, yy = np.meshgrid(np.linspace(x0, x0 + depth_m, nx), np.linspace(y0, y0 + width_m, ny))
+    none = np.zeros_like(xx, dtype=bool)
+    return PitchGrid(
+        xx=xx, yy=yy, points=np.column_stack([xx.ravel(), yy.ravel()]),
+        box_left=none, box_right=none, third_left=none, third_right=none,
+    )  # fmt: skip
+
+
+def _svg_path(points: np.ndarray, codes: np.ndarray) -> str:
+    """An SVG path from contourpy's (n, 2) points and codes (1 move, 2 line, 79 close)."""
+    out = []
+    for (u, v), code in zip(points, codes, strict=True):
+        if code == 79:
+            out.append("Z")
+        else:
+            out.append(f"{'M' if code == 1 else 'L'}{u:.2f} {v:.2f}")
+    return "".join(out)
+
+
+def band_paths(
+    surface: np.ndarray, grid: PitchGrid, goal: str, levels: Sequence[float]
+) -> list[dict[str, Any]]:
+    """The taking side's control on ``grid`` as filled bands, one per edge of ``levels``
+    (from it to the next, the last to 1), each an SVG path in the still's frame."""
+    gen = contourpy.contour_generator(grid.xx, grid.yy, surface, fill_type="OuterCode")
+    edges = [*levels, 1.0]
+    bands = []
+    for lo, hi in zip(edges[:-1], edges[1:], strict=True):
+        polys, codes = gen.filled(lo, hi + 1e-9 if hi == 1.0 else hi)
+        d = "".join(_svg_path(to_still(p, goal), c) for p, c in zip(polys, codes, strict=True))
+        bands.append({"from": lo, "to": hi, "d": d})
+    return bands
+
+
+def still_scene(
+    still: StillConfig,
+    sp: SetPiece,
+    frame_objects: pd.DataFrame,
+    ball_xy: tuple[float, float] | None,
+    goal: str,
+    shape: KickShape,
+    pitch_control: PitchControlConfig,
+    match: str,
+    half: str,
+    game_time: str,
+) -> dict[str, Any]:
+    """The website still of one set piece at its kick (``game_time`` of ``half`` of
+    ``match``), in the still's frame
+    (``to_still``): the players in view with their velocity (``OBJECT_COLUMNS`` with
+    ``vx_mps, vy_mps``), the ball, the taking side's control inside the attacked box as
+    bands, and the kick's shape. Everything in metres and metres per second."""
+    side = frame_objects["side"].to_numpy()
+    keep = np.isin(side, SIDES)
+    objs = frame_objects[keep]
+    xy = objs[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
+    uv = to_still(xy, goal)
+    vel = to_still_vector(objs[["vx_mps", "vy_mps"]].to_numpy(float).reshape(-1, 2), goal)
+    shown = uv[:, 1] <= still.depth_m
+    players = [
+        {
+            "team": "attack" if s == sp.team else "defence",
+            "role": str(r),
+            "u": round(float(p[0]), 2),
+            "v": round(float(p[1]), 2),
+            "du": round(float(w[0]), 2),
+            "dv": round(float(w[1]), 2),
+        }
+        for s, r, p, w, ok in zip(objs["side"], objs["role"], uv, vel, shown, strict=True)
+        if ok
+    ]
+    grid = area_grid(goal, BOX_DEPTH_M, BOX_WIDTH_M, still.grid_step_m)
+    surface = frame_surface(frame_objects, sp.team, grid, pitch_control)
+    ball = None
+    if ball_xy is not None and np.isfinite(ball_xy).all():
+        b = to_still(np.array([ball_xy]), goal)[0]
+        ball = {"u": round(float(b[0]), 2), "v": round(float(b[1]), 2)}
+    return {
+        "set_piece": sp.set_piece,
+        "kind": sp.kind,
+        "match": match,
+        "half": half,
+        "game_time": game_time,
+        "frame": sp.frame,
+        "view": {"width_m": PITCH_M[1], "depth_m": still.depth_m},
+        "players": players,
+        "players_beyond_view": int((~shown).sum()),
+        "ball": ball,
+        "bands": band_paths(surface, grid, goal, still.levels),
+        "box_share_display": float(surface.mean()),
+        "shape": {
+            "attackers_box": shape.attackers_box,
+            "defenders_box": shape.defenders_box,
+            "attackers_six": shape.attackers_six,
+            "defenders_six": shape.defenders_six,
+            "line_height_m": None if np.isnan(shape.line_height_m) else shape.line_height_m,
+            "attackers_marked": shape.attackers_marked,
+        },
+        "framing": FRAMING,
+        "model": MODEL_NOTE,
+        "validated": False,
     }
 
 

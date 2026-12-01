@@ -7,7 +7,7 @@
 #
 # Writes outputs/st2_demo/: index.html and topview/ (no person shown: the ones to send),
 # live/ (the panorama with the players: show live only, consent scope UNVERIFIED),
-# set_pieces.csv, control.parquet, run.json.
+# set_pieces.csv, control.parquet, run.json, and still/ (the website still).
 panorama_demo:
   match: "132877"
   match_dir: soccertrack_v2/132877  # under VIDEO_LOCAL_DIR
@@ -41,4 +41,12 @@ panorama_demo:
   marked_within_m: 2.0
   width_px: 1280
   attribution: "SoccerTrack v2, Scott et al. (github.com/AtomScott/SoccerTrack-v2), CC BY 4.0 (creativecommons.org/licenses/by/4.0). Changed: Pitch Control and boxes drawn."
+  # The website still (owner 2026-11-29, P1 plan, D1): one set piece at the kick, the
+  # attacked goal at the top, written to still/<set_piece>.json for opticalpitch.com.
+  # Display only: the box share in set_pieces.csv stays on the grid above.
+  still:
+    set_piece: 03_corner
+    depth_m: 36.0  # from the attacked goal line into the pitch
+    grid_step_m: 0.25  # the display grid the control bands are drawn from
+    levels: [0.5, 0.8]  # band edges of the taking side's control; the last band runs to 1
   out_dir: outputs/st2_demo

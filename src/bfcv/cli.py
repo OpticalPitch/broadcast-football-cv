@@ -180,7 +180,7 @@ from bfcv.shots import (
 from bfcv.soccertrack import PanoramaDetectionConfig
 from bfcv.soccertrack_calibration import PanoramaCalibrationConfig
 from bfcv.soccertrack_dataset import SoccerTrackDatasetConfig
-from bfcv.soccertrack_demo import PanoramaDemoConfig
+from bfcv.soccertrack_demo import PanoramaDemoConfig, StillConfig
 from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 from bfcv.soccertrack_marks import PanoramaMarksConfig
 from bfcv.soccertrack_positions import PanoramaPositionsConfig
@@ -6966,6 +6966,9 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     if not pieces:
         print(f"bfcv run: no set piece of {cfg.kinds} in the {cfg.half} half", file=sys.stderr)
         return 1
+    if cfg.still is not None and cfg.still.set_piece not in {sp.set_piece for sp in pieces}:
+        print(f"bfcv run: still: no set piece {cfg.still.set_piece!r} in this run", file=sys.stderr)
+        return 1
     last = {
         sp.set_piece: min(sp.frame + int(round(cfg.window_s * fps)), info.n_frames) for sp in pieces
     }
@@ -7083,6 +7086,8 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     pd.DataFrame(control_rows, columns=["set_piece", "frame", "box_share"]).to_parquet(
         out / "control.parquet", engine="pyarrow", index=False
     )
+    if cfg.still is not None:
+        _write_still(cfg, cfg.still, pieces, by_frame, kick_xy, goal, shapes, fps, out)
     (out / "index.html").write_text(sd.page(cfg, table, fps, curves=shares))
     (out / "live.html").write_text(sd.page(cfg, table, fps, live=True, curves=shares))
     (out / "live" / "README.txt").write_text(sd.live_note(cfg))
@@ -7094,6 +7099,38 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     )  # fmt: skip
     print(f"wrote: {out / 'index.html'} (top views, to send) and {out / 'live.html'} (live only)")
     return 0
+
+
+def _write_still(
+    cfg: PanoramaDemoConfig,
+    still: StillConfig,
+    pieces: Sequence[soccertrack_demo.SetPiece],
+    by_frame: Mapping[int, pd.DataFrame],
+    kick_xy: Mapping[str, tuple[float, float] | None],
+    goal: Mapping[str, str],
+    shapes: Mapping[str, soccertrack_demo.KickShape],
+    fps: float,
+    out: Path,
+) -> None:
+    """D1's website still (P1 plan, D1, owner 2026-11-29): ``still/<set_piece>.json``,
+    the frontend draws it."""
+    sd = soccertrack_demo
+    sp = next((p for p in pieces if p.set_piece == still.set_piece), None)
+    if sp is None:
+        raise ValueError(f"panorama_demo.still: no set piece {still.set_piece!r} in this run")
+    here = by_frame.get(sp.frame)
+    if here is None:
+        raise ValueError(f"panorama_demo.still: no GSR objects on frame {sp.frame}")
+    scene = sd.still_scene(
+        still, sp, here, kick_xy[sp.set_piece], goal[sp.set_piece], shapes[sp.set_piece],
+        cfg.pitch_control, cfg.match, cfg.half, sd.game_time(sp.frame, fps),
+    )  # fmt: skip
+    revision = git_revision(REPO_ROOT)
+    scene["source"] = {"config": cfg.name, "commit": revision.commit, "dirty": revision.dirty}
+    scene["attribution"] = cfg.attribution
+    (out / "still").mkdir(parents=True, exist_ok=True)
+    sd.write_json(out / "still" / f"{sp.set_piece}.json", scene)
+    print(f"  still: {out / 'still' / f'{sp.set_piece}.json'}", flush=True)
 
 
 def _eval_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:

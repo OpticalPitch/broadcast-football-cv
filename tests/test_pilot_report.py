@@ -243,3 +243,39 @@ def test_the_curve_follows_the_box_over_the_seconds_after_the_kick() -> None:
     bad = dict(raw["pilot_report"]["after_kick"]) | {"snapshots_s": [7.0]}
     with pytest.raises(ValueError, match="snapshots_s"):
         AfterKickConfig.from_dict(bad)
+
+
+def test_report_doc_lists_the_stills_it_saved(tmp_path) -> None:
+    from test_render_report import parts as parts_fixture
+
+    from bfcv import cli
+
+    table, analyses, after = parts_fixture.__wrapped__()
+    frame = np.full((400, 1200, 3), 90, np.uint8)
+    boxes = {("1st", "03_corner"): np.array([[500.0, 100, 540, 200], [600, 120, 640, 220]])}
+    doc = cli._pilot_report_doc(
+        "Report", "Match x", "note", table, analyses, after,
+        {("1st", "03_corner"): frame}, boxes, tmp_path, 40,
+    )  # fmt: skip
+    pages = {p.key: p for p in doc.pages}
+    assert pages["1st_03_corner"].still == "stills/1st_03_corner.jpg"
+    assert (tmp_path / "stills" / "1st_03_corner.jpg").is_file()
+    assert pages["1st_05_free_kick"].still is None  # no frame given for it
+    assert len(doc.pages) == 2
+
+
+def test_the_still_frames_the_attacked_end_only() -> None:
+    from bfcv import cli
+
+    players = pd.DataFrame(
+        {
+            "team": [0, 1, 0, 1, -1],
+            "x_m": [100.0, 98.0, 40.0, 95.0, 101.0],
+            "x1_px": [10.0, 20, 900, 30, 40], "y1_px": 0.0, "x2_px": [15.0, 25, 905, 35, 45],
+            "y2_px": 10.0,
+        }
+    )  # fmt: skip
+    boxes = cli._attacked_end_boxes(players, "right")
+    assert sorted(boxes[:, 0]) == [10.0, 20.0, 30.0]  # not the midfielder, not the referee
+    few = cli._attacked_end_boxes(players, "left")  # nobody near the left goal: all players
+    assert len(few) == 4

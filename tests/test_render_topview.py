@@ -74,3 +74,12 @@ def test_band_strength_becomes_the_themes_green_opacity() -> None:
     dark, light = box_view_svg(scene, DARK), box_view_svg(scene, LIGHT)
     assert 'fill-opacity="0.55"' in dark and 'fill-opacity="0.95"' in dark
     assert 'fill-opacity="0.38"' in light and 'fill-opacity="0.80"' in light
+
+
+def test_the_view_reaches_the_deepest_player_within_bounds() -> None:
+    from bfcv.render.topview import view_depth
+
+    near = BoxScene((Marker(30, 10, "A", True, False),), (), (), None)
+    far = BoxScene((Marker(30, 38, "A", True, False),), (), (), None)
+    very_far = BoxScene((Marker(30, 70, "A", True, False),), (), (), None)
+    assert view_depth(near) == 32.0 and view_depth(far) == 40.5 and view_depth(very_far) == 50.0

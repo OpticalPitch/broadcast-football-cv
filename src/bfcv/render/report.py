@@ -22,9 +22,15 @@ import pandas as pd
 from bfcv.pilot_report import HALF_NAMES, KIND_NAMES, METHOD, AfterKick, KickAnalysis, shape_lines
 from bfcv.render.charts import control_curve_svg
 from bfcv.render.theme import Theme, base_css, font_css, logo_svg
-from bfcv.render.topview import BoxScene, Marker, box_view_svg, scene_from_analysis
+from bfcv.render.topview import (
+    BoxScene,
+    Marker,
+    box_view_svg,
+    scene_from_analysis,
+    view_depth,
+)
 
-COVER_ROWS_MAX = 8  # more set pieces near the box: their list gets a page of its own
+COVER_ROWS_MAX = 6  # more set pieces near the box: their list gets a page of its own
 KIND_PLURAL = {"free_kick": ("free kick", "free kicks"), "corner": ("corner", "corners")}
 
 
@@ -111,11 +117,8 @@ def _deep_line(deep: pd.DataFrame) -> str:
     parts = []
     for kind, g in deep.groupby("kind", sort=False):
         one, many = KIND_PLURAL.get(str(kind), (str(kind), str(kind)))
-        times = ", ".join(
-            f"{HALF_NAMES.get(h, h)} {t}" for h, t in zip(g["half"], g["game_time"], strict=True)
-        )
-        parts.append(f"{len(g)} {one if len(g) == 1 else many} from deep: {times}")
-    return "; ".join(parts) + ". No box numbers: no player stood in the attacked box at the kick."
+        parts.append(f"{len(g)} {one if len(g) == 1 else many} from deep")
+    return ", ".join(parts) + ": no box numbers, no player stood in the attacked box at the kick."
 
 
 def _after_part(ak: AfterKick) -> AfterPart:
@@ -323,12 +326,12 @@ body { background: var(--bg); }
 .page-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .page-foot { display: flex; justify-content: space-between; gap: 10mm; padding-top: 4mm;
   border-top: 1px solid var(--hairline); font-size: 9.5px; color: var(--muted); }
-h1.title { font-size: 50px; font-stretch: 105%; }
+h1.title { font-size: 44px; font-stretch: 105%; }
 h2.heading { font-size: 34px; font-stretch: 105%; }
 .subheading { color: var(--muted); font-size: 14px; margin: 3mm 0 6mm; max-width: 200mm; }
-.figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 8mm; margin: 9mm 0 8mm; }
+.figures { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 8mm; margin: 4mm 0 6mm; }
 .figure { border-top: 1px solid var(--hairline); padding-top: 3mm; }
-.figure .num { font-size: 46px; }
+.figure .num { font-size: 38px; }
 .figure .label { font-size: 12px; color: var(--muted); margin-top: 2mm; }
 .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12mm; }
 .team h3 { font-size: 20px; font-weight: 400; display: flex; align-items: center; gap: 3mm;
@@ -339,32 +342,38 @@ h2.heading { font-size: 34px; font-stretch: 105%; }
   font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted);
   padding: 1.5mm 0; border-bottom: 1px solid var(--hairline); }
 .team th:first-child, .team td:first-child { text-align: left; }
-.team td { text-align: right; padding: 1.6mm 0; border-bottom: 1px solid var(--hairline);
+.team td { text-align: right; padding: 1.1mm 0; border-bottom: 1px solid var(--hairline);
   font-variant-numeric: tabular-nums; }
-table.list { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8mm; }
+table.list { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 6mm; }
 table.list th { font-family: "Saira", sans-serif; font-weight: 500; font-size: 10px;
   letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); text-align: left;
   padding: 0 0 2mm; border-bottom: 1px solid var(--hairline); }
-table.list td { padding: 1.9mm 0; border-bottom: 1px solid var(--hairline);
+table.list td { padding: 1.3mm 0; border-bottom: 1px solid var(--hairline);
   font-variant-numeric: tabular-nums; }
 table.list td.n, table.list th.n { text-align: right; }
 .deep { margin-top: 5mm; font-size: 12.5px; color: var(--muted); }
-.sp { display: grid; grid-template-columns: 1.9fr 1fr; gap: 0 10mm; flex: 1; min-height: 0; }
-.sp .view svg { width: 100%; height: auto; display: block; }
-.stats .stat { padding: 2.6mm 0; }
-.stats .stat .num { font-size: 31px; }
-.stats .stat .label { font-size: 12px; margin-top: 1mm; }
-.legend { margin-top: 4mm; font-size: 11px; display: grid;
-  grid-template-columns: 1fr 1fr; gap: 1.6mm 4mm; }
-.lower { margin-top: 5mm; }
-.still img { width: 100%; height: 50mm; object-fit: cover; border-radius: 3mm; display: block; }
+.sp { display: grid; grid-template-columns: 1.7fr 1fr; gap: 0 11mm; flex: 1; min-height: 0; }
+.sp .view > svg { width: 100%; height: auto; display: block; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6mm; align-content: start; }
+.stats .stat { padding: 2.4mm 0; }
+.stats .stat .num { font-size: 28px; }
+.stats .stat .label { font-size: 11.5px; margin-top: 1mm; }
+.stats .stat.wide { grid-column: 1 / -1; }
+.legend { margin-top: 3mm; font-size: 11px; display: flex; flex-wrap: wrap; gap: 1.8mm 6mm; }
+.legend .key { display: inline-flex; align-items: center; gap: 2mm; white-space: nowrap; }
+.legend .key svg { flex: none; }
+.still { margin-top: 4mm; position: relative; }
+.still .caption { position: absolute; left: 3mm; bottom: 2mm; margin: 0; padding: 0.6mm 2mm;
+  border-radius: 1.5mm; background: rgba(16, 15, 22, 0.72); color: #f2f2f2; }
+.still img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 2.5mm;
+  display: block; }
 .caption { font-size: 10.5px; color: var(--muted); margin-top: 2mm; }
 .after .chart { width: 100%; height: auto; display: block; }
+.after .key { font-size: 11px; color: var(--muted); margin: 1mm 0 2mm; }
 .snaps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; margin-top: 2mm; }
 .snaps svg { width: 100%; height: auto; display: block; }
 .snaps .caption { margin-top: 1mm; }
-.after-page .after .chart { max-height: 70mm; }
-.after-page .snaps { margin-top: 6mm; gap: 8mm; }
+.after-page .snaps { margin-top: 4mm; gap: 8mm; }
 .method { columns: 2; column-gap: 14mm; margin-top: 8mm; font-size: 13px; }
 .method section { break-inside: avoid; margin-bottom: 6mm; }
 .method h3 { font-size: 18px; font-weight: 400; margin-bottom: 2mm; }
@@ -378,20 +387,23 @@ def _swatch(theme: Theme, team: str) -> str:
 
 def _legend(theme: Theme, doc: ReportDoc) -> str:
     t, a, b = theme.text, theme.team["A"], theme.team["B"]
-    items = [
-        f'<span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="{t}"/></svg>'
-        "Attacking side</span>",
-        f'<span><svg width="12" height="12"><circle cx="6" cy="6" r="4.4" fill="none" '
-        f'stroke="{t}" stroke-width="1.6"/></svg>Defending side</span>',
-        f'<span><svg width="12" height="12"><rect x="1.5" y="1.5" width="9" height="9" rx="1" '
-        f'fill="none" stroke="{t}" stroke-width="1.6"/></svg>Goalkeeper</span>',
-        f'<span><svg width="18" height="12"><line x1="1" y1="6" x2="17" y2="6" stroke="{t}" '
-        'stroke-width="1.2" stroke-dasharray="3 2.5"/></svg>Marked</span>',
-        f'<span><svg width="14" height="12"><rect width="14" height="12" rx="2" '
-        f'fill="{theme.accent}"/></svg>Space the attacking side reaches first</span>',
-        f'<span><span class="dot" style="background:{a}"></span>{e(doc.team_names["A"])}</span>',
-        f'<span><span class="dot" style="background:{b}"></span>{e(doc.team_names["B"])}</span>',
-    ]
+    icons = [
+        (f'<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="{t}"/></svg>',
+         "Attacking side"),
+        (f'<svg width="12" height="12"><circle cx="6" cy="6" r="4.4" fill="none" stroke="{t}" '
+         'stroke-width="1.6"/></svg>', "Defending side"),
+        (f'<svg width="12" height="12"><rect x="1.5" y="1.5" width="9" height="9" rx="1" '
+         f'fill="none" stroke="{t}" stroke-width="1.6"/></svg>', "Goalkeeper"),
+        (f'<svg width="18" height="12"><line x1="1" y1="6" x2="17" y2="6" stroke="{t}" '
+         'stroke-width="1.2" stroke-dasharray="3 2.5"/></svg>', "Marked"),
+        (f'<svg width="14" height="12"><rect width="14" height="12" rx="2" '
+         f'fill="{theme.accent}"/></svg>', "Space the attacking side reaches first"),
+        (f'<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="{a}"/></svg>',
+         doc.team_names["A"]),
+        (f'<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="{b}"/></svg>',
+         doc.team_names["B"]),
+    ]  # fmt: skip
+    items = [f'<span class="key">{icon}<span>{e(label)}</span></span>' for icon, label in icons]
     return f'<div class="legend">{"".join(items)}</div>'
 
 
@@ -425,7 +437,7 @@ def _cover(theme: Theme, doc: ReportDoc, list_here: bool, pages: Mapping[str, in
             f"{rows}</table></div>"
         )
     body = (
-        f'<p class="eyebrow">Pilot report</p><h1 class="title">{e(doc.title)}</h1>'
+        f'<h1 class="title">{e(doc.title)}</h1>'
         f'<p class="subheading">{e(doc.subtitle)}</p>'
         f'<div class="figures">{figures}</div><div class="teams">{"".join(teams)}</div>'
     )
@@ -476,30 +488,35 @@ def _after_html(theme: Theme, page: SetPiecePage) -> str:
     chart = control_curve_svg(
         a.t_s, a.control, a.attackers, a.defenders, theme,
         attack_colour=theme.team[page.taking], defence_colour=theme.team[other],
-        height=250, marks_s=tuple(t for t, _, _ in a.snapshots),
+        height=205, marks_s=tuple(t for t, _, _ in a.snapshots),
     )  # fmt: skip
     snaps = "".join(
-        f"<div>{box_view_svg(s, theme, depth_m=24.0)}<p class='caption'>{e(lab)}</p></div>"
+        f"<div>{box_view_svg(s, theme, depth_m=27.0)}<p class='caption'>{e(lab)}</p></div>"
         for _, lab, s in a.snapshots
     )
     return (
         f'<div class="after"><p class="eyebrow">The seconds after the kick: box control '
         f"(green) and players in the box ({100 * a.tracked_share:.0f}% of the checked players "
-        f'tracked)</p>{chart}<div class="snaps">{snaps}</div></div>'
+        f"tracked)</p>{chart}"
+        '<p class="key">Green: box control of the attacking side. Solid: attackers in the box. '
+        "Dashed: defenders in the box. Lines: the moments shown below.</p>"
+        f'<div class="snaps">{snaps}</div></div>'
     )
 
 
 def _set_piece(theme: Theme, doc: ReportDoc, page: SetPiecePage, still: str) -> str:
     stats = "".join(
-        f'<div class="stat"><div class="num">{e(v)}</div><div class="label">{e(k)}</div></div>'
-        for v, k in page.stats
+        f'<div class="stat{" wide" if i == len(page.stats) - 1 and len(page.stats) % 2 else ""}">'
+        f'<div class="num">{e(v)}</div><div class="label">{e(k)}</div></div>'
+        for i, (v, k) in enumerate(page.stats)
     )
-    lower = f'<div class="lower">{still}</div>' if still else ""
     return (
-        f'<p class="eyebrow">{e(page.taking and doc.team_names[page.taking])} attacking</p>'
+        f'<p class="eyebrow">{e(doc.team_names[page.taking])} attacking</p>'
         f'<h2 class="heading">{e(page.heading)}</h2><p class="subheading">{e(page.subheading)}</p>'
-        f'<div class="sp"><div class="view">{box_view_svg(page.scene, theme)}</div>'
-        f'<div class="stats">{stats}{_legend(theme, doc)}</div></div>{lower}'
+        f'<div class="sp"><div class="view">'
+        f"{box_view_svg(page.scene, theme, depth_m=view_depth(page.scene))}"
+        f"{_legend(theme, doc)}</div>"
+        f'<div><div class="stats">{stats}</div>{still}</div></div>'
     )
 
 

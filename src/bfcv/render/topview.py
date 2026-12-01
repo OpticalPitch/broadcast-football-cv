@@ -80,6 +80,12 @@ def scene_from_analysis(a: KickAnalysis, taking: str) -> BoxScene:
     return BoxScene(markers, tuple(bands), tuple(a.marks), None)
 
 
+def view_depth(scene: BoxScene, least_m: float = 32.0, most_m: float = 50.0) -> float:
+    """A depth that shows every player (2.5 m beyond the deepest), within the bounds."""
+    deepest = max((m.v for m in scene.markers), default=0.0)
+    return float(min(max(least_m, deepest + 2.5), most_m))
+
+
 def _f(v: float) -> str:
     return f"{v:.2f}"
 

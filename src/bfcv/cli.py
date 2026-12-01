@@ -7482,6 +7482,63 @@ def _pilot_after_kick(
     return out
 
 
+def _pilot_report_doc(
+    title: str,
+    subtitle: str,
+    note: str,
+    table: pd.DataFrame,
+    analyses: Mapping[tuple[str, str], Any],
+    after: Mapping[tuple[str, str], Any],
+    frames: Mapping[tuple[str, str], np.ndarray],
+    boxes: Mapping[tuple[str, str], np.ndarray],
+    out: Path,
+    margin_px: int,
+) -> Any:
+    """B8: the report document; each kick frame (RGB) is cut to its checked boxes
+    (``pilot_report.clip_box``) and saved as ``stills/<half>_<set_piece>.jpg`` under
+    ``out``."""
+    from bfcv import pilot_report as pr
+    from bfcv.render.report import build_report_doc
+
+    stills = {}
+    for key, image in frames.items():
+        if key not in boxes or not len(boxes[key]):
+            continue
+        h, w = image.shape[:2]
+        x1, y1, x2, y2 = pr.clip_box(boxes[key], (w, h), margin_px)
+        crop = cv2.cvtColor(image[y1:y2, x1:x2], cv2.COLOR_RGB2BGR)
+        width = min(1400, crop.shape[1] * 2)
+        crop = cv2.resize(crop, (width, int(round(width * crop.shape[0] / crop.shape[1]))),
+                          interpolation=cv2.INTER_CUBIC)  # fmt: skip
+        rel = f"stills/{key[0]}_{key[1]}.jpg"
+        (out / "stills").mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(out / rel), crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        stills[key] = rel
+    return build_report_doc(title, subtitle, note, table, analyses, after, stills)
+
+
+def _attacked_end_boxes(players: pd.DataFrame, goal: str, depth_m: float = 30.0) -> np.ndarray:
+    """B8: the image boxes (pixels) of the checked players whose feet lie within
+    ``depth_m`` of the attacked goal line, for the still; all of them when fewer than two
+    do."""
+    team = players[players["team"] >= 0]
+    x = team["x_m"].to_numpy(float)
+    near = x <= depth_m if goal == "left" else x >= soccertrack_demo.PITCH_M[0] - depth_m
+    chosen = team[near] if near.sum() >= 2 else team
+    return chosen[["x1_px", "y1_px", "x2_px", "y2_px"]].to_numpy(float)
+
+
+def _write_report_html(doc: Any, out: Path) -> list[str]:
+    """B8: ``report_doc.json``, ``report.html`` (dark) and ``report_print.html`` (light)."""
+    from bfcv.render.report import doc_to_json, report_html
+    from bfcv.render.theme import DARK, LIGHT
+
+    soccertrack_demo.write_json(out / "report_doc.json", doc_to_json(doc))
+    (out / "report.html").write_text(report_html(doc, DARK, base=out))
+    (out / "report_print.html").write_text(report_html(doc, LIGHT, base=out))
+    return ["report_doc.json", "report.html", "report_print.html"]
+
+
 def _run_pilot_report(cfg: PilotReportConfig) -> int:
     """Roadmap B5: the pilot report of one match from the analyst's checked teams: per set
     piece the box shape, box control and a top view at the kick, a clip, and a PDF."""
@@ -7627,6 +7684,19 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
         out / "report.pdf", cfg.title, subtitle, cfg.source_note, table, analyses,
         frames if cfg.show_frames else None, cfg.marked_within_m, out / "pages", after,
     )  # fmt: skip
+    near_keys = {(r.half, r.set_piece) for r in table.itertuples() if r.near_box}
+    kick_boxes = {
+        k: _attacked_end_boxes(players, goal)
+        for k, (players, _, goal) in checked.items()
+        if k in near_keys
+    }
+    doc = _pilot_report_doc(
+        cfg.title, subtitle, cfg.source_note, table, analyses, after,
+        {k: f for k, f in frames.items() if k in near_keys} if cfg.show_frames else {},
+        kick_boxes, out,
+        cfg.clips.margin_px if cfg.clips is not None else 40,
+    )  # fmt: skip
+    _write_report_html(doc, out)
     revision = git_revision(REPO_ROOT)
     soccertrack_demo.write_json(
         out / "run.json",

@@ -336,3 +336,55 @@ def test_corners_from_the_ball_need_every_half_s_ball_file() -> None:
     raw["team_review"]["corners"]["file"] = "raw/eight.json"
     with pytest.raises(ValueError, match="either file or from_ball"):
         tr.TeamReviewConfig.from_dict("x", raw)
+
+
+def _taker_rows(frame: int, taker: tuple[float, float, int], crowd_x: float) -> pd.DataFrame:
+    """A corner frame: the taker (x, y, cluster) and a crowd of both clusters at ``crowd_x``."""
+    xs = [taker[0], crowd_x, crowd_x + 1, crowd_x + 2, crowd_x + 3]
+    ys = [taker[1], 30.0, 32.0, 36.0, 38.0]
+    return pd.DataFrame({"frame": frame, "kind": "corner", "x_m": xs, "y_m": ys,
+                         "team": [taker[2], 0, 1, 0, 1]})  # fmt: skip
+
+
+def test_corner_takers_say_who_defends_each_goal() -> None:
+    rows = pd.concat([
+        _taker_rows(10, (0.5, 0.4, 0), 4.0),  # cluster 0 takes at the left goal
+        _taker_rows(20, (0.3, 67.5, 0), 5.0),  # again, from the other flag
+        _taker_rows(30, (104.6, 0.8, 1), 100.0),  # cluster 1 takes at the right goal
+    ])  # fmt: skip
+    vote = tr.taker_sides(rows, max_m=3.0)
+    assert vote["defender"] == {0: 1, 1: 0} and vote["corners"] == 3 and vote["share"] == 1.0
+    # a box farther than max_m from every flag is no taker; free kicks do not vote
+    far = _taker_rows(40, (6.0, 6.0, 1), 4.0)
+    free = _taker_rows(50, (0.5, 0.5, 1), 4.0).assign(kind="free_kick")
+    assert tr.taker_sides(pd.concat([far, free]), max_m=3.0)["defender"] == {}
+    # a tie leaves the side to the other vote
+    tie = pd.concat([_taker_rows(10, (0.5, 0.4, 0), 4.0), _taker_rows(20, (0.5, 0.4, 1), 4.0)])
+    assert tr.taker_sides(tie, max_m=3.0)["defender"] == {}
+    # an unknown cluster at the flag does not vote
+    unknown = _taker_rows(10, (0.5, 0.4, -1), 4.0)
+    assert tr.taker_sides(unknown, max_m=3.0)["defender"] == {}
+
+
+def test_configs_with_corners_take_the_side_from_the_takers() -> None:
+    for name in ("st2_review_118578_corners", "pilot_review_118578_club", "st2_review_132877_zoom"):
+        raw = yaml.safe_load((ROOT / f"configs/{name}.yaml").read_text())
+        assert tr.TeamReviewConfig.from_dict(name, raw).side_from_takers_m == 3.0
+    assert _cfg("118578").side_from_takers_m is None  # step 9b as measured
+
+
+def test_half_defender_prefers_the_takers_and_falls_back_without_corners() -> None:
+    # A corner at the left goal taken by cluster 0 (the taker is nearest the goal line),
+    # and a free kick where cluster 1 stands nearest each goal line.
+    corner = _taker_rows(10, (0.5, 0.4, 0), 4.0)
+    free = pd.DataFrame({"frame": 20, "kind": "free_kick", "x_m": [2.0, 30.0, 70.0, 103.0],
+                         "y_m": 34.0, "team": [1, 0, 1, 0]})  # fmt: skip
+    rows = pd.concat([corner, free])
+    defender, source = tr.half_defender(rows, 3.0)
+    assert defender == {0: 1, 1: 0} and source["by"] == "corner takers"
+    old, old_source = tr.half_defender(rows, None)  # the goal-line vote over all frames
+    assert old_source == {"by": "goal-line vote", "frames": 2}
+    no_taker = pd.concat([_taker_rows(10, (8.0, 8.0, 0), 4.0), free])
+    fallback, fb_source = tr.half_defender(no_taker, 3.0)
+    assert fb_source == {"by": "goal-line vote", "frames": 1}  # the corner left out
+    assert fallback == {0: 1, 1: 0}

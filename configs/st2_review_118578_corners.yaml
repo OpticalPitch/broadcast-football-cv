@@ -24,6 +24,9 @@ team_review:
     from_ball: {flag_m: 2}
   kinds: [corner]
   labels: role  # step 9b: A, B, GK, referee, other
+  # the side per half from the corner takers (the box within 3 m of a flag attacks that
+  # end); the goal-line vote over the other set pieces where a half has no corner
+  side_from_takers_m: 3
   calibration:  # the keypoints arm, as steps 6a to 8; rvecs/tvecs never loaded
     intrinsics: raw/118578_camera_intrinsics.npz
     homography: raw/118578_homography.npy

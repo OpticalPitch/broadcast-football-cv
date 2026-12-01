@@ -103,7 +103,7 @@ def control_curve_svg(
         pts = [(x(t), y_share(v)) for t, v in zip(t_s, control, strict=True)]
         parts.append(
             f'<polyline points="{_points(pts)}" fill="none" stroke="{theme.accent}" '
-            'stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>'
+            'stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>'
         )
     parts.append(
         f'<line data-cursor="1" x1="{x0}" y1="{y0}" x2="{x0}" y2="{y1}" '

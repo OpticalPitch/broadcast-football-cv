@@ -25,7 +25,8 @@ ACCENT = "#067f38"
 class Theme:
     """Colours of one theme. ``muted``, ``hairline`` and ``grid`` are the text colour at
     reduced opacity; ``team`` maps ``A`` and ``B`` to their colours; ``logo`` is the logo
-    file in ``assets/`` (its wordmark takes ``text``)."""
+    file in ``assets/`` (its wordmark takes ``text``); ``band_opacity`` the green's opacity
+    for the weakest and the strongest box-control band."""
 
     name: str
     background: str
@@ -37,6 +38,7 @@ class Theme:
     team: Mapping[str, str]
     ball: str
     logo: str
+    band_opacity: tuple[float, float]
 
 
 DARK = Theme(
@@ -50,6 +52,7 @@ DARK = Theme(
     team={"A": "#E69F00", "B": "#56B4E9"},
     ball=PAPER,
     logo="logo-color.svg",
+    band_opacity=(0.55, 0.95),
 )
 LIGHT = Theme(
     name="light",
@@ -62,6 +65,7 @@ LIGHT = Theme(
     team={"A": "#B86E00", "B": "#0072B2"},
     ball=INK,
     logo="logo-color.svg",
+    band_opacity=(0.38, 0.8),
 )
 
 

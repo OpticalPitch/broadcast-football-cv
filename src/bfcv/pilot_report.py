@@ -91,6 +91,9 @@ class AfterKickConfig:
             overlap on (the same detector on the same frame gives the same boxes).
         bytetrack: the tracker (its ``frame_rate`` the rate after ``every``).
         association: roadmap B2's linking of tracklets.
+        kinds: the set-piece kinds that get the curve. Free kicks only for now: at
+            corners the tracks lose and swap players in the crowd within a second or two
+            (roadmap log, 132877).
     """
 
     seconds: float
@@ -99,6 +102,7 @@ class AfterKickConfig:
     min_iou: float
     bytetrack: ByteTrackConfig
     association: Association
+    kinds: tuple[str, ...] = ("free_kick", "corner")
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> AfterKickConfig:
@@ -109,6 +113,7 @@ class AfterKickConfig:
             min_iou=float(d["min_iou"]),
             bytetrack=ByteTrackConfig.from_dict(d["bytetrack"]),
             association=Association.from_dict(d["association"]),
+            kinds=tuple(str(k) for k in d.get("kinds", ("free_kick", "corner"))),
         )
         if cfg.seconds <= 0 or cfg.every < 1 or not 0 < cfg.min_iou <= 1:
             raise ValueError("pilot_report.after_kick: seconds > 0, every >= 1, min_iou in (0, 1]")
@@ -137,6 +142,10 @@ class PilotReportConfig:
             marked.
         duplicate_overlap: a box whose overlap with a higher-scored box of the same team
             covers more than this share of the smaller one is the same player twice.
+        duplicate_max_field: with a number, the filter only acts on a team with more
+            field players than this, and drops (lowest score first) only down to it: the
+            analyst marks second boxes ``other``, and players behind one another overlap
+            like a part box (roadmap log, 132877). None: always.
         clips: the clips, or None for none.
         after_kick: box control over the seconds after the kick, or None for the kick only.
         show_frames: put the kick's video frame on each set-piece page (customer footage:
@@ -154,6 +163,7 @@ class PilotReportConfig:
     levels: tuple[float, ...]
     marked_within_m: float
     duplicate_overlap: float
+    duplicate_max_field: int | None
     clips: ClipConfig | None
     after_kick: AfterKickConfig | None
     show_frames: bool
@@ -173,6 +183,9 @@ class PilotReportConfig:
             levels=tuple(float(v) for v in s["levels"]),
             marked_within_m=float(s["marked_within_m"]),
             duplicate_overlap=float(s["duplicate_overlap"]),
+            duplicate_max_field=(
+                None if s.get("duplicate_max_field") is None else int(s["duplicate_max_field"])
+            ),
             clips=None if s.get("clips") is None else ClipConfig.from_dict(s["clips"]),
             after_kick=None
             if s.get("after_kick") is None
@@ -209,12 +222,32 @@ def attacks_from_event(event_team: str) -> str:
     return "right" if event_team == "left" else "left"
 
 
-def drop_duplicates(labelled: pd.DataFrame, overlap: float) -> pd.DataFrame:
+def drop_duplicates(
+    labelled: pd.DataFrame, overlap: float, max_field: int | None = None
+) -> pd.DataFrame:
     """The players of one kick frame (``team`` 0 or 1) without a second box on the same
     player: going down the scores, a box is dropped where its intersection with a kept
     box of the same team covers more than ``overlap`` of the smaller of the two. In a
-    crowd the detector gives one player a box and a part box; the check labels both."""
-    p = labelled[labelled["team"] >= 0].sort_values("score", ascending=False)
+    crowd the detector gives one player a box and a part box; the check labels both.
+    With ``max_field``, only a team with more field players (``keeper`` False) than that
+    loses boxes, the lowest-scored of the overlapping ones first, down to ``max_field``."""
+    p = labelled[labelled["team"] >= 0]
+    if max_field is None:
+        return _overlap_filter(p, overlap)
+    kept = []
+    for _, t in p.groupby("team"):
+        field = t[~t["keeper"].to_numpy(bool)]
+        excess = len(field) - max_field
+        if excess > 0:
+            gone = field.drop(_overlap_filter(t, overlap).index, errors="ignore")
+            t = t.drop(gone.sort_values("score").index[:excess])
+        kept.append(t)
+    return pd.concat(kept).sort_index() if kept else p
+
+
+def _overlap_filter(p: pd.DataFrame, overlap: float) -> pd.DataFrame:
+    """``drop_duplicates`` without a cap, on player rows."""
+    p = p.sort_values("score", ascending=False)
     b = p[["x1_px", "y1_px", "x2_px", "y2_px"]].to_numpy(float)
     team = p["team"].to_numpy()
     area = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
@@ -531,9 +564,10 @@ METHOD = [
     ),
     (
         "Limits",
-        "One frame per set piece, at the kick. Players hidden behind others can be "
-        "missing. No ball position. The numbers are a measurement aid for the analyst, not "
-        "validated statistics.",
+        "The shape and control at the kick; the seconds after it for free kicks near "
+        "the box only (at corners the tracking still loses players in the crowd). Players "
+        "hidden behind others can be missing. No ball position. The numbers are a "
+        "measurement aid for the analyst, not validated statistics.",
     ),
 ]
 
@@ -569,6 +603,8 @@ def write_pdf(
     page = 0
     if png_dir is not None:
         png_dir.mkdir(parents=True, exist_ok=True)
+        for old in png_dir.glob("page_*.png"):  # a shorter report leaves no stale pages
+            old.unlink()
 
     def save(pdf: Any, fig: Any) -> None:
         pdf.savefig(fig)

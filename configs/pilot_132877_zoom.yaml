@@ -1,0 +1,44 @@
+# Roadmap B5 (2026-12-01): pilot_132877 from the owner's re-check with zoom
+# (st2_review_132877_zoom: field purity 0.974 against 0.934). Otherwise as pilot_132877;
+# the after-kick detections do not depend on the labels, the cache was copied from it.
+#
+#   uv run --group rfdetr bfcv run pilot_132877_zoom
+#
+# SoccerTrack v2 is CC BY 4.0. The clips show players whose consent scope is not stated:
+# internal only. The PDF shows no video frame (show_frames: false) and may be shown.
+pilot_report:
+  review_config: configs/st2_review_132877_zoom.yaml  # the re-check with zoom
+  attacks: events
+  title: Set-piece report
+  pitch_control:  # the model of st2_demo (D1)
+    track: gsr  # not used here: the positions are the chain's
+    grid_nx: 60
+    grid_ny: 40
+    max_speed: 5.0
+    reaction_time: 0.7
+    sigma: 0.45
+    attack_team: frame  # not used: the side taking the set piece attacks
+  display_grid_m: 0.25
+  levels: [0.5, 0.8]
+  marked_within_m: 2.0
+  duplicate_overlap: 0.5  # a part box inside a stronger box of the same team is dropped
+  duplicate_max_field: 10  # only a team with more than 10 field players, down to 10 (log)
+  clips: {before_s: 3.0, after_s: 7.0, width_px: 1280, margin_px: 120}
+  after_kick:  # box control over the seconds after the kick, set pieces near the box only
+    seconds: 6.0
+    every: 2  # 12.5 frames per second
+    snapshots_s: [1.0, 2.0, 4.0]
+    min_iou: 0.5  # the same detector on the kick's frame gives the checked boxes again
+    bytetrack:  # as st2_tracklets_118578
+      lost_track_buffer: 30
+      frame_rate: 12.5
+      track_activation_threshold: 0.25
+      minimum_consecutive_frames: 1
+      minimum_iou_threshold: 0.1
+      high_conf_det_threshold: 0.6
+      prime_first_frame: true
+    association: {max_gap_s: 2.0, max_speed_mps: 7.0, radius_m: 1.5, min_frames: 3}  # B2
+    kinds: [free_kick]  # not corners: tracks lose players in the crowd (log, 132877)
+  show_frames: false
+  source_note: "SoccerTrack v2 match 132877 (Scott et al., CC BY 4.0), university football, one fixed panoramic camera. Positions from our detection and calibration; teams checked by an analyst."
+  out_dir: outputs/pilot_132877_zoom

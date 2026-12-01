@@ -1,12 +1,12 @@
 # Status
 
-Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; B1 not taken, B2 taken (small gain), B3 dropped, B5 version 1 built (the pilot report, at the kick and over the 6 s after it).
+Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; B1 not taken, B2 taken (small gain), B3 dropped, B5 version 1 built (the pilot report, at the kick and, for free kicks, over the 6 s after it); checked on a match with corners: zoom in the team check, tracking at corners is the next gap (B7).
 
 This page points; the plan is `docs/plans/product-roadmap.md`. If the two disagree, the roadmap is right.
 
 ## In short
 
-The product is a set-piece report for clubs with a fixed or panoramic camera that sees the whole pitch. Every stage of the chain exists on SoccerTrack v2: detection (T2, players 0.97 to 0.98), calibration from clicked marks (0.80 m median), teams by a 15 s analyst check per set piece, box control and box shape. A first pilot report runs from a club's inputs (kick times, clicked marks) through the analyst's check to a PDF (B5, version 1). What limits it: positions at the goals are good to about 1 m at best, the ball is found half the time (B4), after the kick tracks lose or swap players in the crowd within a few seconds, and a venue needs about 40 clicked marks. Whether clubs want it is the open question of the demand check (B6).
+The product is a set-piece report for clubs with a fixed or panoramic camera that sees the whole pitch. Every stage of the chain exists on SoccerTrack v2: detection (T2, players 0.97 to 0.98), calibration from clicked marks (0.80 m median), teams by an analyst check with zoom (about 15 s per free kick, 1 to 2.5 minutes per corner), box control and box shape. A first pilot report runs from a club's inputs (kick times, clicked marks) through the analyst's check to a PDF (B5, version 1). What limits it: positions at the goals are good to about 1 m at best, the ball is found half the time (B4), after the kick tracks lose or swap players in the crowd within a few seconds, so the after-kick curve is on free kicks only (B7), and a venue needs about 40 clicked marks. Whether clubs want it is the open question of the demand check (B6).
 
 ## Product chain
 
@@ -15,10 +15,10 @@ The product is a set-piece report for clubs with a fixed or panoramic camera tha
 | Detection (T2, RF-DETR Medium on SoccerTrack v2) | built | players 0.98 val, 0.97 test; goalkeeper class 0.71 test | |
 | Tracking (ByteTrack, linked offline) | built | in the box 3.6 own ids per GSR player (3.8 before linking) | B2 done |
 | Calibration (keypoints arm; `marks` arm for a new venue) | built | 0.80 m median; about 1 m at goal marks, floor 0.3 to 0.6 m per pixel there | B1: needs a reference |
-| Teams (pre-labels and analyst check) | built | 13 to 15 s per set piece; field purity 0.96 | |
+| Teams (pre-labels and analyst check) | built, zoom for crowds | free kicks 13 to 20 s, corners 1 to 2.5 min; field purity 0.96 (118578), 0.974 (132877) | |
 | Ball | T2 ball class | recall 0.50 | B4 |
 | Box control and shape | built | scored on GSR positions only | B0 |
-| Pilot report (`pilot_report`) | version 1: kick times and clicked marks in, analyst check, PDF and clips out | 118578 run as a club's match: 20 free kicks, 13 min to pre-labels on a laptop | B5: after the kick added; a match with corners checked next |
+| Pilot report (`pilot_report`) | version 1: kick times and clicked marks in, analyst check (with zoom), PDF and clips out; after the kick for free kicks | 132877 with corners: check with zoom 0.974 field purity, about 15 min per match | B5 done; B7: tracking at corners |
 | Scorecard | defined, targets proposed | | B0; targets: owner |
 
 ## Waiting for the owner

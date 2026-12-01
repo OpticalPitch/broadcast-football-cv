@@ -70,6 +70,18 @@ def test_a_part_box_of_the_same_team_is_dropped_but_not_a_close_opponent() -> No
     assert len(drop_duplicates(two, 0.5)) == 2
 
 
+def test_with_a_cap_only_a_team_over_it_loses_boxes_and_only_down_to_it() -> None:
+    # Team B has four field players and a part box: five field boxes.
+    assert len(drop_duplicates(_labelled(), 0.5, max_field=5)) == 10  # not over: all kept
+    kept = drop_duplicates(_labelled(), 0.5, max_field=4)
+    assert 9 not in set(kept["box"]) and len(kept) == 9
+    # Two B players behind one another overlap like a part box; under the cap both stay.
+    behind = _labelled()
+    behind.loc[behind["box"] == 9, ["x1_px", "y1_px", "x2_px", "y2_px"]] = [804, 100, 824, 160]
+    assert 9 in set(drop_duplicates(behind, 0.5, max_field=5)["box"])
+    assert 9 not in set(drop_duplicates(behind, 0.5)["box"])
+
+
 def test_the_kick_is_analysed_from_the_taking_sides_view() -> None:
     objects = kick_objects(drop_duplicates(_labelled(), 0.5), "A")
     assert (objects["side"] == ATTACK).sum() == 4 and (objects["side"] == DEFENCE).sum() == 5
@@ -110,6 +122,8 @@ def test_the_pdf_has_a_summary_a_page_per_set_piece_near_the_box_and_a_method_pa
          base | {"set_piece": "02_free_kick", "near_box": False, "team_over_11": True}]
     )[SET_PIECE_COLUMNS]  # fmt: skip
     analyses = {("1st", "01_free_kick"): a, ("1st", "02_free_kick"): a}
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages" / "page_09.png").write_bytes(b"from a longer report before")
     pages = write_pdf(tmp_path / "r.pdf", "Report", "Match x", "note", table, analyses, None,
                       2.0, tmp_path / "pages")  # fmt: skip
     assert pages == 3

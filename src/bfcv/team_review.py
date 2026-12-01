@@ -62,6 +62,8 @@ PRELABEL_COLUMNS = [
 ]  # fmt: skip
 KEYS_CONFIRM = (13, 32)  # Enter, space
 KEY_BACK, KEY_HOME, KEY_WRITE, KEY_LEFT = ord("b"), ord("h"), ord("w"), ord("l")
+KEY_ZOOM = ord("z")
+WHITE = (255, 255, 255)
 KEYS_QUIT = (ord("q"), 27)
 BAR_PX = 78  # the status bar above the frame
 
@@ -151,11 +153,15 @@ def read_kicks(path: Path, half: str, fps: float, kinds: Sequence[str]) -> list[
 class Display:
     """The window: the frame cut into a left and a right part, stacked, each scaled to
     ``width_px``; the parts overlap by ``overlap_px`` and keep ``margin_px`` above and
-    below the boxes."""
+    below the boxes. ``z`` or a right click zooms to ``zoom`` display pixels per frame
+    pixel around the pointer, ``zoom_height_px`` display rows high: in a crowded box the
+    overview is too small to tell the kits apart."""
 
     width_px: int
     overlap_px: int
     margin_px: int
+    zoom: float = 3.0
+    zoom_height_px: int = 900
 
 
 @dataclass(frozen=True)
@@ -264,7 +270,13 @@ class TeamReviewConfig:
             team_config=Path(s["team_config"]),
             keepers=KeeperFeature.from_dict(s["goalkeepers"] | {"refit": False}),
             pitch_margin_m=float(s["pitch_margin_m"]),
-            display=Display(int(disp["width_px"]), int(disp["overlap_px"]), int(disp["margin_px"])),
+            display=Display(
+                int(disp["width_px"]),
+                int(disp["overlap_px"]),
+                int(disp["margin_px"]),
+                float(disp.get("zoom", 3.0)),
+                int(disp.get("zoom_height_px", 900)),
+            ),
             clicks=Path(s["clicks"]),
             out_dir=Path(s["out_dir"]),
             max_match_m=float(score["max_match_m"]),
@@ -477,11 +489,16 @@ class ReviewSession:
         self.shown_at = now
 
     def confirm(self, now: float) -> bool:
-        """Confirm the frame on screen and move on; True once every frame is confirmed."""
+        """Confirm the frame on screen and move on to the next frame not yet confirmed
+        (in a re-check only the reopened ones), else the next frame; True once every
+        frame is confirmed."""
         self.tick(now)
         self.states[self.key].confirmed = True
-        self.pos = min(self.pos + 1, len(self.frames) - 1)
-        return all(s.confirmed for s in self.states.values())
+        n = len(self.frames)
+        after = [(self.pos + i) % n for i in range(1, n)]
+        open_ = [i for i in after if not self.states[self.frames[i]].confirmed]
+        self.pos = open_[0] if open_ else min(self.pos + 1, n - 1)
+        return not open_
 
     def back(self, now: float) -> None:
         self.tick(now)
@@ -558,6 +575,18 @@ def layout(width: int, height: int, xyxy: np.ndarray, display: Display) -> list[
     return parts
 
 
+def zoom_layout(
+    width: int, height: int, centre: tuple[float, float], display: Display
+) -> list[Part]:
+    """One part of the frame around ``centre`` (frame pixels) at ``display.zoom``, kept
+    inside the frame."""
+    w = min(width, round(display.width_px / display.zoom))
+    h = min(height, round(display.zoom_height_px / display.zoom))
+    x0 = int(np.clip(round(centre[0] - w / 2), 0, width - w))
+    y0 = int(np.clip(round(centre[1] - h / 2), 0, height - h))
+    return [Part(x0, x0 + w, y0, y0 + h, display.width_px / w, 0)]
+
+
 def to_frame(parts: Sequence[Part], x: int, y: int) -> tuple[float, float] | None:
     """A display point back in frame pixels, or None between the parts."""
     for p in parts:
@@ -567,25 +596,37 @@ def to_frame(parts: Sequence[Part], x: int, y: int) -> tuple[float, float] | Non
     return None
 
 
-def draw(image: Image, session: ReviewSession, parts: Sequence[Part], title: str) -> Image:
-    """The stacked parts with every box drawn in its label's colour and a status bar."""
+def draw(
+    image: Image,
+    session: ReviewSession,
+    parts: Sequence[Part],
+    title: str,
+    hover: int | None = None,
+) -> Image:
+    """The stacked parts with every box drawn in its label's colour and a status bar; the
+    box a click would change (``hover``) gets a white frame around its colour."""
     xyxy, ids = session.boxes[session.key]
     st = session.states[session.key]
     shown = []
     for p in parts:
-        crop = image[p.y0 : p.y1, p.x0 : p.x1].copy()
+        h = round((p.y1 - p.y0) * p.scale)
+        inter = cv2.INTER_AREA if p.scale < 1 else cv2.INTER_CUBIC
+        part = cv2.resize(image[p.y0 : p.y1, p.x0 : p.x1],
+                          (round((p.x1 - p.x0) * p.scale), h), interpolation=inter)  # fmt: skip
         for b, box in zip(ids, xyxy, strict=True):
             lab = st.labels[int(b)]
-            a = (int(box[0] - p.x0), int(box[1] - p.y0))
-            c = (int(box[2] - p.x0), int(box[3] - p.y0))
-            thick = 3 if lab.startswith("GK") else 2
-            cv2.rectangle(crop, a, c, COLOURS[lab], thick)
-        h = round((p.y1 - p.y0) * p.scale)
-        shown.append(cv2.resize(crop, (round((p.x1 - p.x0) * p.scale), h),
-                                interpolation=cv2.INTER_AREA))  # fmt: skip
-        shown.append(np.zeros((4, shown[-1].shape[1], 3), np.uint8))
+            a = (round((box[0] - p.x0) * p.scale), round((box[1] - p.y0) * p.scale))
+            c = (round((box[2] - p.x0) * p.scale), round((box[3] - p.y0) * p.scale))
+            if int(b) == hover:
+                cv2.rectangle(part, (a[0] - 3, a[1] - 3), (c[0] + 3, c[1] + 3), WHITE, 2)
+            cv2.rectangle(part, a, c, COLOURS[lab], 3 if lab.startswith("GK") else 2)
+        shown.append(part)
+        shown.append(np.zeros((4, part.shape[1], 3), np.uint8))
     body = np.vstack(shown[:-1])
     done = sum(s.confirmed for s in session.states.values())
+    n = {lab: sum(v == lab for v in st.labels.values()) for lab in ("A", "B")}
+    flag = {lab: " (over 10: double box?)" if k > 10 else "" for lab, k in n.items()}
+    counts = "  ".join(f"{lab} {k}{flag[lab]}" for lab, k in n.items())
     half = session.key[0]
     side = (
         f"{session.left.get(half, 'A')} defends the LEFT goal (l: switch)"
@@ -594,9 +635,9 @@ def draw(image: Image, session: ReviewSession, parts: Sequence[Part], title: str
     )
     lines = [
         f"{title}  frame {session.pos + 1}/{len(session.frames)} ({done} confirmed)  "
-        f"half {half}: {side}  changes here: {len(st.changes)}",
-        "click a box: next label   Enter/space: confirm and next   b: back   "
-        "w: write and quit   q: quit (saved)",
+        f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}",
+        "click a box: next label   z or right click: zoom at the pointer (z: back)   "
+        "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)",
         "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),
     ]
     bar = np.zeros((78, body.shape[1], 3), np.uint8)
@@ -622,13 +663,21 @@ def run_review_window(
     quits (False). The session is saved after every confirmed frame."""
     window = f"bfcv teams {title}"
     cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
-    state: dict[str, Any] = {"parts": []}
+    state: dict[str, Any] = {"parts": [], "pointer": None, "zoom": None}
+
+    def hovered() -> int | None:
+        return None if state["pointer"] is None else session.box_at(*state["pointer"])
+
+    def zoom_at(pt: tuple[float, float] | None) -> None:
+        state["zoom"] = None if state["zoom"] is not None else pt
 
     def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
-        if event != cv2.EVENT_LBUTTONDOWN:
-            return
         pt = to_frame(state["parts"], x, y - BAR_PX)
-        if pt is not None:
+        if event == cv2.EVENT_MOUSEMOVE:
+            state["pointer"] = pt
+        elif event == cv2.EVENT_RBUTTONDOWN:
+            zoom_at(pt)
+        elif event == cv2.EVENT_LBUTTONDOWN and pt is not None:
             box = session.box_at(*pt)
             if box is not None:
                 session.cycle(box)
@@ -643,10 +692,19 @@ def run_review_window(
                 cache.clear()
                 cache[key] = load(*key)
             image = cache[key]
-            state["parts"] = layout(image.shape[1], image.shape[0], session.boxes[key][0], display)
-            cv2.imshow(window, draw(image, session, state["parts"], title))
+            if state["zoom"] is not None:
+                state["parts"] = zoom_layout(image.shape[1], image.shape[0], state["zoom"],
+                                             display)  # fmt: skip
+            else:
+                state["parts"] = layout(image.shape[1], image.shape[0], session.boxes[key][0],
+                                        display)  # fmt: skip
+            cv2.imshow(window, draw(image, session, state["parts"], title, hovered()))
             k = cv2.waitKey(30) & 0xFF
-            if k in KEYS_CONFIRM:
+            if k in KEYS_CONFIRM or k == KEY_BACK:
+                state["zoom"] = None
+            if k == KEY_ZOOM:
+                zoom_at(state["pointer"])
+            elif k in KEYS_CONFIRM:
                 finished = session.confirm(time.monotonic())
                 save(session)
                 if finished:

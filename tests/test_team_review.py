@@ -90,6 +90,18 @@ def test_session_cycles_times_and_resumes() -> None:
     assert again.confirm(13.0)
 
 
+def test_confirm_skips_frames_confirmed_before() -> None:
+    pre = pd.concat([_prelabels(), _prelabels().assign(frame=lambda d: d["frame"] + 200)])
+    s = tr.ReviewSession.start(pre, None)
+    saved = s.to_json()
+    for k in ("1st/100", "1st/300"):
+        saved["frames"][k]["confirmed"] = True
+    again = tr.ReviewSession.start(pre, saved)
+    assert again.key == ("1st", 200)
+    assert not again.confirm(1.0) and again.key == ("1st", 400)
+    assert again.confirm(2.0)
+
+
 def test_layout_and_back_to_frame_pixels() -> None:
     xyxy = np.array([[100.0, 400.0, 120.0, 450.0], [3000.0, 380.0, 3020.0, 430.0]])
     parts = tr.layout(4096, 1080, xyxy, tr.Display(1800, 64, 40))
@@ -100,6 +112,33 @@ def test_layout_and_back_to_frame_pixels() -> None:
     y_disp = p.top + round((420 - p.y0) * p.scale)
     fx, fy = tr.to_frame(parts, x_disp, y_disp)
     assert abs(fx - 3010) < 2 and abs(fy - 420) < 2
+
+
+def test_zoom_shows_the_crowd_around_the_pointer_and_clicks_map_back() -> None:
+    display = tr.Display(1800, 64, 40)
+    (p,) = tr.zoom_layout(4096, 1080, (3010.0, 420.0), display)
+    assert (p.x1 - p.x0, p.y1 - p.y0) == (600, 300)
+    assert p.scale == 3.0 and p.x0 <= 3010 < p.x1 and p.y0 <= 420 < p.y1
+    fx, fy = tr.to_frame([p], round((3010 - p.x0) * p.scale), round((420 - p.y0) * p.scale))
+    assert abs(fx - 3010) < 1 and abs(fy - 420) < 1
+    (edge,) = tr.zoom_layout(4096, 1080, (4090.0, 5.0), display)
+    assert (edge.x1, edge.y0) == (4096, 0)
+
+
+def test_draw_keeps_box_lines_thin_when_zoomed() -> None:
+    session = tr.ReviewSession.start(_prelabels(), None)
+    xyxy = session.boxes[session.key][0]
+    image = np.full((1080, 4096, 3), 90, np.uint8)
+    (p,) = tr.zoom_layout(4096, 1080, tuple(xyxy[0, :2]), tr.Display(1800, 64, 40))
+    out = tr.draw(image, session, [p], "t")
+    assert out.shape == (tr.BAR_PX + 900, 1800, 3)
+    body = out[tr.BAR_PX :]
+    x = round((xyxy[0, 0] - p.x0) * p.scale)
+    y = round((xyxy[0, 1] + xyxy[0, 3]) / 2 - p.y0) * 3
+    coloured = np.any(body[y, x - 6 : x + 7] != 90, axis=1)
+    assert 1 <= coloured.sum() <= 3
+    hovered = tr.draw(image, session, [p], "t", hover=0)[tr.BAR_PX :]
+    assert (hovered[y, x - 3] == 255).all() and not (body[y, x - 3] == 255).all()
 
 
 def test_time_rows_count_net_changes_only() -> None:

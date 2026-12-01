@@ -19,6 +19,7 @@ from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.soccertrack_demo import (
     OBJECT_COLUMNS,
     SIDE_BGR,
+    BallCorners,
     CornerSource,
     PanoramaDemoConfig,
     SetPiece,
@@ -26,6 +27,7 @@ from bfcv.soccertrack_demo import (
     TopView,
     area_grid,
     attacked_goal,
+    ball_corners,
     band_paths,
     box_share,
     check_corner_clock,
@@ -112,6 +114,40 @@ def test_a_wrong_corner_clock_or_a_corner_without_a_team_is_refused() -> None:
     bas["actions"][0]["team"] = ""
     with pytest.raises(ValueError, match="not one of"):
         set_pieces(bas, None, "1st", ["free_kick"], None, 25.0)
+
+
+def _ball(at: dict[int, tuple[float, float]], n: int = 200) -> pd.DataFrame:
+    """A half's ball (``load_ball``'s columns) in mid-pitch except at the given frames."""
+    x, y = np.full(n, 52.5), np.full(n, 34.0)
+    for f, (bx, by) in at.items():
+        x[f - 1], y[f - 1] = bx, by
+    return pd.DataFrame({"frame_idx": np.arange(1, n + 1), "ball_x_m": x, "ball_y_m": y,
+                         "status": 4})  # fmt: skip
+
+
+def test_ball_corners_take_the_kick_after_an_out_with_the_ball_at_a_flag() -> None:
+    def ev(label: str, frame: int, team: str = "left") -> dict[str, Any]:
+        return {"gameTime": "1 - 0:01", "label": label, "frame": frame, "team": team}
+
+    bas = {"actions": [
+        ev("OUT", 10), ev("CROSS", 20, "right"),  # a corner at the near left flag
+        ev("OUT", 30), ev("PASS", 40),  # a short corner at the far right flag
+        ev("OUT", 50), ev("THROW IN", 60),  # a throw-in by the flag: not a corner
+        ev("PASS", 70), ev("CROSS", 80),  # a cross from the flag in play: no OUT before it
+        ev("OUT", 90), ev("FREE KICK", 100),  # a free kick: listed as one already
+        ev("OUT", 110), ev("CROSS", 120),  # the ball 3 m from the flag: too far
+        {**ev("OUT", 130), "gameTime": "2 - 0:01"}, {**ev("CROSS", 140), "gameTime": "2 - 0:02"},
+    ]}  # fmt: skip
+    ball = _ball({20: (0.5, 0.0), 40: (105.0, 67.0), 60: (104.0, 1.0), 80: (0.0, 68.0),
+                  100: (1.0, 1.0), 120: (3.0, 0.0), 140: (0.0, 0.0)})  # fmt: skip
+    assert ball_corners(bas, ball, "1st", 2.0) == [(20, "right", "CROSS"), (40, "left", "PASS")]
+    found = set_pieces(bas, None, "1st", ["free_kick", "corner"], BallCorners(2.0), 25.0, ball)
+    assert [(s.set_piece, s.frame) for s in found] == [
+        ("01_corner", 20), ("02_corner", 40), ("03_free_kick", 100)
+    ]  # fmt: skip
+    assert "ball" in found[0].source and "OUT" in found[0].source
+    with pytest.raises(ValueError, match="ball"):
+        set_pieces(bas, None, "1st", ["corner"], BallCorners(2.0), 25.0)
 
 
 def _gsr_json(frames: range) -> dict[str, Any]:

@@ -29,9 +29,10 @@ import cv2
 import numpy as np
 import pandas as pd
 
+from bfcv.calibration import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.interfaces import Image
 from bfcv.soccertrack_calibration import Refit
-from bfcv.soccertrack_demo import CornerSource
+from bfcv.soccertrack_demo import BallCorners, CornerSource
 from bfcv.soccertrack_positions import ByTrack, KeeperFeature
 from bfcv.tiling import TileConfig
 
@@ -72,12 +73,14 @@ BAR_PX = 78  # the status bar above the frame
 class Half:
     """One half's files, relative to the match folder; ``corner_offset_ms`` shifts the
     8-class clock onto the 12-class one in this half (None: no corners). ``gsr`` is None
-    for a match without the dataset's annotations (a club's match)."""
+    for a match without the dataset's annotations (a club's match). ``ball``: the
+    dataset's ball file, for corners found from the ball (``BallCorners``)."""
 
     name: str
     video: str
     gsr: str | None
     corner_offset_ms: float | None
+    ball: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,13 +158,17 @@ class Display:
     ``width_px``; the parts overlap by ``overlap_px`` and keep ``margin_px`` above and
     below the boxes. ``z`` or a right click zooms to ``zoom`` display pixels per frame
     pixel around the pointer, ``zoom_height_px`` display rows high: in a crowded box the
-    overview is too small to tell the kits apart."""
+    overview is too small to tell the kits apart. A corner opens zoomed onto the boxes
+    in the attacked end, ``corner_focus`` = (metres from the goal line, metres from the
+    pitch's long axis) as in ``corner_focus`` (None: in the overview); ``z`` goes back to
+    the overview."""
 
     width_px: int
     overlap_px: int
     margin_px: int
     zoom: float = 3.0
     zoom_height_px: int = 900
+    corner_focus: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -175,6 +182,7 @@ class TeamReviewConfig:
         halves: the halves read.
         events: the 12-class event file, relative to the match folder.
         corners_file: the 8-class file (relative to the match folder), or None.
+        ball_corners: corners from the ball instead (``corners.from_ball``), or None.
         corner_tolerance_frames: as ``soccertrack_demo.CornerSource``.
         kinds: set piece kinds read (``free_kick``, ``corner``).
         intrinsics, homography, keypoints: calibration files, relative to the match folder.
@@ -234,6 +242,7 @@ class TeamReviewConfig:
     image_max_px: float = 25.0
     kicks: Path | None = None
     marks: MarksCalibration | None = None
+    ball_corners: BallCorners | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> TeamReviewConfig:
@@ -245,6 +254,7 @@ class TeamReviewConfig:
                 str(h["video"]),
                 None if h.get("gsr") is None else str(h["gsr"]),
                 None if h.get("corner_offset_ms") is None else float(h["corner_offset_ms"]),
+                None if h.get("ball") is None else str(h["ball"]),
             )
             for h in s["halves"]
         )
@@ -254,8 +264,11 @@ class TeamReviewConfig:
             match_dir=Path(s["match_dir"]),
             halves=halves,
             events=None if s.get("events") is None else str(s["events"]),
-            corners_file=None if corners is None else str(corners["file"]),
-            corner_tolerance_frames=0 if corners is None else int(corners["tolerance_frames"]),
+            corners_file=None if corners is None or "file" not in corners else str(corners["file"]),
+            corner_tolerance_frames=int((corners or {}).get("tolerance_frames", 0)),
+            ball_corners=None
+            if corners is None or "from_ball" not in corners
+            else BallCorners.from_dict(corners["from_ball"]),
             kinds=tuple(str(k) for k in s["kinds"]),
             intrinsics=None if "marks" in cal else str(cal["intrinsics"]),
             homography=None if "marks" in cal else str(cal["homography"]),
@@ -276,6 +289,12 @@ class TeamReviewConfig:
                 int(disp["margin_px"]),
                 float(disp.get("zoom", 3.0)),
                 int(disp.get("zoom_height_px", 900)),
+                None
+                if disp.get("corner_focus") is None
+                else (
+                    float(disp["corner_focus"]["end_m"]),
+                    float(disp["corner_focus"]["half_width_m"]),
+                ),
             ),
             clicks=Path(s["clicks"]),
             out_dir=Path(s["out_dir"]),
@@ -296,12 +315,18 @@ class TeamReviewConfig:
             raise ValueError("team_review.labels: team or role; score.match: pitch or image")
         if not set(cfg.kinds) <= {"free_kick", "corner"} or not cfg.kinds:
             raise ValueError("team_review.kinds: free_kick and/or corner")
-        if (
-            "corner" in cfg.kinds
-            and cfg.events is not None
-            and (cfg.corners_file is None or any(h.corner_offset_ms is None for h in halves))
-        ):
-            raise ValueError("team_review: corners need corners.file and every half's offset")
+        if (cfg.corners_file is None) == (cfg.ball_corners is None) and corners is not None:
+            raise ValueError("team_review.corners: either file or from_ball")
+        if "corner" in cfg.kinds and cfg.events is not None:
+            by_file = cfg.corners_file is not None and all(
+                h.corner_offset_ms is not None for h in halves
+            )
+            by_ball = cfg.ball_corners is not None and all(h.ball is not None for h in halves)
+            if not (by_file or by_ball):
+                raise ValueError(
+                    "team_review: corners need corners.file and every half's offset, or "
+                    "corners.from_ball and every half's ball file"
+                )
         if set(cfg.pass_rule) != {"seconds_median_max", "purity_min", "pc_grid_above_gsr_max"}:
             raise ValueError("score.pass_rule: seconds_median_max, purity_min, "
                              "pc_grid_above_gsr_max")  # fmt: skip
@@ -309,8 +334,12 @@ class TeamReviewConfig:
             raise ValueError("team_review.clicks lies under data/clicks/, as the marks do")
         return cfg
 
-    def corners(self, half: Half) -> CornerSource | None:
-        if "corner" not in self.kinds or self.corners_file is None:
+    def corners(self, half: Half) -> CornerSource | BallCorners | None:
+        if "corner" not in self.kinds:
+            return None
+        if self.ball_corners is not None:
+            return self.ball_corners
+        if self.corners_file is None:
             return None
         assert half.corner_offset_ms is not None
         return CornerSource(self.corners_file, half.corner_offset_ms, self.corner_tolerance_frames)
@@ -576,15 +605,58 @@ def layout(width: int, height: int, xyxy: np.ndarray, display: Display) -> list[
 
 
 def zoom_layout(
-    width: int, height: int, centre: tuple[float, float], display: Display
+    width: int,
+    height: int,
+    centre: tuple[float, float],
+    display: Display,
+    scale: float | None = None,
 ) -> list[Part]:
-    """One part of the frame around ``centre`` (frame pixels) at ``display.zoom``, kept
-    inside the frame."""
-    w = min(width, round(display.width_px / display.zoom))
-    h = min(height, round(display.zoom_height_px / display.zoom))
+    """One part of the frame around ``centre`` (frame pixels) at ``scale`` display pixels
+    per frame pixel (default ``display.zoom``), kept inside the frame."""
+    z = display.zoom if scale is None else scale
+    w = min(width, round(display.width_px / z))
+    h = min(height, round(display.zoom_height_px / z))
     x0 = int(np.clip(round(centre[0] - w / 2), 0, width - w))
     y0 = int(np.clip(round(centre[1] - h / 2), 0, height - h))
     return [Part(x0, x0 + w, y0, y0 + h, display.width_px / w, 0)]
+
+
+def focus_layout(
+    width: int, height: int, rect: tuple[float, float, float, float], display: Display
+) -> list[Part]:
+    """``zoom_layout`` around a frame rectangle ``x0, y0, x1, y1`` plus
+    ``display.margin_px``: as large as fits the window, at most ``display.zoom``."""
+    w = rect[2] - rect[0] + 2 * display.margin_px
+    h = rect[3] - rect[1] + 2 * display.margin_px
+    scale = min(display.zoom, display.width_px / w, display.zoom_height_px / h)
+    centre = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)
+    return zoom_layout(width, height, centre, display, scale)
+
+
+def corner_focus(
+    prelabels: pd.DataFrame, end_m: float, half_width_m: float
+) -> dict[tuple[str, int], tuple[float, float, float, float]]:
+    """Per corner frame, the frame rectangle ``x0, y0, x1, y1`` (pixels) around the boxes
+    whose foot lies within ``end_m`` of a goal line and ``half_width_m`` of the pitch's
+    long axis, at the end with more of them: the crowd in and around the attacked box,
+    where the overview is too small to tell the kits apart (132877, 2026-12-01). The
+    corner taker at the flag is left out, so the crowd fills the window."""
+    out = {}
+    corners = prelabels[prelabels["kind"] == "corner"]
+    for (half, frame), g in corners.groupby(["half", "frame"], sort=False):
+        x = g["x_m"].to_numpy(float)
+        central = np.abs(g["y_m"].to_numpy(float) - PITCH_WIDTH_M / 2) <= half_width_m
+        left = central & (x < end_m)
+        right = central & (x > PITCH_LENGTH_M - end_m)
+        near = g[left] if left.sum() >= right.sum() else g[right]
+        if len(near):
+            out[(str(half), int(frame))] = (
+                float(near["x1_px"].min()),
+                float(near["y1_px"].min()),
+                float(near["x2_px"].max()),
+                float(near["y2_px"].max()),
+            )
+    return out
 
 
 def to_frame(parts: Sequence[Part], x: int, y: int) -> tuple[float, float] | None:
@@ -636,7 +708,7 @@ def draw(
     lines = [
         f"{title}  frame {session.pos + 1}/{len(session.frames)} ({done} confirmed)  "
         f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}",
-        "click a box: next label   z or right click: zoom at the pointer (z: back)   "
+        "click a box: next label   z or right click: zoom at the pointer (again: overview)   "
         "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)",
         "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),
     ]
@@ -658,18 +730,23 @@ def run_review_window(
     display: Display,
     save: Callable[[ReviewSession], None],
     title: str,
+    focus: Mapping[tuple[str, int], tuple[float, float, float, float]] | None = None,
 ) -> bool:
     """Show the session until every frame is confirmed or the owner writes (True) or
-    quits (False). The session is saved after every confirmed frame."""
+    quits (False). The session is saved after every confirmed frame. A frame in
+    ``focus`` (``corner_focus``) opens zoomed onto its rectangle, any other in the
+    overview."""
     window = f"bfcv teams {title}"
     cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
-    state: dict[str, Any] = {"parts": [], "pointer": None, "zoom": None}
+    focus = focus or {}
+    # view: None (overview), ("at", frame point) or ("focus", frame rectangle)
+    state: dict[str, Any] = {"parts": [], "pointer": None, "view": None, "shown": None}
 
     def hovered() -> int | None:
         return None if state["pointer"] is None else session.box_at(*state["pointer"])
 
     def zoom_at(pt: tuple[float, float] | None) -> None:
-        state["zoom"] = None if state["zoom"] is not None else pt
+        state["view"] = None if state["view"] is not None or pt is None else ("at", pt)
 
     def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
         pt = to_frame(state["parts"], x, y - BAR_PX)
@@ -692,16 +769,18 @@ def run_review_window(
                 cache.clear()
                 cache[key] = load(*key)
             image = cache[key]
-            if state["zoom"] is not None:
-                state["parts"] = zoom_layout(image.shape[1], image.shape[0], state["zoom"],
-                                             display)  # fmt: skip
+            if state["shown"] != key:
+                state["shown"] = key
+                state["view"] = ("focus", focus[key]) if key in focus else None
+            width, height, view = image.shape[1], image.shape[0], state["view"]
+            if view is None:
+                state["parts"] = layout(width, height, session.boxes[key][0], display)
+            elif view[0] == "at":
+                state["parts"] = zoom_layout(width, height, view[1], display)
             else:
-                state["parts"] = layout(image.shape[1], image.shape[0], session.boxes[key][0],
-                                        display)  # fmt: skip
+                state["parts"] = focus_layout(width, height, view[1], display)
             cv2.imshow(window, draw(image, session, state["parts"], title, hovered()))
             k = cv2.waitKey(30) & 0xFF
-            if k in KEYS_CONFIRM or k == KEY_BACK:
-                state["zoom"] = None
             if k == KEY_ZOOM:
                 zoom_at(state["pointer"])
             elif k in KEYS_CONFIRM:

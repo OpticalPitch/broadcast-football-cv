@@ -36,6 +36,7 @@ from bfcv.soccertrack_positions import CENTRE_M, PITCH_M, SIDES, FisheyeCalibrat
 KINDS = ("free_kick", "corner")
 KIND_NAMES = {"free_kick": "Free kick", "corner": "Corner"}
 HALVES = {"1st": "1", "2nd": "2"}
+NOT_CORNER = ("THROW IN", "FREE KICK")  # restarts after an OUT that are not corners
 ROLES = ("player", "goalkeeper")
 OBJECT_COLUMNS = [
     "frame", "track_id", "role", "side", "x_m", "y_m", "x1_px", "y1_px", "x2_px", "y2_px",
@@ -88,6 +89,23 @@ class CornerSource:
         c = cls(str(d["file"]), float(d["offset_ms"]), int(d["tolerance_frames"]))
         if c.tolerance_frames < 0:
             raise ValueError("corners.tolerance_frames must be at least 0")
+        return c
+
+
+@dataclass(frozen=True)
+class BallCorners:
+    """Corners from the 12-class file and the dataset's ball, for the matches without an
+    8-class file: the first event after an ``OUT`` (not a throw-in or free kick) with the
+    ball within ``flag_m`` of a corner flag on both axes. On 132877 it finds the 8-class
+    file's four corners and nothing else (2026-12-01)."""
+
+    flag_m: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> BallCorners:
+        c = cls(float(d["flag_m"]))
+        if c.flag_m <= 0:
+            raise ValueError("corners.from_ball.flag_m must be above 0")
         return c
 
 
@@ -323,23 +341,51 @@ def corner_kicks(
     return out
 
 
+def ball_corners(
+    bas: Mapping[str, Any], ball: pd.DataFrame, half: str, flag_m: float
+) -> list[tuple[int, str, str]]:
+    """``(frame, team, label)`` of every corner of the half as ``BallCorners`` finds them;
+    ``ball`` as ``soccertrack_labels.load_ball`` (corner origin, one row per frame)."""
+    at = ball.set_index("frame_idx")[["ball_x_m", "ball_y_m"]]
+    events = _half_events(bas["actions"], half)
+    out = []
+    for before, a in zip(events, events[1:], strict=False):
+        frame = int(a["frame"])
+        if before["label"] != "OUT" or a["label"] in NOT_CORNER or frame not in at.index:
+            continue
+        x, y = at.loc[frame].to_numpy(float)
+        if min(x, PITCH_M[0] - x) <= flag_m and min(y, PITCH_M[1] - y) <= flag_m:
+            out.append((frame, str(a["team"]), str(a["label"])))
+    return out
+
+
 def set_pieces(
     bas: Mapping[str, Any],
     eight: Mapping[str, Any] | None,
     half: str,
     kinds: Sequence[str],
-    corners: CornerSource | None,
+    corners: CornerSource | BallCorners | None,
     fps: float,
+    ball: pd.DataFrame | None = None,
 ) -> list[SetPiece]:
-    """The half's set pieces of the given kinds, in frame order, numbered from 1.
+    """The half's set pieces of the given kinds, in frame order, numbered from 1; corners
+    from the 8-class file (``CornerSource``) or the ball (``BallCorners`` and ``ball``).
 
     Raises:
-        ValueError: if a set piece's team is not one of GSR's sides.
+        ValueError: if a set piece's team is not one of GSR's sides, or corners from the
+            ball come without it.
     """
     found: list[tuple[int, str, str, str]] = []
     if "free_kick" in kinds:
         found += [(f, t, "free_kick", "12-class FREE KICK") for f, t in free_kicks(bas, half)]
-    if "corner" in kinds:
+    if "corner" in kinds and isinstance(corners, BallCorners):
+        if ball is None:
+            raise ValueError("corners from the ball need the half's ball file")
+        found += [
+            (f, t, "corner", f"12-class {label} after OUT, ball at a corner flag")
+            for f, t, label in ball_corners(bas, ball, half, corners.flag_m)
+        ]
+    elif "corner" in kinds:
         assert eight is not None and corners is not None
         found += [
             (f, t, "corner", f"8-class CORNER KICK, team from 12-class {label}")

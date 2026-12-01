@@ -4,7 +4,7 @@ Status: proposed 2026-12-01, waiting on the owner's approval. Backlog item B8 in
 
 ## Intent
 
-The pilot report (`pilot_report` run kind, today a matplotlib PDF) and the D1 demo pages (`panorama_demo`: `index.html` to send, `live.html` for live showing) are what a club sees of OpticalPitch. Today they look like generic tool output: system fonts, red and blue heatmaps on a green pitch, default matplotlib on white, cut-off pitches, half-empty pages. They should look like one product with the website (opticalpitch.com): professional, modern and like football analytics, and never like a generic generated page. The occasion is the pilot conversations with clubs (B6), where the report is the thing shown.
+The pilot report (`pilot_report` run kind, today a matplotlib PDF) and the D1 demo page (`panorama_demo`: today `index.html` to send and `live.html` for live showing; one page after this design) are what a club sees of OpticalPitch. Today they look like generic tool output: system fonts, red and blue heatmaps on a green pitch, default matplotlib on white, cut-off pitches, half-empty pages. They should look like one product with the website (opticalpitch.com): professional, modern and like football analytics, and never like a generic generated page. The occasion is the pilot conversations with clubs (B6), where the report is the thing shown.
 
 ## Decisions by the owner (2026-12-01)
 
@@ -12,6 +12,7 @@ The pilot report (`pilot_report` run kind, today a matplotlib PDF) and the D1 de
 - The PDF for printing: light.
 - Team colours are an exception to the brand's three colours; use what is best practice and professional.
 - How it is built: approach A below (the owner left the how to the assistant: "ja a").
+- The real video goes on the demo page sent to clubs, next to the animation ("ich würde das einfach so machen und zeigen. das ist ja sowieso ein forschungsdatensatz und die lizenz ist ja auch öffentlich"). This changes the rule of 2026-11-27 (top view only in anything sent; panorama for live showing only). The assistant had pointed out that CC BY 4.0 covers copyright, not the players' image rights, whose consent scope is unverified; the owner decided to show it. Scope: the demo page and the pilot report sent to clubs; the website and public posts are unchanged.
 
 ## Goals
 
@@ -32,7 +33,7 @@ The pilot report (`pilot_report` run kind, today a matplotlib PDF) and the D1 de
 - Anything that looks generic: system or default fonts, default matplotlib styling, bootstrap-like cards, gradients, emoji, purple or other off-brand hues, decorative icons without meaning.
 - Claims beyond `docs/STATUS.md`, or a number presented as validated. The existing caveats stay, typeset properly (not deleted).
 - External requests from a page (fonts, scripts, CDNs): pages must open offline and send no visitor data anywhere.
-- Panorama video or stills showing players in anything public. They may appear in a report sent privately to a pilot club (accepted residual risk, owner 2026-12-01) and in `live.html`, never in `index.html` (send-safe) or public material.
+- Panorama video or stills showing players on the website or in public posts (unchanged; the owner's decision above covers the demo page and the report sent to clubs).
 - SoccerNet material anywhere.
 
 ## Brand (from `opticalpitch-frontend`, `src/styles/main.css` and its CLAUDE.md)
@@ -79,15 +80,15 @@ Same content in both forms; the layout is a page grid (A4 landscape for print, t
 
 ### The demo pages
 
-- **`index.html` (dark, send-safe):** a header like the website (logo, eyebrow with match and half, a light Saira headline), a short intro, the key figures of the half, then one section per set piece near the box: the animated top view with its controls and the synced box-control curve on the left, the stats column on the right. Free kicks from deep as a compact list. "What this shows" as a typeset note with hairlines. Footer with attribution and the not-validated statement. No panorama.
-- **`live.html` (dark, live showing only):** the same shell and sections, the panorama clip beside or above the animated top view, both synced; the "live only, do not send" warning as a clear but on-brand banner (hairline frame, Saira label, no red block).
+- **`index.html` (dark), the one demo page:** a header like the website (logo, eyebrow with match and half, a light Saira headline), a short intro, the key figures of the half, then one section per set piece near the box: the real clip (panorama, cropped to the set piece's half or box as today's panorama crop) and the animated top view side by side, synced to one play, pause and scrubber, with the box-control curve under them and the stats column beside. Free kicks from deep as a compact list. "What this shows" as a typeset note with hairlines. Footer with attribution (CC BY 4.0, Scott et al.) and the not-validated statement.
+- **`live.html` is dropped:** with the video allowed on the page that is sent, one page serves both sending and showing live.
 - Responsive down to a laptop screen (1280 px); not optimised for phones.
 
 ## Delivery order
 
 1. Two sample pages first, from real data: one set-piece page of the report in both themes (dark HTML, light PDF) and one set-piece section of `index.html`. The owner looks at them before the rest is built.
 2. The full report (all pages, both forms) replacing the matplotlib PDF; the `pilot_report` outputs change from `report.pdf` + `pages/*.png` to `report.html` + `report.pdf`.
-3. The demo pages (`index.html`, `live.html`) on the new module; top-view MP4s for the pages dropped.
+3. The demo page (`index.html`) on the new module, with the clip and the animation synced; `live.html` and the top-view MP4s dropped.
 4. Roadmap log and STATUS updated; the old matplotlib report code removed.
 
 ## Testing

@@ -19,6 +19,8 @@ The owner asked for a product repo, not a research repo ("Es soll kein Forschung
 2. **A fixed scorecard replaces measuring rounds** (below). The owner sets the targets once; a change is taken when it improves the scorecard and makes nothing worse. No approval per change.
 3. **Two licence points are accepted as residual risk:** the COCO pretraining under Apache-licensed weights (RF-DETR, and T2 fine-tuned from it), and the unstated consent scope of the SoccerTrack v2 players. Free pilots may use them; a legal review comes before the first paid contract; panorama video showing players stays out of public material.
 
+Later the same day, for the demo page and the pilot report sent to clubs (B8): "ich würde das einfach so machen und zeigen. das ist ja sowieso ein forschungsdatensatz und die lizenz ist ja auch öffentlich". The real SoccerTrack v2 video may be shown in what is sent to clubs, next to the top view; this replaces the rule of 2026-11-27 (top view only in anything sent). The assistant had noted that CC BY 4.0 covers copyright, not the players' image rights (consent scope unverified). The website and public posts stay without panorama video showing players.
+
 What stays, because it decides whether the product can be sold at all: nothing trained on SoccerNet or under AGPL in the product path; customer footage only under a written agreement, training on it only with separate consent; no SoccerNet material in anything public (`docs/licensing.md`).
 
 ## Where the chain stands

@@ -937,13 +937,14 @@ def align_gsr(boxes: pd.DataFrame, gsr: pd.DataFrame) -> pd.DataFrame:
     """GSR's feet moved, per frame, by the median offset from the boxes' feet (team boxes
     paired one to one, Hungarian, no limit): GSR's projection sits off the picture by a
     common shift in places (118578's right end: about 20 px right and 28 px up), which a
-    fixed radius reads as missing players. Frames without a team box stay as they are."""
+    fixed radius reads as missing players. Frames without a team box stay as they are.
+    The result has a fresh index (``gsr``'s may repeat across halves)."""
     from scipy.optimize import linear_sum_assignment
 
-    out = gsr.copy()
+    out = gsr.reset_index(drop=True)
     teams = boxes[boxes["team"] >= 0] if "team" in boxes else boxes
     by = {k: g for k, g in teams.groupby(["half", "frame"])}
-    for (half, frame), g in gsr.groupby(["half", "frame"]):
+    for (half, frame), g in out.groupby(["half", "frame"]):
         b = by.get((half, frame))
         if b is None or not len(b):
             continue

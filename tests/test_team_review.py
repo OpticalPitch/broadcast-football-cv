@@ -433,3 +433,16 @@ def test_image_align_is_a_score_setting() -> None:
     raw["score"]["image_align"] = "affine"
     with pytest.raises(ValueError, match="image_align"):
         tr.TeamReviewConfig.from_dict("c", raw)
+
+
+def test_align_gsr_keeps_halves_apart_when_their_index_repeats() -> None:
+    boxes, gsr = _crowd()
+    # the 2nd half: everyone 1000 px further right, GSR without an offset
+    second_boxes = boxes.assign(half="2nd", x1_px=boxes["x1_px"] + 1000,
+                                x2_px=boxes["x2_px"] + 1000)  # fmt: skip
+    second = gsr.assign(half="2nd", fx=gsr["fx"] + 980, fy=gsr["fy"] + 28)
+    both_boxes = pd.concat([boxes, second_boxes], ignore_index=True)
+    aligned = tr.align_gsr(both_boxes, pd.concat([gsr, second]))  # index 0..4 twice
+    first, other = aligned[aligned["half"] == "1st"], aligned[aligned["half"] == "2nd"]
+    assert first["fx"].tolist() == [10.0, 110, 210, 310, 220]
+    assert other["fx"].tolist() == [1010.0, 1110, 1210, 1310, 1220]

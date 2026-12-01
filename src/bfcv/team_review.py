@@ -33,7 +33,7 @@ from bfcv.calibration import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.interfaces import Image
 from bfcv.soccertrack_calibration import Refit
 from bfcv.soccertrack_demo import BallCorners, CornerSource
-from bfcv.soccertrack_positions import ByTrack, KeeperFeature
+from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters
 from bfcv.tiling import TileConfig
 
 LABELS = ("A", "B", "GK_A", "GK_B", "referee", "other")  # step 9
@@ -208,6 +208,9 @@ class TeamReviewConfig:
             ``max_match_m``) or ``image`` (step 9b: labels matched to GSR's image boxes,
             foot to foot, within ``image_max_px``; Pitch Control stays on the pitch).
         image_max_px: see ``match_by``.
+        side_from_takers_m: the side per half from the corner takers within this many
+            metres of a flag (``taker_sides``), the goal-line vote over the other set
+            pieces where a half has no corner; None: the goal-line vote over all.
     """
 
     name: str
@@ -242,6 +245,7 @@ class TeamReviewConfig:
     image_max_px: float = 25.0
     kicks: Path | None = None
     marks: MarksCalibration | None = None
+    side_from_takers_m: float | None = None
     ball_corners: BallCorners | None = None
 
     @classmethod
@@ -306,6 +310,9 @@ class TeamReviewConfig:
             image_max_px=float(score.get("image_max_px", 25.0)),
             kicks=None if s.get("kicks") is None else Path(s["kicks"]),
             marks=MarksCalibration.from_dict(cal["marks"]) if "marks" in cal else None,
+            side_from_takers_m=None
+            if s.get("side_from_takers_m") is None
+            else float(s["side_from_takers_m"]),
         )
         if (cfg.events is None) == (cfg.kicks is None):
             raise ValueError("team_review: either events (SoccerTrack v2) or kicks (a CSV)")
@@ -631,6 +638,62 @@ def focus_layout(
     scale = min(display.zoom, display.width_px / w, display.zoom_height_px / h)
     centre = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)
     return zoom_layout(width, height, centre, display, scale)
+
+
+def taker_sides(rows: pd.DataFrame, max_m: float) -> dict[str, Any]:
+    """Which cluster defends which goal in a half, from its corners' takers.
+
+    At each corner the outfield box nearest a corner flag, within ``max_m``, is the
+    taker; its cluster attacks that end, so the other cluster defends that goal. The
+    goal-line vote (``soccertrack_positions.defending_clusters``) fails at corners: the
+    box nearest the attacked goal line is the taker at the flag, an attacker (118578,
+    2026-12-01: both halves inverted).
+
+    Args:
+        rows: ``frame``, ``kind``, ``x_m``, ``y_m`` and ``team`` (0, 1; else unknown) of
+            the outfield boxes of a half; only ``corner`` frames vote.
+
+    Returns:
+        ``defender`` ({goal: cluster}, goal 0 the left one; empty without votes or on a
+        tie), ``corners`` (corners with a taker of known cluster) and ``share`` (the
+        majority's share of them).
+    """
+    flags = np.array([[0.0, 0.0], [0.0, PITCH_WIDTH_M], [PITCH_LENGTH_M, 0.0],
+                      [PITCH_LENGTH_M, PITCH_WIDTH_M]])  # fmt: skip
+    votes = np.zeros(2)  # votes for cluster 0, 1 defending the left goal
+    for _, g in rows[rows["kind"] == "corner"].groupby("frame", sort=False):
+        xy = g[["x_m", "y_m"]].to_numpy(float)
+        d = np.linalg.norm(xy[:, None] - flags[None], axis=2)
+        box, flag = np.unravel_index(int(np.argmin(d)), d.shape)
+        team = int(g["team"].iloc[box])
+        if d[box, flag] > max_m or team not in (0, 1):
+            continue
+        attacks_left = flags[flag, 0] == 0.0
+        votes[1 - team if attacks_left else team] += 1
+    n = int(votes.sum())
+    if n == 0 or votes[0] == votes[1]:
+        return {"defender": {}, "corners": n, "share": 0.5 if n else 0.0}
+    left = int(np.argmax(votes))
+    return {"defender": {0: left, 1: 1 - left}, "corners": n, "share": float(votes.max() / n)}
+
+
+def half_defender(
+    outfield: pd.DataFrame, takers_m: float | None
+) -> tuple[dict[int, int], dict[str, Any]]:
+    """Which cluster defends which goal in a half ({goal: cluster}, goal 0 the left one),
+    and how that was decided. With ``takers_m``, the corner takers decide
+    (``taker_sides``); without a majority there, the goal-line vote
+    (``soccertrack_positions.defending_clusters``) over the frames that are not corners,
+    else over all. ``outfield`` as ``taker_sides`` takes it."""
+    if takers_m is not None:
+        takers = taker_sides(outfield, takers_m)
+        if takers["defender"]:
+            return takers["defender"], {"by": "corner takers", **takers}
+        not_corner = outfield[outfield["kind"] != "corner"]
+        if len(not_corner):
+            outfield = not_corner  # at a corner the goal-line vote reads the taker
+    vote = defending_clusters(outfield)
+    return vote["defender"], {"by": "goal-line vote", "frames": int(outfield["frame"].nunique())}
 
 
 def corner_focus(

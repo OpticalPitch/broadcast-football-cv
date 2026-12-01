@@ -17,6 +17,9 @@ team_review:
   kicks: data/kicks/118578_kicks.csv  # the analyst's kick times
   kinds: [free_kick, corner]
   labels: role  # A, B, GK, referee, other
+  # the side per half from the corner takers (the box within 3 m of a flag attacks that
+  # end); the goal-line vote over the other set pieces where a half has no corner
+  side_from_takers_m: 3
   calibration:
     marks:  # roadmap B1's fit, from the venue's clicked marks alone
       clicks: data/clicks/soccertrack_118578_marks.csv

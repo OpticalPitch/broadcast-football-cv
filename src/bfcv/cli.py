@@ -6667,6 +6667,7 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
     (out / "frames").mkdir(parents=True, exist_ok=True)
     parts, listed = [], []
     sides: dict[str, str] = {}  # step 9b: the team the vote puts in the left goal
+    side_source: dict[str, dict[str, Any]] = {}  # per half: which vote set it
     start = time.perf_counter()
     attacks: dict[tuple[str, str], str] = {}
     for half in cfg.halves:
@@ -6751,8 +6752,8 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
         goal = tr.box_keepers(t["frame"].to_numpy(), t["x_m"].to_numpy(), score,
                               cfg.keepers.tau, cfg.keepers.thirds_m)  # fmt: skip
         goal[~players] = -1
-        outfield = t[players & ~off & (goal < 0)][["frame", "x_m", "team"]]
-        defender = soccertrack_positions.defending_clusters(outfield)["defender"]
+        outfield = t[players & ~off & (goal < 0)][["frame", "kind", "x_m", "y_m", "team"]]
+        defender, side_source[half.name] = tr.half_defender(outfield, cfg.side_from_takers_m)
         t["label"] = tr.prelabel(t["team"].to_numpy(), goal, defender, t["class_id"].to_numpy(),
                                  off, cfg.player_class, cfg.referee_class,
                                  role_only=cfg.label_set == "role")  # fmt: skip
@@ -6774,7 +6775,8 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
     revision = git_revision(REPO_ROOT)
     (out / "run.json").write_text(json.dumps({
         "config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
-        "set_pieces": listed, "seconds": round(time.perf_counter() - start, 1),
+        "set_pieces": listed, "sides": side_source,
+        "seconds": round(time.perf_counter() - start, 1),
     }, indent=2))  # fmt: skip
     print(f"wrote: {cfg.prelabels} and frames/ ({len(listed)} set pieces); "
           f"check them with `bfcv teams {cfg.name}`")  # fmt: skip

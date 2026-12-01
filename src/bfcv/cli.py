@@ -7527,7 +7527,7 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
             continue
         here = labelled[(labelled["half"] == p["half"]) & (labelled["set_piece"] == p["set_piece"])]
         taking = pr.taking_team(attacks[key], left[p["half"]])
-        players = pr.drop_duplicates(here, cfg.duplicate_overlap)
+        players = pr.drop_duplicates(here, cfg.duplicate_overlap, cfg.duplicate_max_field)
         checked[key] = (players, taking, attacks[key])
         objects = pr.kick_objects(players, taking)
         a = pr.analyse_kick(objects, attacks[key], cfg.pitch_control, cfg.display_grid_m,
@@ -7555,7 +7555,7 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     out.mkdir(parents=True, exist_ok=True)
     after: dict[tuple[str, str], Any] = {}
     if cfg.after_kick is not None:
-        near_rows = [r for r in rows if r["near_box"]]
+        near_rows = [r for r in rows if r["near_box"] and r["kind"] in cfg.after_kick.kinds]
         try:
             after = _pilot_after_kick(cfg, review, videos, fps, near_rows, checked,
                                       out / "after_kick")  # fmt: skip

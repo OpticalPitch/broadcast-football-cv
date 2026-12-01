@@ -12,14 +12,14 @@ Built and measured on [SoccerTrack v2](https://github.com/AtomScott/SoccerTrack-
 |---|---|---|
 | Player detection | RF-DETR Medium (Apache 2.0) fine-tuned on 500 SoccerTrack v2 frames, 1080 px tiles | 0.97 to 0.98 of players found |
 | Calibration | fisheye camera fitted on pitch marks clicked once per camera | 0.80 m median over the pitch; 1 to 4 m at the goals |
-| Teams | kit pre-labels and a learned goalkeeper feature, checked by an analyst (`bfcv teams`) | 13 to 15 s per set piece; 0.96 of field players on the right team |
+| Teams | kit pre-labels and a learned goalkeeper feature, checked by an analyst with zoom (`bfcv teams`) | 13 to 20 s per free kick, 1 to 2.5 min per corner; 0.96 to 0.97 of field players on the right team |
 | Box control and box shape | own model on the positions | |
 
-**Experimental:** the ball (found in half the frames), tracking through the crowded box (tracklets linked offline, B2).
+**Experimental:** the ball (found in half the frames), tracking through the crowded box (tracklets linked offline, B2; at corners tracks still break within seconds, B7).
 
-**Implemented, version 1: the pilot report.** From a club's match video, the kick times (a CSV) and the pitch marks clicked once for the camera: pre-labels of the teams (`bfcv run <review config>`), the analyst's check (`bfcv teams <review config>`), then `bfcv run <report config>` writes `report.pdf` and one clip per set piece. Worked example: `configs/pilot_review_118578_club.yaml` and `configs/pilot_118578_club.yaml`.
+**Implemented, version 1: the pilot report.** From a club's match video, the kick times (a CSV) and the pitch marks clicked once for the camera: pre-labels of the teams (`bfcv run <review config>`), the analyst's check (`bfcv teams <review config>`), then `bfcv run <report config>` writes `report.pdf` and one clip per set piece; for free kicks near the box also box control over the 6 s after the kick. Worked example: `configs/pilot_review_118578_club.yaml` and `configs/pilot_118578_club.yaml`.
 
-**Planned:** box control over the seconds after the kick, the scorecard command, broadcast footage, automatic set-piece detection.
+**Planned:** box control after the kick at corners (B7), the scorecard command, broadcast footage, automatic set-piece detection.
 
 ## Setup and use
 

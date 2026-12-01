@@ -4,8 +4,10 @@
 #
 #   uv run --group rfdetr bfcv run pilot_132877   # after `bfcv teams st2_review_132877`
 #
-# SoccerTrack v2 is CC BY 4.0. The clips show players whose consent scope is not stated:
-# internal only. The PDF shows no video frame (show_frames: false) and may be shown.
+# SoccerTrack v2 is CC BY 4.0; the players' consent scope is not stated. Owner 2026-12-01
+# (B8): the real video may go into what is sent to clubs, so the report shows the kick's
+# frame (show_frames: true); not on the website or in public posts. Outputs: report.html
+# (dark, screen), report.pdf (light, print; needs Chrome), report_doc.json (`bfcv render`).
 pilot_report:
   review_config: configs/st2_review_132877.yaml
   attacks: events
@@ -39,6 +41,6 @@ pilot_report:
       prime_first_frame: true
     association: {max_gap_s: 2.0, max_speed_mps: 7.0, radius_m: 1.5, min_frames: 3}  # B2
     kinds: [free_kick]  # not corners: tracks lose players in the crowd (log, 132877)
-  show_frames: false
+  show_frames: true  # owner 2026-12-01, B8
   source_note: "SoccerTrack v2 match 132877 (Scott et al., CC BY 4.0), university football, one fixed panoramic camera. Positions from our detection and calibration; teams checked by an analyst."
   out_dir: outputs/pilot_132877

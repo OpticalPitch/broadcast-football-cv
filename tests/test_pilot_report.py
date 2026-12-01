@@ -10,7 +10,6 @@ import yaml
 from bfcv.pilot_report import (
     ATTACK,
     DEFENCE,
-    SET_PIECE_COLUMNS,
     PilotReportConfig,
     analyse_kick,
     attacks_from_event,
@@ -18,7 +17,6 @@ from bfcv.pilot_report import (
     drop_duplicates,
     kick_objects,
     taking_team,
-    write_pdf,
 )
 from bfcv.pitch_control import PitchControlConfig
 
@@ -106,37 +104,27 @@ def test_the_clip_crop_holds_the_players_at_16_by_9_inside_the_frame() -> None:
     assert clip_box(boxes, (1700, 430), 50)[3] <= 430
 
 
-def test_the_pdf_has_a_summary_a_page_per_set_piece_near_the_box_and_a_method_page(
-    tmp_path: Path,
-) -> None:
-    objects = kick_objects(drop_duplicates(_labelled(), 0.5), "A")
-    a = analyse_kick(objects, "right", PC, 0.5, (0.5, 0.8), 2.0)
-    base = {"half": "1st", "kind": "free_kick", "frame": 100, "game_time": "00:04",
-            "attacks": "right", "taking": "A", "attackers_box": 3, "defenders_box": 4,
-            "attackers_six": 1, "defenders_six": 1, "line_height_m": 4.0,
-            "attackers_marked": 2, "box_control": 0.3, "players": 8, "keepers": 1,
-            "dropped_duplicates": 1, "near_box": True, "team_over_11": False,
-            "control_peak": np.nan, "control_peak_s": np.nan, "tracked_share": np.nan}  # fmt: skip
-    table = pd.DataFrame(
-        [base | {"set_piece": "01_free_kick"},
-         base | {"set_piece": "02_free_kick", "near_box": False, "team_over_11": True}]
-    )[SET_PIECE_COLUMNS]  # fmt: skip
-    analyses = {("1st", "01_free_kick"): a, ("1st", "02_free_kick"): a}
-    (tmp_path / "pages").mkdir()
-    (tmp_path / "pages" / "page_09.png").write_bytes(b"from a longer report before")
-    pages = write_pdf(tmp_path / "r.pdf", "Report", "Match x", "note", table, analyses, None,
-                      2.0, tmp_path / "pages")  # fmt: skip
-    assert pages == 3
-    assert (tmp_path / "r.pdf").read_bytes()[:4] == b"%PDF"
-    assert sorted(p.name for p in (tmp_path / "pages").iterdir()) == [
-        "page_01.png", "page_02.png", "page_03.png",
-    ]  # fmt: skip
+def test_render_redraws_the_report_from_its_document_without_chrome(tmp_path: Path, capsys) -> None:
+    import json
+
+    from test_render_report import parts as parts_fixture
+
+    from bfcv import cli
+    from bfcv.render.report import build_report_doc, doc_to_json
+
+    table, analyses, after = parts_fixture.__wrapped__()
+    doc = build_report_doc("Report", "Match x", "note", table, analyses, after, None)
+    (tmp_path / "report_doc.json").write_text(json.dumps(doc_to_json(doc)))
+    assert cli._render_report_files(tmp_path, None) == 0
+    assert (tmp_path / "report.html").is_file() and (tmp_path / "report_print.html").is_file()
+    assert not (tmp_path / "report.pdf").exists()
+    assert "PDF skipped" in capsys.readouterr().out
 
 
 def test_the_shipped_config_reads_and_refuses_what_it_cannot_make() -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
     cfg = PilotReportConfig.from_dict("pilot_118578", raw)
-    assert cfg.attacks == "events" and cfg.clips is not None and not cfg.show_frames
+    assert cfg.attacks == "events" and cfg.clips is not None and cfg.show_frames  # owner, B8
     for key, value, message in (
         ("levels", [0.4], "levels"),
         ("duplicate_overlap", 0, "duplicate_overlap"),

@@ -6,7 +6,8 @@
 #
 # SoccerTrack v2 is CC BY 4.0; the players' consent scope is not stated. Owner 2026-12-01
 # (B8): the real video may go into what is sent to clubs, so the report shows the kick's
-# frame (show_frames: true); not on the website or in public posts.
+# frame (show_frames: true); not on the website or in public posts. Outputs: report.html
+# (dark, screen), report.pdf (light, print; needs Chrome), report_doc.json (`bfcv render`).
 pilot_report:
   review_config: configs/st2_review_132877_zoom.yaml  # the re-check with zoom
   attacks: events

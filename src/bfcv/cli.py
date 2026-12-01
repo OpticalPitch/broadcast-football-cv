@@ -396,7 +396,7 @@ SHOT_COLUMNS = [
 COMMANDS = {
     "run": "Run the pipeline for an experiment config.",
     "eval": "Evaluate a run against ground truth and write a results table.",
-    "render": "Render pitch-view visuals for a run.",
+    "render": "Redraw a run's report or pages from its saved document (B8).",
     "click": "Click the resting ball of one clip, the fallback when none is found.",
     "annotate": "Label the ball touches of one clip by hand (window, player, body part).",
     "teams": "Check the teams at every set piece of a team_review config (window, timed).",
@@ -7526,15 +7526,57 @@ def _attacked_end_boxes(players: pd.DataFrame, goal: str, depth_m: float = 30.0)
     return chosen[["x1_px", "y1_px", "x2_px", "y2_px"]].to_numpy(float)
 
 
-def _write_report_html(doc: Any, out: Path) -> list[str]:
-    """B8: ``report_doc.json``, ``report.html`` (dark) and ``report_print.html`` (light)."""
+def _write_report_html(doc: Any, out: Path) -> int:
+    """B8: ``report_doc.json``, ``report.html`` (dark) and ``report_print.html`` (light);
+    returns the number of pages."""
     from bfcv.render.report import doc_to_json, report_html
     from bfcv.render.theme import DARK, LIGHT
 
     soccertrack_demo.write_json(out / "report_doc.json", doc_to_json(doc))
-    (out / "report.html").write_text(report_html(doc, DARK, base=out))
+    dark = report_html(doc, DARK, base=out)
+    (out / "report.html").write_text(dark)
     (out / "report_print.html").write_text(report_html(doc, LIGHT, base=out))
-    return ["report_doc.json", "report.html", "report_print.html"]
+    return dark.count('<section class="page')
+
+
+def _print_report_pdf(out: Path, chrome: Path | None) -> str:
+    """B8: ``report_print.html`` printed to ``report.pdf``; the line that says so."""
+    from bfcv.render.pdf import print_pdf
+
+    if print_pdf(out / "report_print.html", out / "report.pdf", chrome):
+        return "report.pdf"
+    return "no report.pdf (PDF skipped: no Chrome found or it failed; set CHROME_BIN)"
+
+
+def _render_report_files(out: Path, chrome: Path | None) -> int:
+    """B8, ``bfcv render``: the report redrawn from ``report_doc.json`` without the
+    pipeline."""
+    from bfcv.render.report import doc_from_json
+
+    path = out / "report_doc.json"
+    if not path.is_file():
+        print(f"bfcv render: no {path}; `bfcv run` the config first", file=sys.stderr)
+        return 1
+    pages = _write_report_html(doc_from_json(json.loads(path.read_text())), out)
+    print(
+        f"wrote: report.html, report_print.html ({pages} pages), {_print_report_pdf(out, chrome)}"
+    )
+    return 0
+
+
+def _render(config: str) -> int:
+    """B8: redraw a run's pages from its saved document (``pilot_report`` configs)."""
+    from bfcv.render.pdf import chrome_binary
+
+    path = _config_path("render", config)
+    if path is None:
+        return 1
+    raw = yaml.safe_load(path.read_text())
+    if "pilot_report" in raw:
+        cfg = PilotReportConfig.from_dict(path.stem, raw)
+        return _render_report_files(REPO_ROOT / cfg.out_dir, chrome_binary())
+    print(f"bfcv render: {config} is not a pilot_report config", file=sys.stderr)
+    return 1
 
 
 def _run_pilot_report(cfg: PilotReportConfig) -> int:
@@ -7678,10 +7720,6 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     subtitle = f"Match {review.match} ({halves}): {len(table)} set pieces with checked teams" + (
         f"; {len(skipped)} left out (not checked or no direction)" if skipped else ""
     )
-    pages = pr.write_pdf(
-        out / "report.pdf", cfg.title, subtitle, cfg.source_note, table, analyses,
-        frames if cfg.show_frames else None, cfg.marked_within_m, out / "pages", after,
-    )  # fmt: skip
     near_keys = {(r.half, r.set_piece) for r in table.itertuples() if r.near_box}
     kick_boxes = {
         k: _attacked_end_boxes(players, goal)
@@ -7694,7 +7732,10 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
         kick_boxes, out,
         cfg.clips.margin_px if cfg.clips is not None else 40,
     )  # fmt: skip
-    _write_report_html(doc, out)
+    pages = _write_report_html(doc, out)
+    from bfcv.render.pdf import chrome_binary
+
+    pdf_line = _print_report_pdf(out, chrome_binary())
     revision = git_revision(REPO_ROOT)
     soccertrack_demo.write_json(
         out / "run.json",
@@ -7705,7 +7746,7 @@ def _run_pilot_report(cfg: PilotReportConfig) -> int:
     print(f"config {cfg.name}  {len(table)} set pieces, {clips} clips, {pages} pages")
     if skipped:
         print(f"  left out: {', '.join(skipped)}")
-    print(f"wrote: {cfg.out_dir / 'report.pdf'}, {cfg.out_dir / 'set_pieces.csv'}")
+    print(f"wrote: {cfg.out_dir}/report.html, report_print.html, set_pieces.csv; {pdf_line}")
     return 0
 
 
@@ -8005,6 +8046,8 @@ def main(argv: list[str] | None = None) -> int:
         return _annotate(args.config, args.clip_id, args.frame)
     if args.command == "teams":
         return _teams(args.config)
+    if args.command == "render":
+        return _render(args.config)
     print(f"bfcv {args.command}: not implemented yet (config={args.config})", file=sys.stderr)
     return 1
 

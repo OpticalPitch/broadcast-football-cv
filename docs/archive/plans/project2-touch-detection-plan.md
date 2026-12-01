@@ -2305,7 +2305,7 @@ NB and NC took every label out of the chain's input, with the Soccana detector. 
 
 What it can and cannot say: the RF-DETR weights of ND are A6's S2, fine-tuned on Soccana pseudo-labels, so they are **research only** (`docs/licensing.md`). ND measures what the RF-DETR detector does to the chain on SoccerNet frames, not product weights. Product weights need labels made on the footage in hand (owner decision of 2026-11-24, Project 1 plan). Numbers on SoccerNet frames describe the research pipeline, not a product.
 
-Pose: ND keeps **Body7** (owner decision), so that only the detector changes against the reference. The product pose is RF-DETR Keypoint since L1 pose round 2 (above); E1 runs on it (`docs/plans/product-e1-match-plan.md`).
+Pose: ND keeps **Body7** (owner decision), so that only the detector changes against the reference. The product pose is RF-DETR Keypoint since L1 pose round 2 (above); E1 runs on it (`docs/archive/plans/product-e1-match-plan.md`).
 
 Why now: the chain is limited by two things a detector changes.
 

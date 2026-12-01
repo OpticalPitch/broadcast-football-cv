@@ -1,4 +1,4 @@
-# Step 8, decision (c) (docs/plans/soccertrack-v2-plan.md; owner 2026-11-29): step 7's
+# Step 8, decision (c) (docs/archive/plans/soccertrack-v2-plan.md; owner 2026-11-29): step 7's
 # team stage on T2's boxes, match 128057 (test), with each goal's goalkeeper picked by the
 # learned team feature of st2_team_feature_b in place of kit; the field teams stay HSV's.
 # 118578 gates; 117093 is reported; 128057 and 132831 are judged once after the gate.

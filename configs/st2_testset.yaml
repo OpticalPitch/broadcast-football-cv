@@ -1,4 +1,4 @@
-# Step 5b (docs/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-28, "passt
+# Step 5b (docs/archive/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-28, "passt
 # so"): the test set of R3, the two test matches labelled with T2's seeds (labelling plan,
 # "Test tasks seeded by T2"). Whole frames with their labels and ignore regions, the two
 # cleaning rules as on val, no tiles; its own checksum, so st2_dataset (pinned by the

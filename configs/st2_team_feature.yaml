@@ -1,4 +1,4 @@
-# Step 8 (docs/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-29 as
+# Step 8 (docs/archive/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-29 as
 # proposed, "passt alles so"): a learned team feature on SoccerTrack v2. An own small CNN,
 # trained from scratch on the labelled frames of the seven train matches (MOT boxes with
 # GSR's roles and sides, plus the referees of the hand-labelled train frames), with a

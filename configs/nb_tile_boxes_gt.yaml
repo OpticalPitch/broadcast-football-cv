@@ -4,7 +4,7 @@
 # `bfcv run nb_tile_boxes_gt` detects one clip at a time (a finished clip is not run
 # again), `bfcv eval nb_tile_boxes_gt` scores the boxes as nb_player_boxes is scored.
 #
-# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB step D2.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB step D2.
 # Fixed on 2026-10-13 before the run.
 seed: 10  # random, numpy, torch; set before every clip
 device: cpu  # mps/cuda float reductions are not bit-deterministic

@@ -1,4 +1,4 @@
-# Step 5b (docs/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-28, "passt
+# Step 5b (docs/archive/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-28, "passt
 # so"): round R3 scored once on the two test matches, 128057 and 132831, with everything
 # fixed beforehand. Systems, tiles, floor and pass rule as st2_r3 (a test checks it); each
 # system's thresholds are its operating thresholds of R3 on val, not searched here. Pooled

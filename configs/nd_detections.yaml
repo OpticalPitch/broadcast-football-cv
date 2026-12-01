@@ -9,7 +9,7 @@
 # SoccerNet frames describe the research pipeline, not a product.
 # Needs the dependency group: `uv sync --group rfdetr`.
 #
-# Definitions: docs/plans/project2-touch-detection-plan.md, ND. Drafted 2026-11-23,
+# Definitions: docs/archive/plans/project2-touch-detection-plan.md, ND. Drafted 2026-11-23,
 # built 2026-11-25; the device is the owner's, from the timing (nd_detections_timing_*).
 seed: 10  # set before every clip
 

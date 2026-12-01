@@ -1,4 +1,4 @@
-# Step 9 (docs/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-29 as
+# Step 9 (docs/archive/plans/soccertrack-v2-plan.md; values set by the owner on 2026-11-29 as
 # proposed, "passt so"): teams checked by a person at every set piece of test match 132831.
 # Pre-labels per event frame: T2's boxes, field teams by HSV per track over the frame plus
 # and minus 50 frames (step 7's track stage), goalkeepers per box by step 8's learned

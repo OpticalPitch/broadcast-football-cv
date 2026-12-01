@@ -1,4 +1,4 @@
-"""Step 6b on SoccerTrack v2 (docs/plans/soccertrack-v2-plan.md): the goalkeeper by a rule
+"""Step 6b on SoccerTrack v2 (docs/archive/plans/soccertrack-v2-plan.md): the goalkeeper by a rule
 on T2's boxes.
 
 T2 tells goalkeepers from referees by kit and calls a goalkeeper in the referee's colour a

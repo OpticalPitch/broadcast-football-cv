@@ -2,9 +2,9 @@
 
 **Archived 2026-11-28, done.** Taken up and closed by A6 (Project 1 plan): T1 to T4 built (`bfcv/detection_rfdetr.py`, `bfcv/tracking.py`, the `detector:` section of pipeline configs), T5 run as round R2, T6 written as L1 detector decision (b), RF-DETR (owner, 2026-11-23). The checkboxes below stay unticked: by the note under them they were ticked in A6. The text below is unchanged from 2026-11-16.
 
-Status, 2026-11-16: taken up by A6 in `docs/plans/project1-pitch-control-plan.md`. T1 to T4 are PR 4 of A6 and are built as written here. T5 (round R1) is contained in round R2 of A6, which runs RF-DETR with COCO weights against the current chain on the 33 clips, next to the fine-tuned weights. T6 is written from R2. Decision 4 below is answered for one source by the owner decision of 2026-11-16 (L1). The checkboxes are ticked in A6, not here.
+Status, 2026-11-16: taken up by A6 in `docs/archive/plans/project1-pitch-control-plan.md`. T1 to T4 are PR 4 of A6 and are built as written here. T5 (round R1) is contained in round R2 of A6, which runs RF-DETR with COCO weights against the current chain on the 33 clips, next to the fine-tuned weights. T6 is written from R2. Decision 4 below is answered for one source by the owner decision of 2026-11-16 (L1). The checkboxes are ticked in A6, not here.
 
-Proposed as a sub-section of `## L1: Commercial licensing` in `docs/plans/project1-pitch-control-plan.md`, under "Options per blocker, Detection, option (b)". It adds no new folder and no feature outside L1. Nothing below is built until approved.
+Proposed as a sub-section of `## L1: Commercial licensing` in `docs/archive/plans/project1-pitch-control-plan.md`, under "Options per blocker, Detection, option (b)". It adds no new folder and no feature outside L1. Nothing below is built until approved.
 
 ## Goal
 

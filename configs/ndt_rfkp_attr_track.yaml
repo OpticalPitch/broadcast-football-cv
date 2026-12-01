@@ -2,14 +2,14 @@
 # reference (b3_ball_track_stab) in place of nd_ball_track; the RF-DETR players
 # (nd_player_boxes), teams and resting ball of ND are kept. Paths moved, nothing else
 # changed (tests/test_nd_chain_configs.py). Research only; SoccerNet numbers describe the
-# research pipeline, not a product. Definitions: docs/plans/project2-touch-detection-plan.md,
+# research pipeline, not a product. Definitions: docs/archive/plans/project2-touch-detection-plan.md,
 # ND, fourth arm. The original's own comments follow.
 #
 # ND (Project 2), step B: `nb_rfkp_attr_track` on the RF-DETR detector of ND step A, its boxes
 # (nd_player_boxes), ball track (b3_ball_track_stab) and resting ball (l1_rfdetr_medium_a6);
 # paths moved, nothing else changed (tests/test_nd_chain_configs.py). The S2 weights
 # behind them are research only; SoccerNet numbers describe the research pipeline, not
-# a product. Definitions: docs/plans/project2-touch-detection-plan.md, ND.
+# a product. Definitions: docs/archive/plans/project2-touch-detection-plan.md, ND.
 # The original's own comments follow.
 #
 # L1 pose round 2 (Project 2 plan): `nb_attr_track` with the poses of RF-DETR Keypoint Preview;
@@ -17,7 +17,7 @@
 # NB (Project 2), the chain without ground-truth boxes: `b5_attr_track_stacked` with the player
 # boxes taken from the pipeline (`pipeline_boxes`) and the paths moved; nothing else
 # changes (tests/test_nb_chain_configs.py). Comments below are those of the original.
-# Definitions and pass rule: docs/plans/project2-touch-detection-plan.md, NB.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB.
 
 paths:
   # Written by `bfcv run b3_camera_motion`: frame-to-frame homographies from the images.

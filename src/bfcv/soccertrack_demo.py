@@ -16,7 +16,6 @@ Frames are 1-based video frames; pitch coordinates are metres, origin at a corne
 
 from __future__ import annotations
 
-import html
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -50,12 +49,8 @@ SET_PIECE_COLUMNS = [
 
 # BGR, 0 to 255; the side colours of the Streamlit demo (``bfcv.demo.draw.TEAM_RGB``).
 SIDE_BGR = {"left": (201, 110, 38), "right": (65, 69, 214)}
-SIDE_NAMES = {"left": "blue", "right": "red"}
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
-TURF_BGR = (79, 125, 47)
-BAR_BGR = (32, 32, 32)
-TRAIL_BGR = (235, 235, 235)
 
 BOX_DEPTH_M = 16.5
 BOX_WIDTH_M = 40.32
@@ -170,6 +165,9 @@ class PanoramaDemoConfig:
         attribution: the CC BY 4.0 attribution written on every video and the page.
         out_dir: where the run writes, relative to the repo root.
         still: the website still, written to ``still/<set_piece>.json``; None for none.
+        anim_every, bands_every: the page's top view moves every this many video frames,
+            its control bands every this many (B8, ``animation:``).
+        band_levels, band_grid_m: the bands' edges and the grid they are drawn from.
     """
 
     name: str
@@ -193,11 +191,15 @@ class PanoramaDemoConfig:
     attribution: str
     out_dir: Path
     still: StillConfig | None = None
+    anim_every: int = 2
+    bands_every: int = 5
+    band_levels: tuple[float, ...] = (0.5, 0.65, 0.8)
+    band_grid_m: float = 1.0
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> PanoramaDemoConfig:
         s = d["panorama_demo"]
-        corners = s.get("corners")
+        corners, anim = s.get("corners"), s.get("animation") or {}
         cfg = cls(
             name=name,
             match=str(s["match"]),
@@ -220,7 +222,15 @@ class PanoramaDemoConfig:
             attribution=str(s["attribution"]),
             out_dir=Path(s["out_dir"]),
             still=None if s.get("still") is None else StillConfig.from_dict(s["still"]),
+            anim_every=int(anim.get("every", 2)),
+            bands_every=int(anim.get("bands_every", 5)),
+            band_levels=tuple(float(v) for v in anim.get("levels", (0.5, 0.65, 0.8))),
+            band_grid_m=float(anim.get("grid_m", 1.0)),
         )
+        if cfg.anim_every < 1 or cfg.bands_every < 1 or not 0 < cfg.band_grid_m <= 2:
+            raise ValueError(
+                "panorama_demo.animation: every and bands_every at least 1, grid_m in (0, 2]"
+            )
         if cfg.half not in HALVES:
             raise ValueError(f"panorama_demo.half must be one of {tuple(HALVES)}")
         if not cfg.kinds or set(cfg.kinds) - set(KINDS):
@@ -560,178 +570,6 @@ def frame_surface(
     return control_surface(xy[side == team], xy[(side != team) & np.isin(side, SIDES)], grid, cfg)
 
 
-@dataclass(frozen=True)
-class TopView:
-    """A drawn pitch seen from above, turned to match the panorama.
-
-    Attributes:
-        width_px: image width.
-        flip_x: x = 105 drawn on the left.
-        flip_y: y = 68 drawn at the top.
-        margin_px: turf around the lines.
-    """
-
-    width_px: int
-    flip_x: bool
-    flip_y: bool
-    margin_px: int = 24
-
-    @property
-    def scale(self) -> float:
-        """Pixels per metre."""
-        return (self.width_px - 2 * self.margin_px) / PITCH_M[0]
-
-    @property
-    def height_px(self) -> int:
-        h = int(round(PITCH_M[1] * self.scale)) + 2 * self.margin_px
-        return h + h % 2
-
-    def to_px(self, xy: np.ndarray) -> np.ndarray:
-        """(n, 2) pitch metres to (n, 2) image pixels."""
-        p = np.asarray(xy, dtype=np.float64).reshape(-1, 2).copy()
-        if self.flip_x:
-            p[:, 0] = PITCH_M[0] - p[:, 0]
-        if self.flip_y:
-            p[:, 1] = PITCH_M[1] - p[:, 1]
-        return self.margin_px + p * self.scale
-
-
-def view_for(cal: FisheyeCalibration, width_px: int) -> TopView:
-    """The top view as the camera sees the pitch: the goal on the image's left drawn on
-    the left, the touch line nearer the camera (lower in the image) at the bottom."""
-    left, right, far, near = to_video(cal, np.array([[0.0, 34.0], [105.0, 34.0], [52.5, 0.0],
-                                                     [52.5, 68.0]]))  # fmt: skip
-    return TopView(width_px, flip_x=bool(left[0] > right[0]), flip_y=bool(far[1] > near[1]))
-
-
-def _polyline(img: Image, view: TopView, xy: np.ndarray, closed: bool = False) -> None:
-    pts = np.round(view.to_px(xy)).astype(np.int32).reshape(-1, 1, 2)
-    cv2.polylines(img, [pts], closed, WHITE, 2, cv2.LINE_AA)
-
-
-def _rect(x0: float, y0: float, x1: float, y1: float) -> np.ndarray:
-    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
-
-
-def _circle(cx: float, cy: float, r: float, n: int = 72) -> np.ndarray:
-    t = np.linspace(0, 2 * np.pi, n, endpoint=False)
-    return np.c_[cx + r * np.cos(t), cy + r * np.sin(t)]
-
-
-def draw_lines(img: Image, view: TopView) -> None:
-    """The markings of a 105 by 68 m pitch."""
-    length, width = PITCH_M
-    mid = width / 2
-    _polyline(img, view, _rect(0, 0, length, width), closed=True)
-    _polyline(img, view, np.array([[length / 2, 0], [length / 2, width]]))
-    _polyline(img, view, _circle(length / 2, mid, CIRCLE_M), closed=True)
-    for x0, sign in ((0.0, 1.0), (length, -1.0)):
-        for depth, w in ((BOX_DEPTH_M, BOX_WIDTH_M), (SIX_DEPTH_M, SIX_WIDTH_M)):
-            _polyline(img, view, _rect(x0, mid - w / 2, x0 + sign * depth, mid + w / 2), True)
-        spot = x0 + sign * SPOT_M
-        arc = _circle(spot, mid, CIRCLE_M, 144)
-        outside = sign * (arc[:, 0] - x0) > BOX_DEPTH_M
-        arc = arc[outside]
-        arc = arc[np.argsort(arc[:, 1])]
-        _polyline(img, view, arc)
-        u, v = np.round(view.to_px([[spot, mid]])[0]).astype(int)
-        cv2.circle(img, (u, v), 2, WHITE, -1, cv2.LINE_AA)
-
-
-def _blend(low: tuple[int, int, int], high: tuple[int, int, int], v: np.ndarray) -> np.ndarray:
-    """(h, w, 3) colours from ``low`` (v = 0) through white (0.5) to ``high`` (1)."""
-    lo, hi, white = (np.array(c, dtype=np.float64) for c in (low, high, WHITE))
-    t = v[..., None]
-    below = lo + (white - lo) * (2 * t)
-    above = white + (hi - white) * (2 * t - 1)
-    return np.where(t < 0.5, below, above)
-
-
-def draw_top(
-    view: TopView,
-    frame_objects: pd.DataFrame,
-    ball_xy: tuple[float, float] | None,
-    surface: np.ndarray | None,
-    team: str,
-    alpha: float = 0.75,
-    trail: np.ndarray | None = None,
-    kick_xy: tuple[float, float] | None = None,
-) -> Image:
-    """The top view of one frame: the taking side's control surface, the markings, the
-    ball's trail and the kick's position, the players with their direction of travel
-    over the next second (goalkeepers as squares), and the ball.
-
-    Args:
-        view: the view.
-        frame_objects: ``OBJECT_COLUMNS`` with ``vx_mps, vy_mps`` of the frame.
-        ball_xy: the ball in pitch metres, None if the dataset has none.
-        surface: (ny, nx) control of ``team``, None for none.
-        team: the side taking the set piece.
-        trail: (n, 2) the ball's last positions in pitch metres, oldest first; NaN rows
-            are skipped.
-        kick_xy: the ball at the kick in pitch metres, drawn as a cross.
-
-    Returns:
-        (H, W, 3) uint8 BGR image.
-    """
-    img = np.zeros((view.height_px, view.width_px, 3), np.uint8)
-    img[:] = TURF_BGR
-    if surface is not None:
-        s = surface
-        if view.flip_x:
-            s = s[:, ::-1]
-        if view.flip_y:
-            s = s[::-1, :]
-        (x0, y0), (x1, y1) = np.round(view.to_px([[0, 0], [PITCH_M[0], PITCH_M[1]]])).astype(int)
-        x0, x1 = sorted((x0, x1))
-        y0, y1 = sorted((y0, y1))
-        big = cv2.resize(s.astype(np.float64), (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
-        other = next(x for x in SIDES if x != team)
-        colour = _blend(SIDE_BGR[other], SIDE_BGR[team], np.clip(big, 0, 1))
-        patch = img[y0:y1, x0:x1].astype(np.float64)
-        img[y0:y1, x0:x1] = np.round((1 - alpha) * patch + alpha * colour).astype(np.uint8)
-    draw_lines(img, view)
-    r = max(int(round(0.9 * view.scale)), 4)
-    if kick_xy is not None and np.isfinite(kick_xy).all():
-        u, v = np.round(view.to_px([kick_xy])[0]).astype(int)
-        k = max(int(round(0.6 * r)), 4)
-        for colour, width in ((BLACK, 4), (WHITE, 2)):
-            cv2.line(img, (u - k, v - k), (u + k, v + k), colour, width, cv2.LINE_AA)
-            cv2.line(img, (u - k, v + k), (u + k, v - k), colour, width, cv2.LINE_AA)
-    if trail is not None:
-        t = np.asarray(trail, dtype=np.float64).reshape(-1, 2)
-        t = t[np.isfinite(t).all(axis=1)]
-        if len(t) >= 2:
-            pts = np.round(view.to_px(t)).astype(np.int32).reshape(-1, 1, 2)
-            cv2.polylines(img, [pts], False, BLACK, 5, cv2.LINE_AA)
-            cv2.polylines(img, [pts], False, TRAIL_BGR, 3, cv2.LINE_AA)
-    for p in frame_objects.itertuples(index=False):
-        (u, v) = view.to_px([[p.x_m, p.y_m]])[0]
-        (u2, v2) = view.to_px([[p.x_m + p.vx_mps, p.y_m + p.vy_mps]])[0]
-        c = (int(round(u)), int(round(v)))
-        if np.hypot(u2 - u, v2 - v) > r:
-            cv2.arrowedLine(img, c, (int(round(u2)), int(round(v2))), WHITE, 1, cv2.LINE_AA,
-                            tipLength=0.25)  # fmt: skip
-        fill = SIDE_BGR.get(p.side, (150, 150, 150))
-        if p.role == "goalkeeper":
-            corner1, corner2 = (c[0] - r, c[1] - r), (c[0] + r, c[1] + r)
-            cv2.rectangle(img, corner1, corner2, fill, -1, cv2.LINE_AA)
-            cv2.rectangle(img, corner1, corner2, WHITE, 2, cv2.LINE_AA)
-        else:
-            cv2.circle(img, c, r, fill, -1, cv2.LINE_AA)
-            cv2.circle(img, c, r, WHITE, 2, cv2.LINE_AA)
-    if ball_xy is not None and np.isfinite(ball_xy).all():
-        u, v = np.round(view.to_px([ball_xy])[0]).astype(int)
-        rb = max(int(round(0.75 * r)), 5)
-        cv2.circle(img, (int(u), int(v)), rb + 2, BLACK, -1, cv2.LINE_AA)
-        cv2.circle(img, (int(u), int(v)), rb, WHITE, -1, cv2.LINE_AA)
-    return img
-
-
-def _text(img: Image, text: str, org: tuple[int, int], scale: float, colour=WHITE) -> None:
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
-
-
 def game_time(frame: int, fps: float) -> str:
     """``mm:ss`` of a 1-based frame from the half's first frame."""
     s = int((frame - 1) / fps)
@@ -745,29 +583,6 @@ def in_attacking_third(ball_x_m: float, goal: str) -> bool:
         return False
     third = PITCH_M[0] / 3
     return bool(ball_x_m <= third) if goal == "left" else bool(ball_x_m >= PITCH_M[0] - third)
-
-
-def header(width: int, sp: SetPiece, frame: int, fps: float) -> Image:
-    """The slim bar above the video: the set piece, who takes it, and the clock from the
-    kick. Numbers and explanations are on the page (D1 revision 2)."""
-    bar = np.zeros((36, width, 3), np.uint8)
-    bar[:] = BAR_BGR
-    title = f"{KIND_NAMES[sp.kind]}  {game_time(sp.frame, fps)}  taken by {SIDE_NAMES[sp.team]}"
-    _text(bar, title, (12, 24), 0.6)
-    clock = f"+{(frame - sp.frame) / fps:.1f} s"
-    (w, _), _ = cv2.getTextSize(clock, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1)
-    _text(bar, clock, (width - 12 - w, 24), 0.6)
-    return bar
-
-
-def footer(width: int, attribution: str) -> Image:
-    """The bar below: the framing and the CC BY 4.0 attribution, for a video passed on
-    without the page."""
-    bar = np.zeros((44, width, 3), np.uint8)
-    bar[:] = BAR_BGR
-    _text(bar, f"{FRAMING} {MODEL_NOTE}", (12, 18), 0.4, (190, 190, 190))
-    _text(bar, attribution, (12, 36), 0.4, (190, 190, 190))
-    return bar
 
 
 def panorama_crop(
@@ -826,229 +641,6 @@ def open_writer(path: Path, fps: float, size: tuple[int, int]) -> cv2.VideoWrite
             return writer
         writer.release()
     raise RuntimeError(f"cannot open a video writer for {path}")
-
-
-LIVE_BANNER = (
-    "For showing live only, do not send or hand out: the panorama shows the players, and "
-    "whether their consent covers showing them to third parties is not stated (consent "
-    "scope UNVERIFIED). The page to send is index.html, top views only."
-)
-
-
-SIDE_HEX = {"left": "#266ec9", "right": "#d64541"}  # SIDE_BGR as CSS colours
-CURVE_W, CURVE_H = 600, 80
-
-PAGE_CSS = """
-:root { --bg: #0e1014; --card: #161a21; --line: #262b35; --text: #e8eaed;
-  --muted: #9aa1ab; --blue: #266ec9; --red: #d64541; }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-main { max-width: 1320px; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
-.eyebrow { color: var(--muted); font-size: .78rem; letter-spacing: .12em;
-  text-transform: uppercase; margin: 0 0 .4rem; }
-h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 .6rem; letter-spacing: -.01em; }
-h2.section { font-size: 1.05rem; margin: 2.4rem 0 1rem; color: var(--muted);
-  font-weight: 600; }
-.lead { color: var(--muted); max-width: 70ch; margin: 0 0 1.2rem; }
-.note { border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.2rem;
-  color: var(--muted); font-size: .88rem; max-width: 110ch; }
-.note b { color: var(--text); }
-.banner { background: #3a1517; border: 1px solid #7a2a2e; color: #ffd9d9;
-  border-radius: 12px; padding: .9rem 1.2rem; margin: 0 0 1.2rem; }
-.card { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 1.4rem;
-  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
-  padding: 1.2rem; margin: 0 0 1.2rem; }
-.card video { width: 100%; display: block; border-radius: 10px; background: #000; }
-.panel h3 { margin: .1rem 0 .5rem; font-size: 1.35rem; }
-.kind { color: var(--muted); font-size: .78rem; letter-spacing: .1em;
-  text-transform: uppercase; }
-.pill { display: inline-block; border-radius: 999px; padding: .15rem .7rem;
-  font-size: .8rem; font-weight: 600; color: #fff; }
-.pill.left { background: var(--blue); } .pill.right { background: var(--red); }
-.big { font-size: 2.4rem; font-weight: 700; line-height: 1; margin: 1.1rem 0 .2rem; }
-.sub { color: var(--muted); font-size: .82rem; }
-dl { display: grid; grid-template-columns: 1fr auto; gap: .45rem 1rem; margin: 1.1rem 0 0;
-  border-top: 1px solid var(--line); padding-top: 1rem; }
-dt { color: var(--muted); } dd { margin: 0; font-weight: 600; text-align: right; }
-.muted { color: var(--muted); }
-.curve { margin-top: .8rem; }
-.curve svg { width: 100%; height: 80px; display: block; cursor: pointer;
-  background: #0b0d11; border-radius: 8px; }
-.curve .label { display: flex; justify-content: space-between; color: var(--muted);
-  font-size: .75rem; margin-top: .25rem; }
-details { margin-top: 2.4rem; } summary { cursor: pointer; color: var(--muted);
-  font-weight: 600; margin-bottom: 1rem; }
-footer { color: var(--muted); font-size: .8rem; margin-top: 3rem; }
-@media (max-width: 900px) { .card { grid-template-columns: 1fr; } }
-"""
-
-# Moves each curve's marker with its video, and seeks the video on a click on the curve.
-PAGE_JS = """
-document.querySelectorAll("video[data-for]").forEach(function (video) {
-  var svg = document.querySelector('svg[data-curve="' + video.dataset.for + '"]');
-  if (!svg) return;
-  var head = svg.querySelector(".head");
-  function move() {
-    if (video.duration) {
-      var x = (video.currentTime / video.duration) * CURVE_W;
-      head.setAttribute("x1", x); head.setAttribute("x2", x);
-    }
-  }
-  function loop() { move(); if (!video.paused) requestAnimationFrame(loop); }
-  video.addEventListener("timeupdate", move);
-  video.addEventListener("play", loop);
-  svg.addEventListener("click", function (e) {
-    var box = svg.getBoundingClientRect();
-    if (video.duration) {
-      video.currentTime = ((e.clientX - box.left) / box.width) * video.duration;
-      move();
-    }
-  });
-});
-""".replace("CURVE_W", str(CURVE_W))
-
-
-def curve_svg(set_piece: str, shares: Sequence[float], team: str) -> str:
-    """The taking side's box control over the window as an inline SVG, 0 (bottom) to 1
-    (top) over ``CURVE_W`` by ``CURVE_H``, a dashed line at 0.5, and a marker (``.head``)
-    the page's script moves with the video."""
-    a = np.clip(np.asarray(shares, dtype=np.float64), 0, 1)
-    xs = np.linspace(0, CURVE_W, len(a)) if len(a) > 1 else np.zeros(len(a))
-    points = " ".join(f"{x:.1f},{CURVE_H * (1 - y):.1f}" for x, y in zip(xs, a, strict=True))
-    colour = SIDE_HEX[team]
-    half = CURVE_H / 2
-    return (
-        f'<svg data-curve="{html.escape(set_piece)}" viewBox="0 0 {CURVE_W} {CURVE_H}" '
-        'preserveAspectRatio="none" role="img" aria-label="box control over the window">'
-        f'<line x1="0" x2="{CURVE_W}" y1="{half}" y2="{half}" stroke="#3a404c" '
-        'stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>'
-        f'<polyline points="{points}" fill="none" stroke="{colour}" stroke-width="2.5" '
-        'vector-effect="non-scaling-stroke"/>'
-        f'<line class="head" x1="0" x2="0" y1="0" y2="{CURVE_H}" stroke="#fff" '
-        'stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>'
-    )
-
-
-def _metres(v: float) -> str:
-    return "n/a" if not np.isfinite(v) else f"{v:.1f} m"
-
-
-def _card(cfg: PanoramaDemoConfig, r: Any, folder: str, curve: Sequence[float] | None) -> str:
-    """One set piece: the video, the curve under it, and the panel beside it."""
-    key = html.escape(str(r.set_piece))
-    video = (
-        f'<video controls preload="none" data-for="{key}" poster="{folder}/{key}.png" '
-        f'src="{folder}/{key}.mp4"></video>'
-    )
-    side = SIDE_NAMES[r.team]
-    media = video
-    stats = ""
-    if r.attacking_third:
-        if cfg.numbers and curve is not None and len(curve):
-            media += (
-                f'<div class="curve">{curve_svg(str(r.set_piece), curve, r.team)}'
-                f'<div class="label"><span>kick</span><span>box control of {side} over '
-                f"{cfg.window_s:g} s ({NOT_VALIDATED}); dashed: 50%</span>"
-                f"<span>+{cfg.window_s:g} s</span></div></div>"
-            )
-        if cfg.numbers:
-            stats += (
-                f'<div class="big">{100 * r.box_share_kick:.0f}%</div>'
-                f'<div class="sub">control of the attacked box by {side} at the kick, '
-                f"{100 * r.box_share_min:.0f} to {100 * r.box_share_max:.0f}% over the "
-                f"window ({NOT_VALIDATED})</div>"
-            )
-        marked = (
-            f"{int(r.attackers_marked)} of {int(r.attackers_box)}" if r.attackers_box else "n/a"
-        )
-        rows = [
-            ("Attackers in the box", f"{int(r.attackers_box)}"),
-            ("Defenders in the box", f"{int(r.defenders_box)}"),
-            ("In the six-yard box", f"{int(r.attackers_six)} v {int(r.defenders_six)}"),
-            ("Defensive line from goal", _metres(r.line_height_m)),
-            (f"Marked, within {cfg.marked_within_m:g} m", marked),
-            ("Nearest defender, median", _metres(r.nearest_median_m)),
-        ]
-        stats += "<dl>" + "".join(f"<dt>{a}</dt><dd>{b}</dd>" for a, b in rows) + "</dl>"
-    else:
-        stats = '<p class="muted">Ball not in the attacking third at the kick: no box numbers.</p>'
-    return (
-        '<article class="card">'
-        f'<div class="media">{media}</div>'
-        '<aside class="panel">'
-        f'<div class="kind">{html.escape(KIND_NAMES[r.kind])}</div>'
-        f'<h3>{r.game_time} <span class="muted">{cfg.half} half</span></h3>'
-        f'<span class="pill {r.team}">taken by {side}</span>'
-        f"{stats}</aside></article>"
-    )
-
-
-def page(
-    cfg: PanoramaDemoConfig,
-    table: pd.DataFrame,
-    fps: float,
-    live: bool = False,
-    curves: Mapping[str, Sequence[float]] | None = None,
-) -> str:
-    """The page over every set piece: by default the one to send, top views only, no
-    video frames; with ``live`` the one to show live, the panorama above the top view.
-    The set pieces in the attacking third come first, each with its counts at the kick
-    and, with ``curves`` (the box control per frame of the window), the curve under its
-    video; the others fold under one toggle (D1 revision 2)."""
-    folder = "live" if live else "topview"
-    curves = curves or {}
-    near = [r for r in table.itertuples(index=False) if r.attacking_third]
-    deep = [r for r in table.itertuples(index=False) if not r.attacking_third]
-    near_html = "".join(_card(cfg, r, folder, curves.get(r.set_piece)) for r in near)
-    deep_html = "".join(_card(cfg, r, folder, None) for r in deep)
-    if not near:
-        near_html = '<p class="muted">No set piece of the half lies in the attacking third.</p>'
-    folded = (
-        f"<details><summary>Set pieces from deep ({len(deep)}): no box numbers</summary>"
-        f"{deep_html}</details>"
-        if deep
-        else ""
-    )
-    banner = f'<p class="banner"><b>{html.escape(LIVE_BANNER)}</b></p>' if live else ""
-    title = "Set pieces with Pitch Control" + (", live demo" if live else "")
-    view = "the panorama above the top view" if live else "the top view"
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Set pieces, Pitch Control: SoccerTrack v2 {html.escape(cfg.match)}</title>
-<style>{PAGE_CSS}</style></head><body><main>
-<p class="eyebrow">SoccerTrack v2, match {html.escape(cfg.match)}, {cfg.half} half</p>
-<h1>{title}</h1>
-{banner}
-<p class="lead">Each video shows {view}, {cfg.window_s:g} s from the kick. The shade is the
-share of the pitch the taking side would reach first.</p>
-<p class="note"><b>What this shows.</b> {html.escape(FRAMING)} {html.escape(MODEL_NOTE)}
-Arrows: each player's direction of travel over the next second. Squares are goalkeepers.
-The white line is the ball's last second, the cross the ball at the kick. Numbers are
-shown only where the ball lies in the attacking third at the kick. Counts are outfield
-players in the penalty box and six-yard box; the defensive line is the second-to-last
-defender's distance from the goal line; an attacker counts as marked with an outfield
-defender within {cfg.marked_within_m:g} m. Box control is the taking side's mean control
-over the box it attacks. It is {NOT_VALIDATED}: not checked against outcomes, and no set
-piece is rated good or bad.</p>
-<h2 class="section">Near the box ({len(near)})</h2>
-{near_html}
-{folded}
-<footer>{html.escape(cfg.attribution)}</footer>
-</main><script>{PAGE_JS}</script></body></html>
-"""
-
-
-def live_note(cfg: PanoramaDemoConfig) -> str:
-    """The note beside the panorama videos."""
-    return (
-        "These videos show the panorama with the players. Show them live only, do not "
-        "hand them out: whether the players' consent covers showing them to third "
-        "parties is not stated (docs/licensing.md, SoccerTrack v2, consent scope "
-        "UNVERIFIED; Project 1 plan, D1).\n"
-        f"{cfg.attribution}\n"
-    )
 
 
 def summary(shares: Sequence[float]) -> dict[str, float]:

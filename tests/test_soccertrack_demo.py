@@ -18,26 +18,20 @@ from bfcv.eval.results import Revision
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.soccertrack_demo import (
     OBJECT_COLUMNS,
-    SIDE_BGR,
     BallCorners,
     CornerSource,
     PanoramaDemoConfig,
     SetPiece,
     StillConfig,
-    TopView,
     area_grid,
     attacked_goal,
     ball_corners,
     band_paths,
     box_share,
     check_corner_clock,
-    curve_svg,
     defended_goals,
-    draw_top,
-    footer,
     frame_surface,
     gsr_objects,
-    header,
     in_attacking_third,
     kick_shape,
     ms_to_frame,
@@ -45,10 +39,8 @@ from bfcv.soccertrack_demo import (
     still_scene,
     to_still,
     to_still_vector,
-    view_for,
     with_velocity,
 )
-from bfcv.soccertrack_positions import load_released
 
 CORNERS = CornerSource("eight.json", offset_ms=1200, tolerance_frames=2)
 # GSR track: role, side, and where it stands (pitch metres, corner origin).
@@ -237,61 +229,6 @@ def test_kick_shape_without_attackers_in_the_box_or_two_defenders() -> None:
     assert np.isnan(shape.nearest_median_m) and np.isnan(shape.line_height_m)
 
 
-def test_the_top_view_is_turned_as_the_camera_sees_the_pitch(tmp_path: Path) -> None:
-    cal = load_released(*_calibration(tmp_path)[:2])
-    view = view_for(cal, 640)
-    assert (view.flip_x, view.flip_y) == (False, False)
-    corner = view.to_px([[0.0, 0.0]])[0]
-    assert corner == pytest.approx([view.margin_px, view.margin_px])
-    flipped = TopView(640, flip_x=True, flip_y=True)
-    assert flipped.to_px([[105.0, 68.0]])[0] == pytest.approx([24, 24])
-    objects = with_velocity(gsr_objects(_gsr_json(range(1, 3)), [1]), 3, 25.0)
-    grid = PitchGrid.build(60, 40)
-    surface = frame_surface(objects, "left", grid, PitchControlConfig("gsr", 60, 40, 5, 0.7, 0.45))
-    img = draw_top(view, objects, (52.5, 34.0), surface, "left")
-    assert img.shape == (view.height_px, 640, 3) and view.height_px % 2 == 0
-    # Left's own half is shaded in left's blue, the right box in right's red.
-    near_left = img[view.height_px // 2, int(view.to_px([[20, 34]])[0][0])]
-    near_right = img[view.height_px // 3, int(view.to_px([[98, 20]])[0][0])]
-    assert near_left[0] > near_left[2] and near_right[2] > near_right[0]
-
-
-def test_the_ball_its_trail_and_the_keepers_stand_out() -> None:
-    view = TopView(1280, flip_x=False, flip_y=False)
-    r = max(int(round(0.9 * view.scale)), 4)
-    keeper = pd.DataFrame(
-        [(1, 1, "goalkeeper", "right", 100.0, 34.0, 0, 0, 1, 1, 0.0, 0.0)],
-        columns=[*OBJECT_COLUMNS, "vx_mps", "vy_mps"],
-    )
-    trail = np.array([[30.0, 20.0], [40.0, 20.0], [50.0, 20.0]])
-    img = draw_top(view, keeper, (50.0, 20.0), None, "left", trail=trail, kick_xy=(30.0, 50.0))
-    u, v = view.to_px([[50.0, 20.0]])[0]
-    # The ball: white well beyond half a player's radius.
-    assert (img[int(v), int(u + 0.6 * r)] > 200).all()
-    # The trail: light along the ball's last positions.
-    tu, tv = view.to_px([[40.0, 20.0]])[0]
-    assert (img[int(tv), int(tu)] > 180).all()
-    # The kick cross: white on the turf at its centre.
-    ku, kv = view.to_px([[30.0, 50.0]])[0]
-    assert (img[int(round(kv)), int(round(ku))] > 200).all()
-    # The goalkeeper is a square in the side's colour: its corner is filled, no yellow.
-    gu, gv = view.to_px([[100.0, 34.0]])[0]
-    corner = img[int(gv + 0.8 * r), int(gu + 0.8 * r)]
-    assert np.abs(corner.astype(int) - SIDE_BGR["right"]).max() < 40
-
-
-def test_the_curve_runs_over_the_window_from_full_to_none() -> None:
-    svg = curve_svg("03_corner", [1.0, 0.5, 0.0], "right")
-    assert 'data-curve="03_corner"' in svg and "#d64541" in svg
-    assert 'points="0.0,0.0 300.0,40.0 600.0,80.0"' in svg
-
-
-def test_the_bars_are_slim_and_carry_the_framing() -> None:
-    sp = SetPiece("01_free_kick", "free_kick", 100, "left", "test")
-    assert header(640, sp, 125, 25.0).shape == (36, 640, 3)
-    assert footer(640, "Attribution").shape[0] <= 48
-
-
 def _write_video(path: Path, n_frames: int, size: tuple[int, int]) -> None:
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, size)
     assert writer.isOpened()
@@ -414,9 +351,11 @@ def test_the_still_scene_keeps_the_players_in_view_with_the_kicks_shape() -> Non
     assert [b["from"] for b in scene["bands"]] == [0.5, 0.8]
 
 
-def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
+def test_run_writes_one_page_with_the_clip_and_the_animated_top_view(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from bfcv.render.demo import doc_from_json
+
     raw = _synthetic(tmp_path, monkeypatch)
     cfg = PanoramaDemoConfig.from_dict("st2_demo", raw)
     assert cli._run_panorama_demo(cfg) == 0
@@ -436,27 +375,24 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
     assert np.isnan(corner["nearest_median_m"])
     control = pd.read_parquet(out / "control.parquet")
     assert len(control) == 2 * 26
-    for kind in ("topview", "live"):
-        for sp in table["set_piece"]:
-            capture = cv2.VideoCapture(str(out / kind / f"{sp}.mp4"))
-            assert int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) == 26
-            capture.release()
-    assert (out / "topview" / "01_free_kick.png").is_file()
+    # B8: a plain panorama clip per set piece near the box, one page, no top-view videos.
+    capture = cv2.VideoCapture(str(out / "clips" / "02_corner.mp4"))
+    assert int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) == 26
+    capture.release()
+    assert not (out / "clips" / "01_free_kick.mp4").exists()
+    assert not (out / "topview").exists() and not (out / "live").exists()
+    assert not (out / "live.html").exists()
+    doc = doc_from_json(json.loads((out / "demo_doc.json").read_text()))
+    assert [s.key for s in doc.near] == ["02_corner"] and len(doc.deep) == 1
+    near = doc.near[0]
+    assert len(near.positions) == 13 and len(near.ball) == 13  # every 2nd of 26 frames
+    assert len(near.band_frames) == 6  # every 5th
+    assert len(near.scene.markers) == len(near.positions[0])
+    assert near.taking == "B"  # the right side takes the corner; team B is the right side
     page = (out / "index.html").read_text()
-    assert "topview/02_corner.mp4" in page and "live/" not in page
-    # The corner lies in the attacking third: it comes first, with its numbers and curve;
-    # the free kick from deep folds under the toggle, without either.
-    first, deep = page.split("<details", 1)
-    assert "02_corner" in first and "01_free_kick" not in first
-    assert "01_free_kick" in deep and "Ball not in the attacking third" in deep
-    assert 'data-curve="02_corner"' in first and 'data-curve="01_free_kick"' not in page
-    assert "Attackers in the box" in first and "within 2 m" in first
-    assert "timeupdate" in page and "not validated" in page
-    live = (out / "live.html").read_text()
-    assert "live/02_corner.mp4" in live and "topview/" not in live and "do not send" in live
-    assert (out / "live" / "01_free_kick.png").is_file()
-    assert "not our detection" in page and "CC BY 4.0" in page
-    assert "live only" in (out / "live" / "README.txt").read_text()
+    assert page.count("<video") == 1 and 'src="clips/02_corner.mp4"' in page
+    assert "Free kick" in page and "not validated" in page
+    assert "not our detection" in page and "CC BY 4.0" in page and "http" not in page
     assert json.loads((out / "run.json").read_text())["defended_goals"] == {
         "left": "left",
         "right": "right",
@@ -466,11 +402,10 @@ def test_run_writes_top_views_to_send_and_panorama_videos_for_live_only(
     assert still["source"] == {"config": "st2_demo", "commit": "c" * 40, "dirty": False}
     assert "CC BY 4.0" in still["attribution"] and still["shape"]["attackers_box"] == 0
     assert not (out / "still" / "01_free_kick.json").exists()
-    # The live video is taller: the panorama sits above the top view.
-    top = cv2.imread(str(out / "topview" / "01_free_kick.png"))
-    capture = cv2.VideoCapture(str(out / "live" / "01_free_kick.mp4"))
-    assert int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)) > top.shape[0]
-    capture.release()
+    # bfcv render redraws the page from demo_doc.json, without the video
+    (out / "index.html").unlink()
+    assert cli._render_demo_files(out) == 0
+    assert (out / "index.html").read_text() == page
 
 
 def test_eval_refuses_a_demo(capsys: pytest.CaptureFixture[str]) -> None:
@@ -496,3 +431,19 @@ def test_a_wrong_corner_clock_stops_the_run_before_anything_is_written(
     assert cli._run_panorama_demo(PanoramaDemoConfig.from_dict("st2_demo", raw)) == 1
     assert "no 12-class partner" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def test_the_clip_frames_the_players_in_the_attacked_third_at_16_by_9() -> None:
+    from bfcv import cli
+
+    kick = pd.DataFrame(
+        {
+            "x_m": [100.0, 96.0, 40.0], "x1_px": [3000.0, 3100, 900], "y1_px": [300.0, 320, 100],
+            "x2_px": [3040.0, 3140, 940], "y2_px": [400.0, 420, 200],
+        }
+    )  # fmt: skip
+    x1, y1, x2, y2 = cli._demo_clip_crop(kick, "right", (4096, 1084), (0, 0, 4096, 1084))
+    assert x1 <= 3000 and x2 >= 3140 and x2 < 3600  # not the midfielder at x 900 px
+    assert abs((x2 - x1) / (y2 - y1) - 16 / 9) < 0.02 and (x2 - x1) % 2 == 0 == (y2 - y1) % 2
+    # nobody in the attacked third: the half's crop as before
+    assert cli._demo_clip_crop(kick, "left", (4096, 1084), (5, 6, 700, 800)) == (5, 6, 700, 800)

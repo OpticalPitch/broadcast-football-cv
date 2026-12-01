@@ -54,12 +54,14 @@ On SoccerTrack v2 (CC BY 4.0, ten university matches, one fixed fisheye panorama
 
 The targets are the assistant's proposal; the owner sets them once, and then they hold until the owner changes them.
 
+**Open: the reference (owner).** B2 showed that GSR's positions sit about 1.2 to 1.6 m off the chain's in a consistent direction (median signed offsets per zone, val 118578), as step 4 found GSR about 2.5 m off the picture in the middle. Against GSR, a 2 m radius measures GSR's offset as much as the chain. Proposed: S2 and S3 against the owner's clicked marks and points clicked along the lines (calibration) and, where a hand-labelled MOT clip covers set pieces, S1 and S4 in the image against the MOT boxes; GSR stays the reference for teams (S5) and box counts (S7) only, with a radius of 3 m.
+
 **The rule.** A change is taken when, on val, at least one metric gets better and none gets worse by more than 0.01 (rates, control) or 0.1 m (distances). The test matches are read for a release, and the numbers go into the log below. Results tables stay as they are (`outputs/eval/<config>__<commit>.parquet`). Every number on SoccerTrack v2 describes university matches from one camera type; say so when a number leaves this repo.
 
 ## Backlog, in order
 
 - [ ] **B1. Calibration in the box.** First result 2026-12-01 in the log: not taken; the next step needs an independent reference in the box.
-- [ ] **B2. Offline tracklet association at set pieces.** The report is made after the match, so tracks may be joined over the whole window: short tracks linked by time gap, motion and kit, after the idea of GTATrack, the SoccerTrack Challenge 2025 winner (Deep-EIoU plus global tracklet association, arXiv 2602.00484; code and licence not found, so own code). Judged on S4 and S2 against the MOT tracks. Started 2026-12-01.
+- [x] **B2. Offline tracklet association at set pieces.** Built and taken 2026-12-01 (log): a small gain; tracking is not the main gap, positions are.
 - [x] **B3. Pre-labelling with SAM 2.** Tried 2026-12-01 and dropped in this form (log): too slow on the panorama and it loses players in the crowd. Labels keep coming from T2 seeds, with B2's linking for tracks.
 - [ ] **B0. Scorecard command.** `bfcv scorecard <config>`: S1 to S8 for one match from the chain's outputs, one table. Until it stands, each item reports the metrics it moves.
 - [ ] **B5. The pilot report, end to end.** One config: match video, calibration clicks and kick times in; per set piece the clip, the top views, box control and shape, the analyst check; a PDF out. The product deliverable.
@@ -78,3 +80,12 @@ Later, each needing its own owner decision: broadcast footage (needs footage the
   - **Pixel size sets a floor:** at the goals one pixel covers 0.3 to 0.6 m of pitch (0.15 to 0.3 m in the middle); clicks and keypoints differ by about 2.6 px, so no reference here is better than about 1 m at the goals.
   - **Decision under the scorecard rule: not taken;** the chain keeps the `keypoints` arm. The arm stays in the code for a new venue. Next for B1: an independent reference where players stand in the box (points clicked along the box lines between the marks, held out, about 10 minutes per match, owner), then judge again.
 - 2026-12-01, B3 (prototype, scratch script, not in the repo): SAM 2.1 Hiera Tiny (Apache 2.0, through `transformers` 5.17, already installed; weights by hand under `weights/sam2/`, sha256 `48c14467...`) seeded with T2's 24 boxes on the first frame of free kick 01 of 118578 (val) and propagated over its window (88 frames, every 2nd, a 2518 by 750 px crop). **11 s per frame on the laptop's GPU** (shared with the B2 run), and against GSR within 2 m: coverage 0.64, 1.9 own ids per player, 4.1 switches per player. In the panorama a player is about 10 px tall once SAM 2 scales the crop to 1024 px, and it mixes them up in the crowd. **Dropped in this form**; a version on one crop per player would be many times slower again. Not added as a dependency.
+- 2026-12-01, B2 (`st2_tracklets_118578`, commit bb6bc36, `outputs/eval/st2_tracklets_118578__11b90272de6a.parquet`): the 20 free kicks of 118578 (val), 1 s before to 6 s after the kick at 12.5 frames per second, T2 on tiles (about 2 s per frame with decoding, 55 min for the match on the laptop), ByteTrack per window, then tracklets linked offline (gap up to 2 s, a player at most 7 m/s plus 1.5 m, tracklets under 3 boxes dropped). Against GSR's players within 2 m:
+
+  | | coverage, pitch | coverage, box | own ids per player, pitch | in the box | switches per player, pitch | in the box |
+  |---|---|---|---|---|---|---|
+  | ByteTrack | 0.571 | 0.612 | 1.92 | 3.81 | 2.01 | 6.80 |
+  | linked | 0.570 | 0.611 | **1.79** | **3.58** | **1.86** | **6.56** |
+  | linked, gaps filled | 0.576 | 0.626 | 1.79 | 3.51 | 2.06 | 7.34 |
+
+  **Taken: linked** (S4 better, coverage level, switches fewer); filling the gaps is not (more switches). The gain is small. The larger finding: only 57 to 61% of GSR's players have an own position within 2 m although T2 finds 97 to 98% of the boxes, and the misses are systematic: the median signed offset of own against GSR positions is 1.6 m in y in the middle, 1.4 and 1.2 m in the left box, 0.9 and 1.3 m in the right. That is reference and calibration, not tracking; see "Open: the reference" in the scorecard. No free kick of 118578 lies in its MOT clip (video frames 9001 to 15000 of the 2nd half), so no image-space check of the tracking was possible here.

@@ -103,7 +103,8 @@ def test_the_pdf_has_a_summary_a_page_per_set_piece_near_the_box_and_a_method_pa
             "attacks": "right", "taking": "A", "attackers_box": 3, "defenders_box": 4,
             "attackers_six": 1, "defenders_six": 1, "line_height_m": 4.0,
             "attackers_marked": 2, "box_control": 0.3, "players": 8, "keepers": 1,
-            "dropped_duplicates": 1, "near_box": True, "team_over_11": False}  # fmt: skip
+            "dropped_duplicates": 1, "near_box": True, "team_over_11": False,
+            "control_peak": np.nan, "control_peak_s": np.nan, "tracked_share": np.nan}  # fmt: skip
     table = pd.DataFrame(
         [base | {"set_piece": "01_free_kick"},
          base | {"set_piece": "02_free_kick", "near_box": False, "team_over_11": True}]
@@ -183,3 +184,48 @@ def test_a_clubs_review_takes_kick_times_and_clicked_marks_in_place_of_the_datas
     st = yaml.safe_load((REPO_ROOT / "configs" / "st2_review_118578.yaml").read_text())
     old = TeamReviewConfig.from_dict("st2_review_118578", st)
     assert old.events is not None and old.marks is None and old.keypoints is not None
+
+
+def test_tracks_take_the_team_of_the_checked_box_they_overlap_at_the_kick() -> None:
+    from bfcv.pilot_report import box_iou, carry_teams
+
+    checked = drop_duplicates(_labelled(), 0.5)
+    np.testing.assert_allclose(np.diag(box_iou(checked[["x1_px", "y1_px", "x2_px", "y2_px"]]
+                                               .to_numpy(), checked[["x1_px", "y1_px", "x2_px",
+                                               "y2_px"]].to_numpy())), 1.0)  # fmt: skip
+    kick = checked[["x1_px", "y1_px", "x2_px", "y2_px"]].copy()
+    kick["player"] = np.arange(100, 100 + len(kick))
+    kick.loc[kick.index[0], ["x1_px", "x2_px"]] += 15.0  # IoU 0.14 with its box: no team
+    teams = carry_teams(kick, checked, 0.5)
+    assert 100 not in teams and len(teams) == len(checked) - 1
+    keeper = int(kick.loc[checked.index[checked["keeper"]][0], "player"])
+    assert teams[keeper] == (1, True)
+    assert carry_teams(kick.iloc[:0], checked, 0.5) == {}
+
+
+def test_the_curve_follows_the_box_over_the_seconds_after_the_kick() -> None:
+    from bfcv.pilot_report import AfterKickConfig, after_kick, window_objects
+
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
+    cfg = AfterKickConfig.from_dict(raw["pilot_report"]["after_kick"])
+    assert cfg.snapshots_s == (1.0, 2.0, 4.0) and cfg.every == 2
+    # Player 1 (A, attacking right) runs into the box; player 2 (B) stands in it.
+    frames = np.arange(1, 101, 2)
+    tracks = pd.concat([
+        pd.DataFrame({"frame": frames, "player": 1, "x_m": 80.0 + 0.2 * frames, "y_m": 34.0}),
+        pd.DataFrame({"frame": frames, "player": 2, "x_m": 99.0, "y_m": 30.0}),
+        pd.DataFrame({"frame": frames, "player": 3, "x_m": 50.0, "y_m": 10.0}),  # no team
+    ])  # fmt: skip
+    objects = window_objects(tracks, {1: (0, False), 2: (1, False)}, "A")
+    assert set(objects["player"]) == {1, 2} and set(objects["side"]) == {ATTACK, DEFENCE}
+    ak = after_kick(objects, "right", 1, 25.0, PC, cfg, 0.5, (0.5, 0.8), 2.0, 2 / 3)
+    c = ak.curve
+    assert c["t_s"].iloc[0] == 0.0 and c["t_s"].iloc[-1] == pytest.approx((99 - 1) / 25.0)
+    assert c["attackers_box"].iloc[0] == 0 and c["attackers_box"].iloc[-1] == 1
+    assert c["box_control"].iloc[-1] > c["box_control"].iloc[0]
+    # The nearest frame run: every 2nd from the kick, and the window ends at 3.92 s.
+    assert [round(t, 2) for t, _ in ak.snapshots] == [0.96, 2.0, 3.92]
+    assert ak.tracked_share == pytest.approx(2 / 3)
+    bad = dict(raw["pilot_report"]["after_kick"]) | {"snapshots_s": [7.0]}
+    with pytest.raises(ValueError, match="snapshots_s"):
+        AfterKickConfig.from_dict(bad)

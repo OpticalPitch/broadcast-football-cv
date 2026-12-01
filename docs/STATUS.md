@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; backlog items B1 to B3 started.
+Updated 2026-12-01: the repo reoriented to the product (owner); research line frozen at tag `research-freeze-2026-12-01`; B1 not taken, B2 taken (small gain), B3 dropped.
 
 This page points; the plan is `docs/plans/product-roadmap.md`. If the two disagree, the roadmap is right.
 
@@ -13,8 +13,8 @@ The product is a set-piece report for clubs with a fixed or panoramic camera tha
 | Stage | State | Last number | Roadmap |
 |---|---|---|---|
 | Detection (T2, RF-DETR Medium on SoccerTrack v2) | built | players 0.98 val, 0.97 test; goalkeeper class 0.71 test | |
-| Tracking (ByteTrack) | built | fragments at set pieces | B2 |
-| Calibration (clicked marks, fisheye fit) | built | 0.80 m median; 1 to 4 m at goal marks | B1 |
+| Tracking (ByteTrack, linked offline) | built | in the box 3.6 own ids per GSR player (3.8 before linking) | B2 done |
+| Calibration (keypoints arm; `marks` arm for a new venue) | built | 0.80 m median; about 1 m at goal marks, floor 0.3 to 0.6 m per pixel there | B1: needs a reference |
 | Teams (pre-labels and analyst check) | built | 13 to 15 s per set piece; field purity 0.96 | |
 | Ball | T2 ball class | recall 0.50 | B4 |
 | Box control and shape | built | scored on GSR positions only | B0 |
@@ -23,9 +23,9 @@ The product is a set-piece report for clubs with a fixed or panoramic camera tha
 
 ## Waiting for the owner
 
-- The scorecard targets (S1 to S8, proposed in the roadmap).
+- The scorecard reference and targets: GSR sits 1.2 to 1.6 m off the chain in a consistent direction, so the roadmap proposes clicks and MOT boxes as reference for positions and tracking.
 - The demand check conversations (B6); the LinkedIn carousel and post are ready in the frontend repo.
-- Clicked marks around both boxes for B1, if the existing marks are too few (B1 says which).
+- For B1: points clicked along the box lines between the marks, about 10 minutes per match, as an independent reference where players stand.
 
 ## Licences
 

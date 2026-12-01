@@ -31,6 +31,7 @@ from bfcv import (
     soccertrack_marks,
     soccertrack_positions,
     soccertrack_seeds,
+    tracklets,
 )
 from bfcv.calibration import (
     TVCalibCache,
@@ -361,6 +362,7 @@ from bfcv.touch.window_teams import (
     touch_teams,
 )
 from bfcv.tracking import ByteTrackTracker
+from bfcv.tracklets import TrackletsConfig
 from bfcv.training import RUN_CARD, TrainRefused, TrainRunConfig, fine_tune
 from bfcv.video import (
     VideoRunConfig,
@@ -507,6 +509,8 @@ def _run(config: str) -> int:
         return _run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
     if "panorama_demo" in raw:
         return _run_panorama_demo(PanoramaDemoConfig.from_dict(path.stem, raw))
+    if "tracklets" in raw:
+        return _run_tracklets(TrackletsConfig.from_dict(path.stem, raw))
     if "goalkeeper_rule" in raw:
         print(
             f"bfcv run: {path.stem} is scored only: run the soccertrack_seeds config of its "
@@ -7161,6 +7165,175 @@ def _write_still(
     print(f"  still: {out / 'still' / f'{sp.set_piece}.json'}", flush=True)
 
 
+class _Replay:
+    """``Detector`` over boxes found before: the rows of one frame from a cache."""
+
+    def __init__(self, rows: Mapping[int, pd.DataFrame]) -> None:
+        self._rows = rows
+
+    def detect(self, image: np.ndarray, frame_idx: int) -> Detections:
+        g = self._rows.get(frame_idx)
+        n = 0 if g is None else len(g)
+        return Detections(
+            frame_idx=np.full(n, frame_idx, dtype=np.int64),
+            bbox_xyxy_px=np.zeros((0, 4))
+            if g is None
+            else g[["x1_px", "y1_px", "x2_px", "y2_px"]].to_numpy(float),
+            score=np.zeros(0) if g is None else g["score"].to_numpy(float),
+            class_id=np.zeros(0, dtype=np.int64) if g is None else g["class_id"].to_numpy(),
+        )
+
+
+def _tracklet_windows(cfg: TrackletsConfig, match: Path) -> tuple[dict[str, dict], float]:
+    """Per window (``<half>_<set piece>``): half, kick frame, taking side and the frames
+    run; and the video's frame rate."""
+    fps = probe(match / cfg.halves[0][1]).fps
+    bas = json.loads((match / cfg.events).read_text())
+    windows: dict[str, dict] = {}
+    for half, video, _ in cfg.halves:
+        last = probe(match / video).n_frames
+        for sp in soccertrack_demo.set_pieces(bas, None, half, ("free_kick",), None, fps):
+            lo = max(1, sp.frame - int(round(cfg.before_s * fps)))
+            hi = min(last, sp.frame + int(round(cfg.after_s * fps)))
+            windows[f"{half}_{sp.set_piece}"] = {
+                "half": half, "kick": sp.frame, "team": sp.team,
+                "frames": list(range(lo, hi + 1, cfg.every)),
+            }  # fmt: skip
+    return windows, fps
+
+
+def _run_tracklets(cfg: TrackletsConfig) -> int:
+    """Roadmap B2: the set-piece windows of a match run through T2 on tiles (cached,
+    resumable per half), ByteTrack per window, feet to the pitch by the keypoints arm."""
+    out = REPO_ROOT / cfg.out_dir
+    if out.resolve().is_relative_to((REPO_ROOT / "data").resolve()):
+        print(f"bfcv run: output must not be under data/: {cfg.out_dir}", file=sys.stderr)
+        return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    out.mkdir(parents=True, exist_ok=True)
+    windows, fps = _tracklet_windows(cfg, match)
+    (REPO_ROOT / cfg.windows).write_text(json.dumps({"fps": fps, "windows": windows}, indent=1))
+    print(f"config {cfg.name}  {len(windows)} free-kick windows", flush=True)
+    path = REPO_ROOT / cfg.detections
+    done = pd.read_parquet(path) if path.is_file() else None
+    halves_done = set() if done is None else set(done["half"])
+    todo = [h for h in cfg.halves if h[0] not in halves_done]
+    if todo:
+        detectors = _panorama_detectors(cfg.pipeline_config, cfg.device, cfg.tiles)
+        if detectors is None:
+            return 1
+        _, tiled = detectors
+        parts = [] if done is None else [done]
+        for half, video, _ in todo:
+            frames = sorted({f for w in windows.values() if w["half"] == half for f in w["frames"]})
+            start = time.perf_counter()
+            rows = []
+            for frame, image in soccertrack.iter_frames(match / video, frames):
+                found = tiled.detect(image, frame)
+                keep = found.class_id == cfg.player_class
+                for box, score in zip(found.bbox_xyxy_px[keep], found.score[keep], strict=True):
+                    rows.append((half, frame, float(score), cfg.player_class, *map(float, box)))
+            part = pd.DataFrame(
+                rows,
+                columns=["half", "frame", "score", "class_id", "x1_px", "y1_px", "x2_px", "y2_px"],
+            )
+            parts.append(part)
+            pd.concat(parts, ignore_index=True).to_parquet(path, index=False)
+            print(
+                f"  {half}: {len(frames)} frames, {len(part)} boxes in "
+                f"{time.perf_counter() - start:.0f} s",
+                flush=True,
+            )
+        done = pd.concat(parts, ignore_index=True)
+    assert done is not None
+    c = cfg.calibration
+    to_pitch = soccertrack_positions.calibration_arms(
+        match / c["intrinsics"], match / c["homography"], match / c["keypoints"],
+        float(c["smoothing"]),
+    )["keypoints"]  # fmt: skip
+    tracks = []
+    for name, w in windows.items():
+        boxes = done[(done["half"] == w["half"]) & done["frame"].isin(w["frames"])]
+        replay = _Replay({int(f): g for f, g in boxes.groupby("frame")})
+        tracker = ByteTrackTracker(replay, cfg.bytetrack)  # type: ignore[arg-type]
+        blank = np.zeros((1, 1, 3), dtype=np.uint8)
+        for frame in w["frames"]:
+            t = tracker.update(blank, frame)
+            if not len(t.detections):
+                continue
+            b = t.detections.bbox_xyxy_px
+            feet = np.column_stack([(b[:, 0] + b[:, 2]) / 2, b[:, 3]])
+            xy = to_pitch(feet)
+            tracks.append(
+                pd.DataFrame(
+                    {
+                        "window": name, "frame": frame, "track_id": t.track_id,
+                        "score": t.detections.score, "x1_px": b[:, 0], "y1_px": b[:, 1],
+                        "x2_px": b[:, 2], "y2_px": b[:, 3], "x_m": xy[:, 0], "y_m": xy[:, 1],
+                    }
+                )
+            )  # fmt: skip
+    table = pd.concat(tracks, ignore_index=True)[tracklets.TRACK_COLUMNS]
+    table.to_parquet(out / "tracks.parquet", index=False)
+    print(
+        f"wrote: {cfg.out_dir / 'tracks.parquet'} ({table['track_id'].ge(0).sum()} tracked boxes)"
+    )
+    return 0
+
+
+def _eval_tracklets(cfg: TrackletsConfig) -> int:
+    """Roadmap B2: ByteTrack's tracks, the linked ones and the linked ones with gaps
+    filled, against GSR's players per window: coverage and own ids per player (S4), over
+    the pitch and in the penalty boxes."""
+    tracks_path = REPO_ROOT / cfg.out_dir / "tracks.parquet"
+    if not tracks_path.is_file():
+        print(
+            f"bfcv eval: no tracks in {cfg.out_dir}; `bfcv run {cfg.name}` first", file=sys.stderr
+        )
+        return 1
+    try:
+        match = video_root(REPO_ROOT / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv eval: {e}", file=sys.stderr)
+        return 1
+    meta = json.loads((REPO_ROOT / cfg.windows).read_text())
+    fps, windows = float(meta["fps"]), meta["windows"]
+    tracks = pd.read_parquet(tracks_path)
+    gsr_parts = []
+    for half, _, gsr_file in cfg.halves:
+        names = [n for n, w in windows.items() if w["half"] == half]
+        frames = {f for n in names for f in windows[n]["frames"]}
+        objects = soccertrack_demo.gsr_objects(json.loads((match / gsr_file).read_text()), frames)
+        for n in names:
+            o = objects[objects["frame"].isin(windows[n]["frames"])]
+            gsr_parts.append(o.assign(window=n))
+    gsr = pd.concat(gsr_parts, ignore_index=True)
+    gsr = gsr[gsr["x_m"].between(0, 105) & gsr["y_m"].between(0, 68)]
+    box = ((gsr["x_m"] <= 16.5) | (gsr["x_m"] >= 88.5)) & gsr["y_m"].between(13.84, 54.16)
+    gsr = gsr.assign(in_box=box.to_numpy())
+    frames = {n: w["frames"] for n, w in windows.items()}
+    rows = []
+    for variant, own in tracklets.variants(tracks, frames, fps, cfg.association).items():
+        matches = tracklets.frame_matches(own, gsr, cfg.max_match_m)
+        for area, m in (("pitch", matches), ("box", matches[matches["in_box"]])):
+            summ = tracklets.summary(tracklets.score_rows(m))
+            for metric, value in summ.items():
+                rows.append({"check": "tracklets", "variant": f"{variant}/{area}",
+                             "metric": metric, "value": value})  # fmt: skip
+    revision = git_revision(REPO_ROOT)
+    df = results_table(rows, cfg.name, revision)
+    written = write_results(df, REPO_ROOT / cfg.results_dir, cfg.name, revision)
+    table = df.pivot_table(index="variant", columns="metric", values="value")
+    print(f"config {cfg.name}  {len(windows)} windows, GSR players within {cfg.max_match_m:g} m")
+    print(table.round(3).to_string())
+    print(f"results: {written}")
+    return 0
+
+
 def _eval_soccertrack_labels(cfg: SoccerTrackLabelsConfig) -> int:
     """Labelling plan on SoccerTrack v2, phase 1: the frames checked against the frozen
     list, and the checks of every match as a results table."""
@@ -7268,6 +7441,8 @@ def _eval(config: str) -> int:
             f"bfcv eval: {config} is a demo (Project 1 plan, D1); nothing to score", file=sys.stderr
         )
         return 1
+    if "tracklets" in raw:
+        return _eval_tracklets(TrackletsConfig.from_dict(path.stem, raw))
     if "soccertrack_dataset" in raw:
         print(
             f"bfcv eval: {config} builds a dataset, checked as it is written; round R3 "

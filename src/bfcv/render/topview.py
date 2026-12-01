@@ -80,8 +80,9 @@ def scene_from_analysis(a: KickAnalysis, taking: str) -> BoxScene:
     return BoxScene(markers, tuple(bands), tuple(a.marks), None)
 
 
-def view_depth(scene: BoxScene, least_m: float = 32.0, most_m: float = 50.0) -> float:
-    """A depth that shows every player (2.5 m beyond the deepest), within the bounds."""
+def view_depth(scene: BoxScene, least_m: float = 32.0, most_m: float = 40.0) -> float:
+    """A depth that shows every player (2.5 m beyond the deepest), within the bounds;
+    ``box_view_svg`` counts the players beyond it at the view's edge."""
     deepest = max((m.v for m in scene.markers), default=0.0)
     return float(min(max(least_m, deepest + 2.5), most_m))
 
@@ -181,6 +182,14 @@ def box_view_svg(
     parts.append(
         '<g class="markers">' + "".join(_marker(i, scene.markers[i], theme) for i in order) + "</g>"
     )
+    beyond = sum(m.v > depth_m for m in scene.markers)
+    if beyond:
+        word = "player" if beyond == 1 else "players"
+        parts.append(
+            f'<text x="{_f(WIDTH_M)}" y="{_f(depth_m - 0.6)}" text-anchor="end" '
+            f'font-family="Manrope, sans-serif" font-size="1.5" fill="{theme.text}" '
+            f'fill-opacity="0.62">{beyond} {word} further out \u2193</text>'
+        )
     if scene.ball is not None:
         parts.append(
             f'<circle class="ball" cx="{_f(scene.ball[0])}" cy="{_f(scene.ball[1])}" '

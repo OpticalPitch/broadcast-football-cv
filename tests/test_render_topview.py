@@ -80,6 +80,21 @@ def test_the_view_reaches_the_deepest_player_within_bounds() -> None:
     from bfcv.render.topview import view_depth
 
     near = BoxScene((Marker(30, 10, "A", True, False),), (), (), None)
-    far = BoxScene((Marker(30, 38, "A", True, False),), (), (), None)
+    far = BoxScene((Marker(30, 36, "A", True, False),), (), (), None)
     very_far = BoxScene((Marker(30, 70, "A", True, False),), (), (), None)
-    assert view_depth(near) == 32.0 and view_depth(far) == 40.5 and view_depth(very_far) == 50.0
+    assert view_depth(near) == 32.0 and view_depth(far) == 38.5 and view_depth(very_far) == 40.0
+
+
+def test_players_beyond_the_view_are_counted_at_its_edge() -> None:
+    from bfcv.render.topview import view_depth
+
+    scene = BoxScene(
+        (Marker(30, 10, "A", True, False), Marker(20, 46, "B", False, False),
+         Marker(40, 61, "A", True, False)),
+        (), (), None,
+    )  # fmt: skip
+    depth = view_depth(scene)
+    assert depth == 40.0
+    svg = box_view_svg(scene, DARK, depth_m=depth)
+    assert "2 players further out" in svg
+    assert "further out" not in box_view_svg(scene, DARK, depth_m=65.0)

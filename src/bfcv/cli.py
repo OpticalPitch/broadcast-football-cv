@@ -7506,13 +7506,11 @@ def _pilot_report_doc(
             continue
         h, w = image.shape[:2]
         x1, y1, x2, y2 = pr.clip_box(boxes[key], (w, h), margin_px)
+        # the video's own pixels, never scaled up: the page scales it, sharp on any screen
         crop = cv2.cvtColor(image[y1:y2, x1:x2], cv2.COLOR_RGB2BGR)
-        width = min(1400, crop.shape[1] * 2)
-        crop = cv2.resize(crop, (width, int(round(width * crop.shape[0] / crop.shape[1]))),
-                          interpolation=cv2.INTER_CUBIC)  # fmt: skip
         rel = f"stills/{key[0]}_{key[1]}.jpg"
         (out / "stills").mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(out / rel), crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        cv2.imwrite(str(out / rel), crop, [cv2.IMWRITE_JPEG_QUALITY, 94])
         stills[key] = rel
     return build_report_doc(title, subtitle, note, table, analyses, after, stills)
 

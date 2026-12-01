@@ -321,3 +321,18 @@ def test_image_pass_rows_need_every_value() -> None:
     assert {r["metric"]: r["value"] for r in tr.image_pass_rows(good, rule)}["met"] == 1.0
     good[-1]["value"] = 0.9
     assert {r["metric"]: r["value"] for r in tr.image_pass_rows(good, rule)}["met"] == 0.0
+
+
+def test_corners_from_the_ball_need_every_half_s_ball_file() -> None:
+    raw = yaml.safe_load((ROOT / "configs/st2_review_118578_corners.yaml").read_text())
+    cfg = tr.TeamReviewConfig.from_dict("st2_review_118578_corners", raw)
+    assert cfg.kinds == ("corner",) and cfg.corners_file is None
+    assert all(isinstance(cfg.corners(h), tr.BallCorners) for h in cfg.halves)
+    assert cfg.corners(cfg.halves[0]).flag_m == 2.0
+    assert cfg.display.corner_focus == (20.0, 24.0)
+    del raw["team_review"]["halves"][1]["ball"]
+    with pytest.raises(ValueError, match="ball file"):
+        tr.TeamReviewConfig.from_dict("x", raw)
+    raw["team_review"]["corners"]["file"] = "raw/eight.json"
+    with pytest.raises(ValueError, match="either file or from_ball"):
+        tr.TeamReviewConfig.from_dict("x", raw)

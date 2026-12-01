@@ -32,7 +32,7 @@ import pandas as pd
 from bfcv.calibration import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.interfaces import Image
 from bfcv.soccertrack_calibration import Refit
-from bfcv.soccertrack_demo import CornerSource
+from bfcv.soccertrack_demo import BallCorners, CornerSource
 from bfcv.soccertrack_positions import ByTrack, KeeperFeature
 from bfcv.tiling import TileConfig
 
@@ -73,12 +73,14 @@ BAR_PX = 78  # the status bar above the frame
 class Half:
     """One half's files, relative to the match folder; ``corner_offset_ms`` shifts the
     8-class clock onto the 12-class one in this half (None: no corners). ``gsr`` is None
-    for a match without the dataset's annotations (a club's match)."""
+    for a match without the dataset's annotations (a club's match). ``ball``: the
+    dataset's ball file, for corners found from the ball (``BallCorners``)."""
 
     name: str
     video: str
     gsr: str | None
     corner_offset_ms: float | None
+    ball: str | None = None
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,7 @@ class TeamReviewConfig:
         halves: the halves read.
         events: the 12-class event file, relative to the match folder.
         corners_file: the 8-class file (relative to the match folder), or None.
+        ball_corners: corners from the ball instead (``corners.from_ball``), or None.
         corner_tolerance_frames: as ``soccertrack_demo.CornerSource``.
         kinds: set piece kinds read (``free_kick``, ``corner``).
         intrinsics, homography, keypoints: calibration files, relative to the match folder.
@@ -239,6 +242,7 @@ class TeamReviewConfig:
     image_max_px: float = 25.0
     kicks: Path | None = None
     marks: MarksCalibration | None = None
+    ball_corners: BallCorners | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> TeamReviewConfig:
@@ -250,6 +254,7 @@ class TeamReviewConfig:
                 str(h["video"]),
                 None if h.get("gsr") is None else str(h["gsr"]),
                 None if h.get("corner_offset_ms") is None else float(h["corner_offset_ms"]),
+                None if h.get("ball") is None else str(h["ball"]),
             )
             for h in s["halves"]
         )
@@ -259,8 +264,11 @@ class TeamReviewConfig:
             match_dir=Path(s["match_dir"]),
             halves=halves,
             events=None if s.get("events") is None else str(s["events"]),
-            corners_file=None if corners is None else str(corners["file"]),
-            corner_tolerance_frames=0 if corners is None else int(corners["tolerance_frames"]),
+            corners_file=None if corners is None or "file" not in corners else str(corners["file"]),
+            corner_tolerance_frames=int((corners or {}).get("tolerance_frames", 0)),
+            ball_corners=None
+            if corners is None or "from_ball" not in corners
+            else BallCorners.from_dict(corners["from_ball"]),
             kinds=tuple(str(k) for k in s["kinds"]),
             intrinsics=None if "marks" in cal else str(cal["intrinsics"]),
             homography=None if "marks" in cal else str(cal["homography"]),
@@ -307,12 +315,18 @@ class TeamReviewConfig:
             raise ValueError("team_review.labels: team or role; score.match: pitch or image")
         if not set(cfg.kinds) <= {"free_kick", "corner"} or not cfg.kinds:
             raise ValueError("team_review.kinds: free_kick and/or corner")
-        if (
-            "corner" in cfg.kinds
-            and cfg.events is not None
-            and (cfg.corners_file is None or any(h.corner_offset_ms is None for h in halves))
-        ):
-            raise ValueError("team_review: corners need corners.file and every half's offset")
+        if (cfg.corners_file is None) == (cfg.ball_corners is None) and corners is not None:
+            raise ValueError("team_review.corners: either file or from_ball")
+        if "corner" in cfg.kinds and cfg.events is not None:
+            by_file = cfg.corners_file is not None and all(
+                h.corner_offset_ms is not None for h in halves
+            )
+            by_ball = cfg.ball_corners is not None and all(h.ball is not None for h in halves)
+            if not (by_file or by_ball):
+                raise ValueError(
+                    "team_review: corners need corners.file and every half's offset, or "
+                    "corners.from_ball and every half's ball file"
+                )
         if set(cfg.pass_rule) != {"seconds_median_max", "purity_min", "pc_grid_above_gsr_max"}:
             raise ValueError("score.pass_rule: seconds_median_max, purity_min, "
                              "pc_grid_above_gsr_max")  # fmt: skip
@@ -320,8 +334,12 @@ class TeamReviewConfig:
             raise ValueError("team_review.clicks lies under data/clicks/, as the marks do")
         return cfg
 
-    def corners(self, half: Half) -> CornerSource | None:
-        if "corner" not in self.kinds or self.corners_file is None:
+    def corners(self, half: Half) -> CornerSource | BallCorners | None:
+        if "corner" not in self.kinds:
+            return None
+        if self.ball_corners is not None:
+            return self.ball_corners
+        if self.corners_file is None:
             return None
         assert half.corner_offset_ms is not None
         return CornerSource(self.corners_file, half.corner_offset_ms, self.corner_tolerance_frames)

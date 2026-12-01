@@ -6682,8 +6682,12 @@ def _run_team_review(cfg: TeamReviewConfig) -> int:
             pieces = [sp for sp, _ in kicked]
             attacks |= {(half.name, sp.set_piece): a for sp, a in kicked}
         else:
+            ball = None
+            if isinstance(cfg.corners(half), soccertrack_demo.BallCorners):
+                assert half.ball is not None
+                ball = soccertrack_labels.load_ball(match / half.ball)
             pieces = soccertrack_demo.set_pieces(bas, eight, half.name, cfg.kinds,
-                                                 cfg.corners(half), 25.0)  # fmt: skip
+                                                 cfg.corners(half), 25.0, ball)  # fmt: skip
         if not pieces:
             continue
         windows = {sp.frame: cfg.by_track.frames(sp.frame, last) for sp in pieces}

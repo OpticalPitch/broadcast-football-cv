@@ -155,6 +155,9 @@ from bfcv.io import (
 )
 from bfcv.io import ClipFrames as ClipImages
 from bfcv.match import load_clip_table
+from bfcv.pilot import after_kick as pilot_after_kick
+from bfcv.pilot import models as pilot_models
+from bfcv.pilot import report as pilot_reporting
 from bfcv.pilot_report import PilotReportConfig
 from bfcv.pipeline import (
     ClipRun,
@@ -5229,7 +5232,7 @@ def _panorama_track_teams(
     if feature is not None:
         from bfcv import team_feature as tf
 
-        tf_cfg, net = pilot_runs.keeper_feature_model(feature, cfg.device, WORKSPACE)
+        tf_cfg, net = pilot_models.keeper_feature_model(feature, cfg.device, WORKSPACE)
     window_uids: dict[int, range] = {}
     scored: dict[int, tuple[Tracks, np.ndarray]] = {}
     buffer: dict[int, Any] = {}
@@ -6880,7 +6883,7 @@ def _run_panorama_demo(cfg: PanoramaDemoConfig) -> int:
     if cfg.still is not None:
         _write_still(cfg, cfg.still, pieces, by_frame, kick_xy, goal, shapes, fps, out)
     doc = _demo_doc(cfg, pieces, by_frame, ball_xy_m, goal, third, shapes, shares, last, fps)
-    pilot_runs.write_demo_page(doc, out)
+    pilot_reporting.write_demo_page(doc, out)
     revision = git_revision(WORKSPACE)
     sd.write_json(
         out / "run.json",
@@ -7165,7 +7168,7 @@ def _run_tracklets(cfg: TrackletsConfig) -> int:
     tracks = []
     for name, w in windows.items():
         boxes = done[(done["half"] == w["half"]) & done["frame"].isin(w["frames"])]
-        replay = pilot_runs.Replay({int(f): g for f, g in boxes.groupby("frame")})
+        replay = pilot_after_kick.Replay({int(f): g for f, g in boxes.groupby("frame")})
         tracker = ByteTrackTracker(replay, cfg.bytetrack)  # type: ignore[arg-type]
         blank = np.zeros((1, 1, 3), dtype=np.uint8)
         for frame in w["frames"]:

@@ -11,8 +11,10 @@ it resolve against the workspace (``bfcv.workspace``). A config of any other kin
 error: research configs (SoccerNet, detector rounds, touch, lines, SoccerTrack development)
 run with ``bfcv-research``.
 
-This module stays thin: the runs live in ``bfcv.pilot_runs``. It imports no research
-module and never loads Ultralytics (``tests/test_import_firewall.py``).
+This module stays thin: it parses the arguments and the config and hands them to the
+commands in ``bfcv.pilot_runs``, which print and set the exit code; the work itself is
+done by the library functions of ``bfcv.pilot``. It imports no research module and never
+loads Ultralytics (``tests/test_import_firewall.py``).
 """
 
 from __future__ import annotations

@@ -194,7 +194,7 @@ def test_the_club_config_turns_the_checks_on() -> None:
 def test_review_arm_writes_the_held_out_marks_and_refuses_over_the_check(
     tmp_path: Path,
 ) -> None:
-    from bfcv.pilot_runs import review_arm
+    from bfcv.pilot.camera import review_arm
 
     report = tmp_path / "out" / "calibration_marks.csv"
     cfg = _club_review(tmp_path, MarkCheck(0.5, 2.0), None)
@@ -207,7 +207,7 @@ def test_review_arm_writes_the_held_out_marks_and_refuses_over_the_check(
 
 
 def test_the_calibration_key_follows_the_clicks_and_the_settings(tmp_path: Path) -> None:
-    from bfcv.pilot_runs import calibration_key
+    from bfcv.pilot.camera import calibration_key
 
     cfg = _club_review(tmp_path, None, None)
     key = calibration_key(cfg, tmp_path)
@@ -223,7 +223,7 @@ def test_the_calibration_key_follows_the_clicks_and_the_settings(tmp_path: Path)
 def test_the_drift_reference_is_the_clicked_frame_of_the_reference_video(
     tmp_path: Path,
 ) -> None:
-    from bfcv.pilot_runs import drift_reference
+    from bfcv.pilot.camera import drift_reference
 
     frames = [_texture(seed) for seed in range(45)]
     writer = cv2.VideoWriter(str(tmp_path / "ref.avi"), cv2.VideoWriter_fourcc(*"MJPG"), 25,

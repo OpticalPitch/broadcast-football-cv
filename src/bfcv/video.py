@@ -15,6 +15,7 @@ Video files stay outside the repo; their directory comes from ``VIDEO_LOCAL_DIR`
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -230,6 +231,23 @@ def video_root(env_file: Path | None = None) -> Path:
     if not root.is_dir():
         raise RuntimeError(f"video directory not found at {root}")
     return root
+
+
+def video_fingerprint(path: Path, span: int = 1 << 20) -> str:
+    """The file's name, byte size and the sha256 of its first and last ``span`` bytes:
+    tells two videos of one name apart (a re-export, another match's file) without
+    reading gigabytes. MP4 keeps its frame index (``moov``) at one of the two ends.
+
+    Raises:
+        FileNotFoundError: if there is no such file.
+    """
+    size = path.stat().st_size
+    digest = hashlib.sha256(f"{path.name}\0{size}".encode())
+    with open(path, "rb") as f:
+        digest.update(f.read(span))
+        f.seek(max(0, size - span))
+        digest.update(f.read(span))
+    return f"{path.name}:{size}:{digest.hexdigest()[:16]}"
 
 
 def probe(path: Path) -> VideoInfo:

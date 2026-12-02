@@ -21,9 +21,12 @@ def tiled_detector(cfg: TeamReviewConfig, workspace: Path) -> TiledDetector:
     Raises:
         RuntimeError: if ``RFDETR_WEIGHTS_DIR`` is unset or missing.
         FileNotFoundError, ValueError: if the pinned weights are missing or differ.
+        RuntimeError: on the first detection, if the model is not on the configured device.
     """
     weights = rfdetr_weights_root(workspace / ".env")
-    _, tiled = build_player_detectors(cfg.detector, cfg.device, cfg.tiles, weights)
+    _, tiled = build_player_detectors(
+        cfg.detector, cfg.device, cfg.tiles, weights, tile_batch=cfg.runtime.tile_batch
+    )
     return tiled
 
 

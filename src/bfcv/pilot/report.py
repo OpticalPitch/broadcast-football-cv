@@ -21,7 +21,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from bfcv import soccertrack, soccertrack_calibration, soccertrack_demo
+from bfcv import soccertrack_calibration, soccertrack_demo
+from bfcv.frame_reader import frame_reader
 from bfcv.pilot import Log, PilotError, progress
 from bfcv.pilot.after_kick import Checked, Key, after_kick_all
 from bfcv.pilot.camera import check_placed_by
@@ -181,10 +182,13 @@ def write_clips(
     labelled: pd.DataFrame,
     fps: float,
     out: Path,
+    video_reader: str = "sequential",
+    log: Log = progress,
 ) -> int:
     """A clip per set piece of ``table`` (``clips/<half>_<set_piece>.mp4``), from
     ``c.before_s`` before its kick to ``c.after_s`` after, cut to its checked players'
-    boxes (``pilot_report.clip_box``) and scaled to ``c.width_px``; returns how many."""
+    boxes (``pilot_report.clip_box``) and scaled to ``c.width_px``; returns how many.
+    ``video_reader``: ``bfcv.frame_reader.frame_reader``'s kind."""
     from bfcv import pilot_report as pr
 
     clips = 0
@@ -203,7 +207,7 @@ def write_clips(
         writers: dict[str, Any] = {}
         crops: dict[str, tuple[int, int, int, int]] = {}
         wanted = sorted({f for span in spans.values() for f in span})
-        for frame, image in soccertrack.iter_frames(video, wanted):
+        for frame, image in frame_reader(video_reader)(video, wanted, log):
             for sp, span in spans.items():
                 if frame not in span:
                     continue
@@ -344,7 +348,8 @@ def make_report(cfg: PilotReportConfig, workspace: Path, log: Log = progress) ->
     table = full[pr.SET_PIECE_COLUMNS]
     full.to_csv(out / "set_pieces.csv", index=False)
     clips = 0 if cfg.clips is None else write_clips(cfg.clips, videos, table, state.labelled,
-                                                    fps, out)  # fmt: skip
+                                                    fps, out, review.runtime.video_reader,
+                                                    log)  # fmt: skip
     subtitle = (
         f"Match {review.match} ({', '.join(videos)}): {len(table)} set pieces with checked teams"
     )

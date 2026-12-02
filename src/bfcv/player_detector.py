@@ -89,12 +89,16 @@ def player_detectors(
     model: Any,
     tiles: TileConfig,
     goalkeeper_model_class: int | None = None,
+    tile_batch: int = 1,
+    device: str | None = None,
 ) -> tuple[RFDetrDetector, TiledDetector]:
     """The player detector over a loaded RF-DETR ``model``, on the whole frame and on tiles.
 
     With ``goalkeeper_model_class``, that model class keeps a class of its own
     (``soccertrack_positions.GOALKEEPER_CLASS``) in place of the one ``class_map`` gives;
     tiles still merge a goalkeeper box with player boxes, as when both were players.
+    ``tile_batch``: tiles per forward call (``TiledDetector``'s ``batch``). ``device``:
+    checked against the model's weights after the first predict (None: not checked).
     """
     player = cfg.player
     if goalkeeper_model_class is not None:
@@ -103,11 +107,11 @@ def player_detectors(
             class_map={**player.class_map, goalkeeper_model_class: GOALKEEPER_CLASS},
             classes=(*player.classes, GOALKEEPER_CLASS),
         )
-    detector = RFDetrDetector(model, player)
+    detector = RFDetrDetector(model, player, device)
     merge_as = None
     if goalkeeper_model_class is not None:
         merge_as = {GOALKEEPER_CLASS: cfg.player.class_map[goalkeeper_model_class]}
-    return detector, TiledDetector(detector, tiles, merge_as)
+    return detector, TiledDetector(detector, tiles, merge_as, tile_batch)
 
 
 def build_player_detectors(
@@ -116,16 +120,18 @@ def build_player_detectors(
     tiles: TileConfig,
     weights_root: Path,
     goalkeeper_model_class: int | None = None,
+    tile_batch: int = 1,
 ) -> tuple[RFDetrDetector, TiledDetector]:
     """``player_detectors`` over the pinned weights under ``weights_root``, after the
     thread count and the seed are set.
 
     Raises:
         FileNotFoundError, ValueError: if the pinned weights are missing or differ.
+        RuntimeError: on the first detection, if the model is not on ``device``.
     """
     weights = resolve_rfdetr_weights(cfg.weights, weights_root)
     if cfg.num_threads is not None:
         set_num_threads(cfg.num_threads)
     set_deterministic(cfg.seed)
     model = load_rfdetr(weights, device, cfg.resolution)
-    return player_detectors(cfg, model, tiles, goalkeeper_model_class)
+    return player_detectors(cfg, model, tiles, goalkeeper_model_class, tile_batch, device)

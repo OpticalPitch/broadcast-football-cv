@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
 
-from bfcv.pitch_control import PitchControlConfig, PitchGrid
+from bfcv.pitch_control import EmptyTeamError, PitchControlConfig, PitchGrid
 from bfcv.soccertrack_demo import (
     BOX_DEPTH_M,
     BOX_WIDTH_M,
@@ -42,6 +42,7 @@ from bfcv.soccertrack_demo import (
 from bfcv.soccertrack_positions import PITCH_M
 from bfcv.tracking import ByteTrackConfig
 from bfcv.tracklets import Association
+from bfcv.velocity import VelocityConfig, estimate_velocity
 
 GOALS = ("left", "right")
 TEAM_INDEX = {"A": 0, "B": 1}
@@ -76,6 +77,37 @@ class ClipConfig:
 
 
 @dataclass(frozen=True)
+class PlayerVelocity:
+    """W3: how the tracked players' velocities are fitted after the kick (``velocity``,
+    a line through each track's positions within ``window_s``).
+
+    Attributes:
+        window_s, min_samples, max_speed_mps: as ``velocity.VelocityConfig``.
+        min_speed_mps: a slower fit counts as standing: A3 found the fitted velocity of
+            players under 1 m/s further from the truth than zero.
+    """
+
+    window_s: float
+    min_samples: int
+    max_speed_mps: float
+    min_speed_mps: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> PlayerVelocity:
+        if unknown := sorted(set(d) - {"window_s", "min_samples", "max_speed_mps",
+                                       "min_speed_mps"}):  # fmt: skip
+            raise ValueError(f"pilot_report.after_kick.velocity: unknown keys {unknown}")
+        cfg = cls(float(d["window_s"]), int(d["min_samples"]), float(d["max_speed_mps"]),
+                  float(d["min_speed_mps"]))  # fmt: skip
+        if cfg.min_speed_mps < 0 or cfg.min_speed_mps >= cfg.max_speed_mps:
+            raise ValueError("after_kick.velocity: 0 <= min_speed_mps < max_speed_mps")
+        return cfg
+
+    def config(self, fps: float) -> VelocityConfig:
+        return VelocityConfig(fps, self.window_s, self.min_samples, self.max_speed_mps)
+
+
+@dataclass(frozen=True)
 class AfterKickConfig:
     """Box control over the seconds after the kick (roadmap B5, second step): the players
     of a set piece near the box tracked from the kick on, each track taking the team the
@@ -94,6 +126,8 @@ class AfterKickConfig:
         kinds: the set-piece kinds that get the curve. Free kicks only for now: at
             corners the tracks lose and swap players in the crowd within a second or two
             (roadmap log, 132877).
+        velocity: W3: the players' velocities for the integrated control model, or None
+            (everyone at rest, as at the kick).
     """
 
     seconds: float
@@ -103,6 +137,7 @@ class AfterKickConfig:
     bytetrack: ByteTrackConfig
     association: Association
     kinds: tuple[str, ...] = ("free_kick", "corner")
+    velocity: PlayerVelocity | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> AfterKickConfig:
@@ -114,6 +149,7 @@ class AfterKickConfig:
             bytetrack=ByteTrackConfig.from_dict(d["bytetrack"]),
             association=Association.from_dict(d["association"]),
             kinds=tuple(str(k) for k in d.get("kinds", ("free_kick", "corner"))),
+            velocity=None if d.get("velocity") is None else PlayerVelocity.from_dict(d["velocity"]),
         )
         if cfg.seconds <= 0 or cfg.every < 1 or not 0 < cfg.min_iou <= 1:
             raise ValueError("pilot_report.after_kick: seconds > 0, every >= 1, min_iou in (0, 1]")
@@ -301,6 +337,43 @@ class KickAnalysis:
     marks: list[tuple[int, int]]
 
 
+def kick_spot(
+    objects: pd.DataFrame, goal: str, kind: str, taker_within_m: float = 3.0
+) -> tuple[float, float] | None:
+    """W3: where the ball is kicked from, for the control model's flight time. A corner
+    is taken from the flag of the attacked goal line that an attacking outfield player
+    stands within ``taker_within_m`` of; a free kick's spot, and a corner without such a
+    taker, are not known (None: no flight time)."""
+    if kind != "corner":
+        return None
+    x = 0.0 if goal == "left" else PITCH_M[0]
+    flags = np.array([[x, 0.0], [x, PITCH_M[1]]])
+    takers = objects[(objects["side"] == ATTACK) & (objects["role"] == "player")]
+    if takers.empty:
+        return None
+    d = np.linalg.norm(takers[["x_m", "y_m"]].to_numpy(float)[:, None] - flags[None], axis=2)
+    i, j = np.unravel_index(int(np.argmin(d)), d.shape)
+    if d[i, j] > taker_within_m:
+        return None
+    return float(flags[j, 0]), float(flags[j, 1])
+
+
+def with_velocities(objects: pd.DataFrame, fps: float, v: PlayerVelocity) -> pd.DataFrame:
+    """``window_objects`` rows with ``vx_mps, vy_mps``: each tracked player's velocity
+    fitted over their own rows (``velocity.estimate_velocity``), zero where the fit is
+    missing, too fast, or under ``min_speed_mps``."""
+    if objects.empty:
+        return objects.assign(vx_mps=pd.Series(dtype=float), vy_mps=pd.Series(dtype=float))
+    rows = pd.DataFrame({"split": "w", "clip_id": 0, "track_id": objects["player"].to_numpy(),
+                         "frame_idx": objects["frame"].to_numpy(),
+                         "x_m": objects["x_m"].to_numpy(float),
+                         "y_m": objects["y_m"].to_numpy(float)})  # fmt: skip
+    vel = estimate_velocity(rows, v.config(fps))
+    speed = np.hypot(vel.v_mps[:, 0], vel.v_mps[:, 1])
+    out = np.where((vel.valid & (speed >= v.min_speed_mps))[:, None], vel.v_mps, 0.0)
+    return objects.assign(vx_mps=out[:, 0], vy_mps=out[:, 1])
+
+
 def analyse_kick(
     objects: pd.DataFrame,
     goal: str,
@@ -308,14 +381,22 @@ def analyse_kick(
     display_grid_m: float,
     levels: Sequence[float],
     marked_within_m: float,
+    kick_xy: tuple[float, float] | None = None,
+    elapsed_s: float = 0.0,
 ) -> KickAnalysis:
     """Box shape, box control, control bands and marking of one kick (``kick_objects``),
-    the taking side attacking ``goal``."""
+    the taking side attacking ``goal``. The integrated control model also reads the
+    rows' velocities (``vx_mps, vy_mps``, where there are) and a ball kicked from
+    ``kick_xy`` ``elapsed_s`` ago.
+
+    Raises:
+        EmptyTeamError: if a side has no player (its control would read as even).
+    """
     shape = kick_shape(objects, ATTACK, goal, marked_within_m)
     grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
-    control = box_share(frame_surface(objects, ATTACK, grid, pc), grid, goal)
+    control = box_share(frame_surface(objects, ATTACK, grid, pc, kick_xy, elapsed_s), grid, goal)
     fine = area_grid(goal, BOX_DEPTH_M, BOX_WIDTH_M, display_grid_m)
-    surface = frame_surface(objects, ATTACK, fine, pc)
+    surface = frame_surface(objects, ATTACK, fine, pc, kick_xy, elapsed_s)
     gen = contourpy.contour_generator(fine.xx, fine.yy, surface, fill_type="OuterCode")
     edges = [*levels, 1.0]
     bands = []
@@ -487,20 +568,28 @@ def after_kick(
     levels: Sequence[float],
     marked_within_m: float,
     tracked_share: float,
+    kick_xy: tuple[float, float] | None = None,
 ) -> AfterKick:
     """The curve of box control and the box counts per frame, and the snapshots, from
-    ``window_objects`` rows."""
+    ``window_objects`` rows (W3: with ``vx_mps, vy_mps`` where velocities were fitted,
+    and the ball's flight from ``kick_xy``). A frame where a side has no tracked player
+    gets NaN control, not an even 0.5, and no snapshot."""
     grid = PitchGrid.build(pc.grid_nx, pc.grid_ny)
     rows = []
     by_frame = dict(tuple(objects.groupby("frame")))
     for frame in sorted(by_frame):
         o = by_frame[frame]
         shape = kick_shape(o, ATTACK, goal, marked_within_m)
+        t_s = (int(frame) - kick_frame) / fps
+        try:
+            control = box_share(frame_surface(o, ATTACK, grid, pc, kick_xy, t_s), grid, goal)
+        except EmptyTeamError:
+            control = float("nan")
         rows.append(
             {
                 "frame": int(frame),
-                "t_s": (int(frame) - kick_frame) / fps,
-                "box_control": box_share(frame_surface(o, ATTACK, grid, pc), grid, goal),
+                "t_s": t_s,
+                "box_control": control,
                 "attackers_box": shape.attackers_box,
                 "defenders_box": shape.defenders_box,
                 "players": len(o),
@@ -510,13 +599,15 @@ def after_kick(
         rows, columns=["frame", "t_s", "box_control", "attackers_box", "defenders_box", "players"]
     )
     snapshots = []
+    valid = curve[curve["box_control"].notna()]
     for t in cfg.snapshots_s:
-        if curve.empty:
+        if valid.empty:
             break
-        frame = int(curve.iloc[(curve["t_s"] - t).abs().argmin()]["frame"])
+        frame = int(valid.iloc[(valid["t_s"] - t).abs().argmin()]["frame"])
         o = by_frame[frame].drop(columns=["frame", "player"])
-        a = analyse_kick(o, goal, pc, display_grid_m, levels, marked_within_m)
-        snapshots.append(((frame - kick_frame) / fps, a))
+        elapsed = (frame - kick_frame) / fps
+        a = analyse_kick(o, goal, pc, display_grid_m, levels, marked_within_m, kick_xy, elapsed)
+        snapshots.append((elapsed, a))
     return AfterKick(curve, snapshots, tracked_share)
 
 

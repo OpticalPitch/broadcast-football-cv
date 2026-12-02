@@ -38,7 +38,7 @@ from bfcv.detection_rfdetr import weights_root as rfdetr_weights_root
 from bfcv.eval.results import results_table, write_results
 from bfcv.interfaces import Detections, Tracks
 from bfcv.pilot_report import PilotReportConfig
-from bfcv.pitch_control import PitchGrid
+from bfcv.pitch_control import EmptyTeamError, PitchGrid
 from bfcv.player_detector import build_player_detectors
 from bfcv.team import fit_global_kmeans
 from bfcv.team_feature import TeamFeatureConfig
@@ -612,8 +612,12 @@ def pilot_after_kick(
         teams = pr.carry_teams(tracks[tracks["frame"] == r["frame"]], players, ak.min_iou)
         share = len(teams) / max(len(players), 1)
         objects = pr.window_objects(tracks, teams, taking)
+        if ak.velocity is not None:
+            objects = pr.with_velocities(objects, fps, ak.velocity)
+        kick_xy = pr.kick_spot(pr.kick_objects(players, taking), goal, r["kind"])
         a = pr.after_kick(objects, goal, r["frame"], fps, cfg.pitch_control, ak,
-                          cfg.display_grid_m, cfg.levels, cfg.marked_within_m, share)  # fmt: skip
+                          cfg.display_grid_m, cfg.levels, cfg.marked_within_m, share,
+                          kick_xy)  # fmt: skip
         a.curve.to_csv(cache / f"{key[0]}_{key[1]}_curve.csv", index=False)
         out[key] = a
     return out
@@ -777,8 +781,13 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
         players = pr.drop_duplicates(here, cfg.duplicate_overlap, cfg.duplicate_max_field)
         checked[key] = (players, taking, attacks[key])
         objects = pr.kick_objects(players, taking)
-        a = pr.analyse_kick(objects, attacks[key], cfg.pitch_control, cfg.display_grid_m,
-                            cfg.levels, cfg.marked_within_m)  # fmt: skip
+        try:
+            a = pr.analyse_kick(objects, attacks[key], cfg.pitch_control, cfg.display_grid_m,
+                                cfg.levels, cfg.marked_within_m,
+                                pr.kick_spot(objects, attacks[key], p["kind"]))  # fmt: skip
+        except EmptyTeamError:
+            skipped.append(f"{p['half']} {p['set_piece']} (a side without a checked player)")
+            continue
         analyses[key] = a
         rows.append(
             {
@@ -811,7 +820,7 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
             return 1
     for r in rows:
         ak = after.get((r["half"], r["set_piece"]))
-        if ak is None or ak.curve.empty:
+        if ak is None or ak.curve["box_control"].isna().all():
             r |= {"control_peak": np.nan, "control_peak_s": np.nan, "tracked_share": np.nan}
             continue
         peak = ak.curve.loc[ak.curve["box_control"].idxmax()]

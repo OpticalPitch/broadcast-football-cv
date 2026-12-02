@@ -19,6 +19,7 @@ pilot_report:
     max_speed: 5.0
     reaction_time: 0.7
     sigma: 0.45
+    model: integrated  # W3: Spearman 2018, velocities and the ball's flight
     attack_team: frame  # not used: the side taking the set piece attacks
   display_grid_m: 0.25
   levels: [0.5, 0.8]
@@ -43,6 +44,9 @@ pilot_report:
     # by the review's learned team feature at half the weight of the distance
     association: {max_gap_s: 2.0, max_speed_mps: 7.0, radius_m: 1.5, min_frames: 3,
                   appearance_weight: 0.5}
+    # W3: velocities of the tracked players for the control model; under 1 m/s a
+    # player stands (A3: slower fits are further from the truth than zero)
+    velocity: {window_s: 0.6, min_samples: 3, max_speed_mps: 12.0, min_speed_mps: 1.0}
     kinds: [free_kick]  # not corners: tracks lose players in the crowd (log, 132877)
   show_frames: true  # owner 2026-12-01, B8
   source_note: "SoccerTrack v2 match 132877 (Scott et al., CC BY 4.0), university football, one fixed panoramic camera. Positions from our detection and calibration; teams checked by an analyst."

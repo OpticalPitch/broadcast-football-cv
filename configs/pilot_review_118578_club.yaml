@@ -26,7 +26,18 @@ team_review:
       start_intrinsics: soccertrack_v2/117093/raw/117093_camera_intrinsics.npz  # another camera
       start_homography: soccertrack_v2/117093/raw/117093_homography.npy
       smoothing: 1000
-      refit: {loss: soft_l1, f_scale_px: 5, max_nfev: 5000}
+      refit:
+        loss: soft_l1
+        f_scale_px: 5
+        max_nfev: 5000
+        # W4: held toward the start camera. Without it the 16 parameters ran off on the
+        # 19 marks (fx 1591 -> 765): held-out marks 1.17 m median, 20.75 m worst. With
+        # it 1.16 m and 5.63 m (2026-12-02, val 118578; 0.5/50/0.05 was unstable).
+        prior: {focal_rel: 0.2, principal_px: 20, distortion: 0.02}
+      check: {median_m: 1.5, max_m: 8.0}  # W4: refuse a fit whose held-out marks land farther
+      drift:  # W4: did the camera move since the marks were clicked (frame 15000 of this video)
+        reference_video: 118578_panorama_2nd_half.mp4
+        max_m: 0.5  # 2026-12-02: 0.00 to 0.29 m at the 20 set pieces; a 6 px knock is 1.04 m
   # The player detector, inlined from configs/st2_pipeline_t2.yaml (T2) on 2026-12-02 so a
   # product run reads no research config (audit C3); tests/test_product_configs.py checks
   # the values still equal T2's.
@@ -80,6 +91,7 @@ score:  # scoring needs GSR; a club's match has none (bfcv eval is for SoccerTra
     max_speed: 5.0
     reaction_time: 0.7
     sigma: 0.45
+    model: integrated  # W3: Spearman 2018, velocities and the ball's flight
     attack_team: clip
     attack_gate_m: 5.0
     attack_fallback: farther_from_goal

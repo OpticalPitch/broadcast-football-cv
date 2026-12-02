@@ -236,12 +236,12 @@ def test_the_curve_follows_the_box_over_the_seconds_after_the_kick() -> None:
 def test_report_doc_lists_the_stills_it_saved(tmp_path) -> None:
     from test_render_report import parts as parts_fixture
 
-    from bfcv import pilot_runs
+    from bfcv.pilot import report as pilot_reporting
 
     table, analyses, after = parts_fixture.__wrapped__()
     frame = np.full((400, 1200, 3), 90, np.uint8)
     boxes = {("1st", "03_corner"): np.array([[500.0, 100, 540, 200], [600, 120, 640, 220]])}
-    doc = pilot_runs.pilot_report_doc(
+    doc = pilot_reporting.pilot_report_doc(
         "Report", "Match x", "note", table, analyses, after,
         {("1st", "03_corner"): frame}, boxes, tmp_path, 40,
     )  # fmt: skip
@@ -253,7 +253,7 @@ def test_report_doc_lists_the_stills_it_saved(tmp_path) -> None:
 
 
 def test_the_still_frames_the_attacked_end_only() -> None:
-    from bfcv import pilot_runs
+    from bfcv.pilot.report import attacked_end_boxes
 
     players = pd.DataFrame(
         {
@@ -263,9 +263,9 @@ def test_the_still_frames_the_attacked_end_only() -> None:
             "y2_px": 10.0,
         }
     )  # fmt: skip
-    boxes = pilot_runs.attacked_end_boxes(players, "right")
+    boxes = attacked_end_boxes(players, "right")
     assert sorted(boxes[:, 0]) == [10.0, 20.0, 30.0]  # not the midfielder, not the referee
-    few = pilot_runs.attacked_end_boxes(players, "left")  # nobody near the left goal: all players
+    few = attacked_end_boxes(players, "left")  # nobody near the left goal: all players
     assert len(few) == 4
 
 
@@ -307,3 +307,80 @@ def test_content_keys_change_with_any_input() -> None:
     assert len(content_key(a)) == 16
     assert content_key(a) != content_key(a | {"frames": [1, 3, 5]})
     assert content_key(a) != content_key(a | {"tiles": {"tile_px": 1080, "overlap": 0.2}})
+
+
+# W3: the integrated control model in the report ----------------------------------------
+
+
+def _objects(rows: list[tuple[str, str, float, float]]) -> pd.DataFrame:
+    return pd.DataFrame(rows, columns=["side", "role", "x_m", "y_m"])
+
+
+def test_a_corner_is_kicked_from_the_flag_its_taker_stands_at() -> None:
+    from bfcv.pilot_report import kick_spot
+
+    taker_far = _objects([(ATTACK, "player", 104.0, 1.0), (DEFENCE, "player", 100.0, 34.0)])
+    assert kick_spot(taker_far, "right", "corner") == (105.0, 0.0)
+    taker_near = _objects([(ATTACK, "player", 1.5, 67.0), (DEFENCE, "player", 5.0, 34.0)])
+    assert kick_spot(taker_near, "left", "corner") == (0.0, 68.0)
+    no_taker = _objects([(ATTACK, "player", 95.0, 30.0), (DEFENCE, "player", 100.0, 34.0)])
+    assert kick_spot(no_taker, "right", "corner") is None  # taker not detected
+    assert kick_spot(taker_far, "right", "free_kick") is None  # spot unknown
+    keeper = _objects([(ATTACK, "goalkeeper", 104.0, 1.0)])
+    assert kick_spot(keeper, "right", "corner") is None
+
+
+def test_tracked_players_get_velocities_and_slow_ones_stand() -> None:
+    from bfcv.pilot_report import PlayerVelocity, with_velocities
+
+    frames = np.arange(1, 26, 2)
+    objects = pd.concat([
+        pd.DataFrame({"frame": frames, "player": 1, "side": ATTACK, "role": "player",
+                      "x_m": 80.0 + 0.2 * (frames - 1), "y_m": 34.0}),  # 5 m/s along x
+        pd.DataFrame({"frame": frames, "player": 2, "side": DEFENCE, "role": "player",
+                      "x_m": 90.0 + 0.02 * (frames - 1), "y_m": 30.0}),  # 0.5 m/s
+    ], ignore_index=True)  # fmt: skip
+    v = PlayerVelocity(window_s=0.6, min_samples=3, max_speed_mps=12.0, min_speed_mps=1.0)
+    out = with_velocities(objects, 25.0, v)
+    run = out[out["player"] == 1]
+    np.testing.assert_allclose(run["vx_mps"], 5.0, atol=1e-9)
+    np.testing.assert_allclose(run["vy_mps"], 0.0, atol=1e-9)
+    assert (out.loc[out["player"] == 2, ["vx_mps", "vy_mps"]] == 0.0).all().all()
+    assert with_velocities(objects.iloc[:0], 25.0, v).empty
+
+
+def test_a_frame_with_a_side_untracked_gets_no_control_and_a_kick_without_one_fails() -> None:
+    from bfcv.pilot_report import AfterKickConfig, after_kick
+    from bfcv.pitch_control import EmptyTeamError
+
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
+    cfg = AfterKickConfig.from_dict(raw["pilot_report"]["after_kick"])
+    frames = np.arange(1, 51, 2)
+    tracks = pd.concat([
+        pd.DataFrame({"frame": frames, "player": 1, "x_m": 95.0, "y_m": 34.0}),
+        pd.DataFrame({"frame": frames[:10], "player": 2, "x_m": 99.0, "y_m": 30.0}),
+    ])  # fmt: skip
+    from bfcv.pilot_report import window_objects
+
+    objects = window_objects(tracks, {1: (0, False), 2: (1, False)}, "A")
+    ak = after_kick(objects, "right", 1, 25.0, PC, cfg, 0.5, (0.5, 0.8), 2.0, 1.0)
+    c = ak.curve.set_index("frame")["box_control"]
+    assert c.loc[frames[:10]].notna().all() and c.loc[frames[10:]].isna().all()
+    assert all(t <= frames[9] / 25.0 for t, _ in ak.snapshots)  # snapshots on frames with both
+    alone = kick_objects(drop_duplicates(_labelled(), 0.5), "A")
+    with pytest.raises(EmptyTeamError):
+        analyse_kick(alone[alone["side"] == ATTACK], "right", PC, 0.5, (0.5, 0.8), 2.0)
+
+
+def test_the_after_kick_velocity_section_is_read_and_checked() -> None:
+    from bfcv.pilot_report import AfterKickConfig
+
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
+    ak = dict(raw["pilot_report"]["after_kick"])
+    ak.pop("velocity", None)
+    assert AfterKickConfig.from_dict(ak).velocity is None
+    ak["velocity"] = {"window_s": 0.6, "min_samples": 3, "max_speed_mps": 12, "min_speed_mps": 1}
+    assert AfterKickConfig.from_dict(ak).velocity.config(25.0).half_window_frames == 8
+    ak["velocity"] = {"window_s": 0.6, "min_samples": 3, "max_speed_mps": 12, "speed": 1}
+    with pytest.raises(ValueError, match="unknown keys"):
+        AfterKickConfig.from_dict(ak)

@@ -1010,8 +1010,8 @@ def test_step_8c_refuses_a_model_other_than_the_pinned_one(
 ) -> None:
     import torch
 
-    from bfcv import pilot_runs
     from bfcv import team_feature as tf
+    from bfcv.pilot.models import keeper_feature_model
     from bfcv.soccertrack_positions import KeeperFeature
 
     (tmp_path / "configs").mkdir()
@@ -1026,8 +1026,8 @@ def test_step_8c_refuses_a_model_other_than_the_pinned_one(
     sha = tf.sha256_file(weights)
     (tmp_path / tf_cfg.card).write_text(json.dumps({"sha256": sha, "tau": 0.16}))
     good = KeeperFeature(Path("configs") / name, sha, 0.16, (35.0, 70.0), True)
-    assert pilot_runs.keeper_feature_model(good, "cpu", tmp_path)[0].name == "st2_team_feature_b"
+    assert keeper_feature_model(good, "cpu", tmp_path)[0].name == "st2_team_feature_b"
     with pytest.raises(ValueError, match="sha256"):
-        pilot_runs.keeper_feature_model(replace(good, sha256="0" * 64), "cpu", tmp_path)
+        keeper_feature_model(replace(good, sha256="0" * 64), "cpu", tmp_path)
     with pytest.raises(ValueError, match="tau"):
-        pilot_runs.keeper_feature_model(replace(good, tau=0.2), "cpu", tmp_path)
+        keeper_feature_model(replace(good, tau=0.2), "cpu", tmp_path)

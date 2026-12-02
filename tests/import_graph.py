@@ -33,6 +33,13 @@ RESEARCH_PACKAGES = ("ultralytics", "thop", "lap", "rtmlib", "onnxruntime", "med
 PRODUCT_ROOTS = (
     "bfcv.cli",
     "bfcv.pilot_runs",
+    "bfcv.pilot",
+    "bfcv.pilot.after_kick",
+    "bfcv.pilot.camera",
+    "bfcv.pilot.evaluation",
+    "bfcv.pilot.models",
+    "bfcv.pilot.prelabels",
+    "bfcv.pilot.report",
     "bfcv.pilot_report",
     "bfcv.player_detector",
     "bfcv.workspace",

@@ -29,7 +29,7 @@ from scipy.interpolate import RBFInterpolator
 from scipy.optimize import linear_sum_assignment
 
 from bfcv.interfaces import Image, TeamLabels, Tracks
-from bfcv.pitch_control import PitchControlConfig, PitchGrid, control_surface
+from bfcv.pitch_control import EmptyTeamError, PitchControlConfig, PitchGrid, surface
 from bfcv.soccertrack import Half
 from bfcv.team import HsvCrop, HsvKMeansConfig, KMeansParams, jersey_hsv, thesis_xywh
 from bfcv.tiling import TileConfig
@@ -516,7 +516,9 @@ def pitch_control_rows(
 ) -> pd.DataFrame:
     """Per frame, the control of side ``left`` from the detections against the one from
     the GSR players: ``half, frame, mae_grid, mae_box_left, mae_box_right, share_diff``
-    (absolute differences; the share is the mean control over the grid).
+    (absolute differences; the share is the mean control over the grid) and
+    ``empty_team``. A frame where the detections leave a side empty is flagged there and
+    its differences are NaN (W3: it was scored as an even 0.5 before).
 
     Args:
         feet: one arm's detections with ``x_m``, ``y_m`` and ``team``; players only.
@@ -528,7 +530,7 @@ def pitch_control_rows(
     ]
     feet_by = {k: f for k, f in feet.groupby(["half", "frame"])}
     for (half, frame), g in gsr.groupby(["half", "frame"]):
-        ref = control_surface(
+        ref = surface(
             g.loc[g["side"] == SIDES[0], ["x_m", "y_m"]].to_numpy(float),
             g.loc[g["side"] == SIDES[1], ["x_m", "y_m"]].to_numpy(float),
             grid,
@@ -537,7 +539,11 @@ def pitch_control_rows(
         f = feet_by.get((half, frame), pd.DataFrame(columns=["x_m", "y_m", "team"]))
         side = np.array([names.get((str(half), int(t))) for t in f["team"]], dtype=object)
         xy = f[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
-        own = control_surface(xy[side == SIDES[0]], xy[side == SIDES[1]], grid, cfg)
+        try:
+            own = surface(xy[side == SIDES[0]], xy[side == SIDES[1]], grid, cfg)
+        except EmptyTeamError:
+            rows.append((half, int(frame), np.nan, np.nan, np.nan, np.nan, True))
+            continue
         diff = np.abs(own - ref)
         rows.append(
             (
@@ -547,11 +553,14 @@ def pitch_control_rows(
                 float(diff[grid.box_left].mean()),
                 float(diff[grid.box_right].mean()),
                 float(abs(own.mean() - ref.mean())),
+                False,
             )
         )
     return pd.DataFrame(
-        rows, columns=["half", "frame", "mae_grid", "mae_box_left", "mae_box_right", "share_diff"]
-    )
+        rows,
+        columns=["half", "frame", "mae_grid", "mae_box_left", "mae_box_right", "share_diff",
+                 "empty_team"],
+    )  # fmt: skip
 
 
 def team_score_rows(
@@ -573,6 +582,10 @@ def team_score_rows(
                         "value": float(frames[column].quantile(q)),
                     }
                 )
+        if "empty_team" in frames.columns:
+            rows.append({"check": "pitch_control", "variant": arm,
+                         "metric": "pc_frames_empty_team",
+                         "value": float(frames["empty_team"].sum())})  # fmt: skip
     return rows
 
 

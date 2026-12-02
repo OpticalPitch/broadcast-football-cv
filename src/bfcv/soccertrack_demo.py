@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from bfcv.interfaces import Image
-from bfcv.pitch_control import PitchControlConfig, PitchGrid, control_surface
+from bfcv.pitch_control import PitchControlConfig, PitchGrid, surface
 from bfcv.soccertrack_calibration import to_video
 from bfcv.soccertrack_positions import CENTRE_M, PITCH_M, SIDES, FisheyeCalibration
 
@@ -562,12 +562,31 @@ def kick_shape(
 
 
 def frame_surface(
-    frame_objects: pd.DataFrame, team: str, grid: PitchGrid, cfg: PitchControlConfig
+    frame_objects: pd.DataFrame,
+    team: str,
+    grid: PitchGrid,
+    cfg: PitchControlConfig,
+    ball_xy: tuple[float, float] | None = None,
+    elapsed_s: float = 0.0,
 ) -> np.ndarray:
-    """(ny, nx) control of ``team`` against the other side on one frame."""
+    """(ny, nx) control of ``team`` against the other side on one frame, by ``cfg.model``
+    (``pitch_control.surface``). The integrated model reads the rows' ``vx_mps, vy_mps``
+    where the table has them (missing values as at rest) and the ball kicked from
+    ``ball_xy`` ``elapsed_s`` ago.
+
+    Raises:
+        EmptyTeamError: if either side has no row.
+    """
     xy = frame_objects[["x_m", "y_m"]].to_numpy(float).reshape(-1, 2)
     side = frame_objects["side"].to_numpy()
-    return control_surface(xy[side == team], xy[(side != team) & np.isin(side, SIDES)], grid, cfg)
+    att, dfd = side == team, (side != team) & np.isin(side, SIDES)
+    v = None
+    if {"vx_mps", "vy_mps"} <= set(frame_objects.columns):
+        v = np.nan_to_num(frame_objects[["vx_mps", "vy_mps"]].to_numpy(float).reshape(-1, 2))
+    return surface(
+        xy[att], xy[dfd], grid, cfg,
+        None if v is None else v[att], None if v is None else v[dfd], ball_xy, elapsed_s,
+    )  # fmt: skip
 
 
 def game_time(frame: int, fps: float) -> str:

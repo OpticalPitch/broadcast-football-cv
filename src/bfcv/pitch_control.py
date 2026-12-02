@@ -9,6 +9,20 @@ Ported in Step 0, cut point 4, from the pitch control section of the thesis
 including the attack direction taken from the ball half, which drives the known
 ``pc_in_box`` sign inversion (fixed later in A1, measured through eval).
 ``attack_team: clip`` (A2) departs from the thesis per-frame attacking team.
+
+W3 (audit 2026-12-02): the thesis model (``model: logistic``, ``control_surface``) is a
+smoothed Voronoi. With players at rest and only the difference of the two teams' fastest
+times, the reaction time cancels and ``max_speed`` and ``sigma`` act as one length
+scale. ``model: integrated`` (``space_control``) is Spearman's (2018) model, own code
+from the paper: each player keeps their velocity through the reaction time and then
+runs at ``max_speed``; the ball needs ``distance / ball_speed_mps`` from the kick spot
+to a point, and control there only starts once it has arrived; then every player who
+could be there takes the ball at rate ``lambda_per_s`` times the chance they have
+arrived (a logistic of spread ``sigma`` around their time), until it is controlled.
+There the reaction time, the speed and ``sigma`` each count, and a point two attackers
+can reach is the attack's more than a point one can. An empty team is an error
+(``EmptyTeamError``) in both models' product entry point ``surface``; the thesis
+function keeps its 0.5.
 """
 
 from __future__ import annotations
@@ -33,6 +47,19 @@ BOX_Y_HI_M = 54.16
 # How the attacking team is chosen: per frame (thesis) or once per clip by vote.
 ATTACK_TEAM_MODES = ("frame", "clip")
 ATTACK_FALLBACKS = ("frame", "farther_from_goal")
+MODELS = ("logistic", "integrated")
+CONFIG_KEYS = frozenset(
+    {"track", "grid_nx", "grid_ny", "max_speed", "reaction_time", "sigma", "attack_team",
+     "attack_gate_m", "attack_fallback", "model", "lambda_per_s", "ball_speed_mps"}
+)  # fmt: skip
+# The integrated model's time step and horizon, and the uncontrolled share it stops at.
+INTEGRATION_DT_S = 0.04
+INTEGRATION_MAX_S = 10.0
+INTEGRATION_TOL = 0.01
+
+
+class EmptyTeamError(ValueError):
+    """Control asked for with no player on one side (for instance after a team error)."""
 
 
 @dataclass(frozen=True)
@@ -45,8 +72,10 @@ class PitchControlConfig:
         grid_nx: grid cells along the pitch length (x).
         grid_ny: grid cells along the pitch width (y).
         max_speed: player speed in m/s, the same for everyone.
-        reaction_time: seconds before a player starts moving.
-        sigma: seconds, spread of the logistic over the time-to-intercept difference.
+        reaction_time: seconds before a player changes course: at rest in ``logistic``
+            it cancels; in ``integrated`` a player keeps their velocity through it.
+        sigma: seconds, spread of the logistic over the time-to-intercept difference
+            (``logistic``) or of a player's arrival time (``integrated``).
         attack_team: ``"frame"``, the team of the player nearest the ball attacks
             in each frame (thesis); or ``"clip"``, one attacking team per clip by
             vote (``clip_attacking_team``), the per-frame rule only as fallback.
@@ -55,6 +84,11 @@ class PitchControlConfig:
         attack_fallback: what decides when the clip's vote has no winner: ``"frame"``,
             the per-frame rule; or ``"farther_from_goal"``, one team per clip by
             ``clip_attacking_team_by_depth``. Only with ``attack_team: clip``.
+        model: ``logistic`` (the thesis model, the default) or ``integrated`` (W3,
+            Spearman 2018 with velocities and the ball's flight; ``space_control``).
+        lambda_per_s: ``integrated``: rate at which a player who has arrived takes the
+            ball, per second (4.3 in Spearman 2018).
+        ball_speed_mps: ``integrated``: mean ball speed from the kick spot to a point.
     """
 
     track: str
@@ -66,8 +100,17 @@ class PitchControlConfig:
     attack_team: str = "frame"
     attack_gate_m: float | None = None
     attack_fallback: str = "frame"
+    model: str = "logistic"
+    lambda_per_s: float = 4.3
+    ball_speed_mps: float = 15.0
 
     def __post_init__(self) -> None:
+        if self.model not in MODELS:
+            raise ValueError(f"model must be one of {MODELS}: {self.model!r}")
+        if not (self.max_speed > 0 and self.sigma > 0 and self.reaction_time >= 0):
+            raise ValueError("max_speed and sigma over 0, reaction_time at least 0")
+        if not (self.lambda_per_s > 0 and self.ball_speed_mps > 0):
+            raise ValueError("lambda_per_s and ball_speed_mps over 0")
         if self.attack_team not in ATTACK_TEAM_MODES:
             raise ValueError(
                 f"attack_team must be one of {ATTACK_TEAM_MODES}: {self.attack_team!r}"
@@ -83,6 +126,8 @@ class PitchControlConfig:
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> PitchControlConfig:
+        if unknown := sorted(set(d) - CONFIG_KEYS):
+            raise ValueError(f"pitch_control: unknown keys {unknown}")
         gate = d.get("attack_gate_m")
         return cls(
             track=str(d["track"]),
@@ -94,6 +139,9 @@ class PitchControlConfig:
             attack_team=str(d["attack_team"]),
             attack_gate_m=None if gate is None else float(gate),
             attack_fallback=str(d.get("attack_fallback", "frame")),
+            model=str(d.get("model", "logistic")),
+            lambda_per_s=float(d.get("lambda_per_s", 4.3)),
+            ball_speed_mps=float(d.get("ball_speed_mps", 15.0)),
         )
 
 
@@ -156,8 +204,9 @@ def control_surface(
 ) -> NDArray[np.float64]:
     """(ny, nx) attacking control probability in [0, 1] per grid point.
 
-    Logistic of the difference between each team's fastest time-to-intercept.
-    0.5 everywhere if either team is empty.
+    Logistic of the difference between each team's fastest time-to-intercept (the
+    thesis model, kept bit for bit). 0.5 everywhere if either team is empty; the
+    product calls ``surface``, which refuses that.
 
     Args:
         att_xy: (A, 2) attacking player positions in pitch metres.
@@ -173,6 +222,131 @@ def control_surface(
     tti_def = time_to_intercept(def_xy, grid.points, cfg).min(axis=0)
     exponent = np.clip(k * (tti_att - tti_def), -500, 500)
     return (1.0 / (1.0 + np.exp(exponent))).reshape(ny, nx)
+
+
+def time_to_reach(
+    player_xy: NDArray[np.float64],
+    velocity: NDArray[np.float64] | None,
+    target_xy: NDArray[np.float64],
+    cfg: PitchControlConfig,
+) -> NDArray[np.float64]:
+    """(P, G) seconds for each of P players to reach each of G targets: they keep their
+    velocity for ``reaction_time``, then run straight at ``max_speed`` (Spearman 2018).
+
+    Args:
+        player_xy: (P, 2) positions in pitch metres.
+        velocity: (P, 2) m/s, or None for players at rest.
+        target_xy: (G, 2) targets in pitch metres.
+    """
+    start = np.asarray(player_xy, dtype=np.float64).reshape(-1, 2)
+    if velocity is not None:
+        start = start + np.asarray(velocity, dtype=np.float64).reshape(-1, 2) * cfg.reaction_time
+    return cfg.reaction_time + cdist(start, target_xy) / cfg.max_speed
+
+
+def ball_arrival(
+    targets: NDArray[np.float64],
+    ball_xy: tuple[float, float] | None,
+    cfg: PitchControlConfig,
+    elapsed_s: float = 0.0,
+) -> NDArray[np.float64]:
+    """(G,) seconds until a ball played from ``ball_xy`` reaches each target, ``elapsed_s``
+    after the kick (never below 0); 0 everywhere without a ball (players race only)."""
+    if ball_xy is None:
+        return np.zeros(len(targets))
+    flight = np.linalg.norm(targets - np.asarray(ball_xy, dtype=np.float64), axis=1)
+    return np.maximum(flight / cfg.ball_speed_mps - elapsed_s, 0.0)
+
+
+def space_control(
+    att_xy: NDArray[np.float64],
+    def_xy: NDArray[np.float64],
+    grid: PitchGrid,
+    cfg: PitchControlConfig,
+    att_v: NDArray[np.float64] | None = None,
+    def_v: NDArray[np.float64] | None = None,
+    ball_xy: tuple[float, float] | None = None,
+    elapsed_s: float = 0.0,
+) -> NDArray[np.float64]:
+    """(ny, nx) attacking control in [0, 1] by Spearman's (2018) integrated model.
+
+    At each grid point, from the time the ball arrives (``ball_arrival``), the ball is
+    still free with probability ``R``; each player takes it at rate ``lambda_per_s``
+    times the chance they have arrived, ``1 / (1 + exp(-pi / (sqrt 3 sigma) (t - T)))``
+    with ``T`` their ``time_to_reach``. With the rates held over a step of
+    ``INTEGRATION_DT_S``, ``R`` falls by ``exp(-dt * (a + d))`` and the two teams take
+    the fallen share as ``a`` to ``d`` (the exact solution of the step, so it cannot
+    overshoot), until ``R`` is under ``INTEGRATION_TOL`` everywhere or after
+    ``INTEGRATION_MAX_S``. The result is the attack's share of what was taken.
+
+    Args:
+        att_xy, def_xy: (A, 2) and (D, 2) positions in pitch metres.
+        grid: grid points.
+        cfg: model settings (``model`` is not read here).
+        att_v, def_v: (A, 2) and (D, 2) velocities in m/s, or None for players at rest.
+        ball_xy: where the ball is kicked from, or None (no flight time).
+        elapsed_s: seconds since the kick (the flight left to each point is shorter).
+
+    Raises:
+        EmptyTeamError: if either team has no player.
+    """
+    if len(att_xy) == 0 or len(def_xy) == 0:
+        raise EmptyTeamError(f"control with {len(att_xy)} attackers and {len(def_xy)} defenders")
+    ny, nx = grid.xx.shape
+    t_att = time_to_reach(att_xy, att_v, grid.points, cfg)
+    t_def = time_to_reach(def_xy, def_v, grid.points, cfg)
+    t_ball = ball_arrival(grid.points, ball_xy, cfg, elapsed_s)
+    k = np.pi / (np.sqrt(3.0) * cfg.sigma)
+    taken_att = np.zeros(len(t_ball))
+    taken_def = np.zeros(len(t_ball))
+    free = np.ones(len(t_ball))
+    dt = INTEGRATION_DT_S
+    for step in range(int(round(INTEGRATION_MAX_S / dt))):
+        t = t_ball + (step + 0.5) * dt  # mid-step
+        rate_att = cfg.lambda_per_s * _arrived(k * (t[None, :] - t_att)).sum(axis=0)
+        rate_def = cfg.lambda_per_s * _arrived(k * (t[None, :] - t_def)).sum(axis=0)
+        rate = rate_att + rate_def
+        taken = free * -np.expm1(-dt * rate)
+        share = np.divide(rate_att, rate, out=np.full_like(rate, 0.5), where=rate > 0)
+        taken_att += taken * share
+        taken_def += taken * (1 - share)
+        free -= taken
+        if free.max() < INTEGRATION_TOL:
+            break
+    total = taken_att + taken_def
+    control = np.divide(taken_att, total, out=np.full_like(total, 0.5), where=total > 0)
+    return control.reshape(ny, nx)
+
+
+def _arrived(z: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The logistic ``1 / (1 + exp(-z))``, without overflow."""
+    return 0.5 * (1.0 + np.tanh(0.5 * z))
+
+
+def surface(
+    att_xy: NDArray[np.float64],
+    def_xy: NDArray[np.float64],
+    grid: PitchGrid,
+    cfg: PitchControlConfig,
+    att_v: NDArray[np.float64] | None = None,
+    def_v: NDArray[np.float64] | None = None,
+    ball_xy: tuple[float, float] | None = None,
+    elapsed_s: float = 0.0,
+) -> NDArray[np.float64]:
+    """(ny, nx) attacking control by ``cfg.model``: the product's entry point.
+
+    ``logistic`` is the thesis ``control_surface`` and reads neither velocities nor the
+    ball; ``integrated`` is ``space_control``.
+
+    Raises:
+        EmptyTeamError: if either team has no player (``control_surface`` alone would
+            give 0.5 everywhere, which reads as an even contest).
+    """
+    if len(att_xy) == 0 or len(def_xy) == 0:
+        raise EmptyTeamError(f"control with {len(att_xy)} attackers and {len(def_xy)} defenders")
+    if cfg.model == "integrated":
+        return space_control(att_xy, def_xy, grid, cfg, att_v, def_v, ball_xy, elapsed_s)
+    return control_surface(att_xy, def_xy, grid, cfg)
 
 
 def split_attack_defend(

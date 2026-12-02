@@ -38,7 +38,7 @@ from bfcv.interfaces import Image
 from bfcv.pitch import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.player_detector import PlayerDetectorConfig
-from bfcv.soccertrack_calibration import Refit
+from bfcv.soccertrack_calibration import DriftCheck, MarkCheck, Refit
 from bfcv.soccertrack_demo import BallCorners, CornerSource
 from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters
 from bfcv.team import HsvKMeansConfig
@@ -123,7 +123,11 @@ class MarksCalibration:
         start_intrinsics, start_homography: a calibration of a camera of the same kind to
             start from, relative to ``VIDEO_LOCAL_DIR``.
         smoothing: the spline on the residuals.
-        refit: the least-squares settings.
+        refit: the least-squares settings, with W4's prior toward the start camera.
+        check: W4: the fit is refused when its marks, each held out, land too far off;
+            None: not checked.
+        drift: W4: how each set piece's frame is checked for a camera that moved since
+            the marks were clicked; None: not checked.
     """
 
     clicks: Path
@@ -131,15 +135,24 @@ class MarksCalibration:
     start_homography: str
     smoothing: float
     refit: Refit
+    check: MarkCheck | None = None
+    drift: DriftCheck | None = None
+
+    KEYS = frozenset({"clicks", "start_intrinsics", "start_homography", "smoothing", "refit",
+                      "check", "drift"})  # fmt: skip
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> MarksCalibration:
+        if unknown := sorted(set(d) - cls.KEYS):
+            raise ValueError(f"team_review.calibration.marks: unknown keys {unknown}")
         return cls(
             clicks=Path(d["clicks"]),
             start_intrinsics=str(d["start_intrinsics"]),
             start_homography=str(d["start_homography"]),
             smoothing=float(d["smoothing"]),
             refit=Refit.from_dict(d["refit"]),
+            check=None if d.get("check") is None else MarkCheck.from_dict(d["check"]),
+            drift=None if d.get("drift") is None else DriftCheck.from_dict(d["drift"]),
         )
 
 

@@ -68,16 +68,53 @@ def _unpack(x: np.ndarray, base: FisheyeCalibration) -> FisheyeCalibration:
 
 
 @dataclass(frozen=True)
+class Prior:
+    """W4: a Gaussian prior that holds ``refit`` near the camera it starts from. With about
+    19 marks the 16 parameters are partly degenerate (the focal lengths trade against
+    the homography's scale, the distortion against both), and an unheld fit runs off
+    to a camera that fits the marks but not the pitch between and beyond them.
+
+    Attributes:
+        focal_rel: sigma of ``fx`` and ``fy`` as a share of the start's.
+        principal_px: sigma of ``cx`` and ``cy`` in pixels.
+        distortion: sigma of ``k1`` to ``k4``.
+    """
+
+    focal_rel: float
+    principal_px: float
+    distortion: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> Prior:
+        if unknown := sorted(set(d) - {"focal_rel", "principal_px", "distortion"}):
+            raise ValueError(f"refit.prior: unknown keys {unknown}")
+        cfg = cls(float(d["focal_rel"]), float(d["principal_px"]), float(d["distortion"]))
+        if not (cfg.focal_rel > 0 and cfg.principal_px > 0 and cfg.distortion > 0):
+            raise ValueError("refit.prior: every sigma over 0")
+        return cfg
+
+    def sigmas(self, base: FisheyeCalibration) -> np.ndarray:
+        """(8,) sigma of ``fx, fy, cx, cy, k1..k4`` (the first eight of ``_pack``)."""
+        f = np.array([base.camera[0, 0], base.camera[1, 1]]) * self.focal_rel
+        return np.concatenate([f, [self.principal_px] * 2, [self.distortion] * 4])
+
+
+@dataclass(frozen=True)
 class Refit:
-    """How ``refit`` is fitted: ``scipy.optimize.least_squares`` settings."""
+    """How ``refit`` is fitted: ``scipy.optimize.least_squares`` settings, and the prior
+    toward the start camera (None: none, the fit before W4)."""
 
     loss: str
     f_scale_px: float
     max_nfev: int
+    prior: Prior | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Refit:
-        return cls(str(d["loss"]), float(d["f_scale_px"]), int(d["max_nfev"]))
+        if unknown := sorted(set(d) - {"loss", "f_scale_px", "max_nfev", "prior"}):
+            raise ValueError(f"refit: unknown keys {unknown}")
+        prior = None if d.get("prior") is None else Prior.from_dict(d["prior"])
+        return cls(str(d["loss"]), float(d["f_scale_px"]), int(d["max_nfev"]), prior)
 
 
 def refit(
@@ -86,17 +123,26 @@ def refit(
     """``K``, ``D`` and the homography fitted together on keypoints, from ``base``.
 
     Minimises the (n, 2) reprojection residuals in video pixels; ``Knew`` stays ``base``'s.
-    The skew of ``K`` is 0. Raises if the fit does not converge.
+    The skew of ``K`` is 0. With ``settings.prior`` the camera's eight parameters are
+    held toward ``base``'s: each adds ``(x - x0) / sigma`` residual, scaled by
+    ``f_scale_px`` so that one sigma off costs as much as a mark ``f_scale_px`` pixels off
+    (a Gaussian prior with pixel noise ``f_scale_px``; the robust loss applies to it as
+    to the marks). Raises if the fit does not converge.
     """
     pitch = np.asarray(pitch, dtype=np.float64)
     px = np.asarray(px, dtype=np.float64)
+    x0 = _pack(base)
+    held = None if settings.prior is None else settings.prior.sigmas(base)
 
     def residual(x: np.ndarray) -> np.ndarray:
-        return (to_video(_unpack(x, base), pitch) - px).reshape(-1)
+        r = (to_video(_unpack(x, base), pitch) - px).reshape(-1)
+        if held is None:
+            return r
+        return np.concatenate([r, (x[:8] - x0[:8]) / held * settings.f_scale_px])
 
     result = least_squares(
         residual,
-        _pack(base),
+        x0,
         loss=settings.loss,
         f_scale=settings.f_scale_px,
         x_scale="jac",
@@ -469,6 +515,157 @@ def marks_fit(
     ``refit`` from ``start``, then the spline on its residuals."""
     fitted = refit(start, pitch, px, settings)
     return keypoint_corrected(fitted.to_pitch, pitch, px, smoothing).to_pitch
+
+
+@dataclass(frozen=True)
+class MarkCheck:
+    """W4: a calibration fitted on clicked marks is refused when the marks, each held out
+    in turn (``leave_one_out`` of ``marks_fit``), land too far from where they are.
+
+    Attributes:
+        median_m: refused when the median held-out error is above this.
+        max_m: refused when any mark's held-out error is above this.
+    """
+
+    median_m: float
+    max_m: float
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> MarkCheck:
+        if unknown := sorted(set(d) - {"median_m", "max_m"}):
+            raise ValueError(f"calibration.marks.check: unknown keys {unknown}")
+        cfg = cls(float(d["median_m"]), float(d["max_m"]))
+        if not 0 < cfg.median_m <= cfg.max_m:
+            raise ValueError("calibration.marks.check: 0 < median_m <= max_m")
+        return cfg
+
+
+class CalibrationRefused(ValueError):
+    """The held-out marks of a calibration are over its ``MarkCheck``."""
+
+
+def mark_check_rows(
+    means: pd.DataFrame,
+    start: FisheyeCalibration,
+    settings: Refit,
+    smoothing: float,
+    fit: Callable[..., ToPitch] | None = None,
+) -> pd.DataFrame:
+    """Per clicked mark (``mark_means`` rows): ``mark, group, x_m, y_m, loo_m``, its
+    distance in metres from where ``marks_fit`` on the other marks puts its pixel."""
+    fit = fit or marks_fit
+    pitch = means[["x_m", "y_m"]].to_numpy(float)
+    px = means[["x_px", "y_px"]].to_numpy(float)
+    loo = leave_one_out(lambda p, q: fit(start, p, q, settings, smoothing), pitch, px)
+    return pd.DataFrame({"mark": means["mark"].to_numpy(), "group": mark_groups(pitch),
+                         "x_m": pitch[:, 0], "y_m": pitch[:, 1], "loo_m": loo})  # fmt: skip
+
+
+def check_marks(rows: pd.DataFrame, check: MarkCheck) -> None:
+    """Raise ``CalibrationRefused`` if ``mark_check_rows`` are over ``check``."""
+    median, worst = float(rows["loo_m"].median()), rows.loc[rows["loo_m"].idxmax()]
+    if median > check.median_m or float(worst["loo_m"]) > check.max_m:
+        raise CalibrationRefused(
+            f"calibration refused: marks held out land {median:.2f} m off in the median "
+            f"(at most {check.median_m}) and {worst['loo_m']:.2f} m at {worst['mark']} (at "
+            f"most {check.max_m}); click the marks again or add marks near the worst one"
+        )
+
+
+@dataclass(frozen=True)
+class DriftCheck:
+    """W4: whether the camera moved between the frame its marks were clicked on and a set
+    piece. Each mark's surroundings in the reference frame are looked for near the same
+    place in the set piece's frame; how far the marks moved, taken onto the pitch, is
+    the drift.
+
+    Attributes:
+        reference_video: the video the marks were clicked on, relative to the match
+            folder; the clicks' ``frame`` is the reference frame.
+        patch_px: half side of the square around a mark that is looked for.
+        search_px: how far from its place a mark is looked for.
+        min_score: normalised correlation from which a mark counts as found (a player on
+            the mark hides it).
+        min_marks: fewer marks found leave the drift unknown.
+        max_m: a set piece whose marks moved more than this (median, on the pitch) is
+            flagged.
+    """
+
+    reference_video: str
+    patch_px: int = 24
+    search_px: int = 24
+    min_score: float = 0.6
+    min_marks: int = 4
+    max_m: float = 0.5
+
+    KEYS = frozenset({"reference_video", "patch_px", "search_px", "min_score", "min_marks",
+                      "max_m"})  # fmt: skip
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> DriftCheck:
+        if unknown := sorted(set(d) - cls.KEYS):
+            raise ValueError(f"calibration.marks.drift: unknown keys {unknown}")
+        cfg = cls(
+            reference_video=str(d["reference_video"]),
+            patch_px=int(d.get("patch_px", 24)),
+            search_px=int(d.get("search_px", 24)),
+            min_score=float(d.get("min_score", 0.6)),
+            min_marks=int(d.get("min_marks", 4)),
+            max_m=float(d.get("max_m", 0.5)),
+        )
+        if cfg.patch_px < 4 or cfg.search_px < 1 or cfg.min_marks < 1 or cfg.max_m <= 0:
+            raise ValueError("calibration.marks.drift: patch_px >= 4, search_px >= 1, "
+                             "min_marks >= 1, max_m > 0")  # fmt: skip
+        if not -1 < cfg.min_score <= 1:
+            raise ValueError("calibration.marks.drift.min_score: in (-1, 1]")
+        return cfg
+
+
+def mark_shifts(
+    reference: np.ndarray, frame: np.ndarray, marks_px: np.ndarray, patch_px: int, search_px: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """(n, 2) pixel shift of each mark from ``reference`` to ``frame`` (BGR or grey, the
+    same size) and (n,) its normalised correlation; a mark too near the image edge for
+    its patch and search gets NaN."""
+
+    def grey(img: np.ndarray) -> np.ndarray:
+        return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+
+    ref, cur = grey(reference), grey(frame)
+    h, w = ref.shape
+    shift = np.full((len(marks_px), 2), np.nan)
+    score = np.full(len(marks_px), np.nan)
+    reach = patch_px + search_px
+    for i, (x, y) in enumerate(np.rint(np.asarray(marks_px, dtype=float)).astype(int)):
+        if not (reach <= x < w - reach and reach <= y < h - reach):
+            continue
+        tpl = ref[y - patch_px : y + patch_px + 1, x - patch_px : x + patch_px + 1]
+        area = cur[y - reach : y + reach + 1, x - reach : x + reach + 1]
+        if float(tpl.std()) < 1e-6:
+            continue  # a flat patch has no correlation
+        res = cv2.matchTemplate(area, tpl, cv2.TM_CCOEFF_NORMED)
+        _, best, _, (bx, by) = cv2.minMaxLoc(res)
+        shift[i] = (bx - search_px, by - search_px)
+        score[i] = best
+    return shift, score
+
+
+def drift_m(
+    to_pitch: ToPitch,
+    marks_px: np.ndarray,
+    shift: np.ndarray,
+    score: np.ndarray,
+    check: DriftCheck,
+) -> tuple[float, int]:
+    """The median distance on the pitch that the found marks moved (``mark_shifts``) and
+    how many were found; NaN when fewer than ``check.min_marks`` were."""
+    found = np.isfinite(score) & (score >= check.min_score)
+    n = int(found.sum())
+    if n < check.min_marks:
+        return float("nan"), n
+    px = np.asarray(marks_px, dtype=float)[found]
+    moved = np.linalg.norm(to_pitch(px + shift[found]) - to_pitch(px), axis=1)
+    return float(np.median(moved)), n
 
 
 def mark_means(clicks: pd.DataFrame) -> pd.DataFrame:

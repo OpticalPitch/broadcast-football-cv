@@ -33,7 +33,9 @@ def test_the_inlined_detector_is_t2(path: Path) -> None:
     assert d.player == t2.detector.player
     assert d.tracker == t2.detector.tracker
     assert (d.seed, d.num_threads) == (t2.seed, t2.num_threads)
-    assert review.pitch_control == t2.pitch_control
+    # W3 (2026-12-02): the product scores the integrated control model, T2 the thesis one
+    assert review.pitch_control is not None and review.pitch_control.model == "integrated"
+    assert replace(review.pitch_control, model="logistic") == t2.pitch_control
 
 
 @pytest.mark.parametrize("path", REVIEWS, ids=lambda p: p.stem)

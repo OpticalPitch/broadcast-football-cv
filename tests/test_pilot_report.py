@@ -267,3 +267,43 @@ def test_the_still_frames_the_attacked_end_only() -> None:
     assert sorted(boxes[:, 0]) == [10.0, 20.0, 30.0]  # not the midfielder, not the referee
     few = pilot_runs.attacked_end_boxes(players, "left")  # nobody near the left goal: all players
     assert len(few) == 4
+
+
+def test_tracklets_take_their_team_at_the_kick_before_they_are_linked() -> None:
+    """W5: the teams that keep ``associate`` from joining the two sides."""
+    from bfcv.pilot_report import track_teams
+
+    checked = drop_duplicates(_labelled(), 0.5)
+    kick = checked[["x1_px", "y1_px", "x2_px", "y2_px"]].copy()
+    kick["track_id"] = np.arange(10, 10 + len(kick))
+    teams = track_teams(kick, checked, 0.5)
+    assert teams == dict(zip(kick["track_id"], checked["team"], strict=True))
+    assert track_teams(kick.iloc[:0], checked, 0.5) == {}
+    kick["track_id"] = -1  # boxes ByteTrack gave no id
+    assert track_teams(kick, checked, 0.5) == {}
+
+
+def test_tracked_boxes_get_the_kit_feature_of_the_box_they_were_found_as() -> None:
+    from bfcv.pilot_report import box_features
+
+    found = pd.DataFrame({
+        "frame": [1, 1, 2], "x1_px": [0.0, 50.0, 0.0], "y1_px": 0.0, "x2_px": [10.0, 60.0, 10.0],
+        "y2_px": 30.0, "f0": [1.0, 0.0, 0.5], "f1": [0.0, 1.0, 0.5],
+    })  # fmt: skip
+    tracked = pd.DataFrame({
+        "frame": [1, 1, 2, 3], "x1_px": [50.2, 0.0, 5.0, 0.0], "y1_px": 0.0,
+        "x2_px": [60.0, 10.0, 15.0, 10.0], "y2_px": 30.0,
+    })  # fmt: skip
+    got = box_features(tracked, found, ["f0", "f1"])
+    np.testing.assert_allclose(got[:2], [[0.0, 1.0], [1.0, 0.0]])
+    assert np.isnan(got[2:]).all()  # 5 px off on frame 2; no box found on frame 3
+
+
+def test_content_keys_change_with_any_input() -> None:
+    from bfcv.pilot_report import content_key
+
+    a = {"tiles": {"tile_px": 1080, "overlap": 0.12}, "frames": [1, 3], "path": Path("x.mp4")}
+    assert content_key(a) == content_key(dict(reversed(a.items())))  # key order
+    assert len(content_key(a)) == 16
+    assert content_key(a) != content_key(a | {"frames": [1, 3, 5]})
+    assert content_key(a) != content_key(a | {"tiles": {"tile_px": 1080, "overlap": 0.2}})

@@ -39,7 +39,10 @@ pilot_report:
       minimum_iou_threshold: 0.1
       high_conf_det_threshold: 0.6
       prime_first_frame: true
-    association: {max_gap_s: 2.0, max_speed_mps: 7.0, radius_m: 1.5, min_frames: 3}  # B2
+    # B2's linking; W5: one assignment, teams from the kick kept apart, kits weighed
+    # by the review's learned team feature at half the weight of the distance
+    association: {max_gap_s: 2.0, max_speed_mps: 7.0, radius_m: 1.5, min_frames: 3,
+                  appearance_weight: 0.5}
     kinds: [free_kick]  # not corners: tracks lose players in the crowd (log, 132877)
   show_frames: true  # owner 2026-12-01, B8
   source_note: "SoccerTrack v2 match 132877 (Scott et al., CC BY 4.0), university football, one fixed panoramic camera. Positions from our detection and calibration; teams checked by an analyst."

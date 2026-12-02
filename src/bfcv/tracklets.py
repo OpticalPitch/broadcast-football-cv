@@ -10,6 +10,11 @@ in the gap (after the idea of GTATrack, the SoccerTrack Challenge 2025 winner, a
 then puts the linked player on the straight line between the two ends for the frames in
 between.
 
+W5 (audit 2026-12-02): the links were taken greedily by distance alone, and a wrong one
+moved a player to the other team for the rest of the window. They are now one global
+assignment (Hungarian), never join two tracklets whose teams are known and differ, and
+can weigh in how far apart the two tracklets' kits look (``team_feature`` embeddings).
+
 Scored against GSR's tracks on the pitch (``score_rows``): per window and GSR player, how
 many own ids carry it (1.0 is perfect; scorecard S4) and how many of its frames have an
 own position within ``max_match_m`` (coverage, the S2 side).
@@ -26,6 +31,8 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
+from scipy.optimize import linear_sum_assignment
 
 from bfcv.soccertrack_positions import match_frame
 from bfcv.tiling import TileConfig
@@ -50,37 +57,102 @@ class Association:
         radius_m: added to the distance a player can cover, for foot and calibration
             error.
         min_frames: tracklets with fewer boxes are left out (detector noise).
+        appearance_weight: weight of the kit distance in a link's cost, next to the
+            distance relative to the reach (both in [0, 1]); 0 leaves kits out.
     """
 
     max_gap_s: float
     max_speed_mps: float
     radius_m: float
     min_frames: int
+    appearance_weight: float = 0.0
+
+    KEYS = frozenset({"max_gap_s", "max_speed_mps", "radius_m", "min_frames",
+                      "appearance_weight"})  # fmt: skip
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Association:
+        if unknown := sorted(set(d) - cls.KEYS):
+            raise ValueError(f"tracklets.association: unknown keys {unknown}")
         cfg = cls(
             max_gap_s=float(d["max_gap_s"]),
             max_speed_mps=float(d["max_speed_mps"]),
             radius_m=float(d["radius_m"]),
             min_frames=int(d["min_frames"]),
+            appearance_weight=float(d.get("appearance_weight", 0.0)),
         )
         if not (cfg.max_gap_s > 0 and cfg.max_speed_mps > 0 and cfg.radius_m >= 0):
             raise ValueError("tracklets.association: max_gap_s, max_speed_mps over 0")
         if cfg.min_frames < 1:
             raise ValueError("tracklets.association.min_frames: at least 1")
+        if cfg.appearance_weight < 0:
+            raise ValueError("tracklets.association.appearance_weight: at least 0")
         return cfg
 
 
-def associate(tracks: pd.DataFrame, fps: float, cfg: Association) -> dict[int, int]:
+def tracklet_features(tracks: pd.DataFrame, columns: Sequence[str]) -> dict[int, NDArray]:
+    """Per ``track_id``, the unit mean of its rows' kit embeddings (``columns``); rows
+    without one (NaN) are left out, and a tracklet with none gets no entry."""
+    out: dict[int, NDArray] = {}
+    for tid, g in tracks[tracks["track_id"] >= 0].groupby("track_id"):
+        f = g[list(columns)].to_numpy(float)
+        f = f[np.isfinite(f).all(axis=1)]
+        if not len(f):
+            continue
+        m = f.mean(axis=0)
+        norm = float(np.linalg.norm(m))
+        if norm > 0:
+            out[int(tid)] = m / norm
+    return out
+
+
+def _split_conflicts(
+    chain: list[int], teams: Mapping[int, int], cost: Mapping[tuple[int, int], float]
+) -> list[list[int]]:
+    """A chain cut into pieces of one team each: between two tracklets of different known
+    teams, the dearest link between them is cut."""
+    known = [i for i, n in enumerate(chain) if n in teams]
+    for p, q in zip(known, known[1:], strict=False):
+        if teams[chain[p]] != teams[chain[q]]:
+            cut = max(range(p, q), key=lambda i: cost[chain[i], chain[i + 1]])
+            return [*_split_conflicts(chain[: cut + 1], teams, cost),
+                    *_split_conflicts(chain[cut + 1 :], teams, cost)]  # fmt: skip
+    return [chain]
+
+
+def associate(
+    tracks: pd.DataFrame,
+    fps: float,
+    cfg: Association,
+    teams: Mapping[int, int] | None = None,
+    features: Mapping[int, NDArray] | None = None,
+) -> dict[int, int]:
     """``track_id`` to a player id for one window's ``TRACK_COLUMNS`` rows (ids of -1 and
     tracklets under ``min_frames`` left out).
 
-    Every pair (a, b) with b starting after a ends, within ``max_gap_s``, and b's first
-    position within ``max_speed_mps * gap + radius_m`` of a's last is a candidate; they
-    are taken greedily, closest relative to that reach first, each tracklet with at most
-    one successor and one predecessor. A chain of linked tracklets is one player.
+    A pair (a, b) can be linked when b starts after a ends, within ``max_gap_s``, b's first
+    position lies within ``reach = max_speed_mps * gap + radius_m`` of a's last, and their
+    teams are not known to differ. Its cost is ``d / reach`` plus ``appearance_weight``
+    times the kit distance ``(1 - cos) / 2`` of the two tracklets' features (no kit term
+    where either has none). The links are one assignment, each tracklet with at most one
+    successor and one predecessor: as many links as possible, and among those the least
+    total cost (Hungarian). A chain of linked tracklets is one player, its id the first
+    tracklet's; a chain that would join two known teams through tracklets of unknown team
+    is cut at its dearest link between them.
+
+    Args:
+        teams: ``track_id`` -> team, where known (for instance carried from the checked
+            boxes at the kick).
+        features: ``track_id`` -> unit kit embedding (``tracklet_features``); needed when
+            ``cfg.appearance_weight`` is over 0.
+
+    Raises:
+        ValueError: if ``appearance_weight`` is over 0 and no ``features`` are given.
     """
+    if cfg.appearance_weight > 0 and features is None:
+        raise ValueError("associate: appearance_weight over 0 needs the tracklets' features")
+    teams = dict(teams or {})
+    features = dict(features or {})
     t = tracks[tracks["track_id"] >= 0]
     sizes = t.groupby("track_id").size()
     keep = sizes[sizes >= cfg.min_frames].index
@@ -89,38 +161,45 @@ def associate(tracks: pd.DataFrame, fps: float, cfg: Association) -> dict[int, i
         return {}
     first = t.groupby("track_id").first()
     last = t.groupby("track_id").last()
-    ids = list(first.index)
-    candidates = []
-    for a in ids:
-        for b in ids:
-            gap = (first.at[b, "frame"] - last.at[a, "frame"]) / fps
-            if a == b or gap <= 0 or gap > cfg.max_gap_s:
-                continue
-            reach = cfg.max_speed_mps * gap + cfg.radius_m
-            d = float(
-                np.hypot(
-                    first.at[b, "x_m"] - last.at[a, "x_m"], first.at[b, "y_m"] - last.at[a, "y_m"]
-                )
-            )
-            if d <= reach:
-                candidates.append((d / reach, int(a), int(b)))
+    ids = [int(i) for i in first.index]
+    gap = (first["frame"].to_numpy()[None, :] - last["frame"].to_numpy()[:, None]) / fps
+    reach = cfg.max_speed_mps * gap + cfg.radius_m
+    d = np.hypot(
+        first["x_m"].to_numpy()[None, :] - last["x_m"].to_numpy()[:, None],
+        first["y_m"].to_numpy()[None, :] - last["y_m"].to_numpy()[:, None],
+    )
+    team = np.array([teams.get(i, -1) for i in ids])
+    cross = (team[:, None] >= 0) & (team[None, :] >= 0) & (team[:, None] != team[None, :])
+    feasible = (gap > 0) & (gap <= cfg.max_gap_s) & (d <= reach) & ~cross
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cost = np.where(feasible, d / reach, 0.0)
+    if cfg.appearance_weight > 0 and features:
+        dim = len(next(iter(features.values())))
+        f = np.array([features.get(i, np.full(dim, np.nan)) for i in ids], dtype=np.float64)
+        kit = (1 - f @ f.T) / 2
+        cost = cost + cfg.appearance_weight * np.where(np.isfinite(kit), kit, 0.0)
+    # Every feasible link costs at most 1 + appearance_weight; an infeasible one more
+    # than all feasible ones together, so the assignment first links as many as it can.
+    big = (1 + cfg.appearance_weight) * (len(ids) + 1) + 1
+    rows, cols = linear_sum_assignment(np.where(feasible, cost, big))
     successor: dict[int, int] = {}
     predecessor: dict[int, int] = {}
-    for _, a, b in sorted(candidates):
-        if a in successor or b in predecessor:
-            continue
-        successor[a] = b
-        predecessor[b] = a
+    link_cost: dict[tuple[int, int], float] = {}
+    for r, c in zip(rows, cols, strict=True):
+        if feasible[r, c]:
+            a, b = ids[r], ids[c]
+            successor[a], predecessor[b] = b, a
+            link_cost[a, b] = float(cost[r, c])
     player: dict[int, int] = {}
     for a in ids:
         if a in predecessor:
             continue
-        chain, node = int(a), int(a)
-        while True:
-            player[node] = chain
-            if node not in successor:
-                break
-            node = successor[node]
+        chain = [a]
+        while chain[-1] in successor:
+            chain.append(successor[chain[-1]])
+        for piece in _split_conflicts(chain, teams, link_cost):
+            for node in piece:
+                player[node] = piece[0]
     return player
 
 

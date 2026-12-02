@@ -13,6 +13,7 @@ This module is product code: it imports no research module (``bfcv.detection``,
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import time
@@ -61,26 +62,84 @@ def tiled_detector(cfg: TeamReviewConfig, workspace: Path) -> TiledDetector:
     return tiled
 
 
-def review_arm(cfg: TeamReviewConfig, root: Path, workspace: Path) -> Any:
+def review_arm(
+    cfg: TeamReviewConfig, root: Path, workspace: Path, report: Path | None = None
+) -> Any:
     """Video pixels to pitch metres for a ``team_review`` run: a club's camera from the
     marks the analyst clicked for the venue (roadmap B5), else the dataset's keypoints.
-    ``root`` is ``VIDEO_LOCAL_DIR``; the clicks are read from the workspace."""
+    ``root`` is ``VIDEO_LOCAL_DIR``; the clicks are read from the workspace.
+
+    W4: with ``marks.check`` every mark is held out once; the errors go to ``report`` (a
+    CSV) when given, and a fit over the check is refused.
+
+    Raises:
+        soccertrack_calibration.CalibrationRefused: over ``marks.check``.
+    """
     match = root / cfg.match_dir
     if cfg.marks is not None:
-        clicks = pd.read_csv(workspace / cfg.marks.clicks)
-        means = soccertrack_calibration.mark_means(clicks)
+        m = cfg.marks
+        means = soccertrack_calibration.mark_means(pd.read_csv(workspace / m.clicks))
         start_cal = soccertrack_positions.load_released(
-            root / cfg.marks.start_intrinsics, root / cfg.marks.start_homography
+            root / m.start_intrinsics, root / m.start_homography
         )
-        print(f"  calibration: {len(means)} clicked marks", flush=True)
+        prior = "" if m.refit.prior is None else ", held toward the start camera"
+        print(f"  calibration: {len(means)} clicked marks{prior}", flush=True)
+        if m.check is not None:
+            rows = soccertrack_calibration.mark_check_rows(means, start_cal, m.refit, m.smoothing)
+            if report is not None:
+                report.parent.mkdir(parents=True, exist_ok=True)
+                rows.to_csv(report, index=False)
+            worst = rows.loc[rows["loo_m"].idxmax()]
+            print(f"  calibration: marks held out {rows['loo_m'].median():.2f} m off in the "
+                  f"median, {worst['loo_m']:.2f} m at {worst['mark']}", flush=True)  # fmt: skip
+            soccertrack_calibration.check_marks(rows, m.check)
         return soccertrack_calibration.marks_fit(
             start_cal, means[["x_m", "y_m"]].to_numpy(float),
-            means[["x_px", "y_px"]].to_numpy(float), cfg.marks.refit, cfg.marks.smoothing,
+            means[["x_px", "y_px"]].to_numpy(float), m.refit, m.smoothing,
         )  # fmt: skip
     assert cfg.intrinsics and cfg.homography and cfg.keypoints
     return soccertrack_positions.calibration_arms(
         match / cfg.intrinsics, match / cfg.homography, match / cfg.keypoints, cfg.smoothing
     )["keypoints"]
+
+
+def calibration_key(cfg: TeamReviewConfig, workspace: Path) -> str:
+    """W4: a fingerprint of what the review's calibration is fitted from (the marks'
+    settings and the clicks file's bytes, or the dataset files), so a report can tell
+    that its pre-labels were placed by another calibration."""
+    from bfcv.pilot_report import content_key
+
+    if cfg.marks is not None:
+        m = cfg.marks
+        clicks = hashlib.sha256((workspace / m.clicks).read_bytes()).hexdigest()
+        return content_key({"start": [m.start_intrinsics, m.start_homography],
+                            "smoothing": m.smoothing, "refit": asdict(m.refit),
+                            "clicks": clicks})  # fmt: skip
+    return content_key({"intrinsics": cfg.intrinsics, "homography": cfg.homography,
+                        "keypoints": cfg.keypoints, "smoothing": cfg.smoothing})  # fmt: skip
+
+
+def drift_reference(cfg: TeamReviewConfig, root: Path, workspace: Path) -> Any:
+    """W4: the frame the marks were clicked on and the marks' mean pixels, or None when
+    the config checks no drift. The camera is fixed, so the reference frame is found by
+    seeking (a frame or two off changes nothing)."""
+    if cfg.marks is None or cfg.marks.drift is None:
+        return None
+    clicks = pd.read_csv(workspace / cfg.marks.clicks)
+    frames = clicks["frame"].unique()
+    if len(frames) != 1:
+        raise ValueError(f"{cfg.marks.clicks}: the drift check needs one clicked frame, "
+                         f"got {sorted(frames)[:5]}")  # fmt: skip
+    capture = cv2.VideoCapture(str(root / cfg.match_dir / cfg.marks.drift.reference_video))
+    try:
+        capture.set(cv2.CAP_PROP_POS_FRAMES, int(frames[0]) - 1)
+        ok, image = capture.read()
+    finally:
+        capture.release()
+    if not ok:
+        raise ValueError(f"no frame {frames[0]} in {cfg.marks.drift.reference_video}")
+    means = soccertrack_calibration.mark_means(clicks)
+    return image, means[["x_px", "y_px"]].to_numpy(float)
 
 
 def keeper_feature_model(
@@ -119,7 +178,13 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
     if (workspace / cfg.prelabels).is_file():
         print(f"bfcv run: {cfg.prelabels} exists; the pre-labels are written once", file=sys.stderr)
         return 1
-    arm = review_arm(cfg, root, workspace)
+    try:
+        arm = review_arm(cfg, root, workspace, out / "calibration_marks.csv")
+        reference = drift_reference(cfg, root, workspace)
+    except ValueError as e:  # CalibrationRefused, or no reference frame
+        print(f"bfcv run: {e}", file=sys.stderr)
+        return 1
+    drift: dict[tuple[str, int], tuple[float, int]] = {}
     bas = json.loads((match / cfg.events).read_text()) if cfg.events else None
     eight = json.loads((match / cfg.corners_file).read_text()) if cfg.corners_file else None
     tf_cfg, net = keeper_feature_model(cfg.keepers, cfg.device, workspace)
@@ -193,6 +258,13 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
                 event_rows[f] = (rows, uids)
                 cv2.imwrite(str(workspace / cfg.frame_image(half.name, f)), buffer[f],
                             [cv2.IMWRITE_JPEG_QUALITY, 95])  # fmt: skip
+                if reference is not None:
+                    assert cfg.marks is not None and cfg.marks.drift is not None
+                    d = cfg.marks.drift
+                    shift, score = soccertrack_calibration.mark_shifts(
+                        reference[0], buffer[f], reference[1], d.patch_px, d.search_px)  # fmt: skip
+                    drift[half.name, f] = soccertrack_calibration.drift_m(
+                        arm, reference[1], shift, score, d)  # fmt: skip
                 keep_from = windows[pending[0]][0] if pending else frame + 1
                 for w in [w for w in buffer if w < keep_from]:
                     del buffer[w]
@@ -252,8 +324,22 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
                 if cfg.kicks
                 else {}
             )
+            | (
+                {
+                    "drift_m": drift[half.name, sp.frame][0],
+                    "drift_marks": drift[half.name, sp.frame][1],
+                }
+                if (half.name, sp.frame) in drift
+                else {}
+            )
             for sp in pieces
         ]
+        flagged = [f"{sp.set_piece} {drift[half.name, sp.frame][0]:.2f} m" for sp in pieces
+                   if (half.name, sp.frame) in drift and cfg.marks and cfg.marks.drift
+                   and not drift[half.name, sp.frame][0] <= cfg.marks.drift.max_m]  # fmt: skip
+        if flagged:
+            print(f"  {half.name}: camera moved or drift unknown at {', '.join(flagged)}; "
+                  "check the calibration", flush=True)  # fmt: skip
         print(f"  {half.name}: {len(pieces)} set pieces, {len(t)} boxes, "
               f"labels {t['label'].value_counts().to_dict()}", flush=True)  # fmt: skip
     if not parts:
@@ -266,6 +352,7 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
     (out / "run.json").write_text(json.dumps({
         "config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
         "set_pieces": listed, "sides": side_source,
+        "calibration": calibration_key(cfg, workspace),
         "seconds": round(time.perf_counter() - start, 1),
     }, indent=2))  # fmt: skip
     print(f"wrote: {cfg.prelabels} and frames/ ({len(listed)} set pieces); "
@@ -752,7 +839,17 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
     left = dict(json.loads((workspace / review.sides).read_text())) | dict(saved.get("left", {}))
     prelabels = pd.read_parquet(workspace / review.prelabels)
     labelled = tr.with_labels(prelabels, tr.checked_labels(saved), left)
-    pieces = json.loads(run_card.read_text())["set_pieces"]
+    card = json.loads(run_card.read_text())
+    pieces = card["set_pieces"]
+    placed_by, now = card.get("calibration"), calibration_key(review, workspace)
+    if placed_by is None:
+        print(f"bfcv run: {review.out_dir}/run.json does not say which calibration placed "
+              "the pre-labels; if it changed since, run the review again",
+              file=sys.stderr)  # fmt: skip
+    elif placed_by != now:
+        print(f"bfcv run: the calibration of {review.name} changed since its pre-labels were "
+              f"placed; run `bfcv run {review.name}` again", file=sys.stderr)  # fmt: skip
+        return 1
     if cfg.attacks == "events":
         attacks = {(p["half"], p["set_piece"]): pr.attacks_from_event(p["team"]) for p in pieces}
     elif cfg.attacks == "review":
@@ -799,6 +896,7 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
                 "dropped_duplicates": int((here["team"] >= 0).sum() - len(players)),
                 "near_box": bool(a.shape.attackers_box + a.shape.defenders_box > 0),
                 "team_over_11": bool(players["team"].value_counts().max() > 11),
+                "calibration_drift_m": float(p.get("drift_m", np.nan)),
             }
         )  # fmt: skip
         if cfg.show_frames:
@@ -815,7 +913,7 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
         try:
             after = pilot_after_kick(cfg, review, videos, fps, near_rows, checked,
                                       out / "after_kick", workspace)  # fmt: skip
-        except RuntimeError as e:
+        except (RuntimeError, soccertrack_calibration.CalibrationRefused) as e:
             print(f"bfcv run: {e}", file=sys.stderr)
             return 1
     for r in rows:
@@ -826,9 +924,10 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
         peak = ak.curve.loc[ak.curve["box_control"].idxmax()]
         r |= {"control_peak": float(peak["box_control"]), "control_peak_s": float(peak["t_s"]),
               "tracked_share": ak.tracked_share}  # fmt: skip
-    table = pd.DataFrame(rows)[pr.SET_PIECE_COLUMNS]
+    full = pd.DataFrame(rows)[[*pr.SET_PIECE_COLUMNS, *pr.CSV_EXTRA_COLUMNS]]
+    table = full[pr.SET_PIECE_COLUMNS]
     out.mkdir(parents=True, exist_ok=True)
-    table.to_csv(out / "set_pieces.csv", index=False)
+    full.to_csv(out / "set_pieces.csv", index=False)
     clips = 0
     if cfg.clips is not None:
         c = cfg.clips

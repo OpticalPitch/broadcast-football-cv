@@ -54,6 +54,9 @@ SET_PIECE_COLUMNS = [
     "box_control", "players", "keepers", "dropped_duplicates", "near_box", "team_over_11",
     "control_peak", "control_peak_s", "tracked_share",
 ]  # fmt: skip
+# In set_pieces.csv only, after those (the report document keeps its columns): W4, how far
+# the camera moved since its marks were clicked, NaN where not checked or unknown.
+CSV_EXTRA_COLUMNS = ["calibration_drift_m"]
 
 
 @dataclass(frozen=True)

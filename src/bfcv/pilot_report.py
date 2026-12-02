@@ -16,6 +16,8 @@ corner, 105 by 68.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,7 +88,9 @@ class AfterKickConfig:
         min_iou: a track's box on the kick's frame takes a checked box's team from this
             overlap on (the same detector on the same frame gives the same boxes).
         bytetrack: the tracker (its ``frame_rate`` the rate after ``every``).
-        association: roadmap B2's linking of tracklets.
+        association: roadmap B2's linking of tracklets; teams carried from the kick keep
+            tracklets of the two teams apart (W5), and ``appearance_weight`` weighs in the
+            kits by the review's learned team feature.
         kinds: the set-piece kinds that get the curve. Free kicks only for now: at
             corners the tracks lose and swap players in the crowd within a second or two
             (roadmap log, 132877).
@@ -393,6 +397,47 @@ def carry_teams(
                 bool(checked["keeper"].iloc[c]),
             )
     return out
+
+
+def track_teams(kick_tracks: pd.DataFrame, checked: pd.DataFrame, min_iou: float) -> dict[int, int]:
+    """W5: per ``track_id`` on the kick's frame, the team of the checked box its box
+    overlaps (``carry_teams`` before the tracklets are linked), for ``associate``."""
+    kick_tracks = kick_tracks[kick_tracks["track_id"] >= 0]  # boxes without an id take none
+    if kick_tracks.empty:
+        return {}
+    carried = carry_teams(kick_tracks.assign(player=kick_tracks["track_id"]), checked, min_iou)
+    return {tid: team for tid, (team, _) in carried.items()}
+
+
+def box_features(
+    tracked: pd.DataFrame, found: pd.DataFrame, columns: Sequence[str], max_px: float = 1.0
+) -> np.ndarray:
+    """(len(tracked), len(columns)): for each tracked box the embedding of the found box
+    of its frame it lies within ``max_px`` of (largest coordinate difference; the tracker
+    hands back the boxes it was given), else NaN. ``tracked`` and ``found``: rows with
+    ``frame`` and the box; ``found`` also with ``columns``."""
+    cols = ["x1_px", "y1_px", "x2_px", "y2_px"]
+    out = np.full((len(tracked), len(columns)), np.nan)
+    by_frame = {int(f): g for f, g in found.groupby("frame")}
+    frames = tracked["frame"].to_numpy()
+    boxes = tracked[cols].to_numpy(float)
+    for f in np.unique(frames):
+        g = by_frame.get(int(f))
+        if g is None:
+            continue
+        rows = np.flatnonzero(frames == f)
+        diff = np.abs(boxes[rows][:, None, :] - g[cols].to_numpy(float)[None, :, :]).max(axis=2)
+        best = diff.argmin(axis=1)
+        ok = diff[np.arange(len(rows)), best] <= max_px
+        out[rows[ok]] = g[list(columns)].to_numpy(float)[best[ok]]
+    return out
+
+
+def content_key(parts: Mapping[str, Any]) -> str:
+    """The first 16 hex digits of the sha256 of ``parts`` as sorted JSON (paths and other
+    objects as their ``str``): a cache file named by it is never read for other inputs."""
+    blob = json.dumps(parts, sort_keys=True, default=str).encode()
+    return hashlib.sha256(blob).hexdigest()[:16]
 
 
 def window_objects(

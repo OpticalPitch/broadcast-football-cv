@@ -493,8 +493,15 @@ def pilot_after_kick(
     """Roadmap B5, second step: each set piece near the box from its kick to
     ``after_kick.seconds`` later, T2 on tiles (cached per set piece), ByteTrack, roadmap
     B2's linking, feet to the pitch by the review's calibration, and the team checked at
-    the kick carried along each track."""
+    the kick carried along each track.
+
+    W5: with ``association.appearance_weight`` over 0 every box also gets the review's
+    learned kit feature (step 8's model), cached with it, and the linking weighs the
+    kits; tracklets whose teams at the kick differ are never linked. The cache file is
+    named by a hash of what makes its boxes (tiles, detector, frames, kit model), so a
+    change to any of them is never served from an old file."""
     from bfcv import pilot_report as pr
+    from bfcv import team_feature as tf
 
     ak = cfg.after_kick
     assert ak is not None
@@ -504,17 +511,30 @@ def pilot_after_kick(
         (r["half"], r["set_piece"]): list(range(r["frame"], r["frame"] + span + 1, ak.every))
         for r in near_rows
     }
+    kits = ak.association.appearance_weight > 0
+    paths = {}
+    for key, frames in planned.items():
+        made_by = {
+            "version": "after_kick_v2",  # W2: seam merge and balanced tiles
+            "video": videos[key[0]].name, "frames": frames, "tiles": asdict(review.tiles),
+            "detector": asdict(review.detector), "player_class": review.player_class,
+            "kits": review.keepers.sha256 if kits else None,
+        }  # fmt: skip
+        paths[key] = cache / f"{key[0]}_{key[1]}_{pr.content_key(made_by)}.parquet"
     detections: dict[tuple[str, str], pd.DataFrame] = {}
-    for key in planned:
-        path = cache / f"{key[0]}_{key[1]}.parquet"
+    for key, path in paths.items():
         if path.is_file():
             detections[key] = pd.read_parquet(path)
     todo = [k for k in planned if k not in detections]
     if todo:
+        tf_cfg, net = None, None
         try:
             tiled = tiled_detector(review, workspace)
+            if kits:
+                tf_cfg, net = keeper_feature_model(review.keepers, review.device, workspace)
         except (FileNotFoundError, ValueError) as e:
             raise RuntimeError(f"no detector for the seconds after the kick: {e}") from e
+        feature_cols = [] if tf_cfg is None else [f"f{i}" for i in range(tf_cfg.dim)]
         for half, video in videos.items():
             mine = {k: set(planned[k]) for k in todo if k[0] == half}
             if not mine:
@@ -526,15 +546,23 @@ def pilot_after_kick(
                 keep = found.class_id == review.player_class
                 boxes = found.bbox_xyxy_px[keep]
                 scores = found.score[keep]
+                z = np.zeros((len(boxes), 0))
+                if tf_cfg is not None and len(boxes):
+                    crops = np.stack([tf.context_crop(image, b, tf_cfg.crop_hw, tf_cfg.context)
+                                      for b in boxes])  # fmt: skip
+                    z = tf.embed(net, crops, tf_cfg).astype(np.float64)
                 for k, fs in mine.items():
                     if frame in fs:
-                        got[k] += [(frame, float(sc), review.player_class, *map(float, b))
-                                   for b, sc in zip(boxes, scores, strict=True)]  # fmt: skip
+                        got[k] += [(frame, float(sc), review.player_class, *map(float, b),
+                                    *map(float, zz))
+                                   for b, sc, zz in zip(boxes, scores, z, strict=True)]  # fmt: skip
             for k, rows in got.items():
                 df = pd.DataFrame(
-                    rows, columns=["frame", "score", "class_id", "x1_px", "y1_px", "x2_px", "y2_px"]
-                )
-                df.to_parquet(cache / f"{k[0]}_{k[1]}.parquet", index=False)
+                    rows,
+                    columns=["frame", "score", "class_id", "x1_px", "y1_px", "x2_px", "y2_px",
+                             *feature_cols],
+                )  # fmt: skip
+                df.to_parquet(paths[k], index=False)
                 detections[k] = df
             print(f"  after the kick, {half}: {len(mine)} set pieces in "
                   f"{time.perf_counter() - start:.0f} s", flush=True)  # fmt: skip
@@ -571,7 +599,14 @@ def pilot_after_kick(
                 cfg.marked_within_m, 0.0,
             )  # fmt: skip
             continue
-        linked = tracklets.associate(tracks, fps, ak.association)
+        features = None
+        if kits:
+            cols = [c for c in det.columns if c.startswith("f") and c[1:].isdigit()]
+            z = pr.box_features(tracks, det, cols)
+            tracks = tracks.assign(**{c: z[:, i] for i, c in enumerate(cols)})
+            features = tracklets.tracklet_features(tracks, cols)
+        kick_teams = pr.track_teams(tracks[tracks["frame"] == r["frame"]], players, ak.min_iou)
+        linked = tracklets.associate(tracks, fps, ak.association, kick_teams, features)
         tracks = tracks[tracks["track_id"].isin(list(linked))]
         tracks = tracks.assign(player=tracks["track_id"].map(linked))
         teams = pr.carry_teams(tracks[tracks["frame"] == r["frame"]], players, ak.min_iou)

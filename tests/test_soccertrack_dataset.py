@@ -61,11 +61,12 @@ def test_a_box_goes_to_a_tile_clipped_if_enough_of_it_lies_inside() -> None:
 
 
 def test_a_tile_row_that_adds_almost_nothing_is_left_out() -> None:
-    origins = tile_origins(4096, 1084, 1080, 0.12)
+    # The dataset is cut with the layout before W2 (research_cli, balanced=False).
+    origins = tile_origins(4096, 1084, 1080, 0.12, balanced=False)
     assert sorted({int(y) for y in origins[:, 1]}) == [0, 4]
     kept = distinct_origins(origins, 1080, 0.1)
     assert kept[:, 1].tolist() == [0] * 5 and kept[:, 0].tolist() == [0, 950, 1900, 2850, 3016]
-    tall = distinct_origins(tile_origins(3840, 1906, 1080, 0.12), 1080, 0.1)
+    tall = distinct_origins(tile_origins(3840, 1906, 1080, 0.12, balanced=False), 1080, 0.1)
     assert len(tall) == 8
 
 

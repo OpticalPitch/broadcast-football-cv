@@ -15,6 +15,7 @@ from bfcv.tracklets import (
     frame_matches,
     score_rows,
     summary,
+    tracklet_features,
     variants,
 )
 
@@ -149,3 +150,85 @@ def test_the_shipped_config_reads_and_refuses_what_it_cannot_run() -> None:
     bad["tracklets"]["association"]["min_frames"] = 0
     with pytest.raises(ValueError, match="min_frames"):
         TrackletsConfig.from_dict("x", bad)
+
+
+# W5: one assignment, teams kept apart, kits weighed ------------------------------------
+
+STILL = (0.0, 0.0)
+
+
+def _ends_and_starts(ends: dict[int, float], starts: dict[int, float]) -> pd.DataFrame:
+    """Standing tracklets on y = 30: ``ends`` over frames 1 to 20, ``starts`` over 31 to
+    50 (a 0.44 s gap, reach 7 * 0.44 + 1.5 = 4.58 m), keyed by id, valued by x."""
+    return pd.concat(
+        [_rows("w", t, range(1, 21), (x, 30.0), STILL) for t, x in ends.items()]
+        + [_rows("w", t, range(31, 51), (x, 30.0), STILL) for t, x in starts.items()],
+        ignore_index=True,
+    )
+
+
+def test_links_are_one_assignment_not_the_closest_pair_first() -> None:
+    """Greedy took 1-3 (0.5 m) first and left 2 without its only candidate; the
+    assignment links 1-4 (3 m) and 2-3 (3.5 m): two players carried, not one."""
+    rows = _ends_and_starts({1: 10.0, 2: 14.0}, {3: 10.5, 4: 7.0})  # 2-4: 7 m, out of reach
+    linked = associate(rows, FPS, CFG)
+    assert linked == {1: 1, 4: 1, 2: 2, 3: 2}
+
+
+def test_a_tracklet_never_links_to_one_of_the_other_team() -> None:
+    rows = _ends_and_starts({1: 10.0}, {2: 10.5, 3: 12.0})
+    assert associate(rows, FPS, CFG)[2] == 1  # nearest
+    linked = associate(rows, FPS, CFG, teams={1: 0, 2: 1})
+    assert linked[3] == 1 and linked[2] == 2  # 2 is the other team: 3 of unknown team
+    linked = associate(rows, FPS, CFG, teams={1: 0, 2: 1, 3: 1})
+    assert linked == {1: 1, 2: 2, 3: 3}  # no one of team 0 to link
+
+
+def test_the_kit_weighs_in_next_to_the_distance() -> None:
+    rows = _ends_and_starts({1: 10.0}, {2: 10.5, 3: 12.0})
+    red, blue = np.array([1.0, 0.0]), np.array([0.0, 1.0])
+    kits = {1: red, 2: blue, 3: red}
+    assert associate(rows, FPS, CFG, features=kits)[2] == 1  # weight 0: kits left out
+    weighed = Association(2.0, 7.0, 1.5, 3, appearance_weight=1.0)
+    linked = associate(rows, FPS, weighed, features=kits)
+    assert linked[3] == 1 and linked[2] == 2  # 0.44 + 0 beats 0.11 + 0.5
+    with pytest.raises(ValueError, match="features"):
+        associate(rows, FPS, weighed)
+
+
+def test_a_chain_joining_two_teams_is_cut_at_its_dearest_link() -> None:
+    """1 (team 0) -> 2 (unknown) -> 3 (team 1): each link is allowed, the chain is not."""
+    rows = pd.concat(
+        [
+            _rows("w", 1, range(1, 11), (10.0, 30.0), STILL),
+            _rows("w", 2, range(16, 26), (10.5, 30.0), STILL),  # 0.5 m after 1
+            _rows("w", 3, range(31, 41), (13.0, 30.0), STILL),  # 2.5 m after 2
+        ],
+        ignore_index=True,
+    )
+    assert set(associate(rows, FPS, CFG).values()) == {1}  # without teams, one player
+    linked = associate(rows, FPS, CFG, teams={1: 0, 3: 1})
+    assert linked == {1: 1, 2: 1, 3: 3}
+
+
+def test_tracklet_features_are_unit_means_without_missing_rows() -> None:
+    rows = pd.DataFrame(
+        {
+            "track_id": [1, 1, 1, 2, -1],
+            "f0": [1.0, 3.0, np.nan, np.nan, 1.0],
+            "f1": [0.0, 0.0, 5.0, np.nan, 1.0],
+        }
+    )
+    got = tracklet_features(rows, ["f0", "f1"])
+    assert list(got) == [1]  # 2 has no feature, -1 is no tracklet
+    np.testing.assert_allclose(got[1], [1.0, 0.0])
+
+
+def test_association_reads_the_kit_weight_and_refuses_unknown_keys() -> None:
+    base = {"max_gap_s": 2.0, "max_speed_mps": 7.0, "radius_m": 1.5, "min_frames": 3}
+    assert Association.from_dict(base).appearance_weight == 0.0
+    assert Association.from_dict(base | {"appearance_weight": 0.5}).appearance_weight == 0.5
+    with pytest.raises(ValueError, match="unknown keys"):
+        Association.from_dict(base | {"appearance": 0.5})
+    with pytest.raises(ValueError, match="appearance_weight"):
+        Association.from_dict(base | {"appearance_weight": -1})

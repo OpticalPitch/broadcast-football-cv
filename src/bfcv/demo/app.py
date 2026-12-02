@@ -33,8 +33,10 @@ from bfcv.touch.gt_boxes import gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import load_touches, load_windows
 from bfcv.touch.window_calib import window_homography
 from bfcv.touch.window_teams import team_boxes_by_frame
+from bfcv.workspace import workspace_root
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+# The workspace (BFCV_WORKSPACE, else the current directory), not the source tree.
+REPO_ROOT = workspace_root()
 DEFAULT_CONFIG = "demo"
 
 

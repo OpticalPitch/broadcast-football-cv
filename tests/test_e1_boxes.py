@@ -15,8 +15,7 @@ from test_ball_box_cache import _Fake
 from test_tracking_bytetrack import CONFIG as BYTETRACK
 from test_tracking_bytetrack import _Boxes, _InnerStub
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.detection_cache import CachedDetector, load_cache
 from bfcv.eval.results import Revision
 from bfcv.match import (
@@ -28,6 +27,7 @@ from bfcv.match import (
     write_clip_table,
     write_windows,
 )
+from bfcv.research_cli import main
 from bfcv.touch.ball_boxes import load_ball_boxes
 from bfcv.touch.config import (
     BallBoxCacheRunConfig,
@@ -74,7 +74,7 @@ def no_soccernet(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     def refuse(*args: Any) -> Any:
         raise AssertionError("an E1 run must not look for the SoccerNet cohort")
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", refuse)
     monkeypatch.setattr(cli, "discover_setpiece_clips", refuse)
     monkeypatch.setattr(cli, "load_labels", refuse)

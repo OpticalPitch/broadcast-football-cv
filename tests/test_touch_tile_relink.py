@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.touch.config import TileRelinkRunConfig
 from bfcv.touch.player_boxes import PLAYER_BOX_COLUMNS
 from bfcv.touch.tile_boxes import TileRelinkConfig, relink_ids
@@ -127,7 +127,7 @@ def test_run_writes_the_table_with_the_new_ids(
     b = _rows([(1, ADDED, 0.0), (2, ADDED + 1, 2.0)], "SNGS-002")
     (tmp_path / "outputs").mkdir()
     pd.concat([a, b]).to_parquet(tmp_path / "outputs" / "tile.parquet", index=False)
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
 
     assert cli._run_tile_relink(cfg) == 0
     table = pd.read_parquet(tmp_path / cfg.output)

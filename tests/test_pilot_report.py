@@ -109,13 +109,13 @@ def test_render_redraws_the_report_from_its_document_without_chrome(tmp_path: Pa
 
     from test_render_report import parts as parts_fixture
 
-    from bfcv import cli
+    from bfcv import pilot_runs
     from bfcv.render.report import build_report_doc, doc_to_json
 
     table, analyses, after = parts_fixture.__wrapped__()
     doc = build_report_doc("Report", "Match x", "note", table, analyses, after, None)
     (tmp_path / "report_doc.json").write_text(json.dumps(doc_to_json(doc)))
-    assert cli._render_report_files(tmp_path, None) == 0
+    assert pilot_runs.render_report_files(tmp_path, None) == 0
     assert (tmp_path / "report.html").is_file() and (tmp_path / "report_print.html").is_file()
     assert not (tmp_path / "report.pdf").exists()
     assert "PDF skipped" in capsys.readouterr().out
@@ -236,12 +236,12 @@ def test_the_curve_follows_the_box_over_the_seconds_after_the_kick() -> None:
 def test_report_doc_lists_the_stills_it_saved(tmp_path) -> None:
     from test_render_report import parts as parts_fixture
 
-    from bfcv import cli
+    from bfcv import pilot_runs
 
     table, analyses, after = parts_fixture.__wrapped__()
     frame = np.full((400, 1200, 3), 90, np.uint8)
     boxes = {("1st", "03_corner"): np.array([[500.0, 100, 540, 200], [600, 120, 640, 220]])}
-    doc = cli._pilot_report_doc(
+    doc = pilot_runs.pilot_report_doc(
         "Report", "Match x", "note", table, analyses, after,
         {("1st", "03_corner"): frame}, boxes, tmp_path, 40,
     )  # fmt: skip
@@ -253,7 +253,7 @@ def test_report_doc_lists_the_stills_it_saved(tmp_path) -> None:
 
 
 def test_the_still_frames_the_attacked_end_only() -> None:
-    from bfcv import cli
+    from bfcv import pilot_runs
 
     players = pd.DataFrame(
         {
@@ -263,7 +263,7 @@ def test_the_still_frames_the_attacked_end_only() -> None:
             "y2_px": 10.0,
         }
     )  # fmt: skip
-    boxes = cli._attacked_end_boxes(players, "right")
+    boxes = pilot_runs.attacked_end_boxes(players, "right")
     assert sorted(boxes[:, 0]) == [10.0, 20.0, 30.0]  # not the midfielder, not the referee
-    few = cli._attacked_end_boxes(players, "left")  # nobody near the left goal: all players
+    few = pilot_runs.attacked_end_boxes(players, "left")  # nobody near the left goal: all players
     assert len(few) == 4

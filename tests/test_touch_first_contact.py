@@ -8,13 +8,13 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.calibration import _H_COLUMNS, T_CENTRED_TO_TOPLEFT
-from bfcv.cli import main
 from bfcv.eval.results import Revision
 from bfcv.interfaces import FrameMotion, Homographies
 from bfcv.io import ClipInfo
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
+from bfcv.research_cli import main
 from bfcv.touch.camera_motion import carry_homography, motion_rows
 from bfcv.touch.config import FirstContactRunConfig
 from bfcv.touch.contact import touch_table
@@ -328,7 +328,7 @@ def contact_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     cache.insert(0, "split", "train")
     cache.to_parquet(tmp_path / "cache" / "homographies.parquet", index=False)
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: [clip])
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))

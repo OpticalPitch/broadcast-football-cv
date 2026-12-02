@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.dataset import (
     ANNOTATIONS_FILE,
     BOX_COLUMNS,
@@ -170,7 +170,7 @@ def _raw(dataset_sha256: str | None = None) -> dict[str, Any]:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))
     monkeypatch.setattr(cli, "machine_id", lambda: "M")
 

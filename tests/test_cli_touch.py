@@ -7,9 +7,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.io import ClipInfo
+from bfcv.research_cli import main
 from bfcv.touch.annotate import TouchSession
 from bfcv.touch.labels import TouchLabel, TouchWindow, load_touches, load_windows
 
@@ -44,7 +44,7 @@ def touch_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (tmp_path / clip_id).mkdir()
         (tmp_path / clip_id / "Labels-GameState.json").write_text(json.dumps(labels))
         clips.append(ClipInfo("train", clip_id, tmp_path / clip_id, "Corner", 375))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     return tmp_path

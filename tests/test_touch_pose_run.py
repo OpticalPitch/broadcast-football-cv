@@ -8,9 +8,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.io import ClipInfo
+from bfcv.research_cli import main
 from bfcv.touch.config import PoseRunConfig, load_pose_run_config
 from bfcv.touch.gt_boxes import gt_ball_by_frame, gt_boxes_by_frame
 from bfcv.touch.labels import TouchWindow
@@ -215,7 +215,7 @@ def test_run_dispatches_a_pose_config(
         (tmp_path / clip_id).mkdir()
         (tmp_path / clip_id / "Labels-GameState.json").write_text(json.dumps(_labels()))
         clips.append(ClipInfo("train", clip_id, tmp_path / clip_id, "Corner", 375))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     monkeypatch.setattr(cli, "load_frame", lambda clip_path, f: IMAGE)
@@ -272,6 +272,6 @@ def test_run_refuses_a_pose_output_under_data(
     config["outputs"]["pose"] = "data/labels/pose.parquet"
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "pose.yaml").write_text(yaml.safe_dump(config))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     assert main(["run", "pose"]) == 1
     assert "must not be under data/" in capsys.readouterr().err

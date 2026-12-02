@@ -11,7 +11,7 @@ import pytest
 import yaml
 from test_pipeline import _make_clip, _stages
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.calibration import (
     CACHE_COLUMNS,
     TVCalibCache,
@@ -339,7 +339,7 @@ def test_run_video_refuses_to_write_under_data(
 ) -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / "a5_roundtrip.yaml").read_text())
     raw["paths"]["homographies"] = "data/golden/homographies_tvcalib.parquet"
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     assert cli._run_video("x", raw) == 1
     assert "writes nothing under data/" in capsys.readouterr().err
 

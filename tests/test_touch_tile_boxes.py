@@ -9,7 +9,7 @@ import pytest
 import yaml
 from test_pipeline import _make_clip
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.interfaces import Detections, Image
 from bfcv.io import ClipInfo
 from bfcv.touch.config import TileBoxesRunConfig
@@ -201,7 +201,7 @@ def test_run_adds_the_tile_boxes_on_the_ground_truth_ball_and_resumes(
     raw = _run_config("gt")
     cfg = TileBoxesRunConfig.from_dict("tile", raw)
     detector = ScriptedDetector(dict.fromkeys(range(1, 9), [(50.0, 20.0, 70.0, 60.0, PLAYER)]))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env=None: tmp_path / "gsr")
     monkeypatch.setattr(cli, "resolve_weights", lambda weights: Path("weights.pt"))
     monkeypatch.setattr(cli.UltralyticsDetector, "from_weights", lambda path, config: detector)
@@ -252,7 +252,7 @@ def test_run_follows_the_pipeline_ball_with_its_bridged_frames(
         }
     ).to_parquet(tmp_path / "outputs" / "ball_track.parquet", index=False)
     detector = ScriptedDetector({})
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env=None: tmp_path / "gsr")
     monkeypatch.setattr(cli, "resolve_weights", lambda weights: Path("weights.pt"))
     monkeypatch.setattr(cli.UltralyticsDetector, "from_weights", lambda path, config: detector)

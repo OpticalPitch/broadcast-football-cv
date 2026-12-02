@@ -26,7 +26,10 @@ def test_configs_hold_the_values_the_owner_set() -> None:
             "seconds_median_max": 20.0, "purity_min": 0.98, "pc_grid_above_gsr_max": 0.01,
         }  # fmt: skip
         assert c.keepers.tau == 0.16 and c.keepers.config == Path("configs/st2_team_feature_b.yaml")
-        assert c.pipeline_config == Path("configs/st2_pipeline_t2.yaml")
+        assert c.detector.weights.file == "st2_train_rfdetr_medium.pth"  # T2, inlined
+        assert (c.detector.player.classes, c.detector.seed) == ((0, 2), 10)
+        assert c.team.kmeans.n_clusters == 2 and c.team.crop.y_hi == 0.45
+        assert c.pitch_control is not None and c.pitch_control.track == "st2_t2"
         assert (c.by_track.half_window, c.by_track.step) == (50, 5)
         assert c.clicks == Path(f"data/clicks/st2_review_{match}.json")
     assert _cfg("128057").kinds == ("free_kick",)

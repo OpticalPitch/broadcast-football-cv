@@ -27,13 +27,38 @@ team_review:
       start_homography: soccertrack_v2/117093/raw/117093_homography.npy
       smoothing: 1000
       refit: {loss: soft_l1, f_scale_px: 5, max_nfev: 5000}
-  pipeline_config: configs/st2_pipeline_t2.yaml  # T2
+  # The player detector, inlined from configs/st2_pipeline_t2.yaml (T2) on 2026-12-02 so a
+  # product run reads no research config (audit C3); tests/test_product_configs.py checks
+  # the values still equal T2's.
+  detector:
+    backend: rfdetr
+    weights:  # under RFDETR_WEIGHTS_DIR (.env), pinned
+      file: st2_train_rfdetr_medium.pth
+      sha256: 9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154
+    resolution: 1120
+    class_map: {0: 0, 1: 0, 2: 2, 3: 1}  # player, goalkeeper (merged), referee, ball
+    agnostic_nms_iou: 0.7
+    classes: [0, 2]  # players and referees
+    conf: 0.25
+    seed: 10
+    num_threads: 8
+    tracker:  # trackers 2.7.0 ByteTrack; frame_rate is set from by_track.frame_rate
+      lost_track_buffer: 30
+      frame_rate: 25.0
+      track_activation_threshold: 0.25
+      minimum_consecutive_frames: 1
+      minimum_iou_threshold: 0.1
+      high_conf_det_threshold: 0.6
+      prime_first_frame: true
   tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}
   device: mps
   player_class: 0  # goalkeepers merged into players
   referee_class: 2
   by_track: {half_window: 50, step: 5, frame_rate: 5}
-  team_config: configs/thesis_baseline.yaml  # torso band and KMeans (k set to 2)
+  team:  # torso band and KMeans of the HSV team stage, the thesis values with k = 2
+    crop: {x_lo: 0.25, x_hi: 0.75, y_lo: 0.15, y_hi: 0.45}
+    kmeans: {n_clusters: 2, n_init: 10, random_state: 42, init: k-means++, max_iter: 300,
+             tol: 1.0e-4, algorithm: lloyd}
   goalkeepers:  # the learned feature, per box on the kick's frame
     config: configs/st2_team_feature_b.yaml
     sha256: 43f079b5f28700cd3509ab2e38742d2aa6112b0ca3d715cf4f60fb040a769321
@@ -48,6 +73,16 @@ team_review:
   out_dir: outputs/pilot_review_118578_club
 
 score:  # scoring needs GSR; a club's match has none (bfcv eval is for SoccerTrack only)
+  pitch_control:  # the model eval scores with, as T2's (st2_pipeline_t2)
+    track: st2_t2
+    grid_nx: 60
+    grid_ny: 40
+    max_speed: 5.0
+    reaction_time: 0.7
+    sigma: 0.45
+    attack_team: clip
+    attack_gate_m: 5.0
+    attack_fallback: farther_from_goal
   max_match_m: 3
   match: image
   image_max_px: 25

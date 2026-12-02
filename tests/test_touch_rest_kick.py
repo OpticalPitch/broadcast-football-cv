@@ -8,12 +8,12 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.calibration import _H_COLUMNS, image_to_pitch, project_points
-from bfcv.cli import main
 from bfcv.eval.results import Revision
 from bfcv.interfaces import FrameMotion, Homographies
 from bfcv.io import BallClick, ClipInfo
+from bfcv.research_cli import main
 from bfcv.touch.ball_track import Tracklet
 from bfcv.touch.camera_motion import carry, join_motion, motion_rows
 from bfcv.touch.config import (
@@ -378,7 +378,7 @@ def kick_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             }
         ]
     ).to_csv(tmp_path / "labels" / "ball_clicks.csv", index=False)
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))

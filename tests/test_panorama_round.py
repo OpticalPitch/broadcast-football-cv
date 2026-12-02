@@ -13,14 +13,14 @@ import pytest
 import yaml
 from test_soccertrack_labels import _synthetic
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.dataset import BOX_COLUMNS
 from bfcv.eval.detector_round import PRED_COLUMNS, Truth
 from bfcv.eval.panorama_round import PanoramaRoundConfig, choose_thresholds, metrics, pass_rows
 from bfcv.soccertrack_dataset import SoccerTrackDatasetConfig
 from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 
-REPO = cli.REPO_ROOT  # the real repo; tests point cli.REPO_ROOT at a temp folder
+REPO = cli.WORKSPACE  # the real repo; tests point cli.WORKSPACE at a temp folder
 
 
 def _config(**over: Any) -> PanoramaRoundConfig:

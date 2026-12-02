@@ -10,7 +10,7 @@ import pytest
 import yaml
 from test_e1_boxes import N_FRAMES, PIECES, _match
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.match import setpiece_clips
 from bfcv.touch.ball_boxes import save_ball_boxes
 from bfcv.touch.ball_track import TRACK_COLUMNS
@@ -66,7 +66,7 @@ def match_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
     def refuse(*args: Any) -> Any:
         raise AssertionError("an E1 run must not read SoccerNet or a label file")
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", refuse)
     monkeypatch.setattr(cli, "discover_setpiece_clips", refuse)
     monkeypatch.setattr(cli, "load_labels", refuse)
@@ -79,7 +79,7 @@ def test_each_run_kind_of_the_chain_takes_the_clips_of_the_table(
 ) -> None:
     cfg = kind.from_dict(name, _on_match(_raw(name), match_repo) | extra)
     assert cfg.clip_table is not None
-    windows = cli.load_windows(cli.REPO_ROOT / cfg.windows)
+    windows = cli.load_windows(cli.WORKSPACE / cfg.windows)
     clips = cli._cohort_clips(cfg, windows)
     assert clips is not None and [c.clip_id for c in clips] == ["m1-sp01", "m1-sp02"]
     assert all(cli._clip_labels(cfg, c)["annotations"] == [] for c in clips)
@@ -104,7 +104,7 @@ def test_a_config_that_reads_the_labels_is_refused_on_a_clip_table(
     reads: str,
 ) -> None:
     cfg = kind.from_dict(name, _on_match(_raw(name), match_repo) | extra)
-    assert cli._cohort_clips(cfg, cli.load_windows(cli.REPO_ROOT / cfg.windows)) is None
+    assert cli._cohort_clips(cfg, cli.load_windows(cli.WORKSPACE / cfg.windows)) is None
     err = capsys.readouterr().err
     assert "a clip table has no labels" in err and reads in err
 

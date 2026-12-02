@@ -9,11 +9,11 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.interfaces import FrameClassifier
 from bfcv.io import ClipInfo
+from bfcv.research_cli import main
 from bfcv.touch.classifier import (
     SCORE_COLUMNS,
     ClipFrames,
@@ -382,7 +382,7 @@ def classifier_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (tmp_path / clip_id).mkdir()
         (tmp_path / clip_id / "Labels-GameState.json").write_text(json.dumps(_labels(clip_id)))
         clips.append(ClipInfo("train", clip_id, tmp_path / clip_id, "Corner", 375))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))

@@ -9,7 +9,7 @@ import pytest
 import yaml
 from test_soccertrack_positions import D, H, K, _calibration, _gsr, _mot_from_gsr, _video_px
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.soccertrack_calibration import (
     Bound,
@@ -158,7 +158,7 @@ def _step4_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         for r in gsr.itertuples()
     ]
     (match / "g.json").write_text(json.dumps({"images": images, "annotations": annotations}))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
     raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_117093.yaml").read_text())

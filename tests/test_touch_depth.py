@@ -8,9 +8,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.io import ClipInfo
+from bfcv.research_cli import main
 from bfcv.touch.ball_series import from_gt
 from bfcv.touch.config import DepthConfig, DepthRunConfig
 from bfcv.touch.depth import (
@@ -249,7 +249,7 @@ def test_run_dispatches_a_depth_config(
     (tmp_path / "SNGS-1").mkdir()
     (tmp_path / "SNGS-1" / "Labels-GameState.json").write_text(json.dumps(_labels()))
     clips = [ClipInfo("train", "SNGS-1", tmp_path / "SNGS-1", "Corner", 375)]
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     monkeypatch.setattr(cli, "load_frame", lambda clip_path, f: IMAGE)

@@ -12,7 +12,7 @@ import pytest
 import yaml
 from test_soccertrack_positions import _calibration, _video_px
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.soccertrack_labels import (
     DERIVED_COLUMNS,
@@ -79,7 +79,7 @@ def _to_pitch(px: np.ndarray) -> np.ndarray:
 
 
 def _raw() -> dict[str, Any]:
-    return yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_labels.yaml").read_text())
+    return yaml.safe_load((cli.WORKSPACE / "configs" / "st2_labels.yaml").read_text())
 
 
 def test_the_config_reads_and_refuses_what_it_cannot_label() -> None:
@@ -250,7 +250,7 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
     s.pop("detector_seeds")
     s |= {"matches": entries, "every": 5, "min_boxes": 4, "min_steps": 5}
     s |= {"out_dir": "out/st2_labels", "results_dir": "out/eval"}
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
     return raw

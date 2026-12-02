@@ -128,10 +128,10 @@ def test_weights_root_needs_the_variable_and_the_directory(
 
 
 def test_the_adapters_import_without_the_optional_packages() -> None:
-    # Importing the adapter modules and the pipeline wiring pulls in neither rfdetr nor
+    # Importing the adapter modules and the product wiring pulls in neither rfdetr nor
     # trackers nor supervision, so the core environment and CI need none of them.
     code = (
-        "import sys, bfcv.detection_rfdetr, bfcv.tracking, bfcv.pipeline\n"
+        "import sys, bfcv.detection_rfdetr, bfcv.tracking, bfcv.player_detector, bfcv.cli\n"
         "loaded = [m for m in ('rfdetr', 'trackers', 'supervision') if m in sys.modules]\n"
         "assert not loaded, loaded\n"
     )

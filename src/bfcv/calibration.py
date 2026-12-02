@@ -27,9 +27,7 @@ from numpy.typing import NDArray
 
 from bfcv.interfaces import Homographies
 from bfcv.io import ClipInfo, frame_path
-
-PITCH_LENGTH_M = 105.0
-PITCH_WIDTH_M = 68.0
+from bfcv.pitch import PITCH_LENGTH_M, PITCH_WIDTH_M  # re-exported for the research line
 
 # TVCalib pitch coordinates have their origin at the centre spot. This shifts
 # them to the top-left pitch corner, so x is in [0, 105] and y in [0, 68].

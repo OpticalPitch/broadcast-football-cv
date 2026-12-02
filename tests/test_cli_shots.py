@@ -10,11 +10,11 @@ import pytest
 import yaml
 from test_shots import GRASS, KIT, STAND, _write
 
-from bfcv import cli
-from bfcv.cli import SHOT_COLUMNS
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.io import ClipInfo, frame_path
 from bfcv.pipeline import PipelineRun
+from bfcv.research_cli import SHOT_COLUMNS
 from bfcv.shots import ShotsRunConfig, green_share
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -65,7 +65,7 @@ def footage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _write(videos / "wyscout" / "m2" / "b.avi", [(KIT, 12), (GRASS, 30)])
     repo = tmp_path / "repo"
     repo.mkdir()
-    monkeypatch.setattr(cli, "REPO_ROOT", repo)
+    monkeypatch.setattr(cli, "WORKSPACE", repo)
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision("0" * 40, dirty=False))
     monkeypatch.setenv("VIDEO_LOCAL_DIR", str(videos))
     return repo

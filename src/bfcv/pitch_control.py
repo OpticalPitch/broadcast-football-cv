@@ -23,7 +23,7 @@ import pandas as pd
 from numpy.typing import NDArray
 from scipy.spatial.distance import cdist
 
-from bfcv.calibration import PITCH_LENGTH_M, PITCH_WIDTH_M
+from bfcv.pitch import PITCH_LENGTH_M, PITCH_WIDTH_M
 
 # Penalty box in pitch metres: 16.5 m deep, 40.32 m wide, centred on the goal.
 BOX_DEPTH_M = 16.5

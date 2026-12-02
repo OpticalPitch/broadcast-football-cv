@@ -11,7 +11,8 @@ import yaml
 from fake_rfdetr import PERSON, FakeRfDetr
 from test_video import _write_video_at
 
-from bfcv import cli, soccertrack
+from bfcv import research_cli as cli
+from bfcv import soccertrack
 from bfcv.eval.results import Revision
 from bfcv.interfaces import Detections
 from bfcv.soccertrack import (
@@ -164,7 +165,7 @@ def test_run_and_eval_on_a_synthetic_match(
     _gsr(match / "b.json", 30, 2)
     for name in ("a.avi", "b.avi"):
         _write_video_at(match / name, 30, 25.0)
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, r: tmp_path / w.file)
@@ -237,7 +238,7 @@ def test_step_1b_corrects_the_offset_before_the_scored_frames_run(
     _gsr(match / "b.json", 30, 2)
     for name in ("a.avi", "b.avi"):
         _write_video_at(match / name, 30, 25.0)
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, r: tmp_path / w.file)

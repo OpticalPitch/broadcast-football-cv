@@ -1,10 +1,14 @@
 [project]
 name = "bfcv"
 version = "0.1.0"
-description = "Broadcast pitch control and ball-touch detection from SoccerNet GSR clips"
+description = "Football set-piece analysis from match video: top views, space control and clips"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    # The product (`bfcv`): permissive licences only (MIT, BSD, Apache 2.0). Research
+    # packages live in the `research` group and are never imported by a product module
+    # (tests/test_import_firewall.py). Licences: docs/licensing.md.
+    #
     # Pinned to the thesis uv.lock: homographies and every downstream golden are
     # compared bit for bit, and a different numpy/LAPACK build can change the last
     # bits of np.linalg.inv.
@@ -12,29 +16,28 @@ dependencies = [
     "pandas==3.0.3",
     "pyarrow==24.0.0",
     # Detection, tracking and team goldens (cut point 2) are compared bit for bit
-    # too: detector, tracker, JPEG decoding and KMeans stay on the thesis versions.
-    "ultralytics==8.3.107",
+    # too: JPEG decoding and KMeans stay on the thesis versions.
     "torch==2.12.0",
-    "torchvision==0.27.0",
-    "lap==0.5.13",
     "opencv-python==4.13.0.92",
     "scikit-learn==1.8.0",
     "scipy==1.17.1",
-    "huggingface-hub==1.17.0",
+    # Contours of the box-control surface (`bfcv.pilot_report`, `bfcv.soccertrack_demo`),
+    # BSD-3. Came only through ultralytics -> matplotlib until 2026-12-02; held at the
+    # lock versions (1.3.3 on Python 3.11, 1.4.0 from 3.12).
+    "contourpy>=1.3.3",
     "python-dotenv==1.2.2",
     "pyyaml==6.0.3",
-    # A1 embedding team assignment, not used by the thesis path: image encoders
-    # (transformers, Apache 2.0) and UMAP before KMeans (umap-learn, BSD-3).
+    # A1 embedding team assignment (`bfcv.team_embedding`, imported lazily): image
+    # encoders (transformers, Apache 2.0) and UMAP before KMeans (umap-learn, BSD-3).
     "transformers==5.17.0",
     "umap-learn==0.5.12",
-    # B2 pose, not used by the pipeline path: RTMPose through rtmlib (Apache 2.0) on
-    # ONNX Runtime (MIT). Imported only by the pose adapter.
-    "rtmlib==0.0.16",
-    "onnxruntime==1.30.0",
 ]
 
 [project.scripts]
+# Product commands only; the research line (SoccerNet, Ultralytics, TVCalib, touch, lines)
+# runs as `bfcv-research` and needs `uv sync --group research`.
 bfcv = "bfcv.cli:main"
+bfcv-research = "bfcv.research_cli:main"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12"]
@@ -77,16 +80,9 @@ constraint-dependencies = [
     "urllib3==2.7.0",
 ]
 
-# CI runs on Linux and never runs goldens: CPU wheels there avoid pulling CUDA.
-# macOS resolves torch from PyPI, the same build as the thesis.
-[tool.uv.sources]
-torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
-torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
-
-[[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
+# torch and torchvision resolve from PyPI on every platform: on Linux that is the CUDA
+# build, so a Linux GPU server gets CUDA. (Until 2026-12-02 Linux was pinned to the
+# CPU-only index, audit 2026-12-02 section 1.1, Deployability.)
 
 [dependency-groups]
 dev = [
@@ -98,13 +94,35 @@ dev = [
 demo = [
     "streamlit>=1.50",
 ]
-# L1 option (b), A6: an Apache 2.0 detector and a standalone ByteTrack, behind `Detector`
-# and `Tracker`. Their own group, so the pinned pipeline environment, the goldens and CI
-# stay as they are: `uv sync --group rfdetr`. `rfdetr` is imported only in
-# `bfcv.detection_rfdetr`, `trackers` only in `bfcv.tracking`. Licences: docs/licensing.md.
+# The research line (thesis, SoccerNet, TVCalib, touch, lines): `bfcv-research` only.
+# Ultralytics and ultralytics-thop are AGPL-3.0 and must never reach the product
+# dependencies or a product module (CLAUDE.md, audit 2026-12-02 C1). Imported only by
+# `bfcv.detection` (ultralytics, huggingface-hub, lap through the Ultralytics tracker),
+# `bfcv.lines.segmenter` (torchvision) and `bfcv.touch.pose` (rtmlib on onnxruntime).
+research = [
+    "ultralytics==8.3.107",
+    "lap==0.5.13",
+    "huggingface-hub==1.17.0",
+    "torchvision==0.27.0",
+    "rtmlib==0.0.16",
+    "onnxruntime==1.30.0",
+]
+# The product detector and tracker, inference only: RF-DETR (Apache 2.0, sizes N/S/M/L
+# only) and a standalone ByteTrack, behind `Detector` and `Tracker`:
+# `uv sync --group rfdetr`. `rfdetr` is imported only in `bfcv.detection_rfdetr`,
+# `trackers` only in `bfcv.tracking`. Licences: docs/licensing.md.
 rfdetr = [
-    "rfdetr[train]==1.12.1",
+    "rfdetr==1.12.1",
     "trackers==2.7.0",
+    # imported by `bfcv.tracking` for the detections type (MIT); comes with trackers
+    "supervision==0.31.7",
+]
+# Fine-tuning RF-DETR (`bfcv.training`, `bfcv-research run <train config>`): the training
+# extra pulls roboflow, peft, pytorch-lightning and COCO tooling that inference never
+# needs: `uv sync --group train`.
+train = [
+    { include-group = "rfdetr" },
+    "rfdetr[train]==1.12.1",
 ]
 # L1 pose round 2: MediaPipe BlazePose GHUM 3D behind `PoseEstimator`. Its own group, so the
 # pinned pipeline environment, the goldens and CI stay as they are: `uv sync --group

@@ -6109,7 +6109,8 @@ def _run_soccertrack_dataset(cfg: SoccerTrackDatasetConfig) -> int:
             image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
             own = by_image.get(f.image, pd.DataFrame(columns=BOX_COLUMNS))
             origins = soccertrack_dataset.distinct_origins(
-                tile_origins(f.width_px, f.height_px, cfg.tile_px, cfg.overlap),
+                # the layout the frozen dataset was cut with (before W2)
+                tile_origins(f.width_px, f.height_px, cfg.tile_px, cfg.overlap, balanced=False),
                 cfg.tile_px,
                 cfg.min_new,
             )

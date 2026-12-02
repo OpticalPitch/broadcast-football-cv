@@ -9,9 +9,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.interfaces import PoseEstimator
+from bfcv.research_cli import main
 from bfcv.touch.config import (
     MediaPipePoseConfig,
     PoseRunConfig,
@@ -279,7 +279,7 @@ def test_run_reduces_a_pose_table(
     raw["outputs"]["pose"] = "out/pose.parquet"
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "red.yaml").write_text(yaml.safe_dump(raw))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     assert main(["run", "red"]) == 1
     assert "no pose table: in/pose.parquet" in capsys.readouterr().err
     (tmp_path / "in").mkdir()
@@ -298,7 +298,7 @@ def test_run_says_what_is_missing_for_the_pinned_weights(
     raw["outputs"]["pose"] = "out/pose.parquet"
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "mp.yaml").write_text(yaml.safe_dump(raw))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "load_windows", lambda path: {"SNGS-1": None})
     monkeypatch.setattr(

@@ -8,11 +8,11 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.interfaces import Detections
 from bfcv.io import ClipInfo
 from bfcv.pipeline import load_config
+from bfcv.research_cli import main
 from bfcv.touch.ball_boxes import load_ball_boxes
 from bfcv.touch.config import BallBoxCacheRunConfig
 
@@ -99,7 +99,7 @@ def cache_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, d
         ClipInfo("train", c, tmp_path / c, "Corner", 750) for c in ("SNGS-2", "SNGS-1", "SNGS-9")
     ]
     fakes = {"full1280": _Fake("full1280"), "tiles2x": _Fake("tiles2x")}
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     monkeypatch.setattr(cli, "load_config", lambda path: SimpleNamespace(seed=0))

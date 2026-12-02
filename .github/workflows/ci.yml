@@ -10,7 +10,10 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # The product as it ships: core dependencies only, no `research` group, so Ultralytics
+  # (AGPL-3.0) is not even installed. Research test modules are left out by
+  # tests/conftest.py; the import firewall (tests/test_import_firewall.py) runs here.
+  product:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -20,14 +23,43 @@ jobs:
           python-version: "3.11"
           enable-cache: true
 
-      - name: Install
+      - name: Install (product only)
         run: uv sync --locked
+
+      - name: No research package installed
+        run: |
+          uv run python - <<'EOF'
+          import importlib.util
+          present = [m for m in ("ultralytics", "thop", "lap", "rtmlib", "onnxruntime")
+                     if importlib.util.find_spec(m) is not None]
+          assert not present, f"research packages in the product install: {present}"
+          EOF
+
+      - name: Product CLI starts
+        run: uv run bfcv --help
 
       - name: Lint
         run: |
           uv run ruff check .
           uv run ruff format --check .
 
-      - name: Test
+      - name: Test (product)
         # Goldens are video-derived and never in CI; golden tests are skipped anyway.
+        run: uv run pytest -m "not golden"
+
+  # Everything, with the research line installed.
+  research:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install (product and research)
+        run: uv sync --locked --group research
+
+      - name: Test (all)
         run: uv run pytest -m "not golden"

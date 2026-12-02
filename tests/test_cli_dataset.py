@@ -13,7 +13,7 @@ import yaml
 from test_dataset import CLASSES, _raw
 from test_shots import GRASS, STAND, _write
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.dataset import ANNOTATIONS_FILE, BOX_COLUMNS, FRAME_COLUMNS, DatasetRunConfig
 from bfcv.eval.results import Revision
 from bfcv.interfaces import Detections
@@ -58,7 +58,7 @@ def footage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _write(videos / "m3" / "d.avi", [(GRASS, 50)])  # 5
     repo = tmp_path / "repo"
     repo.mkdir()
-    monkeypatch.setattr(cli, "REPO_ROOT", repo)
+    monkeypatch.setattr(cli, "WORKSPACE", repo)
     monkeypatch.setenv("VIDEO_LOCAL_DIR", str(tmp_path / "videos"))
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))
     return repo

@@ -9,7 +9,7 @@ import pytest
 import yaml
 from test_soccertrack_labels import _synthetic
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.dataset import BOX_COLUMNS
 from bfcv.soccertrack_dataset import (
     SoccerTrackDatasetConfig,
@@ -21,7 +21,7 @@ from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 from bfcv.tiling import tile_origins
 from bfcv.training import TrainRunConfig, check_dataset
 
-REPO = cli.REPO_ROOT  # the real repo; tests point cli.REPO_ROOT at a temp folder
+REPO = cli.WORKSPACE  # the real repo; tests point cli.WORKSPACE at a temp folder
 
 
 def _boxes(rows: list[tuple[str, str, float, float, float, float]]) -> pd.DataFrame:

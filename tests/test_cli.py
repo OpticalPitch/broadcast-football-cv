@@ -6,14 +6,15 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli, pipeline
-from bfcv.cli import main
+from bfcv import pipeline
+from bfcv import research_cli as cli
 from bfcv.click import ClickSession
 from bfcv.eval.clip_level import METRICS
 from bfcv.eval.gt_homography import GT_H_COLUMNS
 from bfcv.eval.results import RESULT_COLUMNS, Revision, machine_id, write_run_card
 from bfcv.io import BallClick, ClipInfo
 from bfcv.pipeline import BALL_TRACK_COLUMNS, ClipRun
+from bfcv.research_cli import main
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHA = "fedcba9876543210fedcba9876543210fedcba98"
@@ -109,7 +110,7 @@ def fake_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         data / "cohort.parquet"
     )
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))
     return tmp_path
 
@@ -219,7 +220,7 @@ def run_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "configs" / "golden.yaml").write_text(yaml.safe_dump(config))
 
     clips = [ClipInfo("train", f"SNGS-{i}", tmp_path / f"SNGS-{i}", "Corner", 375) for i in (1, 2)]
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "build_stages", lambda cfg, root: None)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
@@ -303,7 +304,7 @@ def click_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     ).to_parquet(tmp_path / "cache" / "homographies.parquet")
 
     clips = [ClipInfo("train", "SNGS-1", tmp_path / "SNGS-1", "Corner", 375)]
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
     return tmp_path

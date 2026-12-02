@@ -8,10 +8,10 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.interfaces import Detections, FrameMotion
 from bfcv.io import ClipInfo
+from bfcv.research_cli import main
 from bfcv.touch.ball_boxes import top_box_positions
 from bfcv.touch.ball_track import TRACK_COLUMNS
 from bfcv.touch.ball_track_eval import count_clip, pass_rule_line, pool, summary_lines
@@ -200,7 +200,7 @@ def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: tuple[str, ..
         (tmp_path / clip_id).mkdir()
         (tmp_path / clip_id / "Labels-GameState.json").write_text(json.dumps(_labels()))
         clips.append(ClipInfo("train", clip_id, tmp_path / clip_id, "Corner", 375))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: clips)
 
@@ -265,7 +265,7 @@ def test_run_refuses_a_ball_track_output_under_data(
     config["outputs"]["ball_track"] = "data/labels/ball_track.parquet"
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "track.yaml").write_text(yaml.safe_dump(config))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     assert main(["run", "track"]) == 1
     assert "must not be under data/" in capsys.readouterr().err
 

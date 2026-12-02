@@ -11,7 +11,7 @@ import pytest
 import yaml
 from test_pipeline import HEIGHT, WIDTH, _make_clip, _stages
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.calibration import CACHE_COLUMNS, TVCalibCache
 from bfcv.eval.heldout import (
     GT_COLUMNS,
@@ -543,7 +543,7 @@ def test_heldout_run_and_eval_refuse_to_write_under_data(
 ) -> None:
     raw = _heldout_raw(tmp_path)
     raw["heldout"]["parts_dir"] = "data/parts"
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     assert cli._run_heldout("x", raw) == 1
     assert cli._eval_heldout("x", raw) == 1
     assert capsys.readouterr().err.count("writes nothing under data/") == 2
@@ -576,7 +576,7 @@ def test_heldout_run_resumes_and_eval_scores_it(
             raise RuntimeError("boom")
         return run_clip(clip, stages, cfg)
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env=None: root)
     monkeypatch.setattr(cli, "tvcalib_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "calibrate", fake_calibrate)

@@ -27,8 +27,8 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from bfcv.calibration import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.io import LABELS_FILE, frame_image_ids, gsr_root
+from bfcv.pitch import PITCH_LENGTH_M, PITCH_WIDTH_M
 
 GT_H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
 # Players, goalkeepers, referees and the ball; pitch lines and cameras have no box.

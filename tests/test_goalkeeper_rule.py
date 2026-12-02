@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.goalkeeper_rule import (
     GoalkeeperRuleConfig,
     bound_rows,
@@ -16,7 +16,7 @@ from bfcv.goalkeeper_rule import (
     match_rows,
 )
 
-REPO = cli.REPO_ROOT
+REPO = cli.WORKSPACE
 
 
 def _cfg() -> GoalkeeperRuleConfig:
@@ -92,7 +92,7 @@ def test_run_refuses_and_eval_needs_the_detections(
 ) -> None:
     assert cli.main(["run", "st2_gk_rule"]) == 1
     assert "scored only" in capsys.readouterr().err
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     (tmp_path / "configs").mkdir()
     for name in ("st2_gk_rule", "st2_labels"):
         (tmp_path / "configs" / f"{name}.yaml").write_text(

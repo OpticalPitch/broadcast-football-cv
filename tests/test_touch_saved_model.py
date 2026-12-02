@@ -22,7 +22,7 @@ from test_touch_classifier import (
     recorder,  # noqa: F401  (a fixture)
 )
 
-from bfcv.cli import main
+from bfcv.research_cli import main
 from bfcv.touch.attribution import (
     ATTRIBUTION_FEATURES,
     ClipAttribution,

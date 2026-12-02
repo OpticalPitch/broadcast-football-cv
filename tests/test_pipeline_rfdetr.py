@@ -10,7 +10,8 @@ import yaml
 from fake_rfdetr import FakeRfDetr
 from test_pipeline import HEIGHT, WIDTH, _make_clip
 
-from bfcv import cli, pipeline
+from bfcv import pipeline
+from bfcv import research_cli as cli
 from bfcv.detection_rfdetr import RFDetrWeights
 from bfcv.pipeline import PipelineConfig, build_stages, load_config, run_clip
 from bfcv.team import HsvKMeansTeamAssigner
@@ -182,7 +183,7 @@ def test_bfcv_run_says_what_the_backend_lacks(
     weights = tmp_path / "weights"
     weights.mkdir()
     (tmp_path / "gamestate-2024").mkdir()
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setenv("SOCCERNET_LOCAL_DIR", str(tmp_path))
     monkeypatch.delenv("RFDETR_WEIGHTS_DIR", raising=False)
     assert cli.main(["run", "l1"]) == 1

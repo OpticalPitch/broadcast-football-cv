@@ -29,12 +29,35 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from bfcv.calibration import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.interfaces import Image
+from bfcv.pitch import PITCH_LENGTH_M, PITCH_WIDTH_M
+from bfcv.pitch_control import PitchControlConfig
+from bfcv.player_detector import PlayerDetectorConfig
 from bfcv.soccertrack_calibration import Refit
 from bfcv.soccertrack_demo import BallCorners, CornerSource
 from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters
+from bfcv.team import HsvKMeansConfig
 from bfcv.tiling import TileConfig
+
+# Keys of a ``team_review`` config; any other key is an error (CLAUDE.md, config hygiene).
+REVIEW_KEYS = frozenset(
+    {
+        "match", "match_dir", "halves", "events", "corners", "kinds", "calibration",
+        "detector", "tiles", "device", "player_class", "referee_class", "by_track", "team",
+        "goalkeepers", "pitch_margin_m", "display", "clicks", "out_dir", "labels", "kicks",
+        "side_from_takers_m",
+    }
+)  # fmt: skip
+SCORE_KEYS = frozenset(
+    {"max_match_m", "pass_rule", "results_dir", "match", "image_max_px", "image_align",
+     "pitch_control"}
+)  # fmt: skip
+# Keys that pointed a product run at a research config until 2026-12-02 (audit C3).
+MOVED_KEYS = {
+    "pipeline_config": "inline its detector settings as team_review.detector and its "
+    "pitch_control section as score.pitch_control",
+    "team_config": "inline its team crop and kmeans as team_review.team",
+}
 
 LABELS = ("A", "B", "GK_A", "GK_B", "referee", "other")  # step 9
 ROLE_LABELS = ("A", "B", "GK", "referee", "other")  # step 9b: a goalkeeper as a role only
@@ -187,12 +210,12 @@ class TeamReviewConfig:
         kinds: set piece kinds read (``free_kick``, ``corner``).
         intrinsics, homography, keypoints: calibration files, relative to the match folder.
         smoothing: of the ``keypoints`` arm.
-        pipeline_config: the detector and Pitch Control settings (T2).
+        detector: the player detector (T2), inlined; never a research pipeline config.
         tiles: the tiled detector's settings, as ``panorama_positions``.
         device: ``mps`` or ``cpu``.
         player_class, referee_class: classes of the pipeline's detector.
         by_track: the windows and tracker rate of the HSV team stage (step 3c).
-        team_config: the config whose ``team`` section gives the torso band and KMeans.
+        team: the torso band and KMeans of the HSV team stage (k is always 2).
         keepers: step 8's learned feature, pinned (``KeeperFeature``; ``refit`` unused).
         pitch_margin_m: a player box whose foot lies farther off the pitch is ``other``.
         display: the window's layout.
@@ -210,6 +233,8 @@ class TeamReviewConfig:
         image_max_px: see ``match_by``.
         image_align: ``frame_median``: the image scores against GSR's feet shifted per
             frame (``align_gsr``), the unshifted ones as ``image_raw``; None: unshifted.
+        pitch_control: the Pitch Control model ``eval`` scores with (``score.pitch_control``);
+            None when the config is never scored.
         side_from_takers_m: the side per half from the corner takers within this many
             metres of a flag (``taker_sides``), the goal-line vote over the other set
             pieces where a half has no corner; None: the goal-line vote over all.
@@ -227,13 +252,13 @@ class TeamReviewConfig:
     homography: str | None
     keypoints: str | None
     smoothing: float
-    pipeline_config: Path
+    detector: PlayerDetectorConfig
     tiles: TileConfig
     device: str
     player_class: int
     referee_class: int
     by_track: ByTrack
-    team_config: Path
+    team: HsvKMeansConfig
     keepers: KeeperFeature
     pitch_margin_m: float
     display: Display
@@ -250,10 +275,23 @@ class TeamReviewConfig:
     side_from_takers_m: float | None = None
     image_align: str | None = None
     ball_corners: BallCorners | None = None
+    pitch_control: PitchControlConfig | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> TeamReviewConfig:
+        unknown = sorted(set(d) - {"team_review", "score"})
+        if unknown:
+            raise ValueError(f"{name}: unknown top-level keys {unknown}")
         s, score = d["team_review"], d["score"]
+        for key, how in MOVED_KEYS.items():
+            if key in s:
+                raise ValueError(f"team_review.{key} is no longer read: {how}")
+        unknown = sorted(set(s) - REVIEW_KEYS)
+        if unknown:
+            raise ValueError(f"team_review: unknown keys {unknown}")
+        unknown = sorted(set(score) - SCORE_KEYS)
+        if unknown:
+            raise ValueError(f"score: unknown keys {unknown}")
         cal, disp, corners = s["calibration"], s["display"], s.get("corners")
         halves = tuple(
             Half(
@@ -281,13 +319,13 @@ class TeamReviewConfig:
             homography=None if "marks" in cal else str(cal["homography"]),
             keypoints=None if "marks" in cal else str(cal["keypoints"]),
             smoothing=0.0 if "marks" in cal else float(cal["smoothing"]),
-            pipeline_config=Path(s["pipeline_config"]),
+            detector=PlayerDetectorConfig.from_dict(s["detector"]),
             tiles=TileConfig.from_dict(s["tiles"]),
             device=str(s["device"]),
             player_class=int(s["player_class"]),
             referee_class=int(s["referee_class"]),
             by_track=ByTrack.from_dict(s["by_track"]),
-            team_config=Path(s["team_config"]),
+            team=HsvKMeansConfig.from_dict(s["team"]),
             keepers=KeeperFeature.from_dict(s["goalkeepers"] | {"refit": False}),
             pitch_margin_m=float(s["pitch_margin_m"]),
             display=Display(
@@ -317,7 +355,14 @@ class TeamReviewConfig:
             side_from_takers_m=None
             if s.get("side_from_takers_m") is None
             else float(s["side_from_takers_m"]),
+            pitch_control=None
+            if score.get("pitch_control") is None
+            else PitchControlConfig.from_dict(score["pitch_control"]),
         )
+        if cfg.team.kmeans.n_clusters != 2:
+            raise ValueError("team_review.team.kmeans.n_clusters must be 2: two teams")
+        if cfg.detector.player.classes != (cfg.player_class, cfg.referee_class):
+            raise ValueError("team_review.detector.classes must be [player_class, referee_class]")
         if (cfg.events is None) == (cfg.kicks is None):
             raise ValueError("team_review: either events (SoccerTrack v2) or kicks (a CSV)")
         if cfg.kicks is not None and cfg.corners_file is not None:

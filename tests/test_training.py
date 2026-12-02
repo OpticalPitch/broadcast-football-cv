@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.dataset import BOX_COLUMNS, FRAME_COLUMNS, coco_dict, dataset_checksum, frames_checksum
 from bfcv.detection_rfdetr import RFDetrConfig, RFDetrDetector, load_rfdetr
 from bfcv.eval.results import Revision
@@ -186,7 +186,7 @@ def train_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     weights.mkdir()
     (weights / "rf-detr-nano.pth").write_bytes(b"start weights")
     monkeypatch.setenv("RFDETR_WEIGHTS_DIR", str(weights))
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "git_revision", lambda _: CLEAN)
     monkeypatch.setattr(cli, "load_rfdetr", lambda path, device, resolution: FakeModel())
     return tmp_path

@@ -21,14 +21,16 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cv2
 from dotenv import load_dotenv
 
-from bfcv.calibration import TVCalibRunConfig
 from bfcv.io import FRAMES_DIR, ClipInfo, frame_path
 from bfcv.shots import Shot, ShotConfig
+
+if TYPE_CHECKING:  # research (TVCalib); read only by the `videos:` run
+    from bfcv.calibration import TVCalibRunConfig
 
 ENV_VAR = "VIDEO_LOCAL_DIR"
 SOURCE_FILE = "source.json"
@@ -176,6 +178,8 @@ class VideoRunConfig:
     @classmethod
     def from_dict(cls, d: Mapping[str, Any], actions: Sequence[str]) -> VideoRunConfig:
         """Read the sections; ``actions`` are the action classes that have a ball stage."""
+        from bfcv.calibration import TVCalibRunConfig  # research (TVCalib)
+
         v = d["videos"]
         cfg = cls(
             clips=tuple(VideoClip.from_dict(c) for c in v["clips"]),

@@ -13,7 +13,7 @@ from test_pipeline import _make_clip
 from test_tracking_bytetrack import CONFIG as BYTETRACK
 from test_tracking_bytetrack import _Boxes, _InnerStub
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.detection_cache import (
     CachedDetector,
     CachedDetectorConfig,
@@ -194,7 +194,7 @@ def test_run_writes_the_cache_and_the_ball_boxes_and_resumes(
         loaded.append((path, device, resolution))
         return FakeRfDetr(5, 320, 240)
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env=None: root)
     monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, r: tmp_path / w.file)
@@ -267,7 +267,7 @@ def test_player_boxes_read_the_cache_through_bytetrack(
         made.append(detector)
         return ByteTrackTracker(detector, BYTETRACK, new_tracker=_InnerStub, new_detections=_Boxes)
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env=None: root)
     monkeypatch.setattr(cli, "ByteTrackTracker", stubbed)
     raw = _yaml("nd_player_boxes")

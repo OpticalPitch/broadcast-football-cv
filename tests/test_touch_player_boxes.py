@@ -9,7 +9,7 @@ import pytest
 import yaml
 from test_pipeline import _make_clip
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.interfaces import Detections, Image, Tracks
 from bfcv.io import ClipInfo
@@ -182,7 +182,7 @@ def test_run_resumes_and_eval_scores_the_boxes(
     raw["player_boxes"]["pad_frames"] = 1
     cfg = PlayerBoxesRunConfig.from_dict("nb", raw)
     tracker = ScriptedTracker()
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env=None: root)
     monkeypatch.setattr(cli, "resolve_weights", lambda weights: Path("weights.pt"))
     monkeypatch.setattr(cli.UltralyticsTracker, "from_weights", lambda path, config: tracker)
@@ -260,7 +260,7 @@ def test_a_touch_config_takes_boxes_and_label_players_from_the_pipeline(
     on_pipeline = ClassifierRunConfig.from_dict("nb", raw)
     del raw["pipeline_boxes"]
     on_labels = ClassifierRunConfig.from_dict("gt", raw)
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     cli._box_table.cache_clear()
 
     loaded = json.loads(path.read_text())

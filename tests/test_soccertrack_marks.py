@@ -10,7 +10,7 @@ from test_soccertrack_calibration import _step4_match
 from test_soccertrack_positions import _video_px
 from test_video import _write_video_at
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.soccertrack_marks import (
     Display,
     Mark,

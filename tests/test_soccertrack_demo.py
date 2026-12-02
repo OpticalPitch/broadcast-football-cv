@@ -13,7 +13,8 @@ import pytest
 import yaml
 from test_soccertrack_positions import _calibration, _video_px
 
-from bfcv import cli
+from bfcv import pilot_runs
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
 from bfcv.soccertrack_demo import (
@@ -250,7 +251,7 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
     xy[0] = np.nan
     np.savez(match / "ball.npz", frame=np.arange(1, 81), x=xy[:, 0] - 52.5, y=xy[:, 1] - 34.0,
              status=np.ones(80, dtype=np.int64), y_flipped=np.bool_(False))  # fmt: skip
-    raw = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+    raw = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
     s = raw["panorama_demo"]
     s |= {"match": "900001", "match_dir": "soccertrack_v2/900001", "video": "half.avi",
           "gsr": "gsr.json", "ball": "ball.npz", "intrinsics": "raw/intrinsics.npz",
@@ -258,14 +259,14 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
           "width_px": 640, "out_dir": "out/st2_demo"}  # fmt: skip
     s["still"]["set_piece"] = "02_corner"
     s["corners"]["file"] = "eight.json"
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
     return raw
 
 
 def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
-    raw = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+    raw = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
     cfg = PanoramaDemoConfig.from_dict("st2_demo", raw)
     assert (cfg.match, cfg.half, cfg.kinds) == ("132877", "1st", ("free_kick", "corner"))
     for key, value, message in (
@@ -275,11 +276,11 @@ def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
         ("attribution", " ", "attribution"),
         ("marked_within_m", 0, "marked_within_m"),
     ):
-        bad = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+        bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
         bad["panorama_demo"][key] = value
         with pytest.raises(ValueError, match=message):
             PanoramaDemoConfig.from_dict("x", bad)
-    bad = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+    bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
     bad["panorama_demo"].pop("corners")
     with pytest.raises(ValueError, match="corners"):
         PanoramaDemoConfig.from_dict("x", bad)
@@ -291,11 +292,11 @@ def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
         ("levels", [0.8, 0.5]),
         ("levels", [0.5, 1.0]),
     ):
-        bad = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+        bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
         bad["panorama_demo"]["still"][key] = value
         with pytest.raises(ValueError, match=key):
             PanoramaDemoConfig.from_dict("x", bad)
-    bad = yaml.safe_load((cli.REPO_ROOT / "configs" / "st2_demo.yaml").read_text())
+    bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
     bad["panorama_demo"].pop("still")
     assert PanoramaDemoConfig.from_dict("x", bad).still is None
 
@@ -404,7 +405,7 @@ def test_run_writes_one_page_with_the_clip_and_the_animated_top_view(
     assert not (out / "still" / "01_free_kick.json").exists()
     # bfcv render redraws the page from demo_doc.json, without the video
     (out / "index.html").unlink()
-    assert cli._render_demo_files(out) == 0
+    assert pilot_runs.render_demo_files(out) == 0
     assert (out / "index.html").read_text() == page
 
 
@@ -434,7 +435,7 @@ def test_a_wrong_corner_clock_stops_the_run_before_anything_is_written(
 
 
 def test_the_clip_frames_the_players_in_the_attacked_third_at_16_by_9() -> None:
-    from bfcv import cli
+    from bfcv import research_cli as cli
 
     kick = pd.DataFrame(
         {

@@ -14,7 +14,7 @@ import yaml
 from fake_rfdetr import PERSON, FakeRfDetr
 from test_video import _write_video_at
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.interfaces import TeamLabels, Tracks
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
@@ -308,7 +308,7 @@ def _synthetic_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[st
     for half in ("a", "b"):
         (match / f"{half}.json").write_text(json.dumps(_labels(30)))
         _write_video_at(match / f"{half}.avi", 30, 25.0)
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, r: tmp_path / w.file)
@@ -485,7 +485,7 @@ def test_the_step_3b_configs_build_their_team_stage(
     cfg = PanoramaPositionsConfig.from_dict(name, raw)
     assert cfg.teams is not None and cfg.teams.naming == "majority"
     assert cfg.gsr_fit is not None and cfg.gsr_fit.score_after_frame == 6000
-    monkeypatch.setattr(cli, "REPO_ROOT", REPO_ROOT)
+    monkeypatch.setattr(cli, "WORKSPACE", REPO_ROOT)
     assigner = cli._panorama_team_stage(cfg.teams, cfg.pipeline_config)
     assert type(assigner).__name__ == kind
 
@@ -760,7 +760,7 @@ def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables(
     cfg = PanoramaPositionsConfig.from_dict("st2_teams_gsr", raw)
     assert cfg.teams is not None and cfg.teams.stage == "gsr"
     # A gsr config runs only into an empty out_dir: on step 3d's tables it is scored only.
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     (tmp_path / cfg.feet).parent.mkdir(parents=True)
     (tmp_path / cfg.feet).touch()
     assert cli._run_panorama_positions(cfg) == 1
@@ -1010,10 +1010,10 @@ def test_step_8c_refuses_a_model_other_than_the_pinned_one(
 ) -> None:
     import torch
 
+    from bfcv import pilot_runs
     from bfcv import team_feature as tf
     from bfcv.soccertrack_positions import KeeperFeature
 
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
     (tmp_path / "configs").mkdir()
     name = "st2_team_feature_b.yaml"
     (tmp_path / "configs" / name).write_text((REPO_ROOT / "configs" / name).read_text())
@@ -1026,8 +1026,8 @@ def test_step_8c_refuses_a_model_other_than_the_pinned_one(
     sha = tf.sha256_file(weights)
     (tmp_path / tf_cfg.card).write_text(json.dumps({"sha256": sha, "tau": 0.16}))
     good = KeeperFeature(Path("configs") / name, sha, 0.16, (35.0, 70.0), True)
-    assert cli._keeper_feature_model(good, "cpu")[0].name == "st2_team_feature_b"
+    assert pilot_runs.keeper_feature_model(good, "cpu", tmp_path)[0].name == "st2_team_feature_b"
     with pytest.raises(ValueError, match="sha256"):
-        cli._keeper_feature_model(replace(good, sha256="0" * 64), "cpu")
+        pilot_runs.keeper_feature_model(replace(good, sha256="0" * 64), "cpu", tmp_path)
     with pytest.raises(ValueError, match="tau"):
-        cli._keeper_feature_model(replace(good, tau=0.2), "cpu")
+        pilot_runs.keeper_feature_model(replace(good, tau=0.2), "cpu", tmp_path)

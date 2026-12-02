@@ -12,7 +12,7 @@ import pytest
 import yaml
 from test_soccertrack_labels import _synthetic
 
-from bfcv import cli
+from bfcv import research_cli as cli
 from bfcv.soccertrack_labels import SoccerTrackLabelsConfig
 from bfcv.soccertrack_seeds import (
     DETECTION_COLUMNS,
@@ -25,7 +25,7 @@ from bfcv.soccertrack_seeds import (
 )
 from bfcv.tiling import TileConfig
 
-REPO = cli.REPO_ROOT  # the real repo; tests point cli.REPO_ROOT at a temp folder
+REPO = cli.WORKSPACE  # the real repo; tests point cli.WORKSPACE at a temp folder
 RULE = DetectorSeeds(Path("d.parquet"), person_score=0.3, mot_iou=0.3, pitch_margin_m=4,
                      max_per_frame=3, ball_score=0.2, ball_radius_px=50)  # fmt: skip
 

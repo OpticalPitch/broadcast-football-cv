@@ -8,11 +8,11 @@ import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
-from bfcv.cli import main
+from bfcv import research_cli as cli
 from bfcv.eval.results import Revision
 from bfcv.io import ClipInfo
 from bfcv.pitch_control import PitchControlConfig, PitchGrid
+from bfcv.research_cli import main
 from bfcv.touch.config import PassReceptionRunConfig, PassRule
 from bfcv.touch.contact import touch_table
 from bfcv.touch.gt_boxes import GtBox
@@ -225,7 +225,7 @@ def pass_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             for f, t in ((11, 1), (24, 2), (42, 1), (56, 4), (62, 1), (71, 5))
         ]
     ).to_parquet(tmp_path / "out" / "touches.parquet", index=False)  # fmt: skip
-    monkeypatch.setattr(cli, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env_file: tmp_path)
     monkeypatch.setattr(cli, "discover_setpiece_clips", lambda root, splits, actions: [clip])
     monkeypatch.setattr(cli, "git_revision", lambda _: Revision(SHA, dirty=False))

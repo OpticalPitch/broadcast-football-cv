@@ -138,6 +138,14 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
     side_source: dict[str, dict[str, Any]] = {}  # per half: which vote set it
     start = time.perf_counter()
     attacks: dict[tuple[str, str], str] = {}
+    typed: dict[tuple[str, str], Any] = {}  # W1: the kicks as typed, next to the locked frames
+    refined = None
+    if cfg.kick_frames is not None:
+        refined = tr.load_session_file(workspace / cfg.kick_frames)
+        if refined is None:
+            print(f"bfcv run: no locked kick frames in {cfg.kick_frames}; lock them with "
+                  f"`bfcv teams {cfg.name}` first", file=sys.stderr)  # fmt: skip
+            return 1
     for half in cfg.halves:
         if half.gsr is not None:
             labels = json.loads((match / half.gsr).read_text())
@@ -147,9 +155,15 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
             last = probe(match / half.video).n_frames
         if cfg.kicks is not None:
             fps = probe(match / half.video).fps
-            kicked = tr.read_kicks(workspace / cfg.kicks, half.name, fps, cfg.kinds)
+            try:
+                kicked = tr.read_kicks(workspace / cfg.kicks, half.name, fps, cfg.kinds, refined)
+            except ValueError as e:
+                print(f"bfcv run: {e}", file=sys.stderr)
+                return 1
             pieces = [sp for sp, _ in kicked]
             attacks |= {(half.name, sp.set_piece): a for sp, a in kicked}
+            as_typed = tr.typed_kicks(workspace / cfg.kicks, half.name, fps, cfg.kinds)
+            typed |= {(half.name, k.set_piece): k for k in as_typed}
         else:
             ball = None
             if isinstance(cfg.corners(half), soccertrack_demo.BallCorners):
@@ -230,6 +244,14 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
         listed += [
             {"half": half.name, **asdict(sp)}
             | ({"attacks": attacks[half.name, sp.set_piece]} if cfg.kicks else {})
+            | (
+                {
+                    "typed_time": typed[half.name, sp.set_piece].time,
+                    "typed_frame": typed[half.name, sp.set_piece].frame,
+                }
+                if cfg.kicks
+                else {}
+            )
             for sp in pieces
         ]
         print(f"  {half.name}: {len(pieces)} set pieces, {len(t)} boxes, "
@@ -251,10 +273,56 @@ def run_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:
     return 0
 
 
-def check_teams(cfg: TeamReviewConfig, workspace: Path) -> int:
-    """Step 9: the owner checks the teams at every set piece, timed (``bfcv teams``)."""
+def lock_kicks(cfg: TeamReviewConfig, workspace: Path) -> int:
+    """W1: the analyst steps from each typed kick time to the kick's own frame and locks
+    it (``bfcv teams`` before ``bfcv run``, when the config has ``kick_frames``)."""
     from bfcv import team_review as tr
 
+    assert cfg.kicks is not None and cfg.kick_frames is not None
+    try:
+        match = video_root(workspace / ".env") / cfg.match_dir
+    except RuntimeError as e:
+        print(f"bfcv teams: {e}", file=sys.stderr)
+        return 1
+    videos = {h.name: match / h.video for h in cfg.halves}
+    infos = {name: probe(v) for name, v in videos.items()}
+    rates = {i.fps for i in infos.values()}
+    if len(rates) != 1:
+        print(f"bfcv teams: the halves differ in frame rate {sorted(rates)}", file=sys.stderr)
+        return 1
+    fps = rates.pop()
+    kicks = [k for name in videos
+             for k in tr.typed_kicks(workspace / cfg.kicks, name, fps, cfg.kinds)]  # fmt: skip
+    path = workspace / cfg.kick_frames
+    try:
+        session = tr.KickSession.start(
+            kicks, fps, {n: i.n_frames for n, i in infos.items()}, tr.load_session_file(path)
+        )
+    except ValueError as e:
+        print(f"bfcv teams: {e}", file=sys.stderr)
+        return 1
+    print(f"{cfg.match}: {len(session.locked)} of {len(kicks)} kick frames locked so far")
+    reader = tr.KickFrames(videos)
+    try:
+        finished = tr.run_kick_window(
+            session, reader.image, cfg.display, lambda s: tr.save_session_file(path, s), cfg.match
+        )
+    finally:
+        reader.close()
+    print(f"{cfg.match}: {len(session.locked)} of {len(kicks)} locked -> {cfg.kick_frames}"
+          + ("" if finished else " (quit; run again to go on)"))  # fmt: skip
+    if session.done:
+        print(f"next: `bfcv run {cfg.name}` writes the pre-labels at the locked frames")
+    return 0
+
+
+def check_teams(cfg: TeamReviewConfig, workspace: Path) -> int:
+    """Step 9: the owner checks the teams at every set piece, timed (``bfcv teams``).
+    With ``kick_frames`` and no pre-labels yet, the kick frames are locked first (W1)."""
+    from bfcv import team_review as tr
+
+    if cfg.kick_frames is not None and not (workspace / cfg.prelabels).is_file():
+        return lock_kicks(cfg, workspace)
     if not (workspace / cfg.prelabels).is_file():
         print(f"bfcv teams: run `bfcv run {cfg.name}` first", file=sys.stderr)
         return 1

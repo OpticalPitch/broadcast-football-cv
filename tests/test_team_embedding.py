@@ -197,6 +197,11 @@ def test_reduce_dims_is_deterministic() -> None:
     ],
 )
 def test_hf_embedder_on_cached_model(repo_id: str, revision: str, dim: int) -> None:
+    # transformers' image processors need torchvision and Pillow. Both come with the
+    # `research` group only: `HfImageEmbedder` runs in `bfcv.pipeline` (research), and
+    # no product path loads it yet.
+    pytest.importorskip("torchvision", reason="needs the research group (torchvision)")
+    pytest.importorskip("PIL", reason="needs the research group (Pillow)")
     from huggingface_hub.errors import LocalEntryNotFoundError
 
     from bfcv.team_embedding import HfImageEmbedder

@@ -25,7 +25,9 @@ from import_graph import (
 # Never in the product's dependency closure (AGPL-3.0, GPL). `research` group only.
 COPYLEFT = {"ultralytics", "ultralytics-thop"}
 # Dependency groups a product install may take; `research` and `train` are not product.
-PRODUCT_GROUPS = ("rfdetr",)
+PRODUCT_GROUPS = ("rfdetr", "embedding")
+# Opt-in product features that core must not install for every run.
+OPT_IN = {"transformers", "umap-learn", "torchvision", "pillow", "rfdetr", "trackers"}
 
 
 def test_every_product_root_exists() -> None:
@@ -103,6 +105,17 @@ def _pyproject() -> dict:
     return tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf8"))
 
 
+def _group(project: dict, name: str) -> set[str]:
+    """The package names of a dependency group, ``include-group`` entries expanded."""
+    names: set[str] = set()
+    for entry in project["dependency-groups"][name]:
+        if isinstance(entry, dict):
+            names |= _group(project, entry["include-group"])
+        else:
+            names.add(_name(entry))
+    return names
+
+
 def _name(requirement: str) -> str:
     for stop in "=<>!~[ ;":
         requirement = requirement.split(stop)[0]
@@ -112,10 +125,18 @@ def _name(requirement: str) -> str:
 def test_the_core_dependencies_hold_no_copyleft_or_research_package() -> None:
     project = _pyproject()
     core = {_name(r) for r in project["project"]["dependencies"]}
-    research = {_name(r) for r in project["dependency-groups"]["research"]}
+    research = _group(project, "research")
     assert not core & COPYLEFT
     assert not core & research, core & research
     assert COPYLEFT <= research | {"ultralytics-thop"}
+
+
+def test_the_core_dependencies_leave_the_opt_in_features_to_their_groups() -> None:
+    project = _pyproject()
+    core = {_name(r) for r in project["project"]["dependencies"]}
+    assert not core & OPT_IN, core & OPT_IN
+    assert {"transformers", "torchvision", "pillow"} <= _group(project, "embedding")
+    assert _group(project, "embedding") <= _group(project, "research")
 
 
 def test_the_product_scripts_are_split() -> None:
@@ -152,7 +173,7 @@ def _locked_product_closure() -> set[str]:
 
 def test_the_locked_product_install_holds_no_copyleft_package() -> None:
     product = _locked_product_closure()
-    assert {"torch", "rfdetr", "trackers"} <= product
+    assert {"torch", "rfdetr", "trackers", "transformers", "umap-learn"} <= product
     assert not product & COPYLEFT, product & COPYLEFT
 
 

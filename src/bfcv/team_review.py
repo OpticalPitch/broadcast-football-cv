@@ -9,6 +9,11 @@ JPEGs. ``bfcv teams`` opens them in a window where a click on a box cycles its l
 every frame is timed; the result goes to the config's ``clicks`` file. ``bfcv eval``
 scores the pre-labels and the checked labels against GSR.
 
+W1 (audit 2026-12-02): a typed ``mm:ss`` kick time is only good to about a second. With
+``kick_frames`` set, ``bfcv teams`` first opens the video around each typed time, the
+analyst steps frame by frame to the kick and locks it (``KickSession``), and ``bfcv run``
+pre-labels the locked frames; the typed time and its frame are kept next to them.
+
 ``ReviewSession`` holds the state and does the arithmetic, so it is tested without a
 window; ``run_review_window`` is the thin OpenCV loop around it.
 
@@ -45,7 +50,7 @@ REVIEW_KEYS = frozenset(
         "match", "match_dir", "halves", "events", "corners", "kinds", "calibration",
         "detector", "tiles", "device", "player_class", "referee_class", "by_track", "team",
         "goalkeepers", "pitch_margin_m", "display", "clicks", "out_dir", "labels", "kicks",
-        "side_from_takers_m",
+        "kick_frames", "side_from_takers_m",
     }
 )  # fmt: skip
 SCORE_KEYS = frozenset(
@@ -141,17 +146,43 @@ class MarksCalibration:
 KICK_COLUMNS = ("half", "time", "kind", "attacks")
 
 
-def read_kicks(path: Path, half: str, fps: float, kinds: Sequence[str]) -> list[tuple[Any, str]]:
-    """The analyst's kick times of one half as ``(SetPiece, attacks)``: a CSV with
-    ``half, time, kind, attacks``; ``time`` is ``mm:ss`` (or seconds) from the half's
-    start, ``kind`` ``free_kick`` or ``corner``, ``attacks`` the goal attacked as seen in
-    the camera, ``left`` or ``right``. Ids number the half's set pieces in time order.
+KICK_WINDOW_S = 2.0  # W1: the analyst steps this far either side of the typed time
+
+
+@dataclass(frozen=True)
+class TypedKick:
+    """One kick as the analyst typed it.
+
+    Attributes:
+        half: the half's name.
+        set_piece: its id, numbered over the half in typed time order (``03_corner``).
+        kind: ``free_kick`` or ``corner``.
+        attacks: the goal attacked as seen in the camera, ``left`` or ``right``.
+        time: the time as typed, ``mm:ss`` (or seconds) from the half's start.
+        frame: the 1-based video frame of the typed time.
+    """
+
+    half: str
+    set_piece: str
+    kind: str
+    attacks: str
+    time: str
+    frame: int
+
+    @property
+    def key(self) -> str:
+        return f"{self.half}/{self.set_piece}"
+
+
+def typed_kicks(path: Path, half: str, fps: float, kinds: Sequence[str]) -> list[TypedKick]:
+    """The analyst's kicks of one half from a CSV with ``half, time, kind, attacks``;
+    ``time`` is ``mm:ss`` (or seconds) from the half's start, ``kind`` ``free_kick`` or
+    ``corner``, ``attacks`` the goal attacked as seen in the camera, ``left`` or
+    ``right``. Ids number the half's set pieces in time order.
 
     Raises:
         ValueError: on a missing column, an unknown kind or goal, or a bad time.
     """
-    from bfcv.soccertrack_demo import SetPiece
-
     table = pd.read_csv(path, dtype=str)
     if missing := set(KICK_COLUMNS) - set(table.columns):
         raise ValueError(f"{path}: columns {sorted(missing)} missing")
@@ -167,12 +198,48 @@ def read_kicks(path: Path, half: str, fps: float, kinds: Sequence[str]) -> list[
             raise ValueError(f"{path}: time {t!r} is not mm:ss") from e
         if seconds < 0:
             raise ValueError(f"{path}: time {t!r} before the half")
-        rows.append((int(round(seconds * fps)) + 1, kind, attacks))
+        rows.append((int(round(seconds * fps)) + 1, kind, attacks, t))
     rows.sort()
     return [
-        (SetPiece(f"{i:02d}_{kind}", kind, frame, "", f"kicks {path.name}"), attacks)
-        for i, (frame, kind, attacks) in enumerate(rows, start=1)
+        TypedKick(half, f"{i:02d}_{kind}", kind, attacks, t, frame)
+        for i, (frame, kind, attacks, t) in enumerate(rows, start=1)
     ]
+
+
+def read_kicks(
+    path: Path,
+    half: str,
+    fps: float,
+    kinds: Sequence[str],
+    refined: Mapping[str, Any] | None = None,
+) -> list[tuple[Any, str]]:
+    """The analyst's kicks of one half (``typed_kicks``) as ``(SetPiece, attacks)``.
+
+    Without ``refined`` the frame is the typed time's. With ``refined`` (a ``kick_frames``
+    file of ``bfcv teams``, W1) it is the frame the analyst locked; ids stay those of the
+    typed order.
+
+    Raises:
+        ValueError: as ``typed_kicks``; with ``refined``, on a kick not locked or locked
+            for another typed time (the CSV changed since).
+    """
+    from bfcv.soccertrack_demo import SetPiece
+
+    out = []
+    for k in typed_kicks(path, half, fps, kinds):
+        frame = k.frame
+        if refined is not None:
+            saved = refined.get("kicks", {}).get(k.key)
+            if saved is None or not saved.get("locked"):
+                raise ValueError(f"kick {k.key} ({k.time}) has no locked frame; lock it in "
+                                 "`bfcv teams`")  # fmt: skip
+            if int(saved["typed_frame"]) != k.frame:
+                raise ValueError(f"kick {k.key}: locked for typed frame {saved['typed_frame']}, "
+                                 f"the CSV now gives {k.frame}; lock it again")  # fmt: skip
+            frame = int(saved["frame"])
+        out.append((SetPiece(k.set_piece, k.kind, frame, "", f"kicks {path.name}"), k.attacks))
+    out.sort(key=lambda t: t[0].frame)
+    return out
 
 
 @dataclass(frozen=True)
@@ -235,6 +302,10 @@ class TeamReviewConfig:
             frame (``align_gsr``), the unshifted ones as ``image_raw``; None: unshifted.
         pitch_control: the Pitch Control model ``eval`` scores with (``score.pitch_control``);
             None when the config is never scored.
+        kicks: the analyst's kick times (``typed_kicks``), or None (dataset events).
+        kick_frames: W1: the kick frames the analyst locked in ``bfcv teams`` around the
+            typed times (``KickSession``); ``bfcv run`` then needs every kick locked.
+            None: the typed times' frames.
         side_from_takers_m: the side per half from the corner takers within this many
             metres of a flag (``taker_sides``), the goal-line vote over the other set
             pieces where a half has no corner; None: the goal-line vote over all.
@@ -271,6 +342,7 @@ class TeamReviewConfig:
     match_by: str = "pitch"
     image_max_px: float = 25.0
     kicks: Path | None = None
+    kick_frames: Path | None = None
     marks: MarksCalibration | None = None
     side_from_takers_m: float | None = None
     image_align: str | None = None
@@ -350,6 +422,7 @@ class TeamReviewConfig:
             match_by=str(score.get("match", "pitch")),
             image_max_px=float(score.get("image_max_px", 25.0)),
             kicks=None if s.get("kicks") is None else Path(s["kicks"]),
+            kick_frames=None if s.get("kick_frames") is None else Path(s["kick_frames"]),
             marks=MarksCalibration.from_dict(cal["marks"]) if "marks" in cal else None,
             image_align=None if score.get("image_align") is None else str(score["image_align"]),
             side_from_takers_m=None
@@ -367,6 +440,12 @@ class TeamReviewConfig:
             raise ValueError("team_review: either events (SoccerTrack v2) or kicks (a CSV)")
         if cfg.kicks is not None and cfg.corners_file is not None:
             raise ValueError("team_review: corners come from the kicks CSV, not a corners file")
+        if cfg.kick_frames is not None and cfg.kicks is None:
+            raise ValueError("team_review.kick_frames refines the kicks CSV; set kicks too")
+        if cfg.kick_frames is not None and (
+            not cfg.kick_frames.parts or cfg.kick_frames.parts[0] != "data"
+        ):
+            raise ValueError("team_review.kick_frames lies under data/clicks/, as the clicks do")
         if cfg.image_align not in (None, "frame_median"):
             raise ValueError("score.image_align: frame_median, or leave it out")
         if cfg.label_set not in ("team", "role") or cfg.match_by not in ("pitch", "image"):
@@ -622,11 +701,290 @@ def load_session_file(path: Path) -> dict[str, Any] | None:
     return json.loads(path.read_text()) if path.is_file() else None
 
 
-def save_session_file(path: Path, session: ReviewSession) -> None:
+def save_session_file(path: Path, session: ReviewSession | KickSession) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(session.to_json(), indent=1))
     tmp.replace(path)
+
+
+# Kick frames (W1) ----------------------------------------------------------------
+
+KEY_FRAME_BACK, KEY_FRAME_ON = ord(","), ord(".")  # one frame
+KEY_JUMP_BACK, KEY_JUMP_ON = ord("["), ord("]")  # KICK_JUMP_FRAMES
+KEY_TYPED = ord("t")
+KICK_JUMP_FRAMES = 10
+
+
+@dataclass
+class KickSession:
+    """W1: the analyst steps from each typed kick time to the frame of the kick itself,
+    independent of any window. A typed ``mm:ss`` is a second wide and analysts truncate,
+    so the frame of the typed time can lie a second before the kick.
+
+    Attributes:
+        kicks: the typed kicks, in order.
+        fps: frames per second of the videos.
+        frames: kick key -> the frame on screen for it (the typed frame at first).
+        locked: keys of the kicks whose frame the analyst locked.
+        lo, hi: kick key -> the first and last frame it may step to, ``window_s`` either
+            side of the typed frame and inside the video.
+        pos: index of the kick on screen.
+        window_s: how far from the typed time the analyst may step.
+    """
+
+    kicks: list[TypedKick]
+    fps: float
+    frames: dict[str, int]
+    locked: set[str]
+    lo: dict[str, int]
+    hi: dict[str, int]
+    pos: int = 0
+    window_s: float = KICK_WINDOW_S
+
+    @classmethod
+    def start(
+        cls,
+        kicks: Sequence[TypedKick],
+        fps: float,
+        last: Mapping[str, int],
+        saved: Mapping[str, Any] | None = None,
+        window_s: float = KICK_WINDOW_S,
+    ) -> KickSession:
+        """From the typed kicks, or resumed from an earlier session's file at the first
+        kick not locked. ``last``: per half its last frame. A saved kick whose typed frame
+        is not the CSV's any more starts over.
+
+        Raises:
+            ValueError: if there is no kick, or a typed time lies beyond its video.
+        """
+        if not kicks:
+            raise ValueError("no kick to lock")
+        span = int(round(window_s * fps))
+        old = dict((saved or {}).get("kicks", {}))
+        frames, locked, lo, hi = {}, set(), {}, {}
+        for k in kicks:
+            if k.frame > last[k.half]:
+                raise ValueError(f"kick {k.key} at {k.time}: frame {k.frame} is beyond the "
+                                 f"video ({last[k.half]} frames)")  # fmt: skip
+            lo[k.key], hi[k.key] = max(1, k.frame - span), min(last[k.half], k.frame + span)
+            frames[k.key] = k.frame
+            s = old.get(k.key)
+            if s is not None and int(s["typed_frame"]) == k.frame:
+                frames[k.key] = int(np.clip(int(s["frame"]), lo[k.key], hi[k.key]))
+                if s.get("locked"):
+                    locked.add(k.key)
+        session = cls(list(kicks), fps, frames, locked, lo, hi, window_s=window_s)
+        open_ = [i for i, k in enumerate(session.kicks) if k.key not in locked]
+        session.pos = open_[0] if open_ else 0
+        return session
+
+    @property
+    def kick(self) -> TypedKick:
+        return self.kicks[self.pos]
+
+    @property
+    def frame(self) -> int:
+        return self.frames[self.kick.key]
+
+    @property
+    def window(self) -> range:
+        """The frames the kick on screen may step through."""
+        key = self.kick.key
+        return range(self.lo[key], self.hi[key] + 1)
+
+    @property
+    def offset_s(self) -> float:
+        """Seconds from the typed frame to the frame on screen."""
+        return (self.frame - self.kick.frame) / self.fps
+
+    @property
+    def done(self) -> bool:
+        return all(k.key in self.locked for k in self.kicks)
+
+    def step(self, n: int) -> int:
+        """Move ``n`` frames (inside the window); a locked kick is unlocked."""
+        key = self.kick.key
+        self.frames[key] = int(np.clip(self.frames[key] + n, self.lo[key], self.hi[key]))
+        self.locked.discard(key)
+        return self.frames[key]
+
+    def to_typed(self) -> int:
+        """Back to the typed frame; a locked kick is unlocked."""
+        return self.step(self.kick.frame - self.frame)
+
+    def lock(self) -> bool:
+        """Lock the frame on screen as the kick's and move on to the next kick not yet
+        locked; True once every kick is locked."""
+        self.locked.add(self.kick.key)
+        n = len(self.kicks)
+        after = [(self.pos + i) % n for i in range(1, n)]
+        open_ = [i for i in after if self.kicks[i].key not in self.locked]
+        self.pos = open_[0] if open_ else min(self.pos + 1, n - 1)
+        return not open_
+
+    def back(self) -> None:
+        self.pos = max(self.pos - 1, 0)
+
+    def to_json(self) -> dict[str, Any]:
+        """Per kick the typed time and its frame next to the locked frame."""
+        return {
+            "fps": self.fps,
+            "window_s": self.window_s,
+            "kicks": {
+                k.key: {
+                    "half": k.half,
+                    "set_piece": k.set_piece,
+                    "kind": k.kind,
+                    "time": k.time,
+                    "typed_frame": k.frame,
+                    "frame": self.frames[k.key],
+                    "offset_s": round((self.frames[k.key] - k.frame) / self.fps, 3),
+                    "locked": k.key in self.locked,
+                }
+                for k in self.kicks
+            },
+        }
+
+
+class KickFrames:
+    """The frames of one kick's window at a time, kept JPEG-encoded in memory.
+
+    Frames are decoded in order from the start of the video, not by seeking: a seek in
+    an MP4 can land a few frames off, and the point is the exact frame. Moving on to a
+    later kick decodes on from where the last window ended; going back to an earlier
+    kick opens the video again.
+    """
+
+    def __init__(self, videos: Mapping[str, Path], quality: int = 95) -> None:
+        self._videos = dict(videos)
+        self._quality = quality
+        self._capture: Any = None
+        self._half: str | None = None
+        self._next = 1  # the 1-based frame the capture reads next
+        self._window: tuple[str, range] | None = None
+        self._jpeg: dict[int, bytes] = {}
+
+    def image(self, half: str, window: range, frame: int) -> Image:
+        """Frame ``frame`` of ``half``, decoding ``window`` first if it is not held."""
+        if self._window != (half, window):
+            self._load(half, window)
+        return cv2.imdecode(np.frombuffer(self._jpeg[frame], np.uint8), cv2.IMREAD_COLOR)
+
+    def _load(self, half: str, window: range) -> None:
+        if self._capture is None or half != self._half or window.start < self._next:
+            self.close()
+            self._capture = cv2.VideoCapture(str(self._videos[half]))
+            if not self._capture.isOpened():
+                raise ValueError(f"cannot open {self._videos[half]}")
+            self._half, self._next = half, 1
+        while self._next < window.start:
+            if not self._capture.grab():
+                raise ValueError(f"{self._videos[half]} ends before frame {window.start}")
+            self._next += 1
+        jpeg = {}
+        for f in window:
+            ok, image = self._capture.read()
+            if not ok:
+                raise ValueError(f"{self._videos[half]} ends before frame {f}")
+            self._next += 1
+            ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, self._quality])
+            jpeg[f] = buf.tobytes()
+        self._jpeg, self._window = jpeg, (half, window)
+
+    def close(self) -> None:
+        if self._capture is not None:
+            self._capture.release()
+        self._capture, self._half, self._next, self._window = None, None, 1, None
+
+
+def draw_kick(image: Image, session: KickSession, parts: Sequence[Part], title: str) -> Image:
+    """The frame's parts under a status bar: the kick, its typed time and frame, the
+    frame on screen and how far it lies from the typed one."""
+    shown = []
+    for p in parts:
+        h = round((p.y1 - p.y0) * p.scale)
+        inter = cv2.INTER_AREA if p.scale < 1 else cv2.INTER_CUBIC
+        size = (round((p.x1 - p.x0) * p.scale), h)
+        shown.append(cv2.resize(image[p.y0 : p.y1, p.x0 : p.x1], size, interpolation=inter))
+    body = np.vstack(shown)
+    k = session.kick
+    state = "LOCKED" if k.key in session.locked else "not locked"
+    first, last = session.window.start, session.window.stop - 1
+    lines = [
+        f"{title}  kick {session.pos + 1}/{len(session.kicks)} ({len(session.locked)} locked)  "
+        f"half {k.half}  {k.set_piece}  attacks {k.attacks}",
+        f"typed {k.time} = frame {k.frame}   on screen: frame {session.frame} "
+        f"({session.frame - k.frame:+d} frames, {session.offset_s:+.2f} s)   {state}   "
+        f"window {first} to {last}",
+        ", .: one frame   [ ]: ten frames   t: typed frame   z or right click: zoom   "
+        "Enter/space: lock and next   b: back   w: write and quit   q: quit (saved)",
+    ]
+    bar = np.zeros((BAR_PX, body.shape[1], 3), np.uint8)
+    for i, line in enumerate(lines):
+        cv2.putText(bar, line, (8, 20 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5 if i < 2 else 0.42, WHITE, 1)  # fmt: skip
+    return np.vstack([bar, body])
+
+
+def run_kick_window(
+    session: KickSession,
+    load: Callable[[str, range, int], Image],
+    display: Display,
+    save: Callable[[KickSession], None],
+    title: str,
+) -> bool:
+    """Show the kicks until every one is locked or the analyst writes (True) or quits
+    (False). The session is saved after every lock. ``load(half, window, frame)`` gives
+    the frame. A zoom stays while stepping, so the ball can be watched leave the foot."""
+    window = f"bfcv teams {title}: kick frames"
+    cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
+    state: dict[str, Any] = {"parts": [], "pointer": None, "at": None, "kick": None}
+
+    def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
+        pt = to_frame(state["parts"], x, y - BAR_PX)
+        if event == cv2.EVENT_MOUSEMOVE:
+            state["pointer"] = pt
+        elif event == cv2.EVENT_RBUTTONDOWN:
+            state["at"] = None if state["at"] is not None else pt
+
+    cv2.setMouseCallback(window, on_mouse)
+    try:
+        while True:
+            if state["kick"] != session.pos:
+                state["kick"], state["at"] = session.pos, None
+            k = session.kick
+            image = load(k.half, session.window, session.frame)
+            width, height = image.shape[1], image.shape[0]
+            if state["at"] is None:
+                state["parts"] = [Part(0, width, 0, height, display.width_px / width, 0)]
+            else:
+                state["parts"] = zoom_layout(width, height, state["at"], display)
+            cv2.imshow(window, draw_kick(image, session, state["parts"], title))
+            key = cv2.waitKey(30) & 0xFF
+            if key == KEY_ZOOM:
+                state["at"] = None if state["at"] is not None else state["pointer"]
+            elif key in (KEY_FRAME_BACK, KEY_FRAME_ON):
+                session.step(-1 if key == KEY_FRAME_BACK else 1)
+            elif key in (KEY_JUMP_BACK, KEY_JUMP_ON):
+                session.step(-KICK_JUMP_FRAMES if key == KEY_JUMP_BACK else KICK_JUMP_FRAMES)
+            elif key == KEY_TYPED:
+                session.to_typed()
+            elif key in KEYS_CONFIRM:
+                finished = session.lock()
+                save(session)
+                if finished:
+                    return True
+            elif key == KEY_BACK:
+                session.back()
+            elif key == KEY_WRITE:
+                save(session)
+                return True
+            elif key in KEYS_QUIT:
+                save(session)
+                return False
+    finally:
+        cv2.destroyWindow(window)
 
 
 # The window ----------------------------------------------------------------------

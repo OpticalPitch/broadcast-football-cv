@@ -1,7 +1,8 @@
 """``bfcv``: the product commands, and nothing else.
 
     bfcv run <config>      a team_review config (pre-labels) or a pilot_report config (report)
-    bfcv teams <config>    the analyst's check of a team_review config's pre-labels
+    bfcv teams <config>    a team_review config: lock its kick frames (before run), then
+                           the analyst's check of its pre-labels
     bfcv eval <config>     a team_review config against SoccerTrack v2 GSR
     bfcv render <config>   a pilot_report or panorama_demo document redrawn
 
@@ -33,7 +34,8 @@ from bfcv.workspace import config_path, workspace_root
 PROG = "bfcv"
 COMMANDS = {
     "run": "Run a team_review (pre-labels) or pilot_report (report) config.",
-    "teams": "Check the teams at every set piece of a team_review config (window, timed).",
+    "teams": "Lock a team_review config's kick frames (before run), then check the teams "
+    "at every set piece (window, timed).",
     "eval": "Score a team_review config against SoccerTrack v2 GSR.",
     "render": "Redraw a pilot_report's report or a panorama_demo's page from its document.",
 }

@@ -27,10 +27,6 @@ dependencies = [
     "contourpy>=1.3.3",
     "python-dotenv==1.2.2",
     "pyyaml==6.0.3",
-    # A1 embedding team assignment (`bfcv.team_embedding`, imported lazily): image
-    # encoders (transformers, Apache 2.0) and UMAP before KMeans (umap-learn, BSD-3).
-    "transformers==5.17.0",
-    "umap-learn==0.5.12",
 ]
 
 [project.scripts]
@@ -99,13 +95,25 @@ demo = [
 # dependencies or a product module (CLAUDE.md, audit 2026-12-02 C1). Imported only by
 # `bfcv.detection` (ultralytics, huggingface-hub, lap through the Ultralytics tracker),
 # `bfcv.lines.segmenter` (torchvision) and `bfcv.touch.pose` (rtmlib on onnxruntime).
+# `bfcv.pipeline` and `bfcv.touch.depth` use transformers through the `embedding` group.
 research = [
+    { include-group = "embedding" },
     "ultralytics==8.3.107",
     "lap==0.5.13",
     "huggingface-hub==1.17.0",
-    "torchvision==0.27.0",
     "rtmlib==0.0.16",
     "onnxruntime==1.30.0",
+]
+# Embedding team assignment (`bfcv.team_embedding`, imported lazily), opt-in and not yet
+# on a product run path: `uv sync --group embedding`. Image encoders (transformers,
+# Apache 2.0) whose image processors need torchvision (BSD-3) and Pillow (MIT-CMU), and
+# UMAP before KMeans (umap-learn, BSD-3, on numba). Out of the core dependencies since
+# 2026-12-02: they were installed with every product run that never used them.
+embedding = [
+    "transformers==5.17.0",
+    "umap-learn==0.5.12",
+    "torchvision==0.27.0",
+    "pillow==12.2.0",
 ]
 # The product detector and tracker, inference only: RF-DETR (Apache 2.0, sizes N/S/M/L
 # only) and a standalone ByteTrack, behind `Detector` and `Tracker`:

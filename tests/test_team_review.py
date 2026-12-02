@@ -449,3 +449,150 @@ def test_align_gsr_keeps_halves_apart_when_their_index_repeats() -> None:
     first, other = aligned[aligned["half"] == "1st"], aligned[aligned["half"] == "2nd"]
     assert first["fx"].tolist() == [10.0, 110, 210, 310, 220]
     assert other["fx"].tolist() == [1010.0, 1110, 1210, 1310, 1220]
+
+
+# W1: kick-frame refinement -----------------------------------------------------------
+
+
+def _kicks_csv(path: Path) -> Path:
+    path.write_text(
+        "half,time,kind,attacks\n"
+        "1st,00:02,free_kick,left\n"  # frame 51 at 25 fps
+        "1st,00:01,corner,right\n"  # frame 26
+        "2nd,00:01,free_kick,right\n"
+    )
+    return path
+
+
+def _kick_session(tmp_path: Path, saved: dict | None = None) -> tr.KickSession:
+    csv = _kicks_csv(tmp_path / "kicks.csv")
+    kinds = ("free_kick", "corner")
+    kicks = [k for h in ("1st", "2nd") for k in tr.typed_kicks(csv, h, 25.0, kinds)]
+    return tr.KickSession.start(kicks, 25.0, {"1st": 1000, "2nd": 40}, saved, window_s=1.0)
+
+
+def test_typed_kicks_keep_the_time_as_typed_and_number_in_time_order(tmp_path: Path) -> None:
+    csv = _kicks_csv(tmp_path / "kicks.csv")
+    got = tr.typed_kicks(csv, "1st", 25.0, ("free_kick", "corner"))
+    assert [(k.key, k.time, k.frame, k.attacks) for k in got] == [
+        ("1st/01_corner", "00:01", 26, "right"),
+        ("1st/02_free_kick", "00:02", 51, "left"),
+    ]
+
+
+def test_the_analyst_steps_inside_the_window_and_locks_the_kick_frame(tmp_path: Path) -> None:
+    s = _kick_session(tmp_path)
+    assert s.kick.key == "1st/01_corner" and s.frame == 26
+    assert s.window == range(1, 52)  # 25 frames either side, cut at frame 1
+    s.step(1)
+    s.step(10)
+    assert s.frame == 37 and s.offset_s == pytest.approx(11 / 25)
+    s.step(-100)
+    assert s.frame == 1  # not before the window
+    s.to_typed()
+    s.step(7)
+    assert s.lock() is False
+    assert s.kick.key == "1st/02_free_kick"  # on to the next kick not locked
+    s.back()
+    s.step(1)
+    assert "1st/01_corner" not in s.locked  # a step unlocks; Enter locks again
+    s.lock()
+    s.lock()
+    s.step(100)
+    assert s.frame == 40  # the window ends with the 2nd half's video (40 frames)
+    assert s.lock() is True and s.done
+    saved = s.to_json()["kicks"]
+    assert saved["1st/01_corner"] == {
+        "half": "1st", "set_piece": "01_corner", "kind": "corner", "time": "00:01",
+        "typed_frame": 26, "frame": 34, "offset_s": 0.32, "locked": True,
+    }  # fmt: skip
+
+
+def test_a_saved_session_resumes_and_a_changed_typed_time_starts_over(tmp_path: Path) -> None:
+    s = _kick_session(tmp_path)
+    s.step(3)
+    s.lock()
+    saved = s.to_json()
+    again = _kick_session(tmp_path, saved)
+    assert again.frames["1st/01_corner"] == 29 and again.locked == {"1st/01_corner"}
+    assert again.kick.key == "1st/02_free_kick"  # the first kick not locked
+    saved["kicks"]["1st/01_corner"]["typed_frame"] = 99  # the CSV said another time then
+    assert _kick_session(tmp_path, saved).locked == set()
+
+
+def test_a_typed_time_beyond_the_video_is_refused(tmp_path: Path) -> None:
+    csv = _kicks_csv(tmp_path / "kicks.csv")
+    kicks = tr.typed_kicks(csv, "1st", 25.0, ("free_kick", "corner"))
+    with pytest.raises(ValueError, match="beyond the video"):
+        tr.KickSession.start(kicks, 25.0, {"1st": 30})
+    with pytest.raises(ValueError, match="no kick"):
+        tr.KickSession.start([], 25.0, {})
+
+
+def test_read_kicks_takes_the_locked_frames_and_refuses_unlocked_or_stale_ones(
+    tmp_path: Path,
+) -> None:
+    s = _kick_session(tmp_path)
+    s.step(5)  # 1st/01_corner: 26 -> 31
+    s.lock()
+    s.step(-2)  # 1st/02_free_kick: 51 -> 49
+    s.lock()
+    csv = tmp_path / "kicks.csv"
+    kinds = ("free_kick", "corner")
+    got = tr.read_kicks(csv, "1st", 25.0, kinds, s.to_json())
+    assert [(sp.set_piece, sp.frame) for sp, _ in got] == [("01_corner", 31), ("02_free_kick", 49)]
+    assert [sp.frame for sp, _ in tr.read_kicks(csv, "1st", 25.0, kinds)] == [26, 51]  # typed
+    with pytest.raises(ValueError, match="no locked frame"):
+        tr.read_kicks(csv, "2nd", 25.0, kinds, s.to_json())  # 2nd half not locked
+    stale = s.to_json()
+    stale["kicks"]["1st/01_corner"]["typed_frame"] = 20
+    with pytest.raises(ValueError, match="lock it again"):
+        tr.read_kicks(csv, "1st", 25.0, kinds, stale)
+
+
+def test_the_kick_frames_file_needs_kicks_and_lies_under_data() -> None:
+    raw = yaml.safe_load((ROOT / "configs/pilot_review_118578_club.yaml").read_text())
+    raw["team_review"]["kick_frames"] = "data/clicks/kicks_118578.json"
+    cfg = tr.TeamReviewConfig.from_dict("x", raw)
+    assert cfg.kick_frames == Path("data/clicks/kicks_118578.json")
+    raw["team_review"]["kick_frames"] = "outputs/kicks.json"
+    with pytest.raises(ValueError, match="under data"):
+        tr.TeamReviewConfig.from_dict("x", raw)
+    st = yaml.safe_load((ROOT / "configs/st2_review_118578.yaml").read_text())
+    st["team_review"]["kick_frames"] = "data/clicks/kicks.json"
+    with pytest.raises(ValueError, match="set kicks too"):
+        tr.TeamReviewConfig.from_dict("x", st)
+
+
+def _numbered_video(path: Path, n_frames: int) -> None:
+    """Frame f (1-based) has brightness 4 * f + 6; four levels apart survive MJPG and a
+    JPEG round trip (see tests/test_soccertrack_labels.py)."""
+    import cv2
+
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, (32, 24))
+    assert writer.isOpened()
+    for f in range(1, n_frames + 1):
+        writer.write(np.full((24, 32, 3), 4 * f + 6, dtype=np.uint8))
+    writer.release()
+
+
+def _frame_number(image: np.ndarray) -> int:
+    import cv2
+
+    luma = float(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).mean())
+    return round((luma - 6) / 4)
+
+
+def test_kick_frames_are_the_exact_frames_forward_and_back(tmp_path: Path) -> None:
+    video = tmp_path / "half.avi"
+    _numbered_video(video, 40)
+    reader = tr.KickFrames({"1st": video})
+    try:
+        assert _frame_number(reader.image("1st", range(10, 16), 12)) == 12
+        assert _frame_number(reader.image("1st", range(10, 16), 15)) == 15  # held window
+        assert _frame_number(reader.image("1st", range(30, 36), 30)) == 30  # read on
+        assert _frame_number(reader.image("1st", range(2, 8), 2)) == 2  # opened again
+        with pytest.raises(ValueError, match="ends before"):
+            reader.image("1st", range(38, 44), 38)
+    finally:
+        reader.close()

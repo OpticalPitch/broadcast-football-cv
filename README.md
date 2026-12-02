@@ -7,7 +7,7 @@ per set piece. The previous README is archived at `docs/archive/README.md`.
 
 | Command | What it runs | Install |
 |---|---|---|
-| `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `teams` (the analyst's check), `render` | `uv sync --group rfdetr` |
+| `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `teams` (the analyst's check), `render` | `uv sync --group rfdetr` (`--group embedding`: embedding team assignment, experimental, on no product run yet) |
 | `bfcv-research` | Everything else: the SoccerNet thesis pipeline, detector rounds, touch, lines, SoccerTrack development runs | `uv sync --group research --group rfdetr` |
 
 The product's dependencies are permissive only (MIT, BSD, Apache 2.0). The `research`

@@ -9,13 +9,16 @@ https://github.com/roboflow/sports); no code is taken from it.
 
 The encoder is an adapter behind ``CropEmbedder``. ``HfImageEmbedder`` runs a
 Hugging Face vision encoder (SigLIP or DINOv2, both Apache 2.0) through
-``transformers``, which is imported only there. ``ColourHistEmbedder`` (H1g) is a
+``transformers``, which is imported only there. ``transformers``, torchvision,
+Pillow and ``umap-learn`` are the opt-in ``embedding`` dependency group; the rest of
+the module runs on the core dependencies. ``ColourHistEmbedder`` (H1g) is a
 second feature of the same crops that does not depend on their size; with it a
 track's feature is the two side by side.
 """
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -160,10 +163,27 @@ def crop_box(image: Image, bbox_xywh: NDArray[np.float32], band: CropBand) -> Im
     return box[r0 : max(int(band.y_hi * bh), r0 + 1), c0 : max(int(band.x_hi * bw), c0 + 1)]
 
 
+def require_embedding_group(*modules: str) -> None:
+    """Fail with the install command if a module of the ``embedding`` group is missing.
+
+    transformers imports without torchvision and Pillow and fails only when an image
+    processor loads, deep inside ``from_pretrained``; checking up front says why.
+    """
+    # A spec without an origin is a bare namespace package: a folder left behind by an
+    # uninstall (macOS writes .DS_Store into it), not the package.
+    missing = [m for m in modules if getattr(importlib.util.find_spec(m), "origin", None) is None]
+    if missing:
+        raise ImportError(
+            f"{', '.join(missing)} not installed: embedding team assignment needs the "
+            "`embedding` dependency group (uv sync --group embedding)"
+        )
+
+
 def reduce_dims(vectors: NDArray[np.float64], params: UmapParams | None) -> NDArray[np.float64]:
     """UMAP of one clip's track embeddings, or the embeddings unchanged."""
     if params is None or len(vectors) < params.min_tracks:
         return vectors
+    require_embedding_group("umap")
     import umap
 
     reducer = umap.UMAP(
@@ -291,6 +311,7 @@ class HfImageEmbedder:
     """
 
     def __init__(self, model: HfModel, *, local_files_only: bool = False) -> None:
+        require_embedding_group("transformers", "torchvision", "PIL")
         import torch
         from transformers import AutoConfig, AutoImageProcessor, AutoModel, SiglipVisionModel
 

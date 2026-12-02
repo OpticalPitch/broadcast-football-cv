@@ -16,6 +16,7 @@ from bfcv.team_embedding import (
     UmapParams,
     crop_box,
     reduce_dims,
+    require_embedding_group,
     sample_rows,
 )
 
@@ -182,6 +183,7 @@ def test_reduce_dims_skips_small_clips_and_none() -> None:
 
 
 def test_reduce_dims_is_deterministic() -> None:
+    pytest.importorskip("umap", reason="needs the embedding group (umap-learn)")
     rng = np.random.default_rng(0)
     vectors = np.vstack([rng.normal(0, 0.1, (6, 8)), rng.normal(3, 0.1, (6, 8))])
     first = reduce_dims(vectors, UMAP)
@@ -197,6 +199,8 @@ def test_reduce_dims_is_deterministic() -> None:
     ],
 )
 def test_hf_embedder_on_cached_model(repo_id: str, revision: str, dim: int) -> None:
+    for module in ("transformers", "torchvision", "PIL"):
+        pytest.importorskip(module, reason=f"needs the embedding group ({module})")
     from huggingface_hub.errors import LocalEntryNotFoundError
 
     from bfcv.team_embedding import HfImageEmbedder
@@ -210,6 +214,22 @@ def test_hf_embedder_on_cached_model(repo_id: str, revision: str, dim: int) -> N
     assert out.shape == (3, dim) and out.dtype == np.float64
     np.testing.assert_allclose(np.linalg.norm(out, axis=1), 1.0, rtol=1e-6)
     np.testing.assert_array_equal(embedder.embed(crops), out)
+
+
+def test_a_missing_embedding_group_names_the_install_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.util
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "umap" else real(name, *a)
+    )
+    vectors = np.zeros((UMAP.min_tracks, 4))
+    with pytest.raises(ImportError, match=r"umap not installed.*uv sync --group embedding"):
+        reduce_dims(vectors, UMAP)
+    with pytest.raises(ImportError, match="uv sync --group embedding"):
+        require_embedding_group("transformers", "umap")
 
 
 COLOUR = ColourHistConfig(

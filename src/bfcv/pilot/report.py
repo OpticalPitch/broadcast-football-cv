@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,7 @@ from bfcv import soccertrack_calibration, soccertrack_demo
 from bfcv.frame_reader import frame_reader
 from bfcv.pilot import Log, PilotError, progress
 from bfcv.pilot.after_kick import Checked, Key, after_kick_all
-from bfcv.pilot.camera import check_placed_by
+from bfcv.pilot.camera import check_placed_by, saved_line_worst
 from bfcv.pilot_report import PilotReportConfig
 from bfcv.pitch_control import EmptyTeamError
 from bfcv.team_review import TeamReviewConfig
@@ -37,20 +37,22 @@ from bfcv.workspace import code_revision
 class CheckedReview:
     """A review the analyst has checked: its config, the run card's set pieces, every box
     with its checked label (``team_review.with_labels``), the team defending the left goal
-    per half, and the confirmed frames (``"<half>/<frame>"``)."""
+    per half, the confirmed frames (``"<half>/<frame>"``), and per half the worst painted
+    line of its line check (``line_check.json``; empty without one)."""
 
     review: TeamReviewConfig
     pieces: list[dict[str, Any]]
     labelled: pd.DataFrame
     left: dict[str, str]
     confirmed: set[str]
+    line_m: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
 class KickRows:
     """Each confirmed set piece with a direction of attack at its kick: its table row
-    (``pilot_report.SET_PIECE_COLUMNS`` up to ``team_over_11``, and
-    ``calibration_drift_m``), its analysis, its checked players, taking team and goal;
+    (``pilot_report.SET_PIECE_COLUMNS`` up to ``team_over_11``, ``calibration_drift_m``
+    and ``calibration_line_m``), its analysis, its checked players, taking team and goal;
     and the set pieces left out, with why."""
 
     rows: list[dict[str, Any]]
@@ -96,7 +98,8 @@ def load_checked_review(
     card = json.loads(run_card.read_text())
     check_placed_by(card, review, workspace, log)
     confirmed = {k for k, v in saved["frames"].items() if v.get("confirmed")}
-    return CheckedReview(review, card["set_pieces"], labelled, left, confirmed)
+    line_m = saved_line_worst(review, workspace, log)
+    return CheckedReview(review, card["set_pieces"], labelled, left, confirmed, line_m)
 
 
 def attack_directions(
@@ -152,6 +155,7 @@ def kick_rows(
                 "near_box": bool(a.shape.attackers_box + a.shape.defenders_box > 0),
                 "team_over_11": bool(players["team"].value_counts().max() > 11),
                 "calibration_drift_m": float(p.get("drift_m", np.nan)),
+                "calibration_line_m": float(state.line_m.get(p["half"], np.nan)),
             }
         )  # fmt: skip
     return out

@@ -7,7 +7,7 @@ per set piece. The previous README is archived at `docs/archive/README.md`.
 
 | Command | What it runs | Install |
 |---|---|---|
-| `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `run` of a `corner_briefing` config, `teams` (the analyst's check), `render` | `uv sync --group rfdetr` (`--group embedding`: embedding team assignment, experimental, on no product run yet) |
+| `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `run` of a `corner_briefing` config, `teams` (the analyst's check), `lines` (a review's calibration against the painted lines), `render` | `uv sync --group rfdetr` (`--group embedding`: embedding team assignment, experimental, on no product run yet) |
 | `bfcv-research` | Everything else: the SoccerNet thesis pipeline, detector rounds, touch, lines, SoccerTrack development runs | `uv sync --group research --group rfdetr` |
 
 The product's dependencies are permissive only (MIT, BSD, Apache 2.0). The `research`
@@ -34,6 +34,19 @@ the RF-DETR training extra for fine-tuning.
   an even 0.5. The thesis model (`logistic`) stays the default for research configs.
 - Implemented, on for the club review (`pilot_review_118578_club`): the prior-held marks
   refit, the held-out mark check that refuses a fit, and the per-set-piece drift check.
+- Implemented, on in every product review config: the painted-line check
+  (`calibration.line_check`, `bfcv.line_check`). Per half it measures how far, in pitch
+  metres, the visible touchlines, goal lines, halfway line and box lines sit from where the
+  calibration puts them, over the half's kick frames. `bfcv run` writes `line_check.json`
+  and logs a half over `max_m`; `bfcv lines <review>` checks a finished run's saved kick
+  frames (exit code 1 when a half is flagged); the report adds `calibration_line_m` to
+  `set_pieces.csv`. It flags and never refuses. On the saved kick frames (2026-12-03) the
+  worst line per half was 0.5 to 1.8 m on 118577, 118578, 128057, 132877 and the club
+  marks, and 8.7 m (1st) and 8.8 m (2nd) on 132831, whose released keypoints sit off its
+  far touchline. `max_m: 3.0` is set between those two groups by eye, on six matches of
+  one dataset plus the club marks; it is not tuned. Known limits: a faint far touchline on sunlit, textured grass can be
+  mistaken for grass texture (118577's 1.8 m is partly that); a parallel marking within
+  the search window, nearer than the real line, would hide an error.
 - Experimental: the chosen thresholds (prior sigmas, `check`, `drift.max_m`, velocity
   `min_speed_mps`) come from one match (val 118578) and are not tuned. `bfcv eval` cannot
   score the club calibration (no GSR for that footage); the integrated model is scored

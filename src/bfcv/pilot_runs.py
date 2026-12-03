@@ -1,11 +1,12 @@
-"""The product commands: ``bfcv run``, ``teams``, ``eval`` and ``render`` on a parsed config.
+"""The product commands: ``bfcv run``, ``teams``, ``lines``, ``eval`` and ``render`` on a
+parsed config.
 
 ``bfcv run`` of a ``team_review`` config (pre-labels per set piece), ``bfcv teams`` (the
-analyst's check), ``bfcv eval`` of a ``team_review`` config (SoccerTrack v2 only: needs
-GSR), ``bfcv run`` of a ``pilot_report`` config, ``bfcv run`` of a ``corner_briefing`` config, and
-``bfcv render``. Every path in a
-config is relative to the ``workspace`` passed in (``bfcv.workspace``), never to the
-source tree.
+analyst's check), ``bfcv lines`` (its calibration against the painted lines), ``bfcv eval``
+of a ``team_review`` config (SoccerTrack v2 only: needs GSR), ``bfcv run`` of a
+``pilot_report`` config, ``bfcv run`` of a ``corner_briefing`` config, and ``bfcv render``.
+Every path in a config is relative to the ``workspace`` passed in (``bfcv.workspace``),
+never to the source tree.
 
 This is the command layer: the work is done by ``bfcv.pilot`` (library functions that
 return data and raise ``PilotError``); here it is printed, errors become exit code 1, and
@@ -29,6 +30,7 @@ import pandas as pd
 from bfcv.eval.results import results_table, write_results
 from bfcv.pilot import PilotError
 from bfcv.pilot.briefing import CornerBriefingConfig, make_briefing
+from bfcv.pilot.camera import LINE_CHECK_FILE, check_saved_lines
 from bfcv.pilot.evaluation import review_scores
 from bfcv.pilot.prelabels import make_prelabels
 from bfcv.pilot.report import make_report, print_report_pdf, write_demo_page, write_report_html
@@ -129,6 +131,17 @@ def check_teams(cfg: TeamReviewConfig, workspace: Path) -> int:
     print(f"{cfg.match}: {done} of {len(session.frames)} confirmed -> {cfg.clicks}"
           + ("" if finished else " (quit; run again to go on)"))  # fmt: skip
     return 0
+
+
+def check_lines(cfg: TeamReviewConfig, workspace: Path) -> int:
+    """``bfcv lines``: the review's calibration against the painted lines of the kick
+    frames its run saved. Exit code 1 also when a half is flagged."""
+    try:
+        card = check_saved_lines(cfg, video_root(workspace / ".env"), workspace)
+    except (PilotError, RuntimeError) as e:
+        return _failed("lines", e)
+    print(f"wrote: {cfg.out_dir}/{LINE_CHECK_FILE}")
+    return 1 if any(h["flagged"] for h in card["halves"].values()) else 0
 
 
 def eval_team_review(cfg: TeamReviewConfig, workspace: Path) -> int:

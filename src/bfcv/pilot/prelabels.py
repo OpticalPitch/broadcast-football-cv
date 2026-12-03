@@ -26,11 +26,15 @@ from bfcv.frame_reader import frame_reader
 from bfcv.interfaces import Tracks
 from bfcv.pilot import Log, PilotError, progress
 from bfcv.pilot.camera import (
+    LINE_CHECK_FILE,
     ToPitch,
     calibration_key,
     drift_flags,
     drift_reference,
     frame_drift,
+    kick_frame_lines,
+    line_card,
+    log_lines,
     review_arm,
 )
 from bfcv.pilot.models import keeper_feature_model, tiled_detector
@@ -238,8 +242,9 @@ def set_piece_entries(
 
 def make_prelabels(cfg: TeamReviewConfig, workspace: Path, log: Log = progress) -> PrelabelRun:
     """Write the pre-labels (``cfg.prelabels``), the kick frames (``frames/``), the run
-    card (``run.json``), with ``label_set: role`` the sides (``cfg.sides``), and with a
-    marks check the held-out marks (``calibration_marks.csv``).
+    card (``run.json``), with ``label_set: role`` the sides (``cfg.sides``), with a
+    marks check the held-out marks (``calibration_marks.csv``), and with a line check
+    how far each half's painted lines sit from the calibration (``line_check.json``).
 
     Raises:
         PilotError: if an input is missing or refused, or the pre-labels exist.
@@ -284,6 +289,7 @@ def make_prelabels(cfg: TeamReviewConfig, workspace: Path, log: Log = progress) 
     sides: dict[str, str] = {}  # step 9b: the team the vote puts in the left goal
     side_source: dict[str, dict[str, Any]] = {}  # per half: which vote set it
     drift: dict[tuple[str, int], tuple[float, int]] = {}
+    lines: dict[str, dict[str, float]] = {}  # per half, the painted lines' offsets
     start = time.perf_counter()
     for half in cfg.halves:
         if half.gsr is not None:
@@ -324,6 +330,11 @@ def make_prelabels(cfg: TeamReviewConfig, workspace: Path, log: Log = progress) 
         if flagged := drift_flags(half.name, hp.pieces, drift, drift_check):
             log(f"  {half.name}: camera moved or drift unknown at {', '.join(flagged)}; "
                 "check the calibration")  # fmt: skip
+        if cfg.line_check is not None:
+            kick_images = (cv2.imread(str(workspace / cfg.frame_image(half.name, f)))
+                           for f in sorted({sp.frame for sp in hp.pieces}))  # fmt: skip
+            lines[half.name] = kick_frame_lines(kick_images, arm, cfg.line_check)
+            log_lines(half.name, lines[half.name], cfg.line_check, log)
         log(f"  {half.name}: {len(hp.pieces)} set pieces, {len(labelled.table)} boxes, "
             f"labels {labelled.table['label'].value_counts().to_dict()}")  # fmt: skip
     if not parts:
@@ -331,6 +342,8 @@ def make_prelabels(cfg: TeamReviewConfig, workspace: Path, log: Log = progress) 
     pd.concat(parts, ignore_index=True).to_parquet(workspace / cfg.prelabels, index=False)
     if cfg.label_set == "role":
         (workspace / cfg.sides).write_text(json.dumps(sides, indent=1))
+    if lines:
+        (out / LINE_CHECK_FILE).write_text(json.dumps(line_card(cfg, workspace, lines), indent=2))
     revision = code_revision()
     (out / "run.json").write_text(json.dumps({
         "config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,

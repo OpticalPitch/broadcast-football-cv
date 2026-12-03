@@ -3,12 +3,13 @@
 # Gakuin 5 by the dataset's event feed). The input to the Tsukuba C1 corner briefing.
 # The direction of attack from the events.
 #
-# KNOWN ISSUE (2026-12-03): the panorama is stitched differently in the two halves, and
-# raw/132831_keypoints.json (one set per match, which the review's keypoints arm and GSR
-# both use) fits the 2nd half only. In the 1st half the far side sits 15 to 40 px off, so
-# far-side positions are metres off (the taker of 1st/02_corner, at the far right flag,
-# lands at x 91, y 24). Do not read 1st-half numbers near the far touch line, or this
-# match's 1st-half GSR scores, until the 1st half has its own calibration.
+# KNOWN ISSUE (2026-12-03): raw/132831_keypoints.json (one set per match, which the
+# review's keypoints arm and GSR both use) misses the far touch line in BOTH halves:
+# `bfcv lines st2_review_132831` puts it 8.7 m (1st) and 8.8 m (2nd) from the calibration
+# in mid-pitch. The 1st half is also stitched differently and sits further off at the far
+# right corner (the taker of 1st/02_corner, at the far right flag, lands at x 91, y 24).
+# Do not read numbers near the far touch line, or this match's far-side GSR scores, in
+# either half until the match has new marks there.
 #
 #   uv run --group rfdetr bfcv run pilot_132831   # after `bfcv teams st2_review_132831`
 #

@@ -4,6 +4,7 @@ detector, no weights."""
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,7 @@ from bfcv.pilot.report import (
     CheckedReview,
     attack_directions,
     kick_rows,
+    load_checked_review,
     make_report,
     with_after_kick,
 )
@@ -226,6 +228,47 @@ def _checked_review() -> CheckedReview:
     ]  # fmt: skip
     labelled = pd.concat([one, other, alone], ignore_index=True)
     return CheckedReview(REVIEW, pieces, labelled, {"1st": "A"}, {"1st/100", "1st/300"})
+
+
+def _team_label_review(tmp_path: Path, left_keeper: str) -> PilotReportConfig:
+    """A step 9 review (labels GK_A, GK_B; no sides.json) checked at one corner frame,
+    with ``left_keeper``'s goalkeeper in the left goal, and a report reading it."""
+    raw = _config("st2_review_132831")
+    raw["team_review"] |= {"out_dir": "outputs/review", "clicks": "data/clicks/review.json"}
+    (tmp_path / "review.yaml").write_text(yaml.safe_dump(raw))
+    (tmp_path / "outputs/review").mkdir(parents=True)
+    (tmp_path / "data/clicks").mkdir(parents=True)
+    right_keeper = "GK_B" if left_keeper == "GK_A" else "GK_A"
+    pd.DataFrame(
+        {"half": "1st", "frame": 100, "box": [0, 1, 2, 3],
+         "label": ["A", "B", "GK_A", "GK_B"], "x_m": [90.0, 95.0, 3.0, 101.0]}
+    ).to_parquet(tmp_path / "outputs/review/prelabels.parquet")  # fmt: skip
+    pieces = [{"half": "1st", "set_piece": "01_corner", "kind": "corner", "frame": 100,
+               "team": "left"}]  # fmt: skip
+    (tmp_path / "outputs/review/run.json").write_text(json.dumps({"set_pieces": pieces}))
+    labels = {"0": "A", "1": "B", "2": left_keeper, "3": right_keeper}
+    frames = {"1st/100": {"labels": labels, "seconds": 5.0, "changes": {}, "confirmed": True}}
+    (tmp_path / "data/clicks/review.json").write_text(
+        json.dumps({"home": {"1st": "A"}, "frames": frames})
+    )
+    return dataclasses.replace(REPORT, review_config=Path("review.yaml"), attacks="events")
+
+
+@pytest.mark.parametrize(("left_keeper", "left"), [("GK_A", "A"), ("GK_B", "B")])
+def test_a_team_label_review_without_sides_takes_them_from_its_checked_keepers(
+    tmp_path: Path, left_keeper: str, left: str
+) -> None:
+    state = load_checked_review(_team_label_review(tmp_path, left_keeper), tmp_path, print)
+    assert state.left == {"1st": left}
+
+
+def test_a_review_whose_half_has_no_left_defender_is_refused(tmp_path: Path) -> None:
+    cfg = _team_label_review(tmp_path, "GK_A")
+    clicks = json.loads((tmp_path / "data/clicks/review.json").read_text())
+    clicks["frames"]["1st/100"]["labels"] |= {"2": "other", "3": "other"}
+    (tmp_path / "data/clicks/review.json").write_text(json.dumps(clicks))
+    with pytest.raises(PilotError, match="defends the left goal"):
+        load_checked_review(cfg, tmp_path, print)
 
 
 def test_the_direction_of_attack_comes_from_events_the_review_or_a_file(tmp_path: Path) -> None:

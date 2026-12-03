@@ -278,6 +278,25 @@ def test_a_skipped_corner_is_kept_in_the_count_not_in_the_findings(ws: Path) -> 
     assert (right.recorded, right.usable, right.findings[0].denominator) == (2, 1, 1)
 
 
+def test_a_skipped_corner_takes_its_taker_from_the_left_goal_the_report_used(ws: Path) -> None:
+    # a step 9 review writes no sides; the report records the left defenders it derived
+    # from the checked keepers, and the briefing reads them from the report's run card
+    m1 = write_match(ws, "m1", "1001", [
+        _corner("1st", "01_corner", "A"),
+        _corner("1st", "02_corner", None, attacks="right"),
+    ])  # fmt: skip
+    (ws / "outputs/review_m1/sides.json").unlink()
+    (ws / "data/clicks/review_m1.json").write_text(json.dumps({"frames": {}}))
+    run_card = ws / "outputs/report_m1/run.json"
+    run = json.loads(run_card.read_text())
+    cfg = _cfg([{"report": m1, "opponent": {"1st": "B"}}])
+    skipped = next(c for c in build_briefing(cfg, ws).corners if c.set_piece == "02_corner")
+    assert skipped.taking == UNKNOWN  # no sides anywhere: unknown, not guessed
+    run_card.write_text(json.dumps(run | {"left": {"1st": "B"}}))
+    skipped = next(c for c in build_briefing(cfg, ws).corners if c.set_piece == "02_corner")
+    assert (skipped.taking, skipped.by_opponent) == ("B", True)
+
+
 def test_a_missing_clip_is_shown_and_reported_not_dropped(ws: Path) -> None:
     m1 = write_match(ws, "m1", "1001", [
         _corner("1st", "01_corner", "A"), _corner("1st", "02_corner", "A"),

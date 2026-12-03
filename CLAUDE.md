@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Product Context
 Commercial B2B football set-piece analysis tool (`bfcv`). Generates tactical top-view reports, space-control metrics, and video clips from match footage.
-- **Technical baseline & active roadmap:** `audits/opticalpitch-bfcv-audit-2026-12-02.md`
+- **Current work:** `docs/plans/ACTIVE.md`. Read it first.
+- **Audit reference (historical, commit `d1ce5cd`):** `audits/opticalpitch-bfcv-audit-2026-12-02.md`. Read only the sections a task needs. Current HEAD and `ACTIVE.md` take precedence.
 - **Legacy docs:** Anything under `docs/archive/` is historical/frozen. Never treat archived plans as active requirements.
 
 ## Non-Negotiable Commercial & IP Rules

@@ -1,6 +1,7 @@
 """``bfcv``: the product commands, and nothing else.
 
-    bfcv run <config>      a team_review config (pre-labels) or a pilot_report config (report)
+    bfcv run <config>      a team_review config (pre-labels), a pilot_report config (report)
+                           or a corner_briefing config (an opponent's corners over matches)
     bfcv teams <config>    a team_review config: lock its kick frames (before run), then
                            the analyst's check of its pre-labels
     bfcv eval <config>     a team_review config against SoccerTrack v2 GSR
@@ -28,6 +29,7 @@ from typing import Any
 import yaml
 
 from bfcv import pilot_runs
+from bfcv.pilot.briefing import CornerBriefingConfig
 from bfcv.pilot_report import PilotReportConfig
 from bfcv.soccertrack_demo import PanoramaDemoConfig
 from bfcv.team_review import TeamReviewConfig
@@ -35,7 +37,7 @@ from bfcv.workspace import config_path, workspace_root
 
 PROG = "bfcv"
 COMMANDS = {
-    "run": "Run a team_review (pre-labels) or pilot_report (report) config.",
+    "run": "Run a team_review (pre-labels), pilot_report (report) or corner_briefing config.",
     "teams": "Lock a team_review config's kick frames (before run), then check the teams "
     "at every set piece (window, timed).",
     "eval": "Score a team_review config against SoccerTrack v2 GSR.",
@@ -43,7 +45,7 @@ COMMANDS = {
 }
 # The config kinds (top-level keys) each command takes.
 KINDS: Mapping[str, tuple[str, ...]] = {
-    "run": ("team_review", "pilot_report"),
+    "run": ("team_review", "pilot_report", "corner_briefing"),
     "teams": ("team_review",),
     "eval": ("team_review",),
     "render": ("pilot_report", "panorama_demo"),
@@ -114,6 +116,8 @@ def parse_config(kind: str, name: str, raw: Mapping) -> Any:
         return PilotReportConfig.from_dict(name, raw)
     if kind == "panorama_demo":
         return PanoramaDemoConfig.from_dict(name, raw)
+    if kind == "corner_briefing":
+        return CornerBriefingConfig.from_dict(name, raw)
     raise ValueError(f"unknown config kind {kind!r}")
 
 
@@ -125,6 +129,8 @@ def dispatch(command: str, cfg: Any, workspace: Path) -> int:
         if command == "teams":
             return pilot_runs.check_teams(cfg, workspace)
         return pilot_runs.eval_team_review(cfg, workspace)
+    if isinstance(cfg, CornerBriefingConfig):
+        return pilot_runs.run_corner_briefing(cfg, workspace)
     if isinstance(cfg, PilotReportConfig):
         if command == "run":
             return pilot_runs.run_pilot_report(cfg, workspace)

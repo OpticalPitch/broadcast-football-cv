@@ -1335,6 +1335,24 @@ def with_labels(
     return out
 
 
+def keeper_sides(labelled: pd.DataFrame) -> dict[str, str]:
+    """Per half, the team (``A`` or ``B``) defending the left goal, from the goalkeepers
+    of a step 9 check (``GK_A``, ``GK_B``), which never wrote ``sides.json``: each keeper
+    votes for its own team if it stands nearer the left goal (``x_m`` below
+    ``LEFT_GOAL_X_M``), else for the other. A half without keepers, or with a tied vote,
+    is left out. ``labelled`` as ``with_labels`` returns it (``half``, ``label``, ``x_m``)."""
+    out = {}
+    keepers = labelled[labelled["label"].isin(["GK_A", "GK_B"])]
+    for half, rows in keepers.groupby(keepers["half"].astype(str)):
+        is_a = (rows["label"] == "GK_A").to_numpy()
+        in_left = rows["x_m"].to_numpy(float) < LEFT_GOAL_X_M
+        a_defends_left = int(np.sum(is_a == in_left))
+        b_defends_left = len(rows) - a_defends_left
+        if a_defends_left != b_defends_left:
+            out[half] = "A" if a_defends_left > b_defends_left else "B"
+    return out
+
+
 def labelled_feet(
     prelabels: pd.DataFrame,
     labels: Mapping[tuple[str, int, int], str],

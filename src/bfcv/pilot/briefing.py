@@ -344,8 +344,9 @@ def _skipped(entries: Sequence[str]) -> dict[tuple[str, str], str]:
 
 
 def _left_defenders(review: TeamReviewConfig, workspace: Path) -> dict[str, str]:
-    """The team defending the left goal per half, as ``report.load_checked_review`` reads
-    it: the review's sides, overridden by the analyst's check; empty if neither exists."""
+    """The team defending the left goal per half, for a report whose ``run.json`` does not
+    record it (before 2026-12-03): the review's sides, overridden by the analyst's check;
+    empty if neither exists."""
     left: dict[str, str] = {}
     if (workspace / review.sides).is_file():
         left |= dict(json.loads((workspace / review.sides).read_text()))
@@ -417,7 +418,7 @@ def load_match(m: BriefingMatch, workspace: Path) -> MatchCorners:
     rows = {(r["half"], r["set_piece"]): r for r in table.to_dict("records")}
     skipped = _skipped(run.get("skipped", []))
     scenes = _scenes(out)
-    left = _left_defenders(review, workspace)
+    left = dict(run["left"]) if "left" in run else _left_defenders(review, workspace)
     from bfcv.pilot.report import attack_directions
 
     label = m.label or f"Match {review.match}"

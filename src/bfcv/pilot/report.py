@@ -92,12 +92,24 @@ def load_checked_review(
     saved = tr.load_session_file(workspace / review.clicks)
     if saved is None:
         raise PilotError(f"no checked labels in {review.clicks}; `bfcv teams {review.name}`")
-    left = dict(json.loads((workspace / review.sides).read_text())) | dict(saved.get("left", {}))
+    left = dict(saved.get("left", {}))
+    if (workspace / review.sides).is_file():
+        left = dict(json.loads((workspace / review.sides).read_text())) | left
+    elif review.label_set == "role":
+        raise PilotError(f"no {review.sides}; run {review.name} again")
     prelabels = pd.read_parquet(workspace / review.prelabels)
     labelled = tr.with_labels(prelabels, tr.checked_labels(saved), left)
     card = json.loads(run_card.read_text())
     check_placed_by(card, review, workspace, log)
     confirmed = {k for k, v in saved["frames"].items() if v.get("confirmed")}
+    if review.label_set == "team":  # step 9 (GK_A, GK_B) wrote no sides: its keepers say
+        keys = labelled["half"].astype(str) + "/" + labelled["frame"].astype(int).astype(str)
+        left = tr.keeper_sides(labelled[keys.isin(confirmed)]) | left
+    missing = sorted({str(p["half"]) for p in card["set_pieces"]} - set(left))
+    if missing:
+        raise PilotError(f"{review.name}: no checked goalkeeper says which team defends the "
+                         f"left goal in half {missing}; add left: {{<half>: A or B}} to "
+                         f"{review.clicks}")  # fmt: skip
     line_m = saved_line_worst(review, workspace, log)
     return CheckedReview(review, card["set_pieces"], labelled, left, confirmed, line_m)
 
@@ -382,6 +394,6 @@ def make_report(cfg: PilotReportConfig, workspace: Path, log: Log = progress) ->
         out / "run.json",
         {"config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
          "review_config": str(cfg.review_config), "set_pieces": len(table),
-         "skipped": kicks.skipped, "clips": clips, "pages": pages},
+         "skipped": kicks.skipped, "left": state.left, "clips": clips, "pages": pages},
     )  # fmt: skip
     return ReportRun(len(table), clips, pages, kicks.skipped, pdf)

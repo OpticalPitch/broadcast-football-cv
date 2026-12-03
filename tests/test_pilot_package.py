@@ -192,6 +192,7 @@ def test_the_frames_after_each_kick_and_their_cache_names(tmp_path: Path) -> Non
 
 
 def test_cached_boxes_are_tracked_and_their_feet_put_on_the_pitch() -> None:
+    pytest.importorskip("trackers")  # the real ByteTrack: optional group `rfdetr`
     frames = list(range(1, 11))
     det = pd.DataFrame([
         {"frame": f, "score": 0.9, "class_id": 0, "x1_px": x + 2 * f, "y1_px": 100.0,

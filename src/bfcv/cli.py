@@ -41,6 +41,8 @@ COMMANDS = {
     "teams": "Lock a team_review config's kick frames (before run), then check the teams "
     "at every set piece (window, timed).",
     "eval": "Score a team_review config against SoccerTrack v2 GSR.",
+    "lines": "Check a team_review's calibration against the painted lines of its saved kick "
+    "frames (after run).",
     "render": "Redraw a pilot_report's report or a panorama_demo's page from its document.",
 }
 # The config kinds (top-level keys) each command takes.
@@ -48,6 +50,7 @@ KINDS: Mapping[str, tuple[str, ...]] = {
     "run": ("team_review", "pilot_report", "corner_briefing"),
     "teams": ("team_review",),
     "eval": ("team_review",),
+    "lines": ("team_review",),
     "render": ("pilot_report", "panorama_demo"),
 }
 
@@ -128,6 +131,8 @@ def dispatch(command: str, cfg: Any, workspace: Path) -> int:
             return pilot_runs.run_team_review(cfg, workspace)
         if command == "teams":
             return pilot_runs.check_teams(cfg, workspace)
+        if command == "lines":
+            return pilot_runs.check_lines(cfg, workspace)
         return pilot_runs.eval_team_review(cfg, workspace)
     if isinstance(cfg, CornerBriefingConfig):
         return pilot_runs.run_corner_briefing(cfg, workspace)

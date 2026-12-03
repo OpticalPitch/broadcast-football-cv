@@ -55,8 +55,9 @@ SET_PIECE_COLUMNS = [
     "control_peak", "control_peak_s", "tracked_share",
 ]  # fmt: skip
 # In set_pieces.csv only, after those (the report document keeps its columns): W4, how far
-# the camera moved since its marks were clicked, NaN where not checked or unknown.
-CSV_EXTRA_COLUMNS = ["calibration_drift_m"]
+# the camera moved since its marks were clicked, and how far the half's worst painted line
+# sits from the calibration (``bfcv.line_check``); NaN where not checked or unknown.
+CSV_EXTRA_COLUMNS = ["calibration_drift_m", "calibration_line_m"]
 
 
 @dataclass(frozen=True)

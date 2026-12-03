@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from bfcv.interfaces import Image
+from bfcv.line_check import LineCheck
 from bfcv.pitch import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.player_detector import PlayerDetectorConfig
@@ -54,6 +55,9 @@ REVIEW_KEYS = frozenset(
         "kick_frames", "side_from_takers_m", "runtime",
     }
 )  # fmt: skip
+CALIBRATION_KEYS = frozenset(
+    {"intrinsics", "homography", "keypoints", "smoothing", "marks", "line_check"}
+)
 SCORE_KEYS = frozenset(
     {"max_match_m", "pass_rule", "results_dir", "match", "image_max_px", "image_align",
      "pitch_control"}
@@ -291,6 +295,8 @@ class TeamReviewConfig:
         kinds: set piece kinds read (``free_kick``, ``corner``).
         intrinsics, homography, keypoints: calibration files, relative to the match folder.
         smoothing: of the ``keypoints`` arm.
+        line_check: whether the calibration puts the painted lines where each half's kick
+            frames show them (``bfcv.line_check``); None: not checked.
         detector: the player detector (T2), inlined; never a research pipeline config.
         tiles: the tiled detector's settings, as ``panorama_positions``.
         device: ``mps`` or ``cpu``.
@@ -360,6 +366,7 @@ class TeamReviewConfig:
     kicks: Path | None = None
     kick_frames: Path | None = None
     marks: MarksCalibration | None = None
+    line_check: LineCheck | None = None
     side_from_takers_m: float | None = None
     image_align: str | None = None
     ball_corners: BallCorners | None = None
@@ -382,6 +389,9 @@ class TeamReviewConfig:
         if unknown:
             raise ValueError(f"score: unknown keys {unknown}")
         cal, disp, corners = s["calibration"], s["display"], s.get("corners")
+        unknown = sorted(set(cal) - CALIBRATION_KEYS)
+        if unknown:
+            raise ValueError(f"team_review.calibration: unknown keys {unknown}")
         halves = tuple(
             Half(
                 str(h["name"]),
@@ -441,6 +451,7 @@ class TeamReviewConfig:
             kicks=None if s.get("kicks") is None else Path(s["kicks"]),
             kick_frames=None if s.get("kick_frames") is None else Path(s["kick_frames"]),
             marks=MarksCalibration.from_dict(cal["marks"]) if "marks" in cal else None,
+            line_check=None if "line_check" not in cal else LineCheck.from_dict(cal["line_check"]),
             image_align=None if score.get("image_align") is None else str(score["image_align"]),
             side_from_takers_m=None
             if s.get("side_from_takers_m") is None

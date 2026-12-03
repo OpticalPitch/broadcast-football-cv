@@ -291,6 +291,9 @@ def test_every_confirmed_kick_with_both_sides_gets_a_row() -> None:
     assert kicks.skipped == ["1st 02_corner", "1st 03_corner (a side without a checked player)"]
     row = kicks.rows[0]
     assert (row["taking"], row["attacks"], row["calibration_drift_m"]) == ("A", "right", 0.12)
+    assert np.isnan(row["calibration_line_m"])  # no line check
+    checked = dataclasses.replace(state, line_m={"1st": 8.7})
+    assert kick_rows(REPORT, checked, attacks, 25.0).rows[0]["calibration_line_m"] == 8.7
     assert row["near_box"] and row["players"] + row["keepers"] >= 9
     assert set(kicks.analyses) == {("1st", "01_corner")}
     assert set(kicks.checked) == {("1st", "01_corner"), ("1st", "03_corner")}

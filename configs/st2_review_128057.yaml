@@ -23,6 +23,11 @@ team_review:
     homography: raw/128057_homography.npy
     keypoints: raw/128057_keypoints.json
     smoothing: 1.0
+    # Is each half's calibration on the painted lines of its kick frames (bfcv.line_check)?
+    # 2026-12-03 at the saved kick frames, worst line per half: 0.5 to 1.8 m on 118577,
+    # 118578, 128057, 132877 and the club marks; 8.7 m (1st) and 8.8 m (2nd) on 132831,
+    # its far touchline.
+    line_check: {max_m: 3.0}
   # The player detector, inlined from configs/st2_pipeline_t2.yaml (T2) on 2026-12-02 so a
   # product run reads no research config (audit C3); tests/test_product_configs.py checks
   # the values still equal T2's.

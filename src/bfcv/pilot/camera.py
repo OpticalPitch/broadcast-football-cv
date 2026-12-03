@@ -4,13 +4,16 @@ A club's camera is fitted to the marks the analyst clicked for the venue (roadma
 a SoccerTrack v2 match uses the dataset's keypoints. The marks fit is checked by holding
 each mark out once, fingerprinted so a report can tell its pre-labels were placed by
 another calibration, and compared per set piece against the clicked frame for a camera
-that moved since.
+that moved since. Either calibration can be checked against the painted lines each half's
+kick frames show (``bfcv.line_check``), which catches keypoints that fit one half's
+panorama and not the other's.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -19,7 +22,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from bfcv import soccertrack_calibration, soccertrack_positions
+from bfcv import line_check, soccertrack_calibration, soccertrack_positions
 from bfcv.pilot import Log, PilotError, progress
 from bfcv.soccertrack_calibration import DriftCheck
 from bfcv.team_review import TeamReviewConfig
@@ -160,3 +163,111 @@ def drift_flags(
     return [f"{sp.set_piece} {drift[half, sp.frame][0]:.2f} m" for sp in pieces
             if (half, sp.frame) in drift
             and not drift[half, sp.frame][0] <= check.max_m]  # fmt: skip
+
+
+# Painted lines ----------------------------------------------------------------------------
+
+LINE_CHECK_FILE = "line_check.json"
+
+
+def kick_frame_lines(
+    images: Iterable[np.ndarray], arm: ToPitch, check: line_check.LineCheck
+) -> dict[str, float]:
+    """How far (metres) each painted line of a half's kick frames ``images`` sits from
+    where ``arm`` puts it (``line_check.line_offsets``); empty without a frame."""
+    samples = line_check.line_samples()
+    lookup, rows = None, []
+    for image in images:
+        if lookup is None:  # one camera per half: the frames share their size
+            lookup = line_check.video_lookup(arm, image.shape)
+        rows.append(line_check.frame_offsets(image, lookup, samples))
+    if not rows:
+        return {}
+    return line_check.line_offsets(np.array(rows), samples, check.min_stretches)
+
+
+def line_card(
+    cfg: TeamReviewConfig, workspace: Path, halves: Mapping[str, Mapping[str, float]]
+) -> dict[str, Any]:
+    """The contents of ``line_check.json``: per half each line's offset (None where not
+    judged), the worst, and the lines over ``max_m``; with the calibration's
+    fingerprint, so a report can tell the check was made on another calibration."""
+    check = cfg.line_check or line_check.LineCheck()
+
+    def finite(v: float) -> float | None:
+        return round(float(v), 2) if np.isfinite(v) else None
+
+    return {
+        "calibration": calibration_key(cfg, workspace),
+        "max_m": check.max_m,
+        "min_stretches": check.min_stretches,
+        "halves": {
+            half: {
+                "lines": {k: finite(v) for k, v in lines.items()},
+                "worst_m": finite(line_check.worst_m(lines)),
+                "flagged": line_check.line_flags(lines, check),
+            }
+            for half, lines in halves.items()
+        },
+    }
+
+
+def log_lines(half: str, lines: Mapping[str, float], check: line_check.LineCheck, log: Log) -> None:
+    """One line per half: the worst painted line, or the lines over ``check.max_m``."""
+    if flagged := line_check.line_flags(lines, check):
+        log(f"  {half}: the calibration misses the painted lines: {', '.join(flagged)} "
+            f"(over {check.max_m:g} m); positions there are off by about as much")  # fmt: skip
+    elif np.isfinite(worst := line_check.worst_m(lines)):
+        log(f"  {half}: painted lines within {worst:.1f} m of the calibration")
+    else:
+        log(f"  {half}: too few painted lines found to check the calibration")
+
+
+def check_saved_lines(
+    cfg: TeamReviewConfig, root: Path, workspace: Path, log: Log = progress
+) -> dict[str, Any]:
+    """``bfcv lines``: the painted-line check over the kick frames a run saved
+    (``frames/``), without the config's ``line_check`` with the default settings; written
+    to ``line_check.json`` beside them.
+
+    Raises:
+        PilotError: if no kick frame was saved, or the calibration is refused.
+    """
+    check = cfg.line_check or line_check.LineCheck()
+    frames = workspace / cfg.out_dir / "frames"
+    try:
+        arm = review_arm(cfg, root, workspace, log=log)
+    except ValueError as e:
+        raise PilotError(str(e)) from e
+    halves = {}
+    for half in cfg.halves:
+        paths = sorted(frames.glob(f"{half.name}_*.jpg"))
+        if paths:
+            halves[half.name] = kick_frame_lines((cv2.imread(str(p)) for p in paths), arm, check)
+            log_lines(half.name, halves[half.name], check, log)
+    if not halves:
+        raise PilotError(f"no kick frames in {cfg.out_dir}/frames; run {cfg.name} first")
+    card = line_card(cfg, workspace, halves)
+    (workspace / cfg.out_dir / LINE_CHECK_FILE).write_text(json.dumps(card, indent=2))
+    return card
+
+
+def saved_line_worst(
+    cfg: TeamReviewConfig, workspace: Path, log: Log = progress
+) -> dict[str, float]:
+    """Per half the worst painted line of the review's ``line_check.json``; empty without
+    one, or (with a warning) when it was made on another calibration."""
+    path = workspace / cfg.out_dir / LINE_CHECK_FILE
+    if not path.is_file():
+        return {}
+    card = json.loads(path.read_text())
+    if card.get("calibration") != calibration_key(cfg, workspace):
+        log(f"warning: {cfg.out_dir}/{LINE_CHECK_FILE} was made on another calibration; "
+            f"run `bfcv lines {cfg.name}` again")  # fmt: skip
+        return {}
+    for half, h in card["halves"].items():
+        if h["flagged"]:
+            log(f"warning: {half}: the calibration misses the painted lines "
+                f"({', '.join(h['flagged'])}); its positions are unreliable there")  # fmt: skip
+    return {half: np.nan if h["worst_m"] is None else float(h["worst_m"])
+            for half, h in card["halves"].items()}  # fmt: skip

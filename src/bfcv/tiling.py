@@ -17,7 +17,7 @@ its neighbour by 914 of 1080 px, the others by 130).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,6 +193,23 @@ def seam_duplicates(
     return drop
 
 
+def detect_many(
+    detector: Detector, images: Sequence[Image], frame_idx: Sequence[int], batch: int = 1
+) -> list[Detections]:
+    """``detector.detect`` of each image, in order: in calls of up to ``batch`` images
+    through the detector's ``detect_batch`` when it has one and ``batch`` is over 1, else
+    one ``detect`` call per image (the reference, and any detector without batches)."""
+    if batch < 1:
+        raise ValueError(f"batch must be at least 1, got {batch}")
+    many = getattr(detector, "detect_batch", None)
+    if batch == 1 or many is None:
+        return [detector.detect(im, f) for im, f in zip(images, frame_idx, strict=True)]
+    out: list[Detections] = []
+    for k in range(0, len(images), batch):
+        out += many(images[k : k + batch], frame_idx[k : k + batch])
+    return out
+
+
 class TiledDetector:
     """``Detector`` that runs an inner detector on overlapping tiles of the frame.
 
@@ -201,14 +218,23 @@ class TiledDetector:
         config: tile layout and merge IoU.
         merge_as: class id to the class whose boxes it is merged with; classes not named
             merge on their own. None (the default) merges every class on its own.
+        batch: tiles per call of the inner detector's ``detect_batch`` (``detect_many``);
+            1 (the default) runs ``detect`` once per tile.
     """
 
     def __init__(
-        self, inner: Detector, config: TileConfig, merge_as: Mapping[int, int] | None = None
+        self,
+        inner: Detector,
+        config: TileConfig,
+        merge_as: Mapping[int, int] | None = None,
+        batch: int = 1,
     ) -> None:
+        if batch < 1:
+            raise ValueError(f"batch must be at least 1, got {batch}")
         self._inner = inner
         self._config = config
         self._merge_as = dict(merge_as or {})
+        self._batch = batch
 
     def detect(self, image: Image, frame_idx: int) -> Detections:
         """Boxes in frame pixels, duplicates from overlapping tiles merged per class: cut
@@ -219,9 +245,11 @@ class TiledDetector:
         parts: list[Detections] = []
         tiles: list[NDArray[np.int64]] = []
         rects = []
-        for k, (x, y) in enumerate(tile_origins(width, height, cfg.tile_px, cfg.overlap)):
-            crop = np.ascontiguousarray(image[y : y + cfg.tile_px, x : x + cfg.tile_px])
-            dets = self._inner.detect(crop, frame_idx)
+        origins = tile_origins(width, height, cfg.tile_px, cfg.overlap)
+        crops = [np.ascontiguousarray(image[y : y + cfg.tile_px, x : x + cfg.tile_px])
+                 for x, y in origins]  # fmt: skip
+        found = detect_many(self._inner, crops, [frame_idx] * len(crops), self._batch)
+        for k, ((x, y), crop, dets) in enumerate(zip(origins, crops, found, strict=True)):
             shift = np.array([x, y, x, y], dtype=np.float64)
             parts.append(
                 Detections(

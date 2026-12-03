@@ -38,6 +38,7 @@ from bfcv.interfaces import Image
 from bfcv.pitch import PITCH_LENGTH_M, PITCH_WIDTH_M
 from bfcv.pitch_control import PitchControlConfig
 from bfcv.player_detector import PlayerDetectorConfig
+from bfcv.runtime import RuntimeConfig
 from bfcv.soccertrack_calibration import DriftCheck, MarkCheck, Refit
 from bfcv.soccertrack_demo import BallCorners, CornerSource
 from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters
@@ -50,7 +51,7 @@ REVIEW_KEYS = frozenset(
         "match", "match_dir", "halves", "events", "corners", "kinds", "calibration",
         "detector", "tiles", "device", "player_class", "referee_class", "by_track", "team",
         "goalkeepers", "pitch_margin_m", "display", "clicks", "out_dir", "labels", "kicks",
-        "kick_frames", "side_from_takers_m",
+        "kick_frames", "side_from_takers_m", "runtime",
     }
 )  # fmt: skip
 SCORE_KEYS = frozenset(
@@ -322,6 +323,8 @@ class TeamReviewConfig:
         side_from_takers_m: the side per half from the corner takers within this many
             metres of a flag (``taker_sides``), the goal-line vote over the other set
             pieces where a half has no corner; None: the goal-line vote over all.
+        runtime: how fast, never what (``bfcv.runtime``): the video reader and the
+            detector's tiles per forward call.
     """
 
     name: str
@@ -361,6 +364,7 @@ class TeamReviewConfig:
     image_align: str | None = None
     ball_corners: BallCorners | None = None
     pitch_control: PitchControlConfig | None = None
+    runtime: RuntimeConfig = RuntimeConfig()
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> TeamReviewConfig:
@@ -444,6 +448,7 @@ class TeamReviewConfig:
             pitch_control=None
             if score.get("pitch_control") is None
             else PitchControlConfig.from_dict(score["pitch_control"]),
+            runtime=RuntimeConfig.from_dict(s.get("runtime")),
         )
         if cfg.team.kmeans.n_clusters != 2:
             raise ValueError("team_review.team.kmeans.n_clusters must be 2: two teams")

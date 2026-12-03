@@ -21,7 +21,8 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from bfcv import soccertrack, soccertrack_demo, soccertrack_labels, soccertrack_positions
+from bfcv import soccertrack_demo, soccertrack_labels, soccertrack_positions
+from bfcv.frame_reader import frame_reader
 from bfcv.interfaces import Tracks
 from bfcv.pilot import Log, PilotError, progress
 from bfcv.pilot.camera import (
@@ -270,6 +271,8 @@ def make_prelabels(cfg: TeamReviewConfig, workspace: Path, log: Log = progress) 
     tracker = ByteTrackTracker(
         tiled, replace(cfg.detector.tracker, frame_rate=cfg.by_track.frame_rate)
     )
+    log(f"  runtime: video_reader {cfg.runtime.video_reader}, tile_batch "
+        f"{cfg.runtime.tile_batch}, device {cfg.device}")  # fmt: skip
     (out / "frames").mkdir(parents=True, exist_ok=True)
     refined = None
     if cfg.kick_frames is not None:
@@ -302,8 +305,8 @@ def make_prelabels(cfg: TeamReviewConfig, workspace: Path, log: Log = progress) 
                 drift[name, frame] = frame_drift(reference, image, arm, drift_check)
 
         samples, event_rows = track_windows(
-            soccertrack.iter_frames(match / half.video, needed), windows, tracker,
-            cfg.team.crop, cfg.player_class, on_kick,
+            frame_reader(cfg.runtime.video_reader)(match / half.video, needed, log),
+            windows, tracker, cfg.team.crop, cfg.player_class, on_kick,
         )  # fmt: skip
         _, label_map = fit_global_kmeans(samples, cfg.team.kmeans)
         labelled = label_half(

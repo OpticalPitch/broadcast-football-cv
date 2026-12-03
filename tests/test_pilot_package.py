@@ -162,12 +162,14 @@ def test_a_report_refuses_pre_labels_placed_by_another_calibration(tmp_path: Pat
 # After the kick ----------------------------------------------------------------------------
 
 
-def test_the_frames_after_each_kick_and_their_cache_names() -> None:
+def test_the_frames_after_each_kick_and_their_cache_names(tmp_path: Path) -> None:
     near = [{"half": "1st", "set_piece": "01_corner", "frame": 100},
             {"half": "2nd", "set_piece": "05_corner", "frame": 50}]  # fmt: skip
     planned = plan_frames(near, 25.0, 1.0, 5)
     assert planned[("1st", "01_corner")] == [100, 105, 110, 115, 120, 125]
-    videos = {"1st": Path("a.mp4"), "2nd": Path("b.mp4")}
+    videos = {"1st": tmp_path / "a.mp4", "2nd": tmp_path / "b.mp4"}
+    videos["1st"].write_bytes(b"first half")
+    videos["2nd"].write_bytes(b"second half")
     paths = cache_paths(planned, videos, REVIEW, False, Path("c"))
     assert paths[("1st", "01_corner")].name.startswith("1st_01_corner_")
     assert paths == cache_paths(planned, videos, REVIEW, False, Path("c"))
@@ -175,6 +177,18 @@ def test_the_frames_after_each_kick_and_their_cache_names() -> None:
     other = dataclasses.replace(REVIEW, player_class=REVIEW.player_class + 1)
     for changed in (with_kits, cache_paths(planned, videos, other, False, Path("c"))):
         assert all(changed[k] != paths[k] for k in paths)
+    batched = dataclasses.replace(REVIEW, runtime=dataclasses.replace(REVIEW.runtime, tile_batch=5))
+    assert all(cache_paths(planned, videos, batched, False, Path("c"))[k] != paths[k]
+               for k in paths)  # fmt: skip
+    reader = dataclasses.replace(
+        REVIEW, runtime=dataclasses.replace(REVIEW.runtime, video_reader="sequential")
+    )
+    assert cache_paths(planned, videos, reader, False, Path("c")) == paths  # same frames
+    # the same file name with other content (a re-export) is another video
+    videos["1st"].write_bytes(b"first half, exported again")
+    again = cache_paths(planned, videos, REVIEW, False, Path("c"))
+    assert again[("1st", "01_corner")] != paths[("1st", "01_corner")]
+    assert again[("2nd", "05_corner")] == paths[("2nd", "05_corner")]
 
 
 def test_cached_boxes_are_tracked_and_their_feet_put_on_the_pitch() -> None:

@@ -19,7 +19,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from bfcv import soccertrack, tracklets
+from bfcv import tracklets
+from bfcv.frame_reader import frame_reader
 from bfcv.interfaces import Detections
 from bfcv.pilot import Log, progress
 from bfcv.pilot.camera import ToPitch, review_arm
@@ -27,13 +28,13 @@ from bfcv.pilot.models import keeper_feature_model, tiled_detector
 from bfcv.pilot_report import PilotReportConfig
 from bfcv.team_review import TeamReviewConfig
 from bfcv.tracking import ByteTrackTracker
-from bfcv.video import video_root
+from bfcv.video import video_fingerprint, video_root
 
 Key = tuple[str, str]  # (half, set piece)
 # Per set piece: the checked players at the kick, the team taking it, the goal attacked.
 Checked = tuple[pd.DataFrame, str, str]
 BOX_COLUMNS = ["frame", "score", "class_id", "x1_px", "y1_px", "x2_px", "y2_px"]
-CACHE_VERSION = "after_kick_v2"  # W2: seam merge and balanced tiles
+CACHE_VERSION = "after_kick_v3"  # v2 W2: seam merge, balanced tiles; v3: video fingerprint
 
 
 class Replay:
@@ -73,19 +74,26 @@ def cache_paths(
     kits: bool,
     cache: Path,
 ) -> dict[Key, Path]:
-    """Per set piece, its box cache: named by a hash of what makes the boxes (video,
-    frames, tiles, detector, player class, kit model), so a change to any of them is
-    never served from an old file."""
+    """Per set piece, its box cache: named by a hash of what makes the boxes (video, by
+    name, size and content at both ends; frames, tiles, detector, player class, kit
+    model), so a change to any of them is never served from an old file.
+
+    Raises:
+        FileNotFoundError: if a video is missing.
+    """
     from bfcv.pilot_report import content_key
 
     paths = {}
+    fingerprints = {half: video_fingerprint(path) for half, path in videos.items()}
     for key, frames in planned.items():
         made_by = {
             "version": CACHE_VERSION,
-            "video": videos[key[0]].name, "frames": frames, "tiles": asdict(review.tiles),
+            "video": fingerprints[key[0]], "frames": frames, "tiles": asdict(review.tiles),
             "detector": asdict(review.detector), "player_class": review.player_class,
             "kits": review.keepers.sha256 if kits else None,
         }  # fmt: skip
+        if review.runtime.tile_batch != 1:  # bit-identical on MPS, unchecked elsewhere
+            made_by["tile_batch"] = review.runtime.tile_batch
         paths[key] = cache / f"{key[0]}_{key[1]}_{content_key(made_by)}.parquet"
     return paths
 
@@ -124,7 +132,8 @@ def detect_boxes(
             continue
         got: dict[Key, list] = {k: [] for k in mine}
         start = time.perf_counter()
-        for frame, image in soccertrack.iter_frames(video, sorted(set().union(*mine.values()))):
+        wanted = sorted(set().union(*mine.values()))
+        for frame, image in frame_reader(review.runtime.video_reader)(video, wanted, log):
             found = tiled.detect(image, frame)
             keep = found.class_id == review.player_class
             boxes = found.bbox_xyxy_px[keep]

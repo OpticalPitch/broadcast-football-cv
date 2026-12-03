@@ -43,8 +43,20 @@ class FakeRfDetr:
         self._height = height
         self._boxes = boxes
         self.calls: list[dict[str, Any]] = []
+        self.batches: list[int] = []
 
-    def predict(self, images: np.ndarray, threshold: float = 0.5, **kwargs: Any) -> FakePrediction:
+    def predict(
+        self, images: np.ndarray | list[np.ndarray], threshold: float = 0.5, **kwargs: Any
+    ) -> FakePrediction | list[FakePrediction]:
+        """One image: its prediction. A list (one forward call in ``rfdetr``): one
+        prediction per image, drawing from the random stream in the same order as calls
+        on the images one by one would; ``batches`` records the list's length."""
+        if isinstance(images, list):
+            self.batches.append(len(images))
+            return [self._one(im, threshold, **kwargs) for im in images]
+        return self._one(images, threshold, **kwargs)
+
+    def _one(self, images: np.ndarray, threshold: float, **kwargs: Any) -> FakePrediction:
         self.calls.append(
             {"shape": images.shape, "pixel": images[0, 0].tolist(), "threshold": threshold} | kwargs
         )

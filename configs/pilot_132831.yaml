@@ -3,6 +3,13 @@
 # Gakuin 5 by the dataset's event feed). The input to the Tsukuba C1 corner briefing.
 # The direction of attack from the events.
 #
+# KNOWN ISSUE (2026-12-03): the panorama is stitched differently in the two halves, and
+# raw/132831_keypoints.json (one set per match, which the review's keypoints arm and GSR
+# both use) fits the 2nd half only. In the 1st half the far side sits 15 to 40 px off, so
+# far-side positions are metres off (the taker of 1st/02_corner, at the far right flag,
+# lands at x 91, y 24). Do not read 1st-half numbers near the far touch line, or this
+# match's 1st-half GSR scores, until the 1st half has its own calibration.
+#
 #   uv run --group rfdetr bfcv run pilot_132831   # after `bfcv teams st2_review_132831`
 #
 # SoccerTrack v2 is CC BY 4.0; the players' consent scope is not stated. Owner 2026-12-01

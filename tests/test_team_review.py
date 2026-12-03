@@ -596,3 +596,21 @@ def test_kick_frames_are_the_exact_frames_forward_and_back(tmp_path: Path) -> No
             reader.image("1st", range(38, 44), 38)
     finally:
         reader.close()
+
+
+def test_keeper_sides_reads_the_left_defender_from_the_checked_keepers() -> None:
+    labelled = pd.DataFrame(
+        {"half": ["1st", "1st", "1st", "2nd", "2nd", "2nd"],
+         "label": ["GK_A", "GK_B", "A", "GK_A", "GK_B", "GK_B"],
+         "x_m": [3.0, 101.0, 2.0, 99.0, 4.0, 60.0]}
+    )  # fmt: skip
+    # 1st: A's keeper in the left goal; 2nd: B's keeper in the left goal (2 votes to 1)
+    assert tr.keeper_sides(labelled) == {"1st": "A", "2nd": "B"}
+
+
+def test_keeper_sides_leaves_out_a_half_without_keepers_or_with_a_tie() -> None:
+    labelled = pd.DataFrame(
+        {"half": ["1st", "2nd", "2nd"], "label": ["A", "GK_A", "GK_B"],
+         "x_m": [3.0, 3.0, 4.0]}
+    )  # fmt: skip
+    assert tr.keeper_sides(labelled) == {}

@@ -10,6 +10,8 @@ configs and data and return data, so each can be tested without a video or a det
 - ``evaluation``: ``bfcv eval`` of a ``team_review`` config against SoccerTrack v2 GSR.
 - ``after_kick``: the seconds after each kick near the box, tracked and linked.
 - ``report``: ``bfcv run`` of a ``pilot_report`` config, its table, clips and document.
+- ``briefing``: ``bfcv run`` of a ``corner_briefing`` config, one opponent's corners over
+  up to three matches from their completed reports.
 
 ``bfcv.pilot_runs`` is the command layer over these: it prints, turns ``PilotError`` into
 exit code 1, and drives the analyst's windows. ``bfcv.cli`` parses the arguments and the

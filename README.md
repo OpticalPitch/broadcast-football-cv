@@ -7,7 +7,7 @@ per set piece. The previous README is archived at `docs/archive/README.md`.
 
 | Command | What it runs | Install |
 |---|---|---|
-| `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `teams` (the analyst's check), `render` | `uv sync --group rfdetr` (`--group embedding`: embedding team assignment, experimental, on no product run yet) |
+| `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `run` of a `corner_briefing` config, `teams` (the analyst's check), `render` | `uv sync --group rfdetr` (`--group embedding`: embedding team assignment, experimental, on no product run yet) |
 | `bfcv-research` | Everything else: the SoccerNet thesis pipeline, detector rounds, touch, lines, SoccerTrack development runs | `uv sync --group research --group rfdetr` |
 
 The product's dependencies are permissive only (MIT, BSD, Apache 2.0). The `research`
@@ -21,7 +21,8 @@ the RF-DETR training extra for fine-tuning.
 - `bfcv.pilot_runs`: the commands; they print, turn `PilotError` into exit code 1, and
   drive the analyst's windows.
 - `bfcv.pilot`: the pipeline as library functions that return data (`prelabels`,
-  `evaluation`, `after_kick`, `report`, `camera`, `models`), unit-tested without video.
+  `evaluation`, `after_kick`, `report`, `briefing`, `camera`, `models`), unit-tested
+  without video.
 - `bfcv.pilot_report`, `bfcv.pitch_control`, `bfcv.team_review`, `bfcv.render`: the
   analysis and drawing they call.
 
@@ -60,6 +61,56 @@ produces. The report reads it from the review config it names.
   before this change are rebuilt once on the next report.
 - `tools/bench_pilot.py` and `tools/bench_alternate.sh` time cold runs and check parity
   between two runs. They are benchmark tools, not part of the product.
+
+## Opponent corner briefing
+
+Implemented: `bfcv run <briefing>.yaml` writes `briefing.html` (A4 landscape pages, light,
+printable) and `corners.csv` under the config's `out_dir`. The briefing covers one
+opponent's attacking corners over one to three matches. It reads only completed pilot
+reports (`bfcv run` of each match's `pilot_report` config). It reads no video and runs no
+model. Clips are linked relative to the briefing's folder, so keep `outputs/` together.
+
+The analyst supplies a small config. Keep it under `data/` with the other analyst inputs,
+out of git:
+
+```yaml
+corner_briefing:
+  opponent: Rovers FC                 # required: the opponent's name
+  title: "Rovers FC: attacking corners"  # optional
+  out_dir: outputs/briefing_rovers    # required; never under data/
+  matches:                            # required: 1 to 3 matches, each match once
+    - report: pilot_rovers_away       # required: the match's pilot_report config
+      opponent: {1st: B, 2nd: A}      # required: Rovers' label in the check, per half
+      label: "v Rovers, 12 Oct"       # optional: how the match reads
+      corners_complete: false         # optional: true once the corner list is checked complete
+      note: "2 corners off camera"    # optional: one coverage line
+      corners:                        # optional, by <half>/<set_piece> as the report names it
+        1st/03_corner:
+          side: left                  # confirmed side; wins over the side from positions
+          tags: [near-post screen]    # setup tags confirmed on the clip
+          clip: true                  # show this clip (at most 5 in all)
+          shows: "screen on the keeper"  # what the clip illustrates
+          exclude: "camera cut"       # why the setup is not usable
+```
+
+Per match only `report` and `opponent` are required. The A/B labels come from each match's
+team check. They are not stable between matches, and they can swap between halves of
+one match (118578 labels the team defending the left goal `A` in both halves).
+
+- Coverage: every corner in the review's run card counts (the analyst's kick list or the
+  dataset's events), including those the report left out. The count reads "recorded
+  corners" until every match is marked `corners_complete`. A match with no corner by either
+  team is flagged, since its kick list may hold free kicks only.
+- Side: left or right as the attacking team sees it. It comes from the analyst, else from
+  the positions at the kick (an attacking outfield player within 3 m of a flag of the
+  attacked goal line), else it is `unknown` and gets its own column.
+- Usable setup: in the report, no team counted with more than 11 players, and not
+  excluded. Every finding's denominator is the usable corners from that side. A tag seen
+  in one match reads "repeated in one match"; "across matches" needs two different
+  matches. A config that names the same match, report or review twice is refused.
+- Experimental: box control in the briefing is the model's estimate and is labelled as
+  such. Starting-shape counts depend on detection and calibration near the goal (about
+  1 m).
 
 ## Workspace
 

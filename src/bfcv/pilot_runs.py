@@ -2,7 +2,8 @@
 
 ``bfcv run`` of a ``team_review`` config (pre-labels per set piece), ``bfcv teams`` (the
 analyst's check), ``bfcv eval`` of a ``team_review`` config (SoccerTrack v2 only: needs
-GSR), ``bfcv run`` of a ``pilot_report`` config, and ``bfcv render``. Every path in a
+GSR), ``bfcv run`` of a ``pilot_report`` config, ``bfcv run`` of a ``corner_briefing`` config, and
+``bfcv render``. Every path in a
 config is relative to the ``workspace`` passed in (``bfcv.workspace``), never to the
 source tree.
 
@@ -27,6 +28,7 @@ import pandas as pd
 
 from bfcv.eval.results import results_table, write_results
 from bfcv.pilot import PilotError
+from bfcv.pilot.briefing import CornerBriefingConfig, make_briefing
 from bfcv.pilot.evaluation import review_scores
 from bfcv.pilot.prelabels import make_prelabels
 from bfcv.pilot.report import make_report, print_report_pdf, write_demo_page, write_report_html
@@ -160,6 +162,22 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
     if run.skipped:
         print(f"  left out: {', '.join(run.skipped)}")
     print(f"wrote: {cfg.out_dir}/report.html, report_print.html, set_pieces.csv; {run.pdf}")
+    return 0
+
+
+def run_corner_briefing(cfg: CornerBriefingConfig, workspace: Path) -> int:
+    """``bfcv run`` of a ``corner_briefing`` config: an opponent's corners over up to three
+    matches, from their completed pilot reports (no video read, no model run)."""
+    try:
+        run = make_briefing(cfg, workspace)
+    except PilotError as e:
+        return _failed("run", e)
+    matches = f"{run.matches} match{'es' if run.matches != 1 else ''}"
+    print(f"config {cfg.name}  {matches}, {run.opponent_corners} opponent corners "
+          f"({run.usable} usable), {run.clips} clips selected")  # fmt: skip
+    if run.missing_clips:
+        print(f"  clip missing: {', '.join(run.missing_clips)}")
+    print(f"wrote: {cfg.out_dir}/briefing.html, corners.csv")
     return 0
 
 

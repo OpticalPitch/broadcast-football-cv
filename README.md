@@ -38,6 +38,29 @@ the RF-DETR training extra for fine-tuning.
   score the club calibration (no GSR for that footage); the integrated model is scored
   only for agreement with GSR positions under the same model, not against an outcome.
 
+## Runtime settings
+
+The `runtime` block of a `team_review` config changes how fast a run goes, never what it
+produces. The report reads it from the review config it names.
+
+- Implemented, the default: `video_reader: seek`. The pre-labels, the after-kick boxes and
+  the clips seek to the frames they need. Before seeking, the reader checks the MP4 index:
+  constant frame rate, one media edit, and the same frame count and rate that OpenCV
+  reports. After every seek it checks the decoder's position. Any doubt sends the rest of
+  the call to the sequential reader. On club match 118578 (M5 Pro, MPS), a cold run of
+  the pre-labels plus the report fell from a median of 1,873 s to 1,389 s, with identical
+  outputs. RF-DETR now takes most of what is left.
+- Rollback: `runtime: {video_reader: sequential}` decodes every frame from the start, as
+  before.
+- Experimental, off: `tile_batch` (default 1) sends a frame's tiles through RF-DETR as one
+  batch. On MPS it is bit-identical and no faster. A value other than 1 is part of the
+  after-kick cache key.
+- The after-kick cache (`after_kick_v3`) is now keyed by the video's content fingerprint
+  (name, size, hash of its first and last MiB), not by its name alone. Caches written
+  before this change are rebuilt once on the next report.
+- `tools/bench_pilot.py` and `tools/bench_alternate.sh` time cold runs and check parity
+  between two runs. They are benchmark tools, not part of the product.
+
 ## Workspace
 
 Nothing is resolved relative to the source tree:

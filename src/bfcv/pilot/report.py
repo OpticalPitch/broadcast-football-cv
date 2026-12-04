@@ -98,7 +98,8 @@ def load_checked_review(
     elif review.label_set == "role":
         raise PilotError(f"no {review.sides}; run {review.name} again")
     prelabels = pd.read_parquet(workspace / review.prelabels)
-    labelled = tr.with_labels(prelabels, tr.checked_labels(saved), left)
+    added = tr.checked_added(saved, prelabels, review.player_class)
+    labelled = tr.with_labels(prelabels, tr.checked_labels(saved), left, added)
     card = json.loads(run_card.read_text())
     check_placed_by(card, review, workspace, log)
     confirmed = {k for k, v in saved["frames"].items() if v.get("confirmed")}
@@ -127,6 +128,11 @@ def attack_directions(
         return {(p["half"], p["set_piece"]): p["attacks"] for p in pieces if "attacks" in p}
     csv = pd.read_csv(workspace / cfg.attacks)
     return {(str(r.half), str(r.set_piece)): str(r.attacks) for r in csv.itertuples()}
+
+
+def added_players(players: pd.DataFrame) -> int:
+    """How many of a kick's players the analyst added in the team check (internal)."""
+    return int(players["added"].sum()) if "added" in players else 0
 
 
 def kick_rows(
@@ -168,6 +174,7 @@ def kick_rows(
                 "team_over_11": bool(players["team"].value_counts().max() > 11),
                 "calibration_drift_m": float(p.get("drift_m", np.nan)),
                 "calibration_line_m": float(state.line_m.get(p["half"], np.nan)),
+                "added_players": added_players(players),
             }
         )  # fmt: skip
     return out
@@ -394,6 +401,7 @@ def make_report(cfg: PilotReportConfig, workspace: Path, log: Log = progress) ->
         out / "run.json",
         {"config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
          "review_config": str(cfg.review_config), "set_pieces": len(table),
-         "skipped": kicks.skipped, "left": state.left, "clips": clips, "pages": pages},
+         "skipped": kicks.skipped, "left": state.left, "clips": clips, "pages": pages,
+         "added_players": int(full["added_players"].sum())},
     )  # fmt: skip
     return ReportRun(len(table), clips, pages, kicks.skipped, pdf)

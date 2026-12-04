@@ -384,3 +384,63 @@ def test_the_after_kick_velocity_section_is_read_and_checked() -> None:
     ak["velocity"] = {"window_s": 0.6, "min_samples": 3, "max_speed_mps": 12, "speed": 1}
     with pytest.raises(ValueError, match="unknown keys"):
         AfterKickConfig.from_dict(ak)
+
+
+def test_an_added_player_is_never_dropped_as_a_duplicate() -> None:
+    rows = pd.DataFrame(
+        [
+            {"box": 0, "team": 0, "keeper": False, "score": 0.9, "added": False,
+             "x1_px": 100.0, "y1_px": 100.0, "x2_px": 120.0, "y2_px": 160.0},
+            {"box": 10000, "team": 0, "keeper": False, "score": 1.0, "added": True,
+             "x1_px": 100.0, "y1_px": 100.0, "x2_px": 120.0, "y2_px": 160.0},
+            {"box": 10001, "team": 0, "keeper": False, "score": 1.0, "added": True,
+             "x1_px": 102.0, "y1_px": 100.0, "x2_px": 122.0, "y2_px": 160.0},
+        ]
+    )  # fmt: skip
+    assert drop_duplicates(rows, 0.5)["box"].tolist() == [10000, 10001]
+    # Under a cap the detector box goes; the added ones stay even over it.
+    assert drop_duplicates(rows, 0.5, max_field=1)["added"].tolist() == [True, True]
+    low = rows.assign(score=[0.95, 0.2, 0.2])  # an added row is kept first, whatever the score
+    assert drop_duplicates(low, 0.5)["box"].tolist() == [10000, 10001]
+
+
+def test_set_pieces_csv_counts_added_players() -> None:
+    from bfcv.pilot_report import CSV_EXTRA_COLUMNS
+
+    assert "added_players" in CSV_EXTRA_COLUMNS
+    from bfcv.pilot.report import added_players
+
+    labelled = _labelled().assign(added=False)
+    labelled.loc[labelled["box"] == 2, "added"] = True
+    assert added_players(drop_duplicates(labelled, 0.5)) == 1
+    assert added_players(drop_duplicates(_labelled(), 0.5)) == 0  # an old check: no column
+
+
+def test_added_players_stay_out_of_the_after_kick_tracking() -> None:
+    import dataclasses
+
+    from bfcv.pilot.after_kick import follow_set_piece
+
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
+    cfg = PilotReportConfig.from_dict("pilot_118578_club", raw)
+    ak = cfg.after_kick
+    ak = dataclasses.replace(
+        ak, association=dataclasses.replace(ak.association, appearance_weight=0.0),
+        velocity=None,
+    )  # fmt: skip
+    cfg = dataclasses.replace(cfg, after_kick=ak)
+    checked = drop_duplicates(_labelled().assign(added=False), 0.5)
+    tracks = pd.concat(
+        [
+            checked[["x1_px", "y1_px", "x2_px", "y2_px", "x_m", "y_m"]].assign(
+                window=0, frame=f, track_id=np.arange(len(checked)), score=0.9
+            )
+            for f in range(1, 31)
+        ]
+    )
+    extra = checked.iloc[[0]].assign(box=10000, added=True, x1_px=2000.0, x2_px=2020.0,
+                                     x_m=99.0, y_m=40.0)  # fmt: skip
+    players = pd.concat([checked, extra])
+    row = {"frame": 1, "kind": "free_kick"}
+    got = follow_set_piece(cfg, row, tracks, pd.DataFrame(), (players, "A", "right"), 25.0)
+    assert got.tracked_share == pytest.approx(1.0)

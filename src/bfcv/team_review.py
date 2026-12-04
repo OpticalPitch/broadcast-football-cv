@@ -1486,15 +1486,46 @@ def run_review_window(
 # Scoring -------------------------------------------------------------------------
 
 
+def checked_added(
+    saved: Mapping[str, Any], prelabels: pd.DataFrame, player_class: int
+) -> pd.DataFrame:
+    """The players the analyst added in a saved check, as pre-label rows
+    (``PRELABEL_COLUMNS`` plus ``added`` True): the half, set piece and kind of the frame's
+    pre-labels, the review's ``player_class``, score 1.0, the frame's label of the box."""
+    rows = []
+    for k, v in saved["frames"].items():
+        if not v.get("added"):
+            continue
+        half, frame = k.split("/")
+        here = prelabels[(prelabels["half"].astype(str) == half)
+                         & (prelabels["frame"].astype(int) == int(frame))]  # fmt: skip
+        if here.empty:
+            continue
+        first = here.iloc[0]
+        for b, a in v["added"].items():
+            rows.append({"half": first["half"], "set_piece": first["set_piece"],
+                         "kind": first["kind"], "frame": first["frame"], "box": int(b),
+                         **{c: float(a[c]) for c in COORDS}, "score": 1.0,
+                         "class_id": player_class, "x_m": float(a["x_m"]),
+                         "y_m": float(a["y_m"]), "label": str(v["labels"][str(b)]),
+                         "added": True})  # fmt: skip
+    return pd.DataFrame(rows, columns=[*PRELABEL_COLUMNS, "added"])
+
+
 def with_labels(
     prelabels: pd.DataFrame,
     labels: Mapping[tuple[str, int, int], str],
     left: Mapping[str, str] | None = None,
+    added: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Every pre-label row with ``label`` replaced by ``labels`` where given, and
-    ``team``: 0 for A and GK_A, 1 for B and GK_B, for a step 9b ``GK`` the team that
-    ``left`` says defends the goal it stands nearer to; -1 else."""
+    """Every pre-label row, and the analyst's ``added`` players (``checked_added``)
+    appended, with ``label`` replaced by ``labels`` where given, and ``team``: 0 for A and
+    GK_A, 1 for B and GK_B, for a step 9b ``GK`` the team that ``left`` says defends the
+    goal it stands nearer to; -1 else. ``added`` (bool) marks the appended rows."""
     out = prelabels.copy()
+    out["added"] = out["added"].astype(bool) if "added" in out else False
+    if added is not None and len(added):
+        out = pd.concat([out, added.astype({"added": bool})], ignore_index=True)
     keys = zip(out["half"].astype(str), out["frame"].astype(int), out["box"].astype(int),
                strict=True)  # fmt: skip
     out["label"] = [labels.get(k, lab) for k, lab in zip(keys, out["label"], strict=True)]
@@ -1533,10 +1564,11 @@ def labelled_feet(
     prelabels: pd.DataFrame,
     labels: Mapping[tuple[str, int, int], str],
     left: Mapping[str, str] | None = None,
+    added: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """``with_labels`` for the players only (referees and ``other`` left out: the scores
     match players)."""
-    out = with_labels(prelabels, labels, left)
+    out = with_labels(prelabels, labels, left, added)
     return out[out["team"] >= 0].copy()
 
 

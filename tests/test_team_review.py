@@ -193,6 +193,25 @@ def test_a_shift_click_adds_only_in_empty_space_on_the_pitch() -> None:
     assert len(s.states[s.key].added) == 1
 
 
+def test_with_labels_appends_added_players_as_rows() -> None:
+    pre = _prelabels()
+    s = tr.ReviewSession.start(pre, None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    s.cycle(b)  # A -> B
+    saved = s.to_json()
+    added = tr.checked_added(saved, pre, player_class=0)
+    assert len(added) == 1 and list(added.columns) == [*tr.PRELABEL_COLUMNS, "added"]
+    out = tr.with_labels(pre, tr.checked_labels(saved), None, added)
+    row = out[out["box"] == b].iloc[0]
+    assert (row["label"], row["team"], bool(row["added"]), row["x_m"]) == ("B", 1, True, 40.0)
+    assert (row["kind"], row["set_piece"], row["score"], row["y2_px"]) == ("free_kick", "100",
+                                                                           1.0, 56.0)  # fmt: skip
+    assert not out[out["box"] < b]["added"].any() and len(out) == len(pre) + 1
+    assert "added" in tr.with_labels(pre, {}).columns
+    assert len(tr.labelled_feet(pre, tr.checked_labels(saved), None, added)) == len(pre) + 1
+    assert tr.checked_added(tr.ReviewSession.start(pre, None).to_json(), pre, 0).empty
+
+
 def test_confirm_skips_frames_confirmed_before() -> None:
     pre = pd.concat([_prelabels(), _prelabels().assign(frame=lambda d: d["frame"] + 200)])
     s = tr.ReviewSession.start(pre, None)

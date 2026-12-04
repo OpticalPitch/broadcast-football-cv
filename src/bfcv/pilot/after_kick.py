@@ -195,12 +195,17 @@ def follow_set_piece(
     The tracklets are linked (with kit features when ``appearance_weight`` is over 0;
     never across the teams checked at the kick), each linked player takes the team of
     its box at the kick, and the control curve runs on the players so carried. With
-    ``after_kick.velocity`` the players move; a corner's ball flies from its flag."""
+    ``after_kick.velocity`` the players move; a corner's ball flies from its flag.
+
+    Players the analyst added at the kick (``added``) have no track: they are left out of
+    the teams carried onto tracks and of ``tracked_share``, which describes what the
+    detector followed. The kick spot still reads every checked player."""
     from bfcv import pilot_report as pr
 
     ak = cfg.after_kick
     assert ak is not None
     players, taking, goal = checked
+    detected = players[~players["added"].to_numpy(bool)] if "added" in players else players
     if tracks.empty:
         return pr.after_kick(
             pr.window_objects(pd.DataFrame(columns=["frame", "player", "x_m", "y_m"]), {},
@@ -215,12 +220,12 @@ def follow_set_piece(
         tracks = tracks.assign(**{c: z[:, i] for i, c in enumerate(cols)})
         features = tracklets.tracklet_features(tracks, cols)
     kick = tracks[tracks["frame"] == row["frame"]]
-    kick_teams = pr.track_teams(kick, players, ak.min_iou)
+    kick_teams = pr.track_teams(kick, detected, ak.min_iou)
     linked = tracklets.associate(tracks, fps, ak.association, kick_teams, features)
     tracks = tracks[tracks["track_id"].isin(list(linked))]
     tracks = tracks.assign(player=tracks["track_id"].map(linked))
-    teams = pr.carry_teams(tracks[tracks["frame"] == row["frame"]], players, ak.min_iou)
-    share = len(teams) / max(len(players), 1)
+    teams = pr.carry_teams(tracks[tracks["frame"] == row["frame"]], detected, ak.min_iou)
+    share = len(teams) / max(len(detected), 1)
     objects = pr.window_objects(tracks, teams, taking)
     if ak.velocity is not None:
         objects = pr.with_velocities(objects, fps, ak.velocity)

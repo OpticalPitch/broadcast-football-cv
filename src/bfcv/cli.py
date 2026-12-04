@@ -3,7 +3,8 @@
     bfcv run <config>      a team_review config (pre-labels), a pilot_report config (report)
                            or a corner_briefing config (an opponent's corners over matches)
     bfcv teams <config>    a team_review config: lock its kick frames (before run), then
-                           the analyst's check of its pre-labels
+                           the analyst's check of its pre-labels; --recheck KIND reopens
+                           the confirmed frames of a set-piece kind (or all)
     bfcv eval <config>     a team_review config against SoccerTrack v2 GSR
     bfcv render <config>   a pilot_report or panorama_demo document redrawn
 
@@ -71,6 +72,13 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument(
             "config", help="Config name (<config dir>/<name>.yaml) or a path to a .yaml file."
         )
+        if name == "teams":
+            sub.add_argument(
+                "--recheck",
+                metavar="KIND",
+                help="Reopen the confirmed frames of this set-piece kind (corner, free_kick, "
+                "...) or all, to add missed players; timed apart from the first check.",
+            )
     return parser
 
 
@@ -124,13 +132,13 @@ def parse_config(kind: str, name: str, raw: Mapping) -> Any:
     raise ValueError(f"unknown config kind {kind!r}")
 
 
-def dispatch(command: str, cfg: Any, workspace: Path) -> int:
-    """Run ``command`` on a parsed config."""
+def dispatch(command: str, cfg: Any, workspace: Path, recheck: str | None = None) -> int:
+    """Run ``command`` on a parsed config (``recheck``: ``bfcv teams --recheck``)."""
     if isinstance(cfg, TeamReviewConfig):
         if command == "run":
             return pilot_runs.run_team_review(cfg, workspace)
         if command == "teams":
-            return pilot_runs.check_teams(cfg, workspace)
+            return pilot_runs.check_teams(cfg, workspace, recheck)
         if command == "lines":
             return pilot_runs.check_lines(cfg, workspace)
         return pilot_runs.eval_team_review(cfg, workspace)
@@ -155,7 +163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         what = f"missing key {e}" if isinstance(e, KeyError) else str(e)
         print(f"{PROG} {args.command}: {args.config}: {what}", file=sys.stderr)
         return 1
-    return dispatch(args.command, cfg, workspace)
+    return dispatch(args.command, cfg, workspace, getattr(args, "recheck", None))
 
 
 if __name__ == "__main__":

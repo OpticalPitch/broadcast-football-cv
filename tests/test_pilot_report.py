@@ -118,7 +118,72 @@ def test_render_redraws_the_report_from_its_document_without_chrome(tmp_path: Pa
     assert pilot_runs.render_report_files(tmp_path, None) == 0
     assert (tmp_path / "report.html").is_file() and (tmp_path / "report_print.html").is_file()
     assert not (tmp_path / "report.pdf").exists()
-    assert "PDF skipped" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "PDF skipped" in out and "print check: skipped (no Chrome)" in out
+
+
+def _report_doc(tmp_path: Path) -> None:
+    import json
+
+    from test_render_report import parts as parts_fixture
+
+    from bfcv.render.report import build_report_doc, doc_to_json
+
+    table, analyses, after = parts_fixture.__wrapped__()
+    doc = build_report_doc("Report", "Match x", "note", table, analyses, after, None)
+    (tmp_path / "report_doc.json").write_text(json.dumps(doc_to_json(doc)))
+
+
+def test_an_overflowing_report_page_fails_and_leaves_no_pdf(tmp_path: Path, monkeypatch) -> None:
+    from bfcv.pilot import PilotError
+    from bfcv.pilot import report as rep
+    from bfcv.render import pdf
+
+    (tmp_path / "report_print.html").write_text("<html></html>")
+    (tmp_path / "report.pdf").write_bytes(b"%PDF stale")
+    cut = [pdf.Overflow(2, "div.clip", "x", 12.0, 0.0)]
+    monkeypatch.setattr(pdf, "find_overflow", lambda html, chrome: cut)
+    with pytest.raises(PilotError, match="page 2: div.clip"):
+        rep.print_report_pdf(tmp_path, Path("/x/chrome"))
+    assert not (tmp_path / "report.pdf").exists()
+    assert (tmp_path / "report_print.html").exists()
+
+
+def test_a_report_that_fits_says_its_print_check_passed(tmp_path: Path, monkeypatch) -> None:
+    from bfcv.pilot import report as rep
+    from bfcv.render import pdf
+
+    (tmp_path / "report_print.html").write_text("<html></html>")
+    monkeypatch.setattr(pdf, "find_overflow", lambda html, chrome: [])
+    monkeypatch.setattr(pdf, "print_pdf", lambda html, out, chrome: False)
+    assert rep.print_report_pdf(tmp_path, Path("/x/chrome"))[1] == "ok"
+    monkeypatch.setattr(pdf, "find_overflow", lambda html, chrome: None)
+    assert rep.print_report_pdf(tmp_path, Path("/x/chrome"))[1] == "skipped (Chrome failed)"
+    assert rep.print_report_pdf(tmp_path, None)[1] == "skipped (no Chrome)"
+
+
+def test_many_overflows_are_listed_up_to_ten(tmp_path: Path, monkeypatch) -> None:
+    from bfcv.pilot import PilotError
+    from bfcv.pilot import report as rep
+    from bfcv.render import pdf
+
+    (tmp_path / "report_print.html").write_text("<html></html>")
+    cut = [pdf.Overflow(i, "tr", "row", 1.0, 0.0) for i in range(1, 13)]
+    monkeypatch.setattr(pdf, "find_overflow", lambda html, chrome: cut)
+    with pytest.raises(PilotError, match=r"page 10: .*\.\.\. and 2 more") as e:
+        rep.print_report_pdf(tmp_path, Path("/x/chrome"))
+    assert "page 11" not in str(e.value)
+
+
+def test_render_fails_on_overflow(tmp_path: Path, monkeypatch, capsys) -> None:
+    from bfcv import pilot_runs
+    from bfcv.render import pdf
+
+    _report_doc(tmp_path)
+    cut = [pdf.Overflow(1, "table", "t", 3.0, 0.0)]
+    monkeypatch.setattr(pdf, "find_overflow", lambda html, chrome: cut)
+    assert pilot_runs.render_report_files(tmp_path, Path("/x/chrome")) == 1
+    assert "page 1: table" in capsys.readouterr().err
 
 
 def test_the_shipped_config_reads_and_refuses_what_it_cannot_make() -> None:

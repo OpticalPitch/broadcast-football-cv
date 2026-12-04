@@ -170,3 +170,19 @@ def find_overflow(html: Path, chrome: Path | None) -> list[Overflow] | None:
     finally:
         copy.unlink(missing_ok=True)
     return parse_overflow(done.stdout) if done.returncode == 0 else None
+
+
+def print_check_text(found: list[Overflow] | None, chrome: Path | None) -> str:
+    """What the overflow check said, for run cards: ``ok`` when nothing is cut off, else
+    why it did not run. The caller raises on a non-empty ``found``."""
+    if found is not None:
+        return "ok"
+    return "skipped (no Chrome)" if chrome is None else "skipped (Chrome failed)"
+
+
+def overflow_message(name: str, found: list[Overflow], most: int = 10) -> str:
+    """The error for content cut from print: up to ``most`` elements, then a count."""
+    lines = [o.describe() for o in found[:most]]
+    if len(found) > most:
+        lines.append(f"... and {len(found) - most} more")
+    return f"{name}: content cut off in print: " + "; ".join(lines)

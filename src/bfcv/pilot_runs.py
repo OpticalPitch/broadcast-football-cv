@@ -175,6 +175,7 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
     if run.skipped:
         print(f"  left out: {', '.join(run.skipped)}")
     print(f"wrote: {cfg.out_dir}/report.html, report_print.html, set_pieces.csv; {run.pdf}")
+    print(f"print check: {run.print_check}")
     return 0
 
 
@@ -204,7 +205,12 @@ def render_report_files(out: Path, chrome: Path | None) -> int:
         print(f"bfcv render: no {path}; `bfcv run` the config first", file=sys.stderr)
         return 1
     pages = write_report_html(doc_from_json(json.loads(path.read_text())), out)
-    print(f"wrote: report.html, report_print.html ({pages} pages), {print_report_pdf(out, chrome)}")
+    try:
+        pdf, check = print_report_pdf(out, chrome)
+    except PilotError as e:
+        return _failed("render", e)
+    print(f"wrote: report.html, report_print.html ({pages} pages), {pdf}")
+    print(f"print check: {check}")
     return 0
 
 

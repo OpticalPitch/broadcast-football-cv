@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from bfcv.pilot.evaluation import box_count_rows, box_count_table
+from bfcv.pilot.evaluation import box_count_rows, box_count_table, goal_line_sensitivity_rows
 from bfcv.soccertrack_positions import GSR_COLUMNS
 
 NAMES = {("1st", 0): "left", ("1st", 1): "right"}
@@ -98,3 +98,39 @@ def test_a_gsr_player_behind_the_goal_line_counts_as_in_the_box() -> None:
     on_line = _gsr(10, [("player", "left", 105.4, 33.0)]).assign(track_id=50)
     table = box_count_table(ours, pd.concat([gsr, on_line], ignore_index=True), NAMES)
     assert table.loc[table["side"] == "defenders", "gsr"].item() == 5
+
+
+def test_one_goal_line_tolerance_applies_to_both_sides() -> None:
+    """Sensitivity (``behind_goal_m``): ours and GSR's counted alike, in the area or
+    behind its goal line by at most that much within its width."""
+    ours, gsr = _corner()
+    ours_behind = _ours(10, "corner", [(0, False, 105.15, 34.0)]).assign(
+        box=60, x1_px=3000.0, x2_px=3020.0)  # fmt: skip
+    gsr_behind = _gsr(10, [("player", "left", 105.4, 33.0)]).assign(track_id=50)
+    ours, gsr = pd.concat([ours, ours_behind], ignore_index=True), pd.concat(
+        [gsr, gsr_behind], ignore_index=True)  # fmt: skip
+
+    def defenders(t: float | None) -> list[int]:
+        table = box_count_table(ours, gsr, NAMES, behind_goal_m=t)
+        return table.loc[table["side"] == "defenders", ["ours", "gsr"]].values.tolist()[0]
+
+    assert defenders(None) == [2, 5]  # the report's area, GSR also behind the line
+    assert defenders(0.0) == [2, 4]
+    assert defenders(0.2) == [3, 4]
+    assert defenders(0.5) == [3, 5]
+
+
+def test_goal_line_sensitivity_rows_report_every_tolerance() -> None:
+    ours, gsr = _corner()
+    rows = goal_line_sensitivity_rows(ours, gsr, NAMES, "checked_added")
+    assert {r["check"] for r in rows} == {"box_counts_goal_line"}
+    assert {r["metric"].split("/")[0] for r in rows} == {
+        "behind_0.0m",
+        "behind_0.1m",
+        "behind_0.2m",
+        "behind_0.3m",
+        "behind_0.5m",
+    }
+    by = {r["metric"]: r["value"] for r in rows}
+    assert by["behind_0.3m/defenders_undercount_mean"] == 2.0
+    assert by["behind_0.3m/team_frames"] == 2.0

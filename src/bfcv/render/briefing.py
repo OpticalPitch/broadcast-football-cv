@@ -29,7 +29,9 @@ from bfcv.render.topview import box_view_svg
 e = html.escape
 
 SHAPES_PER_PAGE = 8
-INVENTORY_ROWS_PER_PAGE = 14
+# What fits on one A4 page (.page clips the rest): rows wrap to two lines.
+INVENTORY_ROWS_PER_PAGE = 9
+CLIPS_PER_PAGE = 3
 EMPTY_LIST = (
     '<div class="missing">No corner by either team in this list: check the kick list.</div>'
 )
@@ -164,7 +166,6 @@ def _side_summary(b: Briefing) -> str:
             + cells(lambda s, i=i: _finding_cell(s.findings[i]))
             + "</tr>"
         )
-    body.append("<tr><td class='k'>Analyst tags</td>" + cells(_tag_cell) + "</tr>")
     side_table = (
         '<table class="grid"><tr><th></th>'
         + "".join(f"<th>{SIDE_HEADINGS[s.side]}</th>" for s in sides)
@@ -173,9 +174,28 @@ def _side_summary(b: Briefing) -> str:
         + "</table>"
         '<p class="small" style="margin-top:2mm">Every finding counts the usable corners from '
         "that side. A finding from one match is a repeat within that match, not yet a pattern; "
-        '"across matches" needs two or more different matches.</p>'
+        '"across matches" needs at least two corners from that side in each of two or more '
+        "matches.</p>"
     )
     return head + side_table
+
+
+def _tags_page(b: Briefing) -> str:
+    """The analyst tags by side, on a page of their own: under the counts they overflow."""
+    sides = b.sides
+    return (
+        '<p class="eyebrow">Summary</p><h2 class="heading">Analyst tags by side</h2>'
+        '<p class="subheading">Tags the analyst confirmed on the clips, counted over the '
+        "usable corners from each side.</p>"
+        '<table class="grid"><tr>'
+        + "".join(f"<th>{SIDE_HEADINGS[s.side]}</th>" for s in sides)
+        + "</tr><tr>"
+        + "".join(f"<td>{_tag_cell(s)}</td>" for s in sides)
+        + "</tr></table>"
+        '<p class="small" style="margin-top:2mm">"Across matches" needs at least two corners '
+        "from that side in each of two or more matches; once in each reads as seen in those "
+        "matches.</p>"
+    )
 
 
 def _shape_cell(theme: Theme, c: Corner) -> str:
@@ -256,14 +276,16 @@ def _clip_link(c: Corner, out: Path) -> str:
     return f'<a href="{e(link)}">Open the clip</a> <span class="small">{e(link)}</span>'
 
 
-def _clips_page(b: Briefing, out: Path) -> str:
+def _clips_pages(b: Briefing, out: Path) -> list[str]:
     if not b.clips:
-        return (
-            '<p class="eyebrow">Clips</p><h2 class="heading">Clips for the coach</h2>'
-            '<p class="subheading">No clip selected by the analyst yet (corners.&lt;half&gt;/'
-            "&lt;set_piece&gt;.clip in the briefing config). Every corner's clip is linked in "
-            "the inventory.</p>"
-        )
+        return [
+            (
+                '<p class="eyebrow">Clips</p><h2 class="heading">Clips for the coach</h2>'
+                '<p class="subheading">No clip selected by the analyst yet (corners.&lt;half&gt;/'
+                "&lt;set_piece&gt;.clip in the briefing config). Every corner's clip is linked in "
+                "the inventory.</p>"
+            )
+        ]
     items = []
     for i, c in enumerate(b.clips, start=1):
         side = f"from the {c.side}" if c.side != UNKNOWN else "side unknown"
@@ -275,12 +297,15 @@ def _clips_page(b: Briefing, out: Path) -> str:
             f"{'' if c.usable else ' &middot; not usable for the counts: ' + e(c.usable_note)}"
             f"</p><p>{_clip_link(c, out)}</p></div></div>"
         )
-    return (
-        '<p class="eyebrow">Clips</p><h2 class="heading">Clips for the coach</h2>'
+    chunks = _chunks(items, CLIPS_PER_PAGE)
+    return [
+        '<p class="eyebrow">Clips</p><h2 class="heading">Clips for the coach'
+        f"{f' ({i} of {len(chunks)})' if len(chunks) > 1 else ''}</h2>"
         f'<p class="subheading">{len(b.clips)} selected by the analyst; each runs from 3 s '
         "before the kick to 7 s after, and opens from this file's folder.</p>"
-        f'<div class="clips">{"".join(items)}</div>'
-    )
+        f'<div class="clips">{"".join(chunk)}</div>'
+        for i, chunk in enumerate(chunks, 1)
+    ]
 
 
 def _side_text(c: Corner) -> str:
@@ -349,7 +374,8 @@ DEFINITIONS = (
     (
         "Patterns",
         "Tags are the analyst's, confirmed on the clips. A tag or value from one match is a "
-        "repeat within that match; across matches needs two or more different matches.",
+        "repeat within that match. Across matches needs at least two corners from the side "
+        "in each of two or more matches; once per match reads as seen in those matches.",
     ),
 )
 
@@ -389,8 +415,9 @@ def briefing_html(b: Briefing, theme: Theme, out: Path) -> str:
     bodies = [
         _summary(theme, b),
         _side_summary(b),
+        _tags_page(b),
         *_shape_pages(theme, b),
-        _clips_page(b, out),
+        *_clips_pages(b, out),
         *_inventory_pages(b, out),
     ]
     pages = "".join(_page(theme, b, i, len(bodies), body) for i, body in enumerate(bodies, 1))

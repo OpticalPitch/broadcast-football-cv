@@ -49,6 +49,7 @@ LABELS = ("A", "B")
 MAX_MATCHES = 3
 MAX_CLIPS = 5
 TAKER_WITHIN_M = 3.0  # as pilot_report.kick_spot's default
+PATTERN_MIN = 2  # a pattern: 2 corners from the side in each of 2 matches (ACTIVE.md)
 CSV_COLUMNS = [
     "key", "match", "match_label", "half", "set_piece", "frame", "time", "taking",
     "by_opponent", "side", "side_source", "derived_side", "status", "status_note", "usable",
@@ -510,8 +511,9 @@ class Finding:
 @dataclass(frozen=True)
 class TagFinding:
     """An analyst tag on ``count`` of a side's ``denominator`` usable corners, seen in
-    ``matches`` (labels). ``span``: ``across matches`` (two or more), ``repeated in one
-    match`` or ``one corner``."""
+    ``matches`` (labels). ``span``: ``across matches`` (at least ``PATTERN_MIN`` corners
+    in each of at least ``PATTERN_MIN`` matches), ``seen in <n> matches`` (in several
+    matches, short of that), ``repeated in one match`` or ``one corner``."""
 
     tag: str
     count: int
@@ -597,7 +599,9 @@ def side_summary(side: str, corners: Sequence[Corner], order: Sequence[str]) -> 
     tag_findings = []
     for t, cs in tags.items():
         seen = tuple(lab for lab in order if any(c.match_label == lab for c in cs))
-        span = ("across matches" if len(seen) > 1
+        repeated = sum(sum(c.match_label == lab for c in cs) >= PATTERN_MIN for lab in seen)
+        span = ("across matches" if repeated >= PATTERN_MIN
+                else f"seen in {len(seen)} matches" if len(seen) > 1
                 else "repeated in one match" if len(cs) > 1 else "one corner")  # fmt: skip
         tag_findings.append(TagFinding(t, len(cs), len(usable), seen, span))
     tag_findings.sort(key=lambda f: (-len(f.matches), -f.count, f.tag))

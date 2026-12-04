@@ -203,7 +203,8 @@ def test_a_tag_is_a_pattern_across_matches_only_from_two_matches(ws: Path) -> No
          "corners": {"1st/01_corner": {"tags": ["near-post screen"]}}},
     ]), ws)  # fmt: skip
     found = {t.tag: t for t in _side(b, "right").tags}
-    assert found["near-post screen"].span == "across matches"
+    # once in each of two matches is seen twice, not a pattern
+    assert found["near-post screen"].span == "seen in 2 matches"
     assert found["near-post screen"].matches == ("v Town", "v City")
     assert (found["near-post screen"].count, found["near-post screen"].denominator) == (2, 3)
     assert found["short"].span == "repeated in one match"
@@ -211,6 +212,28 @@ def test_a_tag_is_a_pattern_across_matches_only_from_two_matches(ws: Path) -> No
     # the numbers keep their match: two values from one match are not two matches
     box = _side(b, "right").findings[0]
     assert box.values == (("v Town", (6.0, 6.0)), ("v City", (6.0,)))
+
+
+def test_a_pattern_needs_two_corners_from_the_side_in_each_of_two_matches(ws: Path) -> None:
+    two = [_corner("1st", "01_corner", "A"), _corner("1st", "02_corner", "A")]
+    m1 = write_match(ws, "m1", "1001", two)
+    m2 = write_match(ws, "m2", "1002", two)
+    m3 = write_match(ws, "m3", "1003", [_corner("1st", "01_corner", "A")])
+    both = {"1st/01_corner": {"tags": ["screen", "short"]},
+            "1st/02_corner": {"tags": ["screen"]}}  # fmt: skip
+    b = build_briefing(_cfg([
+        {"report": m1, "opponent": {"1st": "A"}, "label": "v Town", "corners": both},
+        {"report": m2, "opponent": {"1st": "A"}, "label": "v City",
+         "corners": {"1st/01_corner": {"tags": ["screen", "short"]},
+                     "1st/02_corner": {"tags": ["screen", "short"]}}},
+        {"report": m3, "opponent": {"1st": "A"}, "label": "v Rovers",
+         "corners": {"1st/01_corner": {"tags": ["screen"]}}},
+    ]), ws)  # fmt: skip
+    found = {t.tag: t for t in _side(b, "right").tags}
+    # 2 + 2 (+ 1): a pattern; 1 + 2: seen in two matches only
+    assert found["screen"].span == "across matches"
+    assert found["screen"].matches == ("v Town", "v City", "v Rovers")
+    assert found["short"].span == "seen in 2 matches"
 
 
 def test_one_match_is_never_read_as_a_pattern(ws: Path) -> None:
@@ -434,3 +457,25 @@ def test_the_side_summary_has_a_page_of_its_own(ws: Path) -> None:
     sides = [p for p in pages if "Box control at the kick" in p]
     assert len(matches) == 1 and len(sides) == 1 and matches[0] is not sides[0]
     assert "Findings by side" in sides[0]
+
+
+def test_no_printed_page_holds_more_than_fits(ws: Path) -> None:
+    # The pages clip what does not fit (overflow: hidden). On the Tsukuba B briefing the
+    # fifth clip, three inventory rows and the side page's footnote were cut from print.
+    corners = [_corner("1st", f"{i:02d}_corner", "A") for i in range(1, 13)]
+    m1 = write_match(ws, "m1", "1001", corners)
+    notes = {f"1st/{i:02d}_corner": {"tags": ["cross: central", "lands in the six-yard box"]}
+             for i in range(1, 13)}  # fmt: skip
+    for i in range(1, 6):
+        notes[f"1st/{i:02d}_corner"] |= {"clip": True}
+    cfg = _cfg([{"report": m1, "opponent": {"1st": "A"}, "corners": notes}])
+    page = make_briefing(cfg, ws, log=lambda _: None).html.read_text()
+    pages = re.findall(r'<section class="page">(.*?)</section>', page, flags=re.S)
+    clips = [p.count('<div class="clip">') for p in pages if 'class="clip"' in p]
+    assert sum(clips) == 5 and max(clips) <= 3
+    rows = [p.count("<tr>") - 1 for p in pages if "Every recorded corner" in p]
+    assert sum(rows) == 12 and max(rows) <= 9
+    # the tags have a page of their own, apart from the counts by side
+    tags = [p for p in pages if "Analyst tags by side" in p]
+    assert len(tags) == 1 and "Attackers in the box" not in tags[0]
+    assert all("Analyst tags</td>" not in p for p in pages)

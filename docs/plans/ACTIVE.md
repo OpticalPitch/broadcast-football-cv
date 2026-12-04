@@ -17,7 +17,7 @@ Before acting, check current HEAD, repository instructions, local changes and av
 3. Resolve the opponent's A/B label per half from the report's `taking` and `attacks` columns, checked against the event feed (`raw/<match>_player_nodes.csv`, cornerKick rows by team name). The `team` field of the review's corner list is not the attacked end. Reconcile the review's corner list with the event feed's regular-half corners.
 4. Compare the box counts with GSR at the kick frames, then run the pilot report and the `corner_briefing`. Reconcile every recorded corner, including skipped, excluded and unknown-side ones. Use the attacking team's view for left and right. Say which sides were confirmed and which were inferred.
 5. Draft tags from the event feed; the owner or analyst confirms them on the clips. Trace each cross-match observation to examples from both matches. Keep observed starting shape, analyst tags and model estimates separate. Use up to five clips. Open each relative link from the HTML and verify event, match, half and timestamp.
-6. Check the print layout (headless Chrome to PDF, every page). Reconcile HTML and CSV with the review inventory. Record automated runtime and hands-on review time separately, and mark any measurement that is unavailable.
+6. Check that the run printed `print check: ok` (rendered overflow, every page; `skipped` means Chrome was not found), then look at the PDF. Reconcile HTML and CSV with the review inventory. Record automated runtime and hands-on review time separately, and mark any measurement that is unavailable.
 
 ### Evidence rules
 
@@ -73,7 +73,7 @@ Before acting, check current HEAD, repository instructions, local changes and av
 | W9 foot-point bias | Open |
 | W10 throughput | Partly addressed (seek). Batching stays at 1 |
 | Detector recall at corners | Open. Against GSR, defenders in the box are undercounted by 1 to 3 in most corners (crowd at the goal); the team check cannot add a missed box. Briefings claim attackers only until this improves |
-| Briefing print overflow | Partly addressed. `.page` clips what does not fit; page capacities are fixed counts, checked by structure tests only. No automated check of rendered overflow |
+| Briefing print overflow | Rendered check delivered (branch `feat/print-overflow-check`): `corner_briefing`, the pilot report and `bfcv render` measure every page in headless Chrome and fail when content reaches past a page; `print_check` in the run output and the report's `run.json`. Skipped without Chrome. Real data: Tsukuba B, B2 and C1 briefings and the 118576, 118578 corners and 132831 reports pass. Content clipped by an inner container that fits the page is not checked (none in the CSS today) |
 | C2, H1 research code and training extra | Verify what a clean product install contains |
 | Packaging details | Verify: unknown run kind raises, CUDA torch on Linux, dataset `source_licence` check, SBOM and licence gate |
 | Line segmenter backbone licence | Verify |

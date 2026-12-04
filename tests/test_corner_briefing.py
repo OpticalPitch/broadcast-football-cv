@@ -418,3 +418,19 @@ def test_the_briefing_is_never_written_under_data(ws: Path) -> None:
                                "matches": [{"report": m1, "opponent": {"1st": "A"}}]}}  # fmt: skip
     with pytest.raises(PilotError, match="not be under data"):
         make_briefing(CornerBriefingConfig.from_dict("b", raw), ws, log=lambda _: None)
+
+
+def test_the_side_summary_has_a_page_of_its_own(ws: Path) -> None:
+    # A4 pages clip what does not fit (overflow: hidden): the match table and the side
+    # table together ran into the footer with two real matches, and three cannot fit.
+    names = [write_match(ws, f"m{i}", f"100{i}", [_corner("1st", "01_corner", "A")])
+             for i in (1, 2, 3)]  # fmt: skip
+    cfg = _cfg([{"report": n, "opponent": {"1st": "A"}, "label": f"v Team {n}",
+                 "note": "a note long enough to wrap over two or three lines of the column"}
+                for n in names])  # fmt: skip
+    page = make_briefing(cfg, ws, log=lambda _: None).html.read_text()
+    pages = re.findall(r'<section class="page">(.*?)</section>', page, flags=re.S)
+    matches = [p for p in pages if "<th>Corner list</th>" in p]
+    sides = [p for p in pages if "Box control at the kick" in p]
+    assert len(matches) == 1 and len(sides) == 1 and matches[0] is not sides[0]
+    assert "Findings by side" in sides[0]

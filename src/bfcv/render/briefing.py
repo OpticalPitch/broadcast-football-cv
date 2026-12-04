@@ -139,6 +139,17 @@ def _summary(theme: Theme, b: Briefing) -> str:
         "<th>By the other team</th><th>Taker unknown</th><th>Corner list</th></tr>"
         f"{rows}</table>"
     )
+    return head + matches
+
+
+def _side_summary(b: Briefing) -> str:
+    """The findings by corner side, on a page of their own: with the match table they
+    overflow the A4 page."""
+    head = (
+        '<p class="eyebrow">Summary</p><h2 class="heading">Findings by side</h2>'
+        f'<p class="subheading">{e(b.opponent)}\'s {e(b.count_label)} by the side taken from, '
+        f"as {e(b.opponent)} sees it.</p>"
+    )
     sides = b.sides
     cells = lambda fn: "".join(f"<td>{fn(s)}</td>" for s in sides)  # noqa: E731
     body = [
@@ -155,7 +166,7 @@ def _summary(theme: Theme, b: Briefing) -> str:
         )
     body.append("<tr><td class='k'>Analyst tags</td>" + cells(_tag_cell) + "</tr>")
     side_table = (
-        '<table class="grid" style="margin-top:6mm"><tr><th></th>'
+        '<table class="grid"><tr><th></th>'
         + "".join(f"<th>{SIDE_HEADINGS[s.side]}</th>" for s in sides)
         + "</tr>"
         + "".join(body)
@@ -164,7 +175,7 @@ def _summary(theme: Theme, b: Briefing) -> str:
         "that side. A finding from one match is a repeat within that match, not yet a pattern; "
         '"across matches" needs two or more different matches.</p>'
     )
-    return head + matches + side_table
+    return head + side_table
 
 
 def _shape_cell(theme: Theme, c: Corner) -> str:
@@ -377,6 +388,7 @@ def briefing_html(b: Briefing, theme: Theme, out: Path) -> str:
     folder the file is written to)."""
     bodies = [
         _summary(theme, b),
+        _side_summary(b),
         *_shape_pages(theme, b),
         _clips_page(b, out),
         *_inventory_pages(b, out),

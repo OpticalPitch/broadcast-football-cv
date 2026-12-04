@@ -19,7 +19,7 @@ REVIEWS = sorted(
 
 
 def test_there_are_review_configs() -> None:
-    assert len(REVIEWS) == 9
+    assert len(REVIEWS) == 10
 
 
 @pytest.mark.parametrize("path", REVIEWS, ids=lambda p: p.stem)

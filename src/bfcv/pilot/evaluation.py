@@ -5,7 +5,10 @@ rule.
 Data source: GSR positions and image boxes of the match's halves. Only the frames the
 review labelled are read. Nothing here is fitted on GSR, so there is no leakage into the
 labels; GSR's pitch positions are themselves placed by the dataset's calibration, so the
-pitch rows score agreement with it, the image rows (``match_by: image``) the boxes.
+pitch rows score agreement with it, the image rows (``match_by: image``) the boxes. GSR's
+pitch positions (``bbox_pitch``) lie on a grid of 1 % of the pitch, 1.05 m along it and
+0.68 m across, so GSR cannot settle which side of a line a player within about 0.5 m of it
+stands on.
 
 Variants: ``prelabels``, ``checked`` (the analyst's labels on the detector's boxes, as
 before players could be added) and ``checked_added`` (with the players the analyst added),
@@ -34,6 +37,10 @@ Row = dict[str, Any]
 BOX_COUNT_OVERLAP = 0.5
 BOX_COUNT_MAX_FIELD = 10
 BOX_COUNT_COLUMNS = ["half", "frame", "team", "side", "ours", "gsr", "error"]
+# Sensitivity of the box counts to the goal line (section 1, step 4 of the active plan):
+# fixed before the analysis, every value reported, none chosen. All lie below GSR's
+# 1.05 m grid, so on GSR's side they count the same players.
+GOAL_LINE_TOLERANCES_M = (0.0, 0.1, 0.2, 0.3, 0.5)
 
 
 def _in_box(x_m: np.ndarray, y_m: np.ndarray, right: bool) -> np.ndarray:
@@ -54,8 +61,26 @@ def _gsr_in_box(x_m: np.ndarray, y_m: np.ndarray, right: bool) -> np.ndarray:
     return deep & (np.abs(y - width / 2) <= BOX_WIDTH_M / 2)
 
 
+def _in_box_or_behind(
+    x_m: np.ndarray, y_m: np.ndarray, right: bool, behind_goal_m: float
+) -> np.ndarray:
+    """(n,) bool: in the penalty area (edges included) or behind its goal line by at most
+    ``behind_goal_m`` within the area's width; one test for ours and GSR's alike."""
+    x, y = np.asarray(x_m, float), np.asarray(y_m, float)
+    length, width = soccertrack_positions.PITCH_M
+    depth = length - x if right else x
+    return (
+        (depth >= -behind_goal_m)
+        & (depth <= BOX_DEPTH_M)
+        & (np.abs(y - width / 2) <= BOX_WIDTH_M / 2)
+    )
+
+
 def box_count_table(
-    feet: pd.DataFrame, gsr: pd.DataFrame, names: Mapping[tuple[str, int], str]
+    feet: pd.DataFrame,
+    gsr: pd.DataFrame,
+    names: Mapping[tuple[str, int], str],
+    behind_goal_m: float | None = None,
 ) -> pd.DataFrame:
     """Outfield players in the penalty area at each corner kick, ours against GSR's, per
     team (``BOX_COUNT_COLUMNS``).
@@ -67,7 +92,18 @@ def box_count_table(
     report counts it, GSR's also behind the goal line (``_gsr_in_box``). Our team is GSR's side
     ``names`` gives it. ``side``: ``defenders`` for the team with more players in that
     box by GSR, ``attackers`` for the other, None on a tie. ``error``: GSR minus ours.
+
+    ``behind_goal_m``: None for the definitions above; a number for one definition on
+    both sides (``_in_box_or_behind``), which also picks the box and the sides.
     """
+    if behind_goal_m is None:
+        ours_in, gsr_in = _in_box, _gsr_in_box
+    else:
+
+        def ours_in(x: np.ndarray, y: np.ndarray, right: bool) -> np.ndarray:
+            return _in_box_or_behind(x, y, right, behind_goal_m)
+
+        gsr_in = ours_in
     from bfcv import pilot_report as pr
 
     rows: list[dict[str, Any]] = []
@@ -80,15 +116,15 @@ def box_count_table(
             continue
         g = g[g["role"] == "player"]
         gx, gy = g["x_m"].to_numpy(float), g["y_m"].to_numpy(float)
-        n_left = int(_gsr_in_box(gx, gy, False).sum())
-        n_right = int(_gsr_in_box(gx, gy, True).sum())
+        n_left = int(gsr_in(gx, gy, False).sum())
+        n_right = int(gsr_in(gx, gy, True).sum())
         if n_left == n_right:
             continue
         right = n_right > n_left
-        g_side = g.loc[_gsr_in_box(gx, gy, right), "side"].value_counts()
+        g_side = g.loc[gsr_in(gx, gy, right), "side"].value_counts()
         kept = pr.drop_duplicates(here, BOX_COUNT_OVERLAP, BOX_COUNT_MAX_FIELD)
         kept = kept[~kept["keeper"].to_numpy(bool)]
-        inside = kept[_in_box(kept["x_m"].to_numpy(float), kept["y_m"].to_numpy(float), right)]
+        inside = kept[ours_in(kept["x_m"].to_numpy(float), kept["y_m"].to_numpy(float), right)]
         sides = soccertrack_positions.SIDES
         by_side = {s: int(g_side.get(s, 0)) for s in sides}
         for team in (0, 1):
@@ -104,16 +140,22 @@ def box_count_table(
 
 
 def box_count_rows(
-    feet: pd.DataFrame, gsr: pd.DataFrame, names: Mapping[tuple[str, int], str], variant: str
+    feet: pd.DataFrame,
+    gsr: pd.DataFrame,
+    names: Mapping[tuple[str, int], str],
+    variant: str,
+    behind_goal_m: float | None = None,
+    check: str = "box_counts",
+    prefix: str = "",
 ) -> list[Row]:
     """``box_count_table`` as scorecard rows (``check: box_counts``): ``undercount_mean``
     (GSR minus ours, mean over team-frames), ``within_1`` and ``exact`` (shares with an
     error of at most 1, of 0), ``team_frames``; each also for ``defenders_`` and
-    ``attackers_`` alone."""
-    table = box_count_table(feet, gsr, names)
+    ``attackers_`` alone. ``prefix`` goes before every metric name."""
+    table = box_count_table(feet, gsr, names, behind_goal_m)
     out: list[Row] = []
-    for prefix, part in (("", table), ("defenders_", table[table["side"] == "defenders"]),
-                         ("attackers_", table[table["side"] == "attackers"])):  # fmt: skip
+    for role, part in (("", table), ("defenders_", table[table["side"] == "defenders"]),
+                       ("attackers_", table[table["side"] == "attackers"])):  # fmt: skip
         err = part["error"].to_numpy(float)
         values = {
             "undercount_mean": float(err.mean()) if len(err) else np.nan,
@@ -121,9 +163,20 @@ def box_count_rows(
             "exact": float((err == 0).mean()) if len(err) else np.nan,
             "team_frames": float(len(err)),
         }
-        out += [{"check": "box_counts", "variant": variant, "metric": f"{prefix}{m}",
+        out += [{"check": check, "variant": variant, "metric": f"{prefix}{role}{m}",
                  "value": v} for m, v in values.items()]  # fmt: skip
     return out
+
+
+def goal_line_sensitivity_rows(
+    feet: pd.DataFrame, gsr: pd.DataFrame, names: Mapping[tuple[str, int], str], variant: str
+) -> list[Row]:
+    """``box_count_rows`` with one definition for ours and GSR's at every tolerance of
+    ``GOAL_LINE_TOLERANCES_M`` behind the goal line (``check: box_counts_goal_line``,
+    metrics ``behind_<t>m/...``). Analysis only: the report's box is unchanged."""
+    return [r for t in GOAL_LINE_TOLERANCES_M
+            for r in box_count_rows(feet, gsr, names, variant, t, "box_counts_goal_line",
+                                    f"behind_{t:.1f}m/")]  # fmt: skip
 
 
 def gsr_on_review_frames(cfg: TeamReviewConfig, match: Path, pre: pd.DataFrame) -> pd.DataFrame:
@@ -147,7 +200,8 @@ def variant_rows(
     positions under the same model. For ``checked`` also Pitch Control of the own boxes
     with GSR's teams (what the boxes alone cost). For ``checked`` and ``checked_added``
     how many GSR players have no box within ``max_match_m`` and the box counts at corner
-    kicks (``box_count_rows``)."""
+    kicks (``box_count_rows``); for ``checked_added`` also their sensitivity to the goal
+    line (``goal_line_sensitivity_rows``)."""
     pc = cfg.pitch_control
     assert pc is not None
     margin = cfg.pitch_margin_m
@@ -182,6 +236,8 @@ def variant_rows(
              "value": float(missed)},
         ]  # fmt: skip
         rows += box_count_rows(feet, gsr, names, variant)
+    if variant == "checked_added":
+        rows += goal_line_sensitivity_rows(feet, gsr, names, variant)
     return rows
 
 

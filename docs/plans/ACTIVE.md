@@ -36,7 +36,7 @@ Order (each step after the previous one):
    - Wrong removals as `other`: 1 confirmed, at most 6 more possible (the 4 keeper cases and the 2 unclear boxes labelled `other`). Step 5's condition is therefore not met so far.
    - The box line is the largest settled cause, so step 4 comes next.
    - GSR was wrong for 5 of the 22 players, so it is not ground truth for single players in a crowd. Counts within 1 stay the yardstick.
-4. **Boundary uncertainty and harmonised definitions** (below).
+4. **Boundary uncertainty and harmonised definitions: done 2026-12-04** (below). The definition cannot be settled from GSR, and the within-1 counts the briefings claim do not depend on it.
 5. **Overlap cue in the check**, only if the adjudication shows wrong duplicate removals matter. So far it does not (step 3: 1 confirmed removal as `other`, at most 6 more possible, none by the report's filter); decide after the second look at the keeper cases. Candidate from step 2, after the adjudication: better team pre-labels and visibility in the crowd at the far goal (the larger lever for check time on hard frames).
 6. **Phase 1 scorecard** from fresh pipeline artifacts (section 3).
 
@@ -45,6 +45,23 @@ No detector retraining before step 3 is done.
 **The timing comparison is confounded.** Step 2 compares a first check of a new match with first checks of other matches, made before the analyst knew the tool well; match, crowding and learning all differ. Re-checks are not comparable at all (frames already labelled, only errors left). Planned for the 117092 check (not kept, see step 2): alternate the input by frame (odd frames keys only, even frames clicks only, from the same pre-labels), and compare actions per net change and seconds per frame between the two halves of the frames. The `via` field of every change shows whether the split was kept. It still mixes frame difficulty, so report both halves' box crowding (players in the box) next to the times.
 
 **Boundary uncertainty (step 4, analysis only, no tolerance in the product yet).** The penalty area is a closed set: `soccertrack_demo.in_area` counts a player on any of its lines, the goal line included, as in. The report and the GSR comparison differ: `pilot.evaluation._gsr_in_box` also counts GSR players behind the goal line within the area's width; ours does not. In the 2026-12-04 analysis three remaining 118578 defender undercounts were post defenders whose box sits within 0.2 m of GSR's position behind the line, and all three overcounts were players within 0.3 m of the front line (ours in, GSR's out by 0.3 m). Next: recompute both counts with the same definition, then a sensitivity analysis with a tolerance behind the goal line of 0, 0.1, 0.2, 0.3 and 0.5 m applied to both sides alike. Report all five; do not pick the value that best agrees with 118578 and 118576.
+
+Results, 2026-12-04. Real footage: the owner's checks with added players (`checked_added`) of all 24 corner frames of 118578 and 118576, both teams' corners, so 24 defending and 24 attacking team-frames. This is more than the 21 Tsukuba B corners above. `bfcv eval` writes the five tolerances as `check: box_counts_goal_line` (metrics `behind_<t>m/...`, for `checked_added`). The report's box and the `box_counts` rows are unchanged. Counts of team-frames:
+
+| Definition | Defenders: under / over / exact / within 1 | Attackers: under / over / exact / within 1 |
+|---|---|---|
+| As now (ours end at the goal line, GSR's also behind it) | 7 / 0 / 17 / 23 of 24 | 3 / 2 / 19 / 23 of 24 |
+| Both alike, 0 m behind | 6 / 4 / 14 / 23 | 3 / 3 / 18 / 23 |
+| 0.1 m | 4 / 4 / 16 / 23 | 3 / 3 / 18 / 23 |
+| 0.2 m | 4 / 4 / 16 / 23 | 3 / 3 / 18 / 23 |
+| 0.3 m | 3 / 4 / 17 / 23 | 3 / 3 / 18 / 23 |
+| 0.5 m | 3 / 4 / 17 / 23 | 3 / 3 / 18 / 23 |
+
+- **GSR's positions are on a grid.** In the dataset's labels, every `bbox_pitch` position lies on a grid of 1 % of the pitch: 1.05 m along it and 0.68 m across. Near the right goal line the only values are 103.95, 105.00 (the line) and 106.05 m. GSR therefore cannot decide which side of a line a player within about 0.5 m of it stands on. This was not known before (2026-12-04).
+- Because of the grid, all five tolerances count the same GSR players. Only our boxes move between them: the 3 adjudicated goal-line boxes, 0.01, 0.04 and 0.22 m behind the line, count from 0.1 or 0.3 m. Going from the current definition to any common one drops 8 GSR players placed 1.05 m or more behind the line, in 7 team-frames. That turns 4 defender frames into overcounts and 1 exact attacker frame into an overcount.
+- The 3 attacker overcounts "within 0.3 m of the front line" are the grid too. The front line is at 88.5 m, and the nearest GSR value is 88.2 m. The owner's verdict "our box is right" stands, and GSR cannot contradict it.
+- Within 1 is 23 of 24 for both roles under every definition. Only exact counts move: 14 to 17 of 24 for defenders.
+- Recommendation: keep the report's box as it is (closed, ending at the goal line), and add no tolerance to the product. The definition shifts exact counts by up to 3 of 24 defender frames, below what GSR can resolve. Keep the claims at ±1. Changing the `box_counts` default to a common definition is the owner's decision: it would move the baseline numbers above without making them more accurate.
 
 **In parallel (owner-led, not waiting for the steps above):** the analyst conversation (section 4) and the broadcast feasibility experiment (section 4).
 
@@ -65,7 +82,7 @@ The steps below are the recipe for adding a match to a briefing; the evidence ru
 - Call an observation "recurring" only with at least two examples on the same side in each match. Otherwise report it as seen, with its count.
 - Zero supported recurring observations is a valid result.
 - A side inferred by Claude (event feed, clip) is not an analyst side. Record it in the match note, not as `side:`, which prints "analyst".
-- Box counts are estimates, subject to detection (missed or merged players in the crowd), calibration and foot-point error, and the box line (a player within about 0.3 m of a line can fall either side). They are not lower bounds: they undercount and overcount. Against GSR on the Tsukuba B corners of 118578 and 118576 after the owner's re-check (players added, some boxes relabelled), defenders were undercounted by 1 to 3 in 6 of 21 (detector boxes alone: 11 of 21); attackers were within 1 in 20 of 21 usable corners, and 118578 `1st/03` overcounted by 2 (6 against GSR's 4, both players near the front line). That agreement is a result on these 21 corners of one dataset, not an accuracy guarantee for other footage. Claim attackers in the box only (±1); show defenders, six-yard counts and box control without claims. Defender claims stay off (owner, 2026-12-04).
+- Box counts are estimates, subject to detection (missed or merged players in the crowd), calibration and foot-point error, and the box line (a player within about 0.3 m of a line can fall either side; GSR's positions, on a 1.05 by 0.68 m grid, cannot settle such a player either). They are not lower bounds: they undercount and overcount. Against GSR on the Tsukuba B corners of 118578 and 118576 after the owner's re-check (players added, some boxes relabelled), defenders were undercounted by 1 to 3 in 6 of 21 (detector boxes alone: 11 of 21); attackers were within 1 in 20 of 21 usable corners, and 118578 `1st/03` overcounted by 2 (6 against GSR's 4, both players near the front line). That agreement is a result on these 21 corners of one dataset, not an accuracy guarantee for other footage. Claim attackers in the box only (±1); show defenders, six-yard counts and box control without claims. Defender claims stay off (owner, 2026-12-04).
 - Tags drafted by Claude (from the event feed) enter the briefing only after the owner or analyst confirms them on the clips.
 - The event feed's corner `x` is across the pitch from the attackers' view: near 1 is right, near 0 is left (13 of 13 agreed with sides from positions in 118578 and 132831).
 

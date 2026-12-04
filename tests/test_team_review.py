@@ -133,6 +133,49 @@ def test_additions_survive_save_and_resume_and_old_files_still_load() -> None:
     assert tr.ReviewSession.start(_prelabels(), old).states[("1st", 100)].added == {}
 
 
+def test_a_recheck_reopens_one_kind_and_times_it_apart() -> None:
+    pre = pd.concat(
+        [_prelabels(), _prelabels().assign(frame=lambda d: d["frame"] + 200, kind="corner")]
+    )
+    s = tr.ReviewSession.start(pre, None)
+    for k in s.states.values():
+        k.confirmed, k.seconds = True, 5.0
+    assert s.reopen("corner") == 2 and s.key == ("1st", 300)
+    s.shown_at = 0.0
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    assert not s.confirm(3.0)
+    st = s.states[("1st", 300)]
+    assert (st.seconds, st.recheck_seconds, st.reopened) == (5.0, 3.0, False)
+    assert st.changes[-1]["recheck"] is True and st.changes[-1]["box"] == b
+    again = tr.ReviewSession.start(pre, json.loads(json.dumps(s.to_json())))
+    assert again.key == ("1st", 400) and again.states[("1st", 400)].reopened
+    assert again.states[("1st", 300)].recheck_seconds == 3.0
+
+
+def test_a_second_recheck_waits_for_the_first() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    for k in s.states.values():
+        k.confirmed = True
+    s.reopen("all")
+    with pytest.raises(ValueError, match="finish the open re-check"):
+        s.reopen("all")
+    with pytest.raises(ValueError, match="free_kick"):
+        tr.ReviewSession.start(_prelabels(), None).reopen("penalty")
+
+
+def test_time_rows_name_additions_and_report_recheck_time() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    s.add(200.0, 56.0, 40.0, 30.0)
+    for k in s.states.values():
+        k.confirmed = True
+    s.states[("1st", 200)].recheck_seconds = 7.0
+    rows = {r["metric"]: r["value"] for r in tr.time_rows(s.to_json())}
+    assert rows["changed_added->A"] == 1.0
+    assert rows["recheck_seconds_total"] == 7.0 and rows["recheck_frames"] == 1.0
+    plain = tr.ReviewSession.start(_prelabels(), None).to_json()
+    assert "recheck_seconds_total" not in {r["metric"] for r in tr.time_rows(plain)}
+
+
 def test_confirm_skips_frames_confirmed_before() -> None:
     pre = pd.concat([_prelabels(), _prelabels().assign(frame=lambda d: d["frame"] + 200)])
     s = tr.ReviewSession.start(pre, None)

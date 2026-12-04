@@ -630,6 +630,8 @@ class FrameState:
     changes: list[dict[str, Any]] = field(default_factory=list)
     confirmed: bool = False
     added: dict[int, Added] = field(default_factory=dict)
+    recheck_seconds: float = 0.0  # time spent on the frame after a re-check reopened it
+    reopened: bool = False
 
 
 @dataclass
@@ -645,6 +647,7 @@ class ReviewSession:
         labels: the label set a click cycles through.
         left: step 9b: half -> ``A`` or ``B``, the team defending the left goal; empty in
             step 9.
+        kinds: ``(half, frame)`` -> the set-piece kind of the frame (``corner``, ...).
         last_added: the label a newly added player gets: that of the last player added in
             this session (after any cycling), at first ``labels[0]``.
     """
@@ -658,6 +661,7 @@ class ReviewSession:
     labels: tuple[str, ...] = LABELS
     left: dict[str, str] = field(default_factory=dict)
     last_added: str | None = None
+    kinds: dict[tuple[str, int], str] = field(default_factory=dict)
 
     @classmethod
     def start(
@@ -669,10 +673,11 @@ class ReviewSession:
     ) -> ReviewSession:
         """From the pre-labels, or from an earlier session's file, resumed at the first
         frame not confirmed. ``left`` pre-sets step 9b's side per half."""
-        frames, boxes, states = [], {}, {}
+        frames, boxes, states, kinds = [], {}, {}, {}
         for (half, frame), g in prelabels.groupby(["half", "frame"], sort=False):
             key = (str(half), int(frame))
             frames.append(key)
+            kinds[key] = str(g["kind"].iloc[0]) if "kind" in g else ""
             boxes[key] = (g[COORDS].to_numpy(float), g["box"].to_numpy(np.int64))
             states[key] = FrameState(dict(zip(g["box"].astype(int), g["label"], strict=True)))
         home = {str(h): "A" for h in prelabels["half"].unique()}
@@ -690,8 +695,10 @@ class ReviewSession:
                         list(v["changes"]),
                         bool(v["confirmed"]),
                         {int(b): Added.from_json(a) for b, a in v.get("added", {}).items()},
+                        float(v.get("recheck_seconds", 0.0)),
+                        bool(v.get("reopened", False)),
                     )
-        session = cls(frames, boxes, states, home, labels=labels, left=sides)
+        session = cls(frames, boxes, states, home, labels=labels, left=sides, kinds=kinds)
         open_ = [i for i, k in enumerate(frames) if not states[k].confirmed]
         session.pos = open_[0] if open_ else len(frames) - 1
         return session
@@ -733,7 +740,7 @@ class ReviewSession:
         old = st.labels[box]
         new = self.labels[(self.labels.index(old) + 1) % len(self.labels)]
         st.labels[box] = new
-        st.changes.append({"box": box, "from": old, "to": new})
+        self._log(st, box, old, new)
         if box in st.added:
             self.last_added = new
         return new
@@ -749,7 +756,7 @@ class ReviewSession:
         label = self.last_added or self.labels[0]
         st.added[box] = Added(fx, fy, x_m, y_m, added_box(xyxy[players], fx, fy))
         st.labels[box] = label
-        st.changes.append({"box": box, "from": None, "to": label})
+        self._log(st, box, None, label)
         self.last_added = label
         return box
 
@@ -760,13 +767,45 @@ class ReviewSession:
         if box not in st.added:
             return False
         del st.added[box]
-        st.changes.append({"box": box, "from": st.labels.pop(box), "to": None})
+        self._log(st, box, st.labels.pop(box), None)
         return True
 
+    @staticmethod
+    def _log(st: FrameState, box: int, old: str | None, new: str | None) -> None:
+        """A change of the frame; on a frame reopened by a re-check, marked as such."""
+        change: dict[str, Any] = {"box": box, "from": old, "to": new}
+        if st.reopened:
+            change["recheck"] = True
+        st.changes.append(change)
+
+    def reopen(self, kind: str) -> int:
+        """A re-check: reopen every confirmed frame of the set-piece ``kind`` (``all``:
+        every kind) with its labels and additions as they are, and go to the first.
+        Returns how many. Refused while an earlier re-check is open (a quit half-way must
+        not reopen frames already re-checked) and for a kind not in the pre-labels."""
+        if any(st.reopened for st in self.states.values()):
+            raise ValueError("finish the open re-check first: bfcv teams <config>")
+        present = sorted(set(self.kinds.values()))
+        if kind != "all" and kind not in present:
+            raise ValueError(f"no set piece of kind {kind!r}; kinds here: {', '.join(present)}")
+        hit = [i for i, k in enumerate(self.frames)
+               if self.states[k].confirmed and kind in ("all", self.kinds.get(k))]  # fmt: skip
+        for i in hit:
+            st = self.states[self.frames[i]]
+            st.confirmed, st.reopened = False, True
+        if hit:
+            self.pos = hit[0]
+        return len(hit)
+
     def tick(self, now: float) -> None:
-        """Add the time since the frame was shown to its seconds."""
+        """Add the time since the frame was shown to its seconds (on a frame reopened
+        by a re-check, to its ``recheck_seconds``)."""
         if self.shown_at is not None:
-            self.states[self.key].seconds += now - self.shown_at
+            st = self.states[self.key]
+            if st.reopened:
+                st.recheck_seconds += now - self.shown_at
+            else:
+                st.seconds += now - self.shown_at
         self.shown_at = now
 
     def confirm(self, now: float) -> bool:
@@ -774,7 +813,8 @@ class ReviewSession:
         (in a re-check only the reopened ones), else the next frame; True once every
         frame is confirmed."""
         self.tick(now)
-        self.states[self.key].confirmed = True
+        st = self.states[self.key]
+        st.confirmed, st.reopened = True, False
         n = len(self.frames)
         after = [(self.pos + i) % n for i in range(1, n)]
         open_ = [i for i in after if not self.states[self.frames[i]].confirmed]
@@ -807,6 +847,8 @@ class ReviewSession:
                     "changes": st.changes,
                     "confirmed": st.confirmed,
                     "added": {str(b): a.to_json() for b, a in st.added.items()},
+                    "recheck_seconds": st.recheck_seconds,
+                    "reopened": st.reopened,
                 }
                 for (h, f), st in self.states.items()
             },
@@ -1612,7 +1654,9 @@ def checked_labels(saved: Mapping[str, Any]) -> dict[tuple[str, int, int], str]:
 
 def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Seconds per frame (median, total) and changes per frame by kind, of the confirmed
-    frames."""
+    frames; an added player counts as ``added->label``, a removed one as
+    ``label->removed``. Time spent in re-checks, if any, in rows of its own (the check
+    time and its median stay as they were)."""
     done = [v for v in saved["frames"].values() if v["confirmed"]]
     secs = np.array([v["seconds"] for v in done], dtype=float)
     changes: dict[str, int] = {}
@@ -1623,7 +1667,8 @@ def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
             net[str(c["box"])] = (first, c["to"])
         for a, b in net.values():
             if a != b:
-                changes[f"{a}->{b}"] = changes.get(f"{a}->{b}", 0) + 1
+                name = f"{a or 'added'}->{b or 'removed'}"
+                changes[name] = changes.get(name, 0) + 1
     rows = [
         {"metric": "frames_confirmed", "value": float(len(done))},
         {"metric": "frames_total", "value": float(len(saved["frames"]))},
@@ -1632,6 +1677,12 @@ def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"metric": "boxes_changed", "value": float(sum(changes.values()))},
     ]
     rows += [{"metric": f"changed_{k}", "value": float(n)} for k, n in sorted(changes.items())]
+    recheck = np.array([float(v.get("recheck_seconds", 0.0)) for v in saved["frames"].values()])
+    if (recheck > 0).any():
+        rows += [
+            {"metric": "recheck_seconds_total", "value": float(recheck.sum())},
+            {"metric": "recheck_frames", "value": float((recheck > 0).sum())},
+        ]
     return [{"check": "time", "variant": "checked", **r} for r in rows]
 
 

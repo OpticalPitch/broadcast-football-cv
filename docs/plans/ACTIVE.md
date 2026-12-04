@@ -1,6 +1,6 @@
 # OpticalPitch: active plan
 
-Last updated: 2026-12-04. Audit baseline: `d1ce5cd`. Last reviewed main: `19c5732`.
+Last updated: 2026-12-04. Audit baseline: `d1ce5cd`. Last reviewed main: `e217c72`.
 
 Reference: `audits/opticalpitch-bfcv-audit-2026-12-02.md` holds the findings (W1 to W10, C1 to C3, H1 to H3), target architecture, phases and sources. It describes `d1ce5cd`, not current code. Read only the sections a task needs. Where it conflicts with this file or current HEAD, current HEAD wins, then this file.
 
@@ -20,9 +20,24 @@ Order (each step after the previous one):
    - Why: a night match under floodlights with glare; the attacked goal at the far end of the panorama, players about 25 px tall and stacked; HSV pre-labels split the teams poorly (pitch purity 0.55), so 110 net changes (64 between A and B), 9 per frame against 118576's 5.
    - The frame split (odd keys, even clicks) was not kept (55 clicks in key frames, 25 keys in click frames), so only the per-box comparison holds.
    - Conclusions: the keys cut the input per change as intended; on hard frames the cost is looking and poor team pre-labels, not input. 117092 does not go into the Tsukuba B briefing (calibration). A fair timing test needs a daylight match with a clean calibration; of the matches with GSR only 118578 (val), 128057 and 132831 (test) are held out, and 132831's calibration rules it out. Open: what the no-op keys were (owner).
-3. **Visual adjudication** of the remaining box-count discrepancies (the 13 team-frames off after the re-check): one cause per discrepant player from crops (missed, merged box, removed as `other`, team, position, box line).
+3. **Visual adjudication: done 2026-12-04, by the owner.** It covers the remaining box-count discrepancies: 22 discrepant players in 13 team-frames of the 118578 and 118576 corners after the re-check, one cause per player, decided from crops. The sheet and the verdicts are local, in `outputs/adjudication_118578_118576/` (`adjudication.csv`, column `owner_cause`). The causes suggested on the sheet were script hints, not verdicts. The owner's causes:
+   - Box line, 6 (all in 118578): 3 defenders whose box is 0.01 to 0.22 m behind the goal line, where GSR places them on it. Also 3 attackers within 0.3 m inside the front line whom GSR places 0.3 m outside it; the owner judged our box right.
+   - GSR wrong, 5 (3 in 118576): no player where GSR has one, or a player GSR puts in the area who is clearly outside it.
+   - "Filter", 4 (see the correction below).
+   - Unclear, 4: the crowds of 118578 `2nd/05` and `2nd/06`. Two are our boxes without a GSR player. Two are GSR players whose box is labelled `other`, one of them probably set so in the check as an overlapping box.
+   - Position, 2: a box placed wrong in a crowd.
+   - Removed as `other`, 1: a real player.
+   - No player was judged missed or merged.
+
+   **Correction (2026-12-04, after the verdicts): the 4 "filter" verdicts rest on a wrong script hint.** In none of the 24 corner frames of either match did the report's duplicate filter (`duplicate_max_field: 10`) remove a box. Each of the four boxes is the defending goalkeeper's box, labelled `GK`, so the count leaves it out as a keeper. The sheet matched image feet without GSR's goalkeepers, so our keeper box was matched to a nearby GSR outfield player and was reported as dropped. Every time our keeper box is the nearest or second nearest box to GSR's keeper, 1.6 to 3.8 m in front of it. So the cause of these four defender undercounts is open: a defender near the keeper without a counted box (missed, merged into the keeper's box, or labelled `other`). In 118576 `2nd/01`, two boxes labelled `other` stand about 1.2 m from the keeper box, and the owner wrote "should be 1 team A and 1 team B", so that case is probably a removal as `other`. The other three need a second look with the keeper boxes marked.
+
+   Consequences:
+   - The adjudication gives no evidence for changing the duplicate filter.
+   - Wrong removals as `other`: 1 confirmed, at most 6 more possible (the 4 keeper cases and the 2 unclear boxes labelled `other`). Step 5's condition is therefore not met so far.
+   - The box line is the largest settled cause, so step 4 comes next.
+   - GSR was wrong for 5 of the 22 players, so it is not ground truth for single players in a crowd. Counts within 1 stay the yardstick.
 4. **Boundary uncertainty and harmonised definitions** (below).
-5. **Overlap cue in the check**, only if the adjudication shows wrong duplicate removals matter. Candidate from step 2, after the adjudication: better team pre-labels and visibility in the crowd at the far goal (the larger lever for check time on hard frames).
+5. **Overlap cue in the check**, only if the adjudication shows wrong duplicate removals matter. So far it does not (step 3: 1 confirmed removal as `other`, at most 6 more possible, none by the report's filter); decide after the second look at the keeper cases. Candidate from step 2, after the adjudication: better team pre-labels and visibility in the crowd at the far goal (the larger lever for check time on hard frames).
 6. **Phase 1 scorecard** from fresh pipeline artifacts (section 3).
 
 No detector retraining before step 3 is done.

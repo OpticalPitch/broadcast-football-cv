@@ -1,18 +1,37 @@
 # OpticalPitch: active plan
 
-Last updated: 2026-12-04. Audit baseline: `d1ce5cd`. Last reviewed main: `6d29029`.
+Last updated: 2026-12-04. Audit baseline: `d1ce5cd`. Last reviewed main: `19c5732`.
 
 Reference: `audits/opticalpitch-bfcv-audit-2026-12-02.md` holds the findings (W1 to W10, C1 to C3, H1 to H3), target architecture, phases and sources. It describes `d1ce5cd`, not current code. Read only the sections a task needs. Where it conflicts with this file or current HEAD, current HEAD wins, then this file.
 
 Before acting, check current HEAD, repository instructions, local changes and available artifacts.
 
-## 1. Next: analyst conversation with the Tsukuba B briefing
+## 1. Next: correction workflow, then count reliability
 
-**Status: proposed, owner to confirm.** The Tsukuba B briefing over 118578 and 118576 is delivered (section 2), with two recurring observations. The next step is section 4's analyst conversation, using that briefing. The steps below are the recipe for adding a match to a briefing; the evidence rules and constraints apply to every briefing.
+**Status: approved by the owner 2026-12-04.** Planning review of 2026-12-04 (real footage, 118578 and 118576 corners against GSR) found that hands-on check time, not detector recall, is the best-evidenced cost: median 74 s per frame against the pass rule's 20 s, and 4.67 and 4.51 label actions per net change in the first checks (7.35 and 10.88 in the re-checks), because a click only cycles forward through five labels. The cause of the remaining box-count errors is not settled (section 3, "Detector recall at corners"), so no detector work starts before the adjudication below.
+
+Order (each step after the previous one):
+
+1. **Direct label keys and a timed change log** (branch `feat/direct-label-keys`). With the pointer on a box, `1` A, `2` B, `3` GK, `4` referee, `0` other (a key for a label the check's set lacks does nothing; step 9's set has `GK_A` and `GK_B`, so `3` does nothing there). Clicking, Shift+click and `x` unchanged. Each change logs `via` (click, key, add, remove) and `t` (seconds on the frame in its phase). A key to the label a box already has is a logged no-op: an action, never a change. `bfcv eval` adds `actions`, `actions_<via>`, `noop_keys`, `net_changes`, `actions_per_net_change`, `seconds_to_last_change_median`, for the check and the re-checks (`recheck_`) apart. Also fixed: a frame stays in its re-check after being confirmed again, so stepping back to it no longer counts as first-check time (118578's first-check figures hold 65.6 s and 18 changes from its re-check; `data/clicks/st2_review_118578_corners.before-recheck.json` has the clean values).
+2. **Owner GUI smoke test, then 117092** (Tsukuba B, 9 corners in the event feed): review, line check, first team check with the keys, `bfcv eval`. Targets (owner, 2026-12-04): actions per net change at most 1.3; median at most 52 s per frame (exploratory, not a release gate); player-label purity at least 0.98; box-count agreement and review functions no worse than 118578 and 118576.
+3. **Visual adjudication** of the remaining box-count discrepancies (the 13 team-frames off after the re-check): one cause per discrepant player from crops (missed, merged box, removed as `other`, team, position, box line).
+4. **Boundary uncertainty and harmonised definitions** (below).
+5. **Overlap cue in the check**, only if the adjudication shows wrong duplicate removals matter.
+6. **Phase 1 scorecard** from fresh pipeline artifacts (section 3).
+
+No detector retraining before step 3 is done.
+
+**The timing comparison is confounded.** Step 2 compares a first check of a new match with first checks of other matches, made before the analyst knew the tool well; match, crowding and learning all differ. Re-checks are not comparable at all (frames already labelled, only errors left). A small controlled comparison within the 117092 check: alternate the input by frame (odd frames keys only, even frames clicks only, from the same pre-labels), and compare actions per net change and seconds per frame between the two halves of the frames. The `via` field of every change shows whether the split was kept. It still mixes frame difficulty, so report both halves' box crowding (players in the box) next to the times.
+
+**Boundary uncertainty (step 4, analysis only, no tolerance in the product yet).** The penalty area is a closed set: `soccertrack_demo.in_area` counts a player on any of its lines, the goal line included, as in. The report and the GSR comparison differ: `pilot.evaluation._gsr_in_box` also counts GSR players behind the goal line within the area's width; ours does not. In the 2026-12-04 analysis three remaining 118578 defender undercounts were post defenders whose box sits within 0.2 m of GSR's position behind the line, and all three overcounts were players within 0.3 m of the front line (ours in, GSR's out by 0.3 m). Next: recompute both counts with the same definition, then a sensitivity analysis with a tolerance behind the goal line of 0, 0.1, 0.2, 0.3 and 0.5 m applied to both sides alike. Report all five; do not pick the value that best agrees with 118578 and 118576.
+
+**In parallel (owner-led, not waiting for the steps above):** the analyst conversation (section 4) and the broadcast feasibility experiment (section 4).
+
+The steps below are the recipe for adding a match to a briefing; the evidence rules and constraints apply to every briefing.
 
 ### Adding a match to a briefing
 
-1. Add `st2_review_<match>_corners` and `pilot_<match>_corners`, copied from the 118576 pair (a match without an 8-class file) or the 132831 pair (with one). Run the review, then the owner's team check. In the check, Shift+click on the feet adds a player the detector missed (`x` removes one); a confirmed review is reopened with `bfcv teams <review> --recheck corner`. Record hands-on time (a re-check is timed apart).
+1. Add `st2_review_<match>_corners` and `pilot_<match>_corners`, copied from the 118576 pair (a match without an 8-class file) or the 132831 pair (with one). Run the review, then the owner's team check. In the check, a number key sets the label of the box under the pointer (`1` A, `2` B, `3` GK, `4` referee, `0` other) and a click cycles it; Shift+click on the feet adds a player the detector missed (`x` removes one); a confirmed review is reopened with `bfcv teams <review> --recheck corner`. Record hands-on time (a re-check is timed apart).
 2. Run `bfcv lines st2_review_<match>_corners`. If a half exceeds `max_m`, do not brief on it. 132831 (far touch line 8.7 m off) is the example of what to avoid.
 3. Resolve the opponent's A/B label per half from the report's `taking` and `attacks` columns, checked against the event feed (`raw/<match>_player_nodes.csv`, cornerKick rows by team name). The `team` field of the review's corner list is not the attacked end. Reconcile the review's corner list with the event feed's regular-half corners.
 4. Compare the box counts with GSR at the kick frames, then run the pilot report and the `corner_briefing`. Reconcile every recorded corner, including skipped, excluded and unknown-side ones. Use the attacking team's view for left and right. Say which sides were confirmed and which were inferred.
@@ -25,7 +44,7 @@ Before acting, check current HEAD, repository instructions, local changes and av
 - Call an observation "recurring" only with at least two examples on the same side in each match. Otherwise report it as seen, with its count.
 - Zero supported recurring observations is a valid result.
 - A side inferred by Claude (event feed, clip) is not an analyst side. Record it in the match note, not as `side:`, which prints "analyst".
-- Box counts are lower bounds. Against GSR, defenders in the box were undercounted by 1 to 3 in 13 of 21 Tsukuba B corners at first. After the owner's re-check (players added, some boxes relabelled), 6 of 21 remain (detector boxes alone: 11 of 21). Attackers are within 1 in 20 of 21 usable corners; the exception, 118578 `1st/03` (a short corner, usable only since the re-check), shows 6 attackers in the box against GSR's 4. Claim attackers in the box only (±1); show defenders, six-yard counts and box control without claims, until the owner decides otherwise.
+- Box counts are estimates, subject to detection (missed or merged players in the crowd), calibration and foot-point error, and the box line (a player within about 0.3 m of a line can fall either side). They are not lower bounds: they undercount and overcount. Against GSR on the Tsukuba B corners of 118578 and 118576 after the owner's re-check (players added, some boxes relabelled), defenders were undercounted by 1 to 3 in 6 of 21 (detector boxes alone: 11 of 21); attackers were within 1 in 20 of 21 usable corners, and 118578 `1st/03` overcounted by 2 (6 against GSR's 4, both players near the front line). That agreement is a result on these 21 corners of one dataset, not an accuracy guarantee for other footage. Claim attackers in the box only (±1); show defenders, six-yard counts and box control without claims. Defender claims stay off (owner, 2026-12-04).
 - Tags drafted by Claude (from the event feed) enter the briefing only after the owner or analyst confirms them on the clips.
 - The event feed's corner `x` is across the pitch from the attackers' view: near 1 is right, near 0 is left (13 of 13 agreed with sides from positions in 118578 and 132831).
 
@@ -65,30 +84,38 @@ Before acting, check current HEAD, repository instructions, local changes and av
 | Item | Status |
 |---|---|
 | W3 space control | Integrated model delivered. Measured player velocities not used |
-| W4 calibration | Checks delivered, plus the painted-line check (PR 194). Verify regularisation, leave-one-out refusal, drift check. 132831 keypoints need far touch line marks in both halves |
-| W5 linking | Team constraint delivered. Verify appearance cost and global assignment |
+| W1 kick frame | Implemented (`kick_frames`, PR 187), not enabled in any config, not validated. The corner reviews take their frames from the dataset's events, so it matters for club footage only |
+| W2 tile seams | Implemented (PR 187), fixture tests only; no real-footage measurement |
+| W4 calibration | Checks delivered, plus the painted-line check (PR 194). Prior refit, held-out refusal and drift check are on for the club review only. 132831 keypoints need far touch line marks in both halves |
+| W5 linking | Implemented: Hungarian assignment, cross-team links forbidden, kit cost (`appearance_weight` 0.5, chosen, not tuned). Not validated (no ids-per-player rerun) |
 | W6 kit colour | Open |
-| W7 cache staleness | Verify that the key covers weights, tile config and threshold. Video hashing is partial (first and last MiB) |
-| W8 variable frame rate | Open. A sequential decoder fallback alone does not establish correct time-to-frame mapping |
+| W7 cache staleness | Implemented: `after_kick_v3` key covers the video fingerprint, frames, tiles, detector config (pinned `sha256` included) and kit model. Video hashing is partial (first and last MiB) |
+| W8 variable frame rate | Partial. The seek reader refuses a VFR index and falls back to sequential decoding; `read_kicks` still assumes a constant frame rate. A fallback alone does not establish correct time-to-frame mapping |
 | W9 foot-point bias | Open |
 | W10 throughput | Partly addressed (seek). Batching stays at 1 |
-| Detector recall at corners | Open. Against GSR, the detector's boxes undercount defenders in the box by 1 to 3 in most corners (crowd at the goal). The team check can add a missed player ([PR 198](https://github.com/OpticalPitch/broadcast-football-cv/pull/198)): Shift+click on the feet, placed in metres by the review's calibration; nothing a club receives tells added players apart; `added_players` per set piece in `set_pieces.csv` and the total in the report's `run.json` are internal. `bfcv eval` writes `box_counts` (corner kicks, outfield, the crowded box) for `checked` and `checked_added`; before the re-check, `checked` reproduced the baseline (defenders undercounted by 1 to 3 in 7 of 9 Tsukuba B corners in 118578, 6 of 12 in 118576). Owner's re-check, 2026-12-04: 118578 5 players added, 682 s; 118576 6 added, 322 s. Tsukuba B corners, `checked` to `checked_added`: defenders undercounted by 1 to 3 in 6 to 4 of 9 (118578) and 5 to 2 of 12 (118576), so 11 to 6 of 21; defenders exact 10 to 15 of 21; attackers within 1 in 20 of 21 usable corners (118578 `1st/03`: 6 against GSR's 4), exact 13 to 16 of 21. Box test: ours as the report counts (box ends at the goal line), GSR also behind the goal line. Most re-check clicks cycled labels to come back round (157 clicks on detector boxes for 17 net changes). Briefings still claim attackers only (owner's decision pending) |
+| Detector recall at corners | Open. Against GSR, the detector's boxes undercount defenders in the box by 1 to 3 in most corners (crowd at the goal). The team check can add a missed player ([PR 198](https://github.com/OpticalPitch/broadcast-football-cv/pull/198)): Shift+click on the feet, placed in metres by the review's calibration; nothing a club receives tells added players apart; `added_players` per set piece in `set_pieces.csv` and the total in the report's `run.json` are internal. `bfcv eval` writes `box_counts` (corner kicks, outfield, the crowded box) for `checked` and `checked_added`; before the re-check, `checked` reproduced the baseline (defenders undercounted by 1 to 3 in 7 of 9 Tsukuba B corners in 118578, 6 of 12 in 118576). Owner's re-check, 2026-12-04: 118578 5 players added, 682 s; 118576 6 added, 322 s. Tsukuba B corners, `checked` to `checked_added`: defenders undercounted by 1 to 3 in 6 to 4 of 9 (118578) and 5 to 2 of 12 (118576), so 11 to 6 of 21; defenders exact 10 to 15 of 21; attackers within 1 in 20 of 21 usable corners (118578 `1st/03`: 6 against GSR's 4), exact 13 to 16 of 21. Box test: ours as the report counts (box ends at the goal line), GSR also behind the goal line. Most re-check clicks cycled labels to come back round (157 clicks on detector boxes for 17 net changes; addressed by section 1, step 1). Briefings claim attackers only; defender claims stay off (owner, 2026-12-04). Cause of the remaining errors not settled (analysis 2026-12-04, real footage, 24 corner frames): GSR's image boxes are projections, so in-box GSR players without a detector box are 13, 18, 38 or 89 of 324 at a matching radius of 40, 25, 18 or 12 px; 31 boxes labelled `other` sit on in-box GSR players, 30 of them overlapping a team box, and in 17 that team box matches a different GSR player (a real player possibly removed as a duplicate); in-box position difference to GSR median 1.21 m, p90 2.30 m. Visual adjudication (section 1, step 3) comes before any detector work |
 | Briefing print overflow | Rendered check delivered (branch `feat/print-overflow-check`): `corner_briefing`, the pilot report and `bfcv render` measure every page in headless Chrome and fail when content reaches past a page or into its footer; `print_check` in the run output and the report's `run.json`. Skipped without Chrome. Real data: Tsukuba B, B2 and C1 briefings and the 118576, 118578 corners and 132831 reports pass. Content clipped by an inner container that fits the page is not checked (none in the CSS today) |
-| C2, H1 research code and training extra | Verify what a clean product install contains |
-| Packaging details | Verify: unknown run kind raises, CUDA torch on Linux, dataset `source_licence` check, SBOM and licence gate |
+| C2 research code shipped | Partial: no product module imports it and its packages are absent from the product install (CI checks), but the wheel still ships the research modules and the `bfcv-research` entry point |
+| H1 training extra | Implemented: separate `train` group |
+| Packaging details | Unknown run kind raises (`ConfigError`). Open until verified: CUDA torch on Linux, dataset `source_licence` check (none in the code), SBOM and licence allowlist (not in CI). `pyproject.toml` pointed to `docs/licensing.md`, which is archived (fixed separately) |
 | Line segmenter backbone licence | Verify |
-| H3 native libraries | Track the macOS OpenCV/FFmpeg finding for the actual distribution artifact |
-| Phase 0 gate | Verify: product lock free of AGPL/GPL, CI green with real detector |
-| Phase 1 gate | Verify: scorecard on val 118578, no metric worse beyond noise, S2 or S4 improved. No result recorded |
+| H3 native libraries | Open until verified: the macOS OpenCV and PyAV wheels bundle GPL x264/x265 (owner decision pending). Track for the actual distribution artifact |
+| Phase 0 gate | Partial: no AGPL package in the product install (CI checks). Open: GPL codecs (H3), SBOM, licence allowlist, real-detector CI (RF-DETR tests skip without weights) |
+| Phase 1 gate | Not measured. `st2_review_118578` evaluations at `da0e916` and `9bacd09` (after PR 187) are identical in all 73 rows because the pre-labels were never regenerated. Needs fresh pipeline artifacts (section 1, step 6) |
 | Release | Clean-install smoke test with real weights and cleared footage. Permitted footage uses for analysis, demos, delivery and training |
 
 Keep unverified findings open. Distinguish implementation evidence from club validation.
 
-## 4. Later: analyst validation and broadcast decision
+## 4. In parallel: analyst validation and broadcast feasibility
 
-**Analyst conversation (owner: Moritz).** Ask how the analyst selected corner clips for their last briefing. Show one clip and its kick-frame diagram (candidate: Tsukuba B, 118578 `2nd/01_corner`, 00:57, from the right, lands in the six-yard box; the briefing is `outputs/briefing_tsukuba_b/`, local). Record which observation they would use, what they would change, which preparation step it could shorten, and whether they want a briefing for an upcoming opponent.
+**Analyst conversation (owner: Moritz; does not wait for section 1).** Ask how the analyst selected corner clips for their last briefing. Show one clip and its kick-frame diagram (candidate: Tsukuba B, 118578 `2nd/01_corner`, 00:57, from the right, lands in the six-yard box; the briefing is `outputs/briefing_tsukuba_b/`, local). Record which observation they would use, what they would change, which preparation step it could shorten, and whether they want a briefing for an upcoming opponent.
 
-**Before committing to broadcast phases 2 to 4.** Review every recorded attacking corner in two or three cleared broadcast matches. Record visibility of starting shape, runs and first contact separately, including camera cuts, occlusion and correction time.
+**Broadcast feasibility experiment (approved 2026-12-04; no broadcast pipeline code).** Before committing to broadcast phases 2 to 4, review every recorded attacking corner in two or three broadcast matches the owner has written rights to use for analysis and R&D (no SoccerNet), at least 20 corners in all. Ideally one match also has the club's fixed-camera footage, as a reference for starting shapes.
+
+- Owner provides: the footage and its rights, and kick times (event feed or typed).
+- Per corner, recorded separately: starting shape at the kick (taker, box and six-yard box in frame; box players visible); runs (one continuous shot from 1 s before the kick to first contact); first contact (visible, ambiguous, not visible; team and zone); camera cuts, replays and close-ups from 3 s before to 4 s after the kick; occlusion; at least 4 non-collinear pitch keypoints within 1 s of the kick (can it be calibrated?); hands-on seconds per corner.
+- Result: per briefing output (shape counts, delivery zone, tags, clip) the share of corners where it can be produced. Tags drafted from the event feed need no video.
+- Provisional go rule, to be fixed after the analyst conversation has established which outputs matter: starting shape with at least 80% of box players visible in at least 70% of corners, and a calibratable frame in at least 70%. Only then scope audit Phase 2.
 
 - Prioritise calibration if alignment is a measured bottleneck for a useful output.
 - Evaluate tactical zone changes on held-out matches.

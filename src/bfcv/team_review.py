@@ -98,10 +98,17 @@ KEYS_CONFIRM = (13, 32)  # Enter, space
 KEY_BACK, KEY_HOME, KEY_WRITE, KEY_LEFT = ord("b"), ord("h"), ord("w"), ord("l")
 KEY_ZOOM = ord("z")
 KEY_REMOVE = ord("x")  # remove the added player under the pointer
+# Set the label of the box under the pointer in one key press (owner, 2026-12-04); a
+# click still cycles. A key for a label the check's set lacks does nothing.
+LABEL_KEYS = {ord("1"): "A", ord("2"): "B", ord("3"): "GK", ord("4"): "referee",
+              ord("0"): "other"}  # fmt: skip
+KEY_OF_LABEL = {lab: chr(k) for k, lab in LABEL_KEYS.items()}
+NO_BOX = "no box under the pointer"
 OFF_PITCH = "off the pitch: not added"
 WHITE = (255, 255, 255)
 KEYS_QUIT = (ord("q"), 27)
-BAR_PX = 78  # the status bar above the frame
+BAR_PX = 78  # the status bar above the kick frame
+REVIEW_BAR_PX = 102  # the team check's status bar: four lines
 # A player the detector missed, added by the analyst: ids from here up, far above the
 # detector's box ids (row indices of a frame).
 ADDED_BOX_ID0 = 10000
@@ -634,6 +641,13 @@ class FrameState:
     added: dict[int, Added] = field(default_factory=dict)
     recheck_seconds: float = 0.0  # time spent on the frame after a re-check reopened it
     reopened: bool = False
+    # Reopened by a re-check at some point: its time and changes stay the re-check's, also
+    # when the analyst steps back to it after confirming it again.
+    rechecked: bool = False
+
+    @property
+    def in_recheck(self) -> bool:
+        return self.reopened or self.rechecked
 
 
 @dataclass
@@ -699,6 +713,7 @@ class ReviewSession:
                         {int(b): Added.from_json(a) for b, a in v.get("added", {}).items()},
                         float(v.get("recheck_seconds", 0.0)),
                         bool(v.get("reopened", False)),
+                        bool(v.get("rechecked", _was_rechecked(v))),
                     )
         session = cls(frames, boxes, states, home, labels=labels, left=sides, kinds=kinds)
         open_ = [i for i, k in enumerate(frames) if not states[k].confirmed]
@@ -736,18 +751,40 @@ class ReviewSession:
         best = near[np.lexsort((area[near], gap[near]))[0]]
         return int(ids[best])
 
-    def cycle(self, box: int) -> str:
-        """The box's next label, logged as a change."""
+    def cycle(self, box: int, now: float | None = None) -> str:
+        """The box's next label, logged as a change made by a click (``now``: the clock,
+        for the change's frame time)."""
         st = self.states[self.key]
         old = st.labels[box]
         new = self.labels[(self.labels.index(old) + 1) % len(self.labels)]
         st.labels[box] = new
-        self._log(st, box, old, new)
+        self._log(st, box, old, new, "click", now)
         if box in st.added:
             self.last_added = new
         return new
 
-    def add(self, fx: float, fy: float, x_m: float, y_m: float) -> int:
+    def assign(self, box: int, label: str, now: float | None = None) -> bool:
+        """Set the box's label directly, logged as a change made by a key; True if the
+        label changed. Setting the label it already has changes nothing and is logged as
+        a no-op (``noop``), so it counts as an action but never as a change.
+
+        Raises:
+            ValueError: if ``label`` is not in the check's label set.
+        """
+        if label not in self.labels:
+            raise ValueError(f"no label {label} in this check")
+        st = self.states[self.key]
+        old = st.labels[box]
+        if old == label:
+            self._log(st, box, old, label, "key", now, noop=True)
+            return False
+        st.labels[box] = label
+        self._log(st, box, old, label, "key", now)
+        if box in st.added:
+            self.last_added = label
+        return True
+
+    def add(self, fx: float, fy: float, x_m: float, y_m: float, now: float | None = None) -> int:
         """Add a player the detector missed, feet at ``(fx, fy)`` (video pixels) and
         ``(x_m, y_m)`` on the pitch, to the frame on screen; its label is ``last_added``.
         Returns its box id."""
@@ -758,25 +795,43 @@ class ReviewSession:
         label = self.last_added or self.labels[0]
         st.added[box] = Added(fx, fy, x_m, y_m, added_box(xyxy[players], fx, fy))
         st.labels[box] = label
-        self._log(st, box, None, label)
+        self._log(st, box, None, label, "add", now)
         self.last_added = label
         return box
 
-    def remove(self, box: int) -> bool:
+    def remove(self, box: int, now: float | None = None) -> bool:
         """Remove an added player and its label from the frame on screen; False (nothing
         done) for a detector box."""
         st = self.states[self.key]
         if box not in st.added:
             return False
         del st.added[box]
-        self._log(st, box, st.labels.pop(box), None)
+        self._log(st, box, st.labels.pop(box), None, "remove", now)
         return True
 
-    @staticmethod
-    def _log(st: FrameState, box: int, old: str | None, new: str | None) -> None:
-        """A change of the frame; on a frame reopened by a re-check, marked as such."""
-        change: dict[str, Any] = {"box": box, "from": old, "to": new}
-        if st.reopened:
+    def _log(
+        self,
+        st: FrameState,
+        box: int,
+        old: str | None,
+        new: str | None,
+        via: str,
+        now: float | None,
+        noop: bool = False,
+    ) -> None:
+        """A change of the frame on screen: how it was made (``via``: ``click``, ``key``,
+        ``add`` or ``remove``) and, with a clock, ``t``: the seconds spent on the frame
+        so far in this phase (the check, or a re-check), as ``tick`` would count them. On
+        a frame a re-check reopened it is marked as such, also after the frame was
+        confirmed again; a key that set the label the box had is marked ``noop``."""
+        change: dict[str, Any] = {"box": box, "from": old, "to": new, "via": via}
+        if now is not None:
+            spent = st.recheck_seconds if st.in_recheck else st.seconds
+            since = now - self.shown_at if self.shown_at is not None else 0.0
+            change["t"] = round(spent + since, 3)
+        if noop:
+            change["noop"] = True
+        if st.in_recheck:
             change["recheck"] = True
         st.changes.append(change)
 
@@ -794,17 +849,17 @@ class ReviewSession:
                if self.states[k].confirmed and kind in ("all", self.kinds.get(k))]  # fmt: skip
         for i in hit:
             st = self.states[self.frames[i]]
-            st.confirmed, st.reopened = False, True
+            st.confirmed, st.reopened, st.rechecked = False, True, True
         if hit:
             self.pos = hit[0]
         return len(hit)
 
     def tick(self, now: float) -> None:
-        """Add the time since the frame was shown to its seconds (on a frame reopened
-        by a re-check, to its ``recheck_seconds``)."""
+        """Add the time since the frame was shown to its seconds (on a frame a re-check
+        reopened, to its ``recheck_seconds``)."""
         if self.shown_at is not None:
             st = self.states[self.key]
-            if st.reopened:
+            if st.in_recheck:
                 st.recheck_seconds += now - self.shown_at
             else:
                 st.seconds += now - self.shown_at
@@ -851,10 +906,19 @@ class ReviewSession:
                     "added": {str(b): a.to_json() for b, a in st.added.items()},
                     "recheck_seconds": st.recheck_seconds,
                     "reopened": st.reopened,
+                    "rechecked": st.rechecked,
                 }
                 for (h, f), st in self.states.items()
             },
         }
+
+
+def _was_rechecked(frame: Mapping[str, Any]) -> bool:
+    """A frame of a file written before ``rechecked`` existed was re-checked if it has
+    re-check time or re-check changes."""
+    return float(frame.get("recheck_seconds", 0.0)) > 0 or any(
+        c.get("recheck") for c in frame.get("changes", [])
+    )
 
 
 def load_session_file(path: Path) -> dict[str, Any] | None:
@@ -1306,23 +1370,38 @@ def click(
     shift: bool,
     to_pitch: Callable[[np.ndarray], np.ndarray],
     margin_m: float,
+    now: float | None = None,
 ) -> str | None:
     """A left click at frame point ``pt``: on a box (detector or added) it cycles the
     box's label, with Shift or without; with Shift in empty space it adds a player whose
     feet are at ``pt``, if they map on the pitch (``to_pitch``, grown by ``margin_m``),
     else returns a message for the status bar; without Shift in empty space it does
-    nothing (a stray click adds no phantom player)."""
+    nothing (a stray click adds no phantom player). ``now``: the clock, for the change's
+    frame time."""
     box = session.box_at(*pt)
     if box is not None:
-        session.cycle(box)
+        session.cycle(box, now)
         return None
     if not shift:
         return None
     x_m, y_m = (float(v) for v in np.asarray(to_pitch(np.array([pt], float)), float)[0])
     if not on_pitch(np.array([x_m]), np.array([y_m]), margin_m)[0]:
         return OFF_PITCH
-    session.add(float(pt[0]), float(pt[1]), x_m, y_m)
+    session.add(float(pt[0]), float(pt[1]), x_m, y_m, now)
     return None
+
+
+def label_key(session: ReviewSession, box: int | None, key: int, now: float) -> str | None:
+    """A label key (``LABEL_KEYS``) pressed with the pointer on ``box`` (detector or
+    added, None: none): set that label. Returns a message for the status bar when nothing
+    changed: no box, a label the check's set lacks (nothing logged), or the label the box
+    already has (logged as a no-op)."""
+    label = LABEL_KEYS[key]
+    if box is None:
+        return NO_BOX
+    if label not in session.labels:
+        return f"no label {label} in this check"
+    return None if session.assign(box, label, now) else f"already {label}"
 
 
 def draw(
@@ -1359,29 +1438,39 @@ def draw(
     flag = {lab: " (over 10: double box?)" if k > 10 else "" for lab, k in n.items()}
     counts = "  ".join(f"{lab} {k}{flag[lab]}" for lab, k in n.items())
     half = session.key[0]
+    changed = sum(not c.get("noop") for c in st.changes)
     side = (
         f"{session.left.get(half, 'A')} defends the LEFT goal (l: switch)"
         if session.left
         else f"home = {session.home[half]} (h: switch)"
     )
-    lines = [
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    bar = np.zeros((REVIEW_BAR_PX, body.shape[1], 3), np.uint8)
+    first = (
         f"{title}  frame {session.pos + 1}/{len(session.frames)} ({done} confirmed)  "
-        f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}  "
-        f"added here: {len(st.added)}" + (f"  [{message}]" if message else ""),
-        "click a box: next label   z or right click: zoom at the pointer (again: overview)   "
-        "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)   "
-        "Shift+click: add a missed player at the feet   x: remove an added player",
-        "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),
-    ]
-    bar = np.zeros((78, body.shape[1], 3), np.uint8)
-    for i, line in enumerate(lines):
-        cv2.putText(bar, line, (8, 20 + 24 * i), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.5 if i < 2 else 0.42, (255, 255, 255), 1)  # fmt: skip
+        f"half {half}: {side}  changes here: {changed}  boxes: {counts}  "
+        f"added here: {len(st.added)}" + (f"  [{message}]" if message else "")
+    )
+    cv2.putText(bar, first, (8, 20), font, 0.5, WHITE, 1)
+    # line 2: each label's colour with its key, then how to label
     x = 8
     for lab in session.labels:
-        cv2.rectangle(bar, (x + 1250, 6), (x + 1264, 20), COLOURS[lab], -1)
-        cv2.putText(bar, lab, (x + 1268, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
-        x += 90
+        cv2.rectangle(bar, (x, 32), (x + 14, 46), COLOURS[lab], -1)
+        name = f"{KEY_OF_LABEL[lab]}: {lab}" if lab in KEY_OF_LABEL else lab
+        cv2.putText(bar, name, (x + 18, 44), font, 0.5, WHITE, 1)
+        x += 18 + cv2.getTextSize(name, font, 0.5, 1)[0][0] + 16
+    labelling = (
+        "(key with the pointer on a box)   click a box: next label   "
+        "Shift+click: add a missed player at the feet   x: remove an added player"
+    )
+    cv2.putText(bar, labelling, (x, 44), font, 0.5, WHITE, 1)
+    rest = [
+        "z or right click: zoom at the pointer (again: overview)   Enter/space: confirm and "
+        "next   b: back   w: write and quit   q: quit (saved)",
+        "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),
+    ]
+    for i, line in enumerate(rest):
+        cv2.putText(bar, line, (8, 68 + 24 * i), font, 0.5 if i == 0 else 0.42, WHITE, 1)
     return np.vstack([bar, body])
 
 
@@ -1400,7 +1489,8 @@ def run_review_window(
     ``focus`` (``corner_focus``) opens zoomed onto its rectangle, any other in the
     overview. With ``to_pitch`` (the review's calibration) a Shift+click in empty space
     adds a missed player (``click``) and ``x`` removes the added player under the
-    pointer."""
+    pointer. A label key (``LABEL_KEYS``) sets the label of the box under the pointer
+    (``label_key``). Every change carries its frame time."""
     window = f"bfcv teams {title}"
     cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
     focus = focus or {}
@@ -1416,19 +1506,20 @@ def run_review_window(
         state["view"] = None if state["view"] is not None or pt is None else ("at", pt)
 
     def on_mouse(event: int, x: int, y: int, flags: int, param: object) -> None:
-        pt = to_frame(state["parts"], x, y - BAR_PX)
+        pt = to_frame(state["parts"], x, y - REVIEW_BAR_PX)
         if event == cv2.EVENT_MOUSEMOVE:
             state["pointer"] = pt
         elif event == cv2.EVENT_RBUTTONDOWN:
             zoom_at(pt)
         elif event == cv2.EVENT_LBUTTONDOWN and pt is not None:
+            now = time.monotonic()
             if to_pitch is None:
                 box = session.box_at(*pt)
                 if box is not None:
-                    session.cycle(box)
+                    session.cycle(box, now)
             else:
                 shift = bool(flags & cv2.EVENT_FLAG_SHIFTKEY)
-                state["message"] = click(session, pt, shift, to_pitch, margin_m)
+                state["message"] = click(session, pt, shift, to_pitch, margin_m, now)
 
     cv2.setMouseCallback(window, on_mouse)
     cache: dict[tuple[str, int], Image] = {}
@@ -1456,10 +1547,12 @@ def run_review_window(
             k = cv2.waitKey(30) & 0xFF
             if k == KEY_ZOOM:
                 zoom_at(state["pointer"])
+            elif k in LABEL_KEYS:
+                state["message"] = label_key(session, hovered(), k, time.monotonic())
             elif k == KEY_REMOVE and to_pitch is not None:
                 box = hovered()
                 if box is not None:
-                    session.remove(box)
+                    session.remove(box, time.monotonic())
             elif k in KEYS_CONFIRM:
                 finished = session.confirm(time.monotonic())
                 save(session)
@@ -1730,11 +1823,65 @@ def checked_labels(saved: Mapping[str, Any]) -> dict[tuple[str, int, int], str]:
     return out
 
 
+VIA = ("click", "key", "add", "remove")
+
+
+def change_via(change: Mapping[str, Any]) -> str:
+    """How a logged change was made. Logs written before label keys existed have no
+    ``via``: their changes are additions, removals or clicks."""
+    if "via" in change:
+        return str(change["via"])
+    if change["from"] is None:
+        return "add"
+    return "remove" if change["to"] is None else "click"
+
+
+def action_rows(done: Sequence[Mapping[str, Any]], recheck: bool) -> list[dict[str, Any]]:
+    """The analyst's actions on ``done`` frames in one phase: the check (``recheck``
+    False) or the re-checks (True, rows prefixed ``recheck_``).
+
+    ``actions``: every logged action (click, key, add, remove), a no-op key included;
+    ``actions_<via>`` by how it was made; ``noop_keys``: keys that set the label a box
+    already had. ``net_changes``: boxes whose label differs from where the phase began
+    (no-ops never count). ``actions_per_net_change``: NaN without a net change.
+    ``seconds_to_last_change_median``: over the frames with timed changes in the phase,
+    the frame time of the last change (NaN without any)."""
+    counts = dict.fromkeys(VIA, 0)
+    noop = net = 0
+    last: list[float] = []
+    for v in done:
+        mine = [c for c in v["changes"] if bool(c.get("recheck")) == recheck]
+        ends: dict[str, tuple[str | None, str | None]] = {}
+        for c in mine:
+            via = change_via(c)
+            counts[via] = counts.get(via, 0) + 1
+            noop += bool(c.get("noop"))
+            first = ends.get(str(c["box"]), (c["from"], c["to"]))[0]
+            ends[str(c["box"])] = (first, c["to"])
+        net += sum(a != b for a, b in ends.values())
+        times = [float(c["t"]) for c in mine if "t" in c]
+        if times:
+            last.append(max(times))
+    actions = sum(counts.values())
+    values = {
+        "actions": actions,
+        **{f"actions_{k}": n for k, n in counts.items()},
+        "noop_keys": noop,
+        "net_changes": net,
+        "actions_per_net_change": actions / net if net else np.nan,
+        "seconds_to_last_change_median": float(np.median(last)) if last else np.nan,
+    }
+    prefix = "recheck_" if recheck else ""
+    return [{"metric": f"{prefix}{k}", "value": float(v)} for k, v in values.items()]
+
+
 def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Seconds per frame (median, total) and changes per frame by kind, of the confirmed
     frames; an added player counts as ``added->label``, a removed one as
-    ``label->removed``. Time spent in re-checks, if any, in rows of its own (the check
-    time and its median stay as they were)."""
+    ``label->removed`` (``boxes_changed`` and ``changed_*`` are net over the check and
+    any re-check together, as before). The analyst's actions (``action_rows``) of the
+    check, and of the re-checks in rows of their own. Time spent in re-checks, if any, in
+    rows of its own (the check time and its median stay as they were)."""
     done = [v for v in saved["frames"].values() if v["confirmed"]]
     secs = np.array([v["seconds"] for v in done], dtype=float)
     changes: dict[str, int] = {}
@@ -1755,12 +1902,15 @@ def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"metric": "boxes_changed", "value": float(sum(changes.values()))},
     ]
     rows += [{"metric": f"changed_{k}", "value": float(n)} for k, n in sorted(changes.items())]
+    rows += action_rows(done, recheck=False)
     recheck = np.array([float(v.get("recheck_seconds", 0.0)) for v in saved["frames"].values()])
     if (recheck > 0).any():
         rows += [
             {"metric": "recheck_seconds_total", "value": float(recheck.sum())},
             {"metric": "recheck_frames", "value": float((recheck > 0).sum())},
         ]
+    if (recheck > 0).any() or any(c.get("recheck") for v in done for c in v["changes"]):
+        rows += action_rows(done, recheck=True)
     return [{"check": "time", "variant": "checked", **r} for r in rows]
 
 

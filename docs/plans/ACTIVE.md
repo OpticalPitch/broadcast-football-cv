@@ -6,19 +6,17 @@ Reference: `audits/opticalpitch-bfcv-audit-2026-12-02.md` holds the findings (W1
 
 Before acting, check current HEAD, repository instructions, local changes and available artifacts.
 
-## 1. Proposed task: two-match corner briefing for Tsukuba B
+## 1. Next: analyst conversation with the Tsukuba B briefing
 
-**Status: proposed, owner to confirm.** The Tsukuba C1 briefing is closed (section 2): C1 has 2 corners in the 118578 footage and 1 in the 132831 footage, so the recurring rule below cannot pass. Tsukuba B is the only target in the local footage where it can: 9 checked corners in 118578, plus footage of 118576 (12 corners in the event feed), 117092 (9) and 117093 (3), none of them reviewed yet.
+**Status: proposed, owner to confirm.** The Tsukuba B briefing over 118578 and 118576 is delivered (section 2), with two recurring observations. The next step is section 4's analyst conversation, using that briefing. The steps below are the recipe for adding a match to a briefing; the evidence rules and constraints apply to every briefing.
 
-Produce a verified briefing for **Tsukuba B** across **118578** and **118576** (fallback **117092**). Answer which attacking setups appear from each corner side, which observations recur across both matches, and which clips illustrate them. Use the existing product workflow.
+### Adding a match to a briefing
 
-### Steps
-
-1. Add `st2_review_118576` and `pilot_118576` configs, following `st2_review_132831.yaml` and `pilot_132831.yaml`. Run the review, then the owner's team check. Record hands-on time.
-2. Run `bfcv lines st2_review_118576`. If a half exceeds `max_m`, stop and switch to 117092; do not brief on a flagged half. 132831 (far touch line 8.7 m off) is the example of what to avoid.
-3. Resolve Tsukuba B's A/B label per half against the event feed (`raw/<match>_player_nodes.csv`, cornerKick rows by team name) and the report's taking team. Reconcile the review's corner list with the event feed's regular-half corners.
-4. Run the pilot report and a two-match `corner_briefing` (start from the local `data/briefings/tsukuba_b_corners.yaml`). Reconcile every recorded corner, including skipped, excluded and unknown-side ones. Use the attacking team's view for left and right. Say which sides were confirmed and which were inferred.
-5. Trace each cross-match observation to examples from both matches. Keep observed starting shape, analyst tags and model estimates separate. Use up to five clips. Open each relative link from the HTML and verify event, match, half and timestamp.
+1. Add `st2_review_<match>_corners` and `pilot_<match>_corners`, copied from the 118576 pair (a match without an 8-class file) or the 132831 pair (with one). Run the review, then the owner's team check. Record hands-on time.
+2. Run `bfcv lines st2_review_<match>_corners`. If a half exceeds `max_m`, do not brief on it. 132831 (far touch line 8.7 m off) is the example of what to avoid.
+3. Resolve the opponent's A/B label per half from the report's `taking` and `attacks` columns, checked against the event feed (`raw/<match>_player_nodes.csv`, cornerKick rows by team name). The `team` field of the review's corner list is not the attacked end. Reconcile the review's corner list with the event feed's regular-half corners.
+4. Compare the box counts with GSR at the kick frames, then run the pilot report and the `corner_briefing`. Reconcile every recorded corner, including skipped, excluded and unknown-side ones. Use the attacking team's view for left and right. Say which sides were confirmed and which were inferred.
+5. Draft tags from the event feed; the owner or analyst confirms them on the clips. Trace each cross-match observation to examples from both matches. Keep observed starting shape, analyst tags and model estimates separate. Use up to five clips. Open each relative link from the HTML and verify event, match, half and timestamp.
 6. Check the print layout (headless Chrome to PDF, every page). Reconcile HTML and CSV with the review inventory. Record automated runtime and hands-on review time separately, and mark any measurement that is unavailable.
 
 ### Evidence rules
@@ -27,6 +25,8 @@ Produce a verified briefing for **Tsukuba B** across **118578** and **118576** (
 - Call an observation "recurring" only with at least two examples on the same side in each match. Otherwise report it as seen, with its count.
 - Zero supported recurring observations is a valid result.
 - A side inferred by Claude (event feed, clip) is not an analyst side. Record it in the match note, not as `side:`, which prints "analyst".
+- Box counts are lower bounds. Against GSR, defenders in the box were undercounted by 1 to 3 in 13 of 21 Tsukuba B corners; attackers were within 1 in all usable ones. Claim attackers in the box only (±1); show defenders, six-yard counts and box control without claims.
+- Tags drafted by Claude (from the event feed) enter the briefing only after the owner or analyst confirms them on the clips.
 - The event feed's corner `x` is across the pitch from the attackers' view: near 1 is right, near 0 is left (13 of 13 agreed with sides from positions in 118578 and 132831).
 
 ### Return
@@ -55,7 +55,8 @@ Produce a verified briefing for **Tsukuba B** across **118578** and **118576** (
 | Opponent briefing | `corner_briefing` writes `briefing.html` and `corners.csv` for one to three matches. Match 132877 checked for Tsukuba B2: three recorded corners, two usable. Cross-match behaviour tested with fixtures only. [PR 191](https://github.com/OpticalPitch/broadcast-football-cv/pull/191) |
 | Pilot reports for the briefings | `pilot_118578_corners` and `pilot_132831`. Sides per half from the confirmed goalkeepers, recorded in `run.json`. The taking team of all 17 corners matches the event feed. [PR 193](https://github.com/OpticalPitch/broadcast-football-cv/pull/193) |
 | Painted-line check | `bfcv lines <review>` and a `line_check.json` per run: offset of each painted line from the calibration, in metres per half; flags above `max_m: 3.0` (set by eye, not tuned). 132831: far touch line 8.7 m (1st) and 8.8 m (2nd) off, so its far-side positions are unreliable. Other reviews: 0.5 to 1.8 m. [PR 194](https://github.com/OpticalPitch/broadcast-football-cv/pull/194) |
-| Tsukuba C1 briefing (closed 2026-12-04) | 118578 and 132831, real footage, at `6d29029`. Recorded C1 corners in footage: 2 and 1 (2 more in 132831's extra period, outside the footage). All 3 usable after the owner's re-check (417 s). Sides: 118578 2 of 2 right (positions); 132831 1 of 1 right, inferred from event feed and clip, not analyst-confirmed. Recurring observations: none (the rule cannot pass with 1 corner in 132831). Clip links and timestamps verified. Internal only. Print defect fixed: the side summary now has its own page. Details in local `outputs/briefing_tsukuba_c1/RETURN.md` |
+| Tsukuba C1 briefing (closed 2026-12-04) | 118578 and 132831, real footage, at `6d29029`. Recorded C1 corners in footage: 2 and 1 (2 more in 132831's extra period, outside the footage). All 3 usable after the owner's re-check (417 s). Sides: 118578 2 of 2 right (positions); 132831 1 of 1 right, inferred from event feed and clip, not analyst-confirmed. Recurring observations: none (the rule cannot pass with 1 corner in 132831). Clip links and timestamps verified. Internal only. Its box counts are undercounts per GSR (118578: 6 v 8 is 6 v 9, 4 v 7 is 5 v 9). Print defect fixed: the side summary now has its own page. Details in local `outputs/briefing_tsukuba_c1/RETURN.md` |
+| Tsukuba B briefing (2026-12-04) | 118578 and 118576, real footage. New configs `st2_review_118576_corners`, `pilot_118576_corners`. Review 409 s; line check 0.9 / 0.8 m; owner team check 1,041 s for 13 corners. Recorded Tsukuba B corners: 9 and 12, matching the event feed; usable 8 and 12. Tags drafted from the event feed, confirmed by the owner (time not recorded). Recurring: from the left, cross aimed central (2 of 4, 2 of 7); from the right, delivery lands in the six-yard box (4 of 4, 2 of 5). Seen only in 118576: short corners (5 of 12). The briefing's "across matches" now needs 2 corners from the side in each of 2 matches. Print fixes: clips at most 3 per page, inventory at most 9 rows, tags on their own page (the 5th clip and 3 rows had been cut). Internal only. Details in local `outputs/briefing_tsukuba_b/RETURN.md` |
 
 ## 3. Open audit items (not part of the current task)
 
@@ -71,6 +72,8 @@ Produce a verified briefing for **Tsukuba B** across **118578** and **118576** (
 | W8 variable frame rate | Open. A sequential decoder fallback alone does not establish correct time-to-frame mapping |
 | W9 foot-point bias | Open |
 | W10 throughput | Partly addressed (seek). Batching stays at 1 |
+| Detector recall at corners | Open. Against GSR, defenders in the box are undercounted by 1 to 3 in most corners (crowd at the goal); the team check cannot add a missed box. Briefings claim attackers only until this improves |
+| Briefing print overflow | Partly addressed. `.page` clips what does not fit; page capacities are fixed counts, checked by structure tests only. No automated check of rendered overflow |
 | C2, H1 research code and training extra | Verify what a clean product install contains |
 | Packaging details | Verify: unknown run kind raises, CUDA torch on Linux, dataset `source_licence` check, SBOM and licence gate |
 | Line segmenter backbone licence | Verify |
@@ -83,7 +86,7 @@ Keep unverified findings open. Distinguish implementation evidence from club val
 
 ## 4. Later: analyst validation and broadcast decision
 
-**Analyst conversation (owner: Moritz).** Ask how the analyst selected corner clips for their last briefing. Show one clip and its kick-frame diagram (candidate: Tsukuba C1, 118578 `1st/01_corner`, 10:30, from the right). Record which observation they would use, what they would change, which preparation step it could shorten, and whether they want a briefing for an upcoming opponent.
+**Analyst conversation (owner: Moritz).** Ask how the analyst selected corner clips for their last briefing. Show one clip and its kick-frame diagram (candidate: Tsukuba B, 118578 `2nd/01_corner`, 00:57, from the right, lands in the six-yard box; the briefing is `outputs/briefing_tsukuba_b/`, local). Record which observation they would use, what they would change, which preparation step it could shorten, and whether they want a briefing for an upcoming opponent.
 
 **Before committing to broadcast phases 2 to 4.** Review every recorded attacking corner in two or three cleared broadcast matches. Record visibility of starting shape, runs and first contact separately, including camera cuts, occlusion and correction time.
 

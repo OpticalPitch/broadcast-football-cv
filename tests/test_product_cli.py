@@ -44,7 +44,7 @@ def test_every_product_config_in_the_repo_parses() -> None:
         cli.parse_config(kind, path.stem, raw)
         kinds[path.stem] = kind
     assert kinds[REVIEW] == "team_review" and kinds[REPORT] == "pilot_report"
-    assert sum(k == "team_review" for k in kinds.values()) == 8
+    assert sum(k == "team_review" for k in kinds.values()) == 9
 
 
 @pytest.mark.parametrize("research", ["thesis_baseline", "st2_pipeline_t2", "st2_positions"])

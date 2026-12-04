@@ -2,10 +2,13 @@
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import yaml
 
-from bfcv import cli
+from bfcv import cli, pilot_runs
+from bfcv import team_review as tr
+from bfcv.soccertrack_calibration import CalibrationRefused
 from bfcv.team_review import TeamReviewConfig
 from bfcv.workspace import CONFIG_DIR_ENV, WORKSPACE_ENV, config_path, workspace_root
 
@@ -175,3 +178,59 @@ def test_no_source_tree_path_is_left_in_the_product() -> None:
     for module in ("cli", "pilot_runs", "workspace", "player_detector", "team_review"):
         source = (REPO / "src" / "bfcv" / f"{module}.py").read_text(encoding="utf8")
         assert "REPO_ROOT" not in source and "parents[2]" not in source, module
+
+
+def _review_with_prelabels(workspace: Path) -> None:
+    raw = _review_raw()
+    raw["team_review"]["out_dir"] = "outputs/review"
+    raw["team_review"]["clicks"] = "data/clicks/review.json"
+    _write(workspace, "review", raw)
+    (workspace / "outputs" / "review").mkdir(parents=True)
+    rows = [{"half": "1st", "set_piece": "1", "kind": "corner", "frame": 100, "box": 0,
+             "x1_px": 10.0, "y1_px": 10.0, "x2_px": 30.0, "y2_px": 56.0, "score": 0.9,
+             "class_id": 0, "x_m": 10.0, "y_m": 30.0, "label": "A"}]  # fmt: skip
+    pd.DataFrame(rows).to_parquet(workspace / "outputs" / "review" / "prelabels.parquet")
+    (workspace / "outputs" / "review" / "sides.json").write_text('{"1st": "A"}')
+
+
+def test_teams_stops_before_the_window_when_the_calibration_fails(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _review_with_prelabels(workspace)
+
+    def refused(*args: object, **kwargs: object) -> None:
+        raise CalibrationRefused("marks held out 4.2 m off")
+
+    monkeypatch.setattr(pilot_runs, "video_root", lambda env=None: workspace)
+    monkeypatch.setattr(pilot_runs, "review_arm", refused)
+    monkeypatch.setattr(tr, "run_review_window", lambda *a, **k: pytest.fail("window opened"))
+    assert cli.main(["teams", "review"]) == 1
+    assert "bfcv teams: marks held out 4.2 m off" in capsys.readouterr().err
+
+
+def test_teams_stops_before_the_window_without_a_video_root(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _review_with_prelabels(workspace)
+    monkeypatch.delenv("VIDEO_LOCAL_DIR", raising=False)
+    monkeypatch.setattr(tr, "run_review_window", lambda *a, **k: pytest.fail("window opened"))
+    assert cli.main(["teams", "review"]) == 1
+    assert "bfcv teams: VIDEO_LOCAL_DIR" in capsys.readouterr().err
+
+
+def test_recheck_is_an_option_of_teams_only() -> None:
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["run", "x", "--recheck", "corner"])
+    assert cli.build_parser().parse_args(["teams", "x", "--recheck", "corner"]).recheck == "corner"
+    assert cli.build_parser().parse_args(["teams", "x"]).recheck is None
+
+
+def test_an_unknown_recheck_kind_stops_before_the_window(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _review_with_prelabels(workspace)
+    monkeypatch.setattr(pilot_runs, "video_root", lambda env=None: workspace)
+    monkeypatch.setattr(pilot_runs, "review_arm", lambda *a, **k: lambda xy: xy)
+    monkeypatch.setattr(tr, "run_review_window", lambda *a, **k: pytest.fail("window opened"))
+    assert cli.main(["teams", "review", "--recheck", "penalty"]) == 1
+    assert "kinds here: corner" in capsys.readouterr().err

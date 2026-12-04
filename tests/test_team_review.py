@@ -176,6 +176,23 @@ def test_time_rows_name_additions_and_report_recheck_time() -> None:
     assert "recheck_seconds_total" not in {r["metric"] for r in tr.time_rows(plain)}
 
 
+def _flat(xy: np.ndarray) -> np.ndarray:  # 1 px = 0.1 m, so (200, 56) -> (20, 5.6)
+    return np.asarray(xy, float) * 0.1
+
+
+def test_a_shift_click_adds_only_in_empty_space_on_the_pitch() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    assert tr.click(s, (15.0, 30.0), True, _flat, 2.0) is None  # on box 0: cycles it
+    assert s.states[s.key].labels[0] == "B" and not s.states[s.key].added
+    assert tr.click(s, (200.0, 56.0), False, _flat, 2.0) is None  # plain click: nothing
+    assert not s.states[s.key].added
+    assert tr.click(s, (200.0, 56.0), True, _flat, 2.0) is None
+    [a] = s.states[s.key].added.values()
+    assert (a.x_m, a.y_m) == pytest.approx((20.0, 5.6))
+    assert tr.click(s, (5000.0, 56.0), True, _flat, 2.0) == "off the pitch: not added"
+    assert len(s.states[s.key].added) == 1
+
+
 def test_confirm_skips_frames_confirmed_before() -> None:
     pre = pd.concat([_prelabels(), _prelabels().assign(frame=lambda d: d["frame"] + 200)])
     s = tr.ReviewSession.start(pre, None)

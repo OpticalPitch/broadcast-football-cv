@@ -42,7 +42,7 @@ from bfcv.player_detector import PlayerDetectorConfig
 from bfcv.runtime import RuntimeConfig
 from bfcv.soccertrack_calibration import DriftCheck, MarkCheck, Refit
 from bfcv.soccertrack_demo import BallCorners, CornerSource
-from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters
+from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters, on_pitch
 from bfcv.team import HsvKMeansConfig
 from bfcv.tiling import TileConfig
 
@@ -97,6 +97,8 @@ PRELABEL_COLUMNS = [
 KEYS_CONFIRM = (13, 32)  # Enter, space
 KEY_BACK, KEY_HOME, KEY_WRITE, KEY_LEFT = ord("b"), ord("h"), ord("w"), ord("l")
 KEY_ZOOM = ord("z")
+KEY_REMOVE = ord("x")  # remove the added player under the pointer
+OFF_PITCH = "off the pitch: not added"
 WHITE = (255, 255, 255)
 KEYS_QUIT = (ord("q"), 27)
 BAR_PX = 78  # the status bar above the frame
@@ -1298,15 +1300,42 @@ def to_frame(parts: Sequence[Part], x: int, y: int) -> tuple[float, float] | Non
     return None
 
 
+def click(
+    session: ReviewSession,
+    pt: tuple[float, float],
+    shift: bool,
+    to_pitch: Callable[[np.ndarray], np.ndarray],
+    margin_m: float,
+) -> str | None:
+    """A left click at frame point ``pt``: on a box (detector or added) it cycles the
+    box's label, with Shift or without; with Shift in empty space it adds a player whose
+    feet are at ``pt``, if they map on the pitch (``to_pitch``, grown by ``margin_m``),
+    else returns a message for the status bar; without Shift in empty space it does
+    nothing (a stray click adds no phantom player)."""
+    box = session.box_at(*pt)
+    if box is not None:
+        session.cycle(box)
+        return None
+    if not shift:
+        return None
+    x_m, y_m = (float(v) for v in np.asarray(to_pitch(np.array([pt], float)), float)[0])
+    if not on_pitch(np.array([x_m]), np.array([y_m]), margin_m)[0]:
+        return OFF_PITCH
+    session.add(float(pt[0]), float(pt[1]), x_m, y_m)
+    return None
+
+
 def draw(
     image: Image,
     session: ReviewSession,
     parts: Sequence[Part],
     title: str,
     hover: int | None = None,
+    message: str | None = None,
 ) -> Image:
-    """The stacked parts with every box drawn in its label's colour and a status bar; the
-    box a click would change (``hover``) gets a white frame around its colour."""
+    """The stacked parts with every box (added players included) drawn in its label's
+    colour and a status bar; the box a click would change (``hover``) gets a white frame
+    around its colour. ``message`` (e.g. a refused addition) ends the first line."""
     xyxy, ids = session.frame_boxes()
     st = session.states[session.key]
     shown = []
@@ -1338,9 +1367,10 @@ def draw(
     lines = [
         f"{title}  frame {session.pos + 1}/{len(session.frames)} ({done} confirmed)  "
         f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}  "
-        f"added here: {len(st.added)}",
+        f"added here: {len(st.added)}" + (f"  [{message}]" if message else ""),
         "click a box: next label   z or right click: zoom at the pointer (again: overview)   "
-        "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)",
+        "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)   "
+        "Shift+click: add a missed player at the feet   x: remove an added player",
         "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),
     ]
     bar = np.zeros((78, body.shape[1], 3), np.uint8)
@@ -1362,16 +1392,22 @@ def run_review_window(
     save: Callable[[ReviewSession], None],
     title: str,
     focus: Mapping[tuple[str, int], tuple[float, float, float, float]] | None = None,
+    to_pitch: Callable[[np.ndarray], np.ndarray] | None = None,
+    margin_m: float = 0.0,
 ) -> bool:
     """Show the session until every frame is confirmed or the owner writes (True) or
     quits (False). The session is saved after every confirmed frame. A frame in
     ``focus`` (``corner_focus``) opens zoomed onto its rectangle, any other in the
-    overview."""
+    overview. With ``to_pitch`` (the review's calibration) a Shift+click in empty space
+    adds a missed player (``click``) and ``x`` removes the added player under the
+    pointer."""
     window = f"bfcv teams {title}"
     cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
     focus = focus or {}
     # view: None (overview), ("at", frame point) or ("focus", frame rectangle)
-    state: dict[str, Any] = {"parts": [], "pointer": None, "view": None, "shown": None}
+    state: dict[str, Any] = {
+        "parts": [], "pointer": None, "view": None, "shown": None, "message": None,
+    }  # fmt: skip
 
     def hovered() -> int | None:
         return None if state["pointer"] is None else session.box_at(*state["pointer"])
@@ -1386,9 +1422,13 @@ def run_review_window(
         elif event == cv2.EVENT_RBUTTONDOWN:
             zoom_at(pt)
         elif event == cv2.EVENT_LBUTTONDOWN and pt is not None:
-            box = session.box_at(*pt)
-            if box is not None:
-                session.cycle(box)
+            if to_pitch is None:
+                box = session.box_at(*pt)
+                if box is not None:
+                    session.cycle(box)
+            else:
+                shift = bool(flags & cv2.EVENT_FLAG_SHIFTKEY)
+                state["message"] = click(session, pt, shift, to_pitch, margin_m)
 
     cv2.setMouseCallback(window, on_mouse)
     cache: dict[tuple[str, int], Image] = {}
@@ -1402,6 +1442,7 @@ def run_review_window(
             image = cache[key]
             if state["shown"] != key:
                 state["shown"] = key
+                state["message"] = None
                 state["view"] = ("focus", focus[key]) if key in focus else None
             width, height, view = image.shape[1], image.shape[0], state["view"]
             if view is None:
@@ -1410,10 +1451,15 @@ def run_review_window(
                 state["parts"] = zoom_layout(width, height, view[1], display)
             else:
                 state["parts"] = focus_layout(width, height, view[1], display)
-            cv2.imshow(window, draw(image, session, state["parts"], title, hovered()))
+            shown = draw(image, session, state["parts"], title, hovered(), state["message"])
+            cv2.imshow(window, shown)
             k = cv2.waitKey(30) & 0xFF
             if k == KEY_ZOOM:
                 zoom_at(state["pointer"])
+            elif k == KEY_REMOVE and to_pitch is not None:
+                box = hovered()
+                if box is not None:
+                    session.remove(box)
             elif k in KEYS_CONFIRM:
                 finished = session.confirm(time.monotonic())
                 save(session)

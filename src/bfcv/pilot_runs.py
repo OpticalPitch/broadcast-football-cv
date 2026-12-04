@@ -30,7 +30,7 @@ import pandas as pd
 from bfcv.eval.results import results_table, write_results
 from bfcv.pilot import PilotError
 from bfcv.pilot.briefing import CornerBriefingConfig, make_briefing
-from bfcv.pilot.camera import LINE_CHECK_FILE, check_saved_lines
+from bfcv.pilot.camera import LINE_CHECK_FILE, check_saved_lines, review_arm
 from bfcv.pilot.evaluation import review_scores
 from bfcv.pilot.prelabels import make_prelabels
 from bfcv.pilot.report import make_report, print_report_pdf, write_demo_page, write_report_html
@@ -99,9 +99,14 @@ def lock_kicks(cfg: TeamReviewConfig, workspace: Path) -> int:
     return 0
 
 
-def check_teams(cfg: TeamReviewConfig, workspace: Path) -> int:
+def check_teams(cfg: TeamReviewConfig, workspace: Path, recheck: str | None = None) -> int:
     """Step 9: the owner checks the teams at every set piece, timed (``bfcv teams``).
-    With ``kick_frames`` and no pre-labels yet, the kick frames are locked first (W1)."""
+    With ``kick_frames`` and no pre-labels yet, the kick frames are locked first (W1).
+
+    The review's calibration is built before the window opens: a player the analyst adds
+    (Shift+click) is placed on the pitch with it, so without it the check does not start.
+    ``recheck`` (a set-piece kind or ``all``) first reopens the confirmed frames of that
+    kind, so players can be added to a finished check; the time goes apart."""
     from bfcv import team_review as tr
 
     if cfg.kick_frames is not None and not (workspace / cfg.prelabels).is_file():
@@ -109,12 +114,23 @@ def check_teams(cfg: TeamReviewConfig, workspace: Path) -> int:
     if not (workspace / cfg.prelabels).is_file():
         print(f"bfcv teams: run `bfcv run {cfg.name}` first", file=sys.stderr)
         return 1
+    try:
+        arm = review_arm(cfg, video_root(workspace / ".env"), workspace)
+    except (PilotError, RuntimeError, ValueError) as e:  # CalibrationRefused is a ValueError
+        return _failed("teams", e)
     clicks = workspace / cfg.clicks
     left = None
     if cfg.label_set == "role":
         left = json.loads((workspace / cfg.sides).read_text())
     prelabels = pd.read_parquet(workspace / cfg.prelabels)
     session = tr.ReviewSession.start(prelabels, tr.load_session_file(clicks), cfg.labels, left)
+    if recheck is not None:
+        try:
+            n = session.reopen(recheck)
+        except ValueError as e:
+            return _failed("teams", e)
+        tr.save_session_file(clicks, session)
+        print(f"{cfg.match}: re-check of {recheck}: {n} confirmed frames reopened")
     at = cfg.display.corner_focus
     focus = {} if at is None else tr.corner_focus(prelabels, *at)
     done = sum(s.confirmed for s in session.states.values())
@@ -126,6 +142,8 @@ def check_teams(cfg: TeamReviewConfig, workspace: Path) -> int:
         lambda s: tr.save_session_file(clicks, s),
         cfg.match,
         focus,
+        arm,
+        cfg.pitch_margin_m,
     )
     done = sum(s.confirmed for s in session.states.values())
     print(f"{cfg.match}: {done} of {len(session.frames)} confirmed -> {cfg.clicks}"

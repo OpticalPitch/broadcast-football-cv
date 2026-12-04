@@ -57,7 +57,9 @@ SET_PIECE_COLUMNS = [
 # In set_pieces.csv only, after those (the report document keeps its columns): W4, how far
 # the camera moved since its marks were clicked, and how far the half's worst painted line
 # sits from the calibration (``bfcv.line_check``); NaN where not checked or unknown.
-CSV_EXTRA_COLUMNS = ["calibration_drift_m", "calibration_line_m"]
+# ``added_players``: players the analyst added in the team check (internal: the yardstick
+# for detector recall; nothing a club receives tells them apart).
+CSV_EXTRA_COLUMNS = ["calibration_drift_m", "calibration_line_m", "added_players"]
 
 
 @dataclass(frozen=True)
@@ -270,7 +272,9 @@ def drop_duplicates(
     box of the same team covers more than ``overlap`` of the smaller of the two. In a
     crowd the detector gives one player a box and a part box; the check labels both.
     With ``max_field``, only a team with more field players (``keeper`` False) than that
-    loses boxes, the lowest-scored of the overlapping ones first, down to ``max_field``."""
+    loses boxes, the lowest-scored of the overlapping ones first, down to ``max_field``.
+    A player the analyst added (``added`` True) is never dropped and is kept first, so a
+    detector box on it goes; it still counts toward ``max_field``."""
     p = labelled[labelled["team"] >= 0]
     if max_field is None:
         return _overlap_filter(p, overlap)
@@ -285,16 +289,25 @@ def drop_duplicates(
     return pd.concat(kept).sort_index() if kept else p
 
 
+def _added(p: pd.DataFrame) -> np.ndarray:
+    """(n,) bool: the rows the analyst added (none in a check without the column)."""
+    return p["added"].to_numpy(bool) if "added" in p else np.zeros(len(p), bool)
+
+
 def _overlap_filter(p: pd.DataFrame, overlap: float) -> pd.DataFrame:
-    """``drop_duplicates`` without a cap, on player rows."""
+    """``drop_duplicates`` without a cap, on player rows; added rows first and kept."""
     p = p.sort_values("score", ascending=False)
+    added = _added(p)
+    if added.any():
+        p = pd.concat([p[added], p[~added]])
+        added = _added(p)
     b = p[["x1_px", "y1_px", "x2_px", "y2_px"]].to_numpy(float)
     team = p["team"].to_numpy()
     area = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
     keep: list[int] = []
     for i in range(len(p)):
         same = [j for j in keep if team[j] == team[i]]
-        if same:
+        if same and not added[i]:
             k = np.asarray(same)
             iw = np.clip(np.minimum(b[k, 2], b[i, 2]) - np.maximum(b[k, 0], b[i, 0]), 0, None)
             ih = np.clip(np.minimum(b[k, 3], b[i, 3]) - np.maximum(b[k, 1], b[i, 1]), 0, None)

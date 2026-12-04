@@ -42,7 +42,7 @@ from bfcv.player_detector import PlayerDetectorConfig
 from bfcv.runtime import RuntimeConfig
 from bfcv.soccertrack_calibration import DriftCheck, MarkCheck, Refit
 from bfcv.soccertrack_demo import BallCorners, CornerSource
-from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters
+from bfcv.soccertrack_positions import ByTrack, KeeperFeature, defending_clusters, on_pitch
 from bfcv.team import HsvKMeansConfig
 from bfcv.tiling import TileConfig
 
@@ -97,9 +97,16 @@ PRELABEL_COLUMNS = [
 KEYS_CONFIRM = (13, 32)  # Enter, space
 KEY_BACK, KEY_HOME, KEY_WRITE, KEY_LEFT = ord("b"), ord("h"), ord("w"), ord("l")
 KEY_ZOOM = ord("z")
+KEY_REMOVE = ord("x")  # remove the added player under the pointer
+OFF_PITCH = "off the pitch: not added"
 WHITE = (255, 255, 255)
 KEYS_QUIT = (ord("q"), 27)
 BAR_PX = 78  # the status bar above the frame
+# A player the detector missed, added by the analyst: ids from here up, far above the
+# detector's box ids (row indices of a frame).
+ADDED_BOX_ID0 = 10000
+ADDED_DEFAULT_WH = (25.0, 70.0)  # px: an added box's size when the frame has no player box
+NOT_PLAYERS = ("referee", "other")
 
 
 @dataclass(frozen=True)
@@ -580,12 +587,53 @@ def prelabel(team: np.ndarray, keeper_goal: np.ndarray, defender: Mapping[int, i
 # The session ---------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Added:
+    """A player added by the analyst: the clicked foot point (video pixels), its pitch
+    position (metres, from the review's calibration at click time) and the estimated box."""
+
+    fx: float
+    fy: float
+    x_m: float
+    y_m: float
+    xyxy: tuple[float, float, float, float]
+
+    def to_json(self) -> dict[str, float]:
+        x1, y1, x2, y2 = self.xyxy
+        return {"fx": self.fx, "fy": self.fy, "x_m": self.x_m, "y_m": self.y_m,
+                "x1_px": x1, "y1_px": y1, "x2_px": x2, "y2_px": y2}  # fmt: skip
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> Added:
+        xyxy = tuple(float(d[c]) for c in COORDS)
+        return cls(float(d["fx"]), float(d["fy"]), float(d["x_m"]), float(d["y_m"]),
+                   xyxy)  # type: ignore[arg-type]  # fmt: skip
+
+
+def added_box(players_xyxy: np.ndarray, fx: float, fy: float) -> tuple[float, float, float, float]:
+    """The box of a player added with the feet at ``(fx, fy)``: centred on ``fx``, bottom
+    at ``fy``, width and height the medians of the three player boxes whose bottom is
+    nearest ``fy`` in height (size follows perspective); fewer than three: all of them;
+    none: ``ADDED_DEFAULT_WH``."""
+    xyxy = np.asarray(players_xyxy, float).reshape(-1, 4)
+    if len(xyxy):
+        near = xyxy[np.argsort(np.abs(xyxy[:, 3] - fy), kind="stable")[:3]]
+        w = float(np.median(near[:, 2] - near[:, 0]))
+        h = float(np.median(near[:, 3] - near[:, 1]))
+    else:
+        w, h = ADDED_DEFAULT_WH
+    return (fx - w / 2, fy - h, fx + w / 2, fy)
+
+
 @dataclass
 class FrameState:
     labels: dict[int, str]
     seconds: float = 0.0
     changes: list[dict[str, Any]] = field(default_factory=list)
     confirmed: bool = False
+    added: dict[int, Added] = field(default_factory=dict)
+    recheck_seconds: float = 0.0  # time spent on the frame after a re-check reopened it
+    reopened: bool = False
 
 
 @dataclass
@@ -601,6 +649,9 @@ class ReviewSession:
         labels: the label set a click cycles through.
         left: step 9b: half -> ``A`` or ``B``, the team defending the left goal; empty in
             step 9.
+        kinds: ``(half, frame)`` -> the set-piece kind of the frame (``corner``, ...).
+        last_added: the label a newly added player gets: that of the last player added in
+            this session (after any cycling), at first ``labels[0]``.
     """
 
     frames: list[tuple[str, int]]
@@ -611,6 +662,8 @@ class ReviewSession:
     shown_at: float | None = None
     labels: tuple[str, ...] = LABELS
     left: dict[str, str] = field(default_factory=dict)
+    last_added: str | None = None
+    kinds: dict[tuple[str, int], str] = field(default_factory=dict)
 
     @classmethod
     def start(
@@ -622,10 +675,11 @@ class ReviewSession:
     ) -> ReviewSession:
         """From the pre-labels, or from an earlier session's file, resumed at the first
         frame not confirmed. ``left`` pre-sets step 9b's side per half."""
-        frames, boxes, states = [], {}, {}
+        frames, boxes, states, kinds = [], {}, {}, {}
         for (half, frame), g in prelabels.groupby(["half", "frame"], sort=False):
             key = (str(half), int(frame))
             frames.append(key)
+            kinds[key] = str(g["kind"].iloc[0]) if "kind" in g else ""
             boxes[key] = (g[COORDS].to_numpy(float), g["box"].to_numpy(np.int64))
             states[key] = FrameState(dict(zip(g["box"].astype(int), g["label"], strict=True)))
         home = {str(h): "A" for h in prelabels["half"].unique()}
@@ -642,8 +696,11 @@ class ReviewSession:
                         float(v["seconds"]),
                         list(v["changes"]),
                         bool(v["confirmed"]),
+                        {int(b): Added.from_json(a) for b, a in v.get("added", {}).items()},
+                        float(v.get("recheck_seconds", 0.0)),
+                        bool(v.get("reopened", False)),
                     )
-        session = cls(frames, boxes, states, home, labels=labels, left=sides)
+        session = cls(frames, boxes, states, home, labels=labels, left=sides, kinds=kinds)
         open_ = [i for i, k in enumerate(frames) if not states[k].confirmed]
         session.pos = open_[0] if open_ else len(frames) - 1
         return session
@@ -652,10 +709,21 @@ class ReviewSession:
     def key(self) -> tuple[str, int]:
         return self.frames[self.pos]
 
+    def frame_boxes(self, key: tuple[str, int] | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """The frame's detector boxes, then its added players' boxes, with their ids."""
+        key = self.key if key is None else key
+        xyxy, ids = self.boxes[key]
+        added = self.states[key].added
+        if not added:
+            return xyxy, ids
+        extra = np.array([a.xyxy for a in added.values()], float)
+        return (np.vstack([xyxy.reshape(-1, 4), extra]),
+                np.concatenate([ids, np.fromiter(added, np.int64)]))  # fmt: skip
+
     def box_at(self, x: float, y: float, slack_px: float = 4.0) -> int | None:
         """The id of the box under a frame point (the smallest containing it, else the
-        nearest within ``slack_px`` of its edge), or None."""
-        xyxy, ids = self.boxes[self.key]
+        nearest within ``slack_px`` of its edge), or None. Added players count as boxes."""
+        xyxy, ids = self.frame_boxes()
         if not len(ids):
             return None
         dx = np.maximum(np.maximum(xyxy[:, 0] - x, x - xyxy[:, 2]), 0)
@@ -674,13 +742,72 @@ class ReviewSession:
         old = st.labels[box]
         new = self.labels[(self.labels.index(old) + 1) % len(self.labels)]
         st.labels[box] = new
-        st.changes.append({"box": box, "from": old, "to": new})
+        self._log(st, box, old, new)
+        if box in st.added:
+            self.last_added = new
         return new
 
+    def add(self, fx: float, fy: float, x_m: float, y_m: float) -> int:
+        """Add a player the detector missed, feet at ``(fx, fy)`` (video pixels) and
+        ``(x_m, y_m)`` on the pitch, to the frame on screen; its label is ``last_added``.
+        Returns its box id."""
+        st = self.states[self.key]
+        xyxy, ids = self.boxes[self.key]
+        players = [i for i, b in enumerate(ids) if st.labels[int(b)] not in NOT_PLAYERS]
+        box = max([ADDED_BOX_ID0 - 1, *st.added]) + 1
+        label = self.last_added or self.labels[0]
+        st.added[box] = Added(fx, fy, x_m, y_m, added_box(xyxy[players], fx, fy))
+        st.labels[box] = label
+        self._log(st, box, None, label)
+        self.last_added = label
+        return box
+
+    def remove(self, box: int) -> bool:
+        """Remove an added player and its label from the frame on screen; False (nothing
+        done) for a detector box."""
+        st = self.states[self.key]
+        if box not in st.added:
+            return False
+        del st.added[box]
+        self._log(st, box, st.labels.pop(box), None)
+        return True
+
+    @staticmethod
+    def _log(st: FrameState, box: int, old: str | None, new: str | None) -> None:
+        """A change of the frame; on a frame reopened by a re-check, marked as such."""
+        change: dict[str, Any] = {"box": box, "from": old, "to": new}
+        if st.reopened:
+            change["recheck"] = True
+        st.changes.append(change)
+
+    def reopen(self, kind: str) -> int:
+        """A re-check: reopen every confirmed frame of the set-piece ``kind`` (``all``:
+        every kind) with its labels and additions as they are, and go to the first.
+        Returns how many. Refused while an earlier re-check is open (a quit half-way must
+        not reopen frames already re-checked) and for a kind not in the pre-labels."""
+        if any(st.reopened for st in self.states.values()):
+            raise ValueError("finish the open re-check first: bfcv teams <config>")
+        present = sorted(set(self.kinds.values()))
+        if kind != "all" and kind not in present:
+            raise ValueError(f"no set piece of kind {kind!r}; kinds here: {', '.join(present)}")
+        hit = [i for i, k in enumerate(self.frames)
+               if self.states[k].confirmed and kind in ("all", self.kinds.get(k))]  # fmt: skip
+        for i in hit:
+            st = self.states[self.frames[i]]
+            st.confirmed, st.reopened = False, True
+        if hit:
+            self.pos = hit[0]
+        return len(hit)
+
     def tick(self, now: float) -> None:
-        """Add the time since the frame was shown to its seconds."""
+        """Add the time since the frame was shown to its seconds (on a frame reopened
+        by a re-check, to its ``recheck_seconds``)."""
         if self.shown_at is not None:
-            self.states[self.key].seconds += now - self.shown_at
+            st = self.states[self.key]
+            if st.reopened:
+                st.recheck_seconds += now - self.shown_at
+            else:
+                st.seconds += now - self.shown_at
         self.shown_at = now
 
     def confirm(self, now: float) -> bool:
@@ -688,7 +815,8 @@ class ReviewSession:
         (in a re-check only the reopened ones), else the next frame; True once every
         frame is confirmed."""
         self.tick(now)
-        self.states[self.key].confirmed = True
+        st = self.states[self.key]
+        st.confirmed, st.reopened = True, False
         n = len(self.frames)
         after = [(self.pos + i) % n for i in range(1, n)]
         open_ = [i for i in after if not self.states[self.frames[i]].confirmed]
@@ -720,6 +848,9 @@ class ReviewSession:
                     "seconds": st.seconds,
                     "changes": st.changes,
                     "confirmed": st.confirmed,
+                    "added": {str(b): a.to_json() for b, a in st.added.items()},
+                    "recheck_seconds": st.recheck_seconds,
+                    "reopened": st.reopened,
                 }
                 for (h, f), st in self.states.items()
             },
@@ -1169,16 +1300,43 @@ def to_frame(parts: Sequence[Part], x: int, y: int) -> tuple[float, float] | Non
     return None
 
 
+def click(
+    session: ReviewSession,
+    pt: tuple[float, float],
+    shift: bool,
+    to_pitch: Callable[[np.ndarray], np.ndarray],
+    margin_m: float,
+) -> str | None:
+    """A left click at frame point ``pt``: on a box (detector or added) it cycles the
+    box's label, with Shift or without; with Shift in empty space it adds a player whose
+    feet are at ``pt``, if they map on the pitch (``to_pitch``, grown by ``margin_m``),
+    else returns a message for the status bar; without Shift in empty space it does
+    nothing (a stray click adds no phantom player)."""
+    box = session.box_at(*pt)
+    if box is not None:
+        session.cycle(box)
+        return None
+    if not shift:
+        return None
+    x_m, y_m = (float(v) for v in np.asarray(to_pitch(np.array([pt], float)), float)[0])
+    if not on_pitch(np.array([x_m]), np.array([y_m]), margin_m)[0]:
+        return OFF_PITCH
+    session.add(float(pt[0]), float(pt[1]), x_m, y_m)
+    return None
+
+
 def draw(
     image: Image,
     session: ReviewSession,
     parts: Sequence[Part],
     title: str,
     hover: int | None = None,
+    message: str | None = None,
 ) -> Image:
-    """The stacked parts with every box drawn in its label's colour and a status bar; the
-    box a click would change (``hover``) gets a white frame around its colour."""
-    xyxy, ids = session.boxes[session.key]
+    """The stacked parts with every box (added players included) drawn in its label's
+    colour and a status bar; the box a click would change (``hover``) gets a white frame
+    around its colour. ``message`` (e.g. a refused addition) ends the first line."""
+    xyxy, ids = session.frame_boxes()
     st = session.states[session.key]
     shown = []
     for p in parts:
@@ -1208,9 +1366,11 @@ def draw(
     )
     lines = [
         f"{title}  frame {session.pos + 1}/{len(session.frames)} ({done} confirmed)  "
-        f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}",
+        f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}  "
+        f"added here: {len(st.added)}" + (f"  [{message}]" if message else ""),
         "click a box: next label   z or right click: zoom at the pointer (again: overview)   "
-        "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)",
+        "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)   "
+        "Shift+click: add a missed player at the feet   x: remove an added player",
         "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),
     ]
     bar = np.zeros((78, body.shape[1], 3), np.uint8)
@@ -1232,16 +1392,22 @@ def run_review_window(
     save: Callable[[ReviewSession], None],
     title: str,
     focus: Mapping[tuple[str, int], tuple[float, float, float, float]] | None = None,
+    to_pitch: Callable[[np.ndarray], np.ndarray] | None = None,
+    margin_m: float = 0.0,
 ) -> bool:
     """Show the session until every frame is confirmed or the owner writes (True) or
     quits (False). The session is saved after every confirmed frame. A frame in
     ``focus`` (``corner_focus``) opens zoomed onto its rectangle, any other in the
-    overview."""
+    overview. With ``to_pitch`` (the review's calibration) a Shift+click in empty space
+    adds a missed player (``click``) and ``x`` removes the added player under the
+    pointer."""
     window = f"bfcv teams {title}"
     cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
     focus = focus or {}
     # view: None (overview), ("at", frame point) or ("focus", frame rectangle)
-    state: dict[str, Any] = {"parts": [], "pointer": None, "view": None, "shown": None}
+    state: dict[str, Any] = {
+        "parts": [], "pointer": None, "view": None, "shown": None, "message": None,
+    }  # fmt: skip
 
     def hovered() -> int | None:
         return None if state["pointer"] is None else session.box_at(*state["pointer"])
@@ -1256,9 +1422,13 @@ def run_review_window(
         elif event == cv2.EVENT_RBUTTONDOWN:
             zoom_at(pt)
         elif event == cv2.EVENT_LBUTTONDOWN and pt is not None:
-            box = session.box_at(*pt)
-            if box is not None:
-                session.cycle(box)
+            if to_pitch is None:
+                box = session.box_at(*pt)
+                if box is not None:
+                    session.cycle(box)
+            else:
+                shift = bool(flags & cv2.EVENT_FLAG_SHIFTKEY)
+                state["message"] = click(session, pt, shift, to_pitch, margin_m)
 
     cv2.setMouseCallback(window, on_mouse)
     cache: dict[tuple[str, int], Image] = {}
@@ -1272,6 +1442,7 @@ def run_review_window(
             image = cache[key]
             if state["shown"] != key:
                 state["shown"] = key
+                state["message"] = None
                 state["view"] = ("focus", focus[key]) if key in focus else None
             width, height, view = image.shape[1], image.shape[0], state["view"]
             if view is None:
@@ -1280,10 +1451,15 @@ def run_review_window(
                 state["parts"] = zoom_layout(width, height, view[1], display)
             else:
                 state["parts"] = focus_layout(width, height, view[1], display)
-            cv2.imshow(window, draw(image, session, state["parts"], title, hovered()))
+            shown = draw(image, session, state["parts"], title, hovered(), state["message"])
+            cv2.imshow(window, shown)
             k = cv2.waitKey(30) & 0xFF
             if k == KEY_ZOOM:
                 zoom_at(state["pointer"])
+            elif k == KEY_REMOVE and to_pitch is not None:
+                box = hovered()
+                if box is not None:
+                    session.remove(box)
             elif k in KEYS_CONFIRM:
                 finished = session.confirm(time.monotonic())
                 save(session)
@@ -1310,15 +1486,46 @@ def run_review_window(
 # Scoring -------------------------------------------------------------------------
 
 
+def checked_added(
+    saved: Mapping[str, Any], prelabels: pd.DataFrame, player_class: int
+) -> pd.DataFrame:
+    """The players the analyst added in a saved check, as pre-label rows
+    (``PRELABEL_COLUMNS`` plus ``added`` True): the half, set piece and kind of the frame's
+    pre-labels, the review's ``player_class``, score 1.0, the frame's label of the box."""
+    rows = []
+    for k, v in saved["frames"].items():
+        if not v.get("added"):
+            continue
+        half, frame = k.split("/")
+        here = prelabels[(prelabels["half"].astype(str) == half)
+                         & (prelabels["frame"].astype(int) == int(frame))]  # fmt: skip
+        if here.empty:
+            continue
+        first = here.iloc[0]
+        for b, a in v["added"].items():
+            rows.append({"half": first["half"], "set_piece": first["set_piece"],
+                         "kind": first["kind"], "frame": first["frame"], "box": int(b),
+                         **{c: float(a[c]) for c in COORDS}, "score": 1.0,
+                         "class_id": player_class, "x_m": float(a["x_m"]),
+                         "y_m": float(a["y_m"]), "label": str(v["labels"][str(b)]),
+                         "added": True})  # fmt: skip
+    return pd.DataFrame(rows, columns=[*PRELABEL_COLUMNS, "added"])
+
+
 def with_labels(
     prelabels: pd.DataFrame,
     labels: Mapping[tuple[str, int, int], str],
     left: Mapping[str, str] | None = None,
+    added: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Every pre-label row with ``label`` replaced by ``labels`` where given, and
-    ``team``: 0 for A and GK_A, 1 for B and GK_B, for a step 9b ``GK`` the team that
-    ``left`` says defends the goal it stands nearer to; -1 else."""
+    """Every pre-label row, and the analyst's ``added`` players (``checked_added``)
+    appended, with ``label`` replaced by ``labels`` where given, and ``team``: 0 for A and
+    GK_A, 1 for B and GK_B, for a step 9b ``GK`` the team that ``left`` says defends the
+    goal it stands nearer to; -1 else. ``added`` (bool) marks the appended rows."""
     out = prelabels.copy()
+    out["added"] = out["added"].astype(bool) if "added" in out else False
+    if added is not None and len(added):
+        out = pd.concat([out, added.astype({"added": bool})], ignore_index=True)
     keys = zip(out["half"].astype(str), out["frame"].astype(int), out["box"].astype(int),
                strict=True)  # fmt: skip
     out["label"] = [labels.get(k, lab) for k, lab in zip(keys, out["label"], strict=True)]
@@ -1357,10 +1564,11 @@ def labelled_feet(
     prelabels: pd.DataFrame,
     labels: Mapping[tuple[str, int, int], str],
     left: Mapping[str, str] | None = None,
+    added: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """``with_labels`` for the players only (referees and ``other`` left out: the scores
     match players)."""
-    out = with_labels(prelabels, labels, left)
+    out = with_labels(prelabels, labels, left, added)
     return out[out["team"] >= 0].copy()
 
 
@@ -1524,7 +1732,9 @@ def checked_labels(saved: Mapping[str, Any]) -> dict[tuple[str, int, int], str]:
 
 def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Seconds per frame (median, total) and changes per frame by kind, of the confirmed
-    frames."""
+    frames; an added player counts as ``added->label``, a removed one as
+    ``label->removed``. Time spent in re-checks, if any, in rows of its own (the check
+    time and its median stay as they were)."""
     done = [v for v in saved["frames"].values() if v["confirmed"]]
     secs = np.array([v["seconds"] for v in done], dtype=float)
     changes: dict[str, int] = {}
@@ -1535,7 +1745,8 @@ def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
             net[str(c["box"])] = (first, c["to"])
         for a, b in net.values():
             if a != b:
-                changes[f"{a}->{b}"] = changes.get(f"{a}->{b}", 0) + 1
+                name = f"{a or 'added'}->{b or 'removed'}"
+                changes[name] = changes.get(name, 0) + 1
     rows = [
         {"metric": "frames_confirmed", "value": float(len(done))},
         {"metric": "frames_total", "value": float(len(saved["frames"]))},
@@ -1544,6 +1755,12 @@ def time_rows(saved: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"metric": "boxes_changed", "value": float(sum(changes.values()))},
     ]
     rows += [{"metric": f"changed_{k}", "value": float(n)} for k, n in sorted(changes.items())]
+    recheck = np.array([float(v.get("recheck_seconds", 0.0)) for v in saved["frames"].values()])
+    if (recheck > 0).any():
+        rows += [
+            {"metric": "recheck_seconds_total", "value": float(recheck.sum())},
+            {"metric": "recheck_frames", "value": float((recheck > 0).sum())},
+        ]
     return [{"check": "time", "variant": "checked", **r} for r in rows]
 
 

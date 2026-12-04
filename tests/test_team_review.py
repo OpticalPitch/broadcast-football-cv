@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -91,6 +92,124 @@ def test_session_cycles_times_and_resumes() -> None:
     assert len(again.states[("1st", 100)].changes) == 2
     again.shown_at = 10.0
     assert again.confirm(13.0)
+
+
+def test_added_box_takes_its_size_from_the_boxes_nearest_in_height() -> None:
+    xyxy = np.array([[0, 100, 20, 150], [50, 300, 80, 400], [90, 310, 120, 410],
+                     [200, 290, 230, 390], [300, 600, 360, 760]], float)  # fmt: skip
+    assert tr.added_box(xyxy, 500.0, 405.0) == (485.0, 305.0, 515.0, 405.0)  # 30 x 100
+    assert tr.added_box(np.zeros((0, 4)), 10.0, 80.0) == (-2.5, 10.0, 22.5, 80.0)
+
+
+def test_an_added_player_is_a_box_like_any_other() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    assert b == tr.ADDED_BOX_ID0 and s.box_at(200.0, 50.0) == b
+    assert s.states[s.key].labels[b] == "A"
+    assert s.cycle(b) == "B"
+    assert s.add(260.0, 56.0, 45.0, 30.0) == tr.ADDED_BOX_ID0 + 1
+    # sticky: the last added player's label now
+    assert s.states[s.key].labels[tr.ADDED_BOX_ID0 + 1] == "B"
+
+
+def test_removing_an_added_player_removes_its_label() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    assert not s.remove(0) and s.remove(b)
+    assert b not in s.states[s.key].labels and not s.states[s.key].added
+    assert s.states[s.key].changes[-1] == {"box": b, "from": "A", "to": None}
+
+
+def test_additions_survive_save_and_resume_and_old_files_still_load() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    saved = json.loads(json.dumps(s.to_json()))
+    again = tr.ReviewSession.start(_prelabels(), saved)
+    assert again.states[("1st", 100)].added[b].x_m == 40.0
+    assert again.states[("1st", 100)].labels[b] == "A"
+    old = tr.ReviewSession.start(_prelabels(), None).to_json()
+    for v in old["frames"].values():
+        v.pop("added", None)
+    assert tr.ReviewSession.start(_prelabels(), old).states[("1st", 100)].added == {}
+
+
+def test_a_recheck_reopens_one_kind_and_times_it_apart() -> None:
+    pre = pd.concat(
+        [_prelabels(), _prelabels().assign(frame=lambda d: d["frame"] + 200, kind="corner")]
+    )
+    s = tr.ReviewSession.start(pre, None)
+    for k in s.states.values():
+        k.confirmed, k.seconds = True, 5.0
+    assert s.reopen("corner") == 2 and s.key == ("1st", 300)
+    s.shown_at = 0.0
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    assert not s.confirm(3.0)
+    st = s.states[("1st", 300)]
+    assert (st.seconds, st.recheck_seconds, st.reopened) == (5.0, 3.0, False)
+    assert st.changes[-1]["recheck"] is True and st.changes[-1]["box"] == b
+    again = tr.ReviewSession.start(pre, json.loads(json.dumps(s.to_json())))
+    assert again.key == ("1st", 400) and again.states[("1st", 400)].reopened
+    assert again.states[("1st", 300)].recheck_seconds == 3.0
+
+
+def test_a_second_recheck_waits_for_the_first() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    for k in s.states.values():
+        k.confirmed = True
+    s.reopen("all")
+    with pytest.raises(ValueError, match="finish the open re-check"):
+        s.reopen("all")
+    with pytest.raises(ValueError, match="free_kick"):
+        tr.ReviewSession.start(_prelabels(), None).reopen("penalty")
+
+
+def test_time_rows_name_additions_and_report_recheck_time() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    s.add(200.0, 56.0, 40.0, 30.0)
+    for k in s.states.values():
+        k.confirmed = True
+    s.states[("1st", 200)].recheck_seconds = 7.0
+    rows = {r["metric"]: r["value"] for r in tr.time_rows(s.to_json())}
+    assert rows["changed_added->A"] == 1.0
+    assert rows["recheck_seconds_total"] == 7.0 and rows["recheck_frames"] == 1.0
+    plain = tr.ReviewSession.start(_prelabels(), None).to_json()
+    assert "recheck_seconds_total" not in {r["metric"] for r in tr.time_rows(plain)}
+
+
+def _flat(xy: np.ndarray) -> np.ndarray:  # 1 px = 0.1 m, so (200, 56) -> (20, 5.6)
+    return np.asarray(xy, float) * 0.1
+
+
+def test_a_shift_click_adds_only_in_empty_space_on_the_pitch() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    assert tr.click(s, (15.0, 30.0), True, _flat, 2.0) is None  # on box 0: cycles it
+    assert s.states[s.key].labels[0] == "B" and not s.states[s.key].added
+    assert tr.click(s, (200.0, 56.0), False, _flat, 2.0) is None  # plain click: nothing
+    assert not s.states[s.key].added
+    assert tr.click(s, (200.0, 56.0), True, _flat, 2.0) is None
+    [a] = s.states[s.key].added.values()
+    assert (a.x_m, a.y_m) == pytest.approx((20.0, 5.6))
+    assert tr.click(s, (5000.0, 56.0), True, _flat, 2.0) == "off the pitch: not added"
+    assert len(s.states[s.key].added) == 1
+
+
+def test_with_labels_appends_added_players_as_rows() -> None:
+    pre = _prelabels()
+    s = tr.ReviewSession.start(pre, None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    s.cycle(b)  # A -> B
+    saved = s.to_json()
+    added = tr.checked_added(saved, pre, player_class=0)
+    assert len(added) == 1 and list(added.columns) == [*tr.PRELABEL_COLUMNS, "added"]
+    out = tr.with_labels(pre, tr.checked_labels(saved), None, added)
+    row = out[out["box"] == b].iloc[0]
+    assert (row["label"], row["team"], bool(row["added"]), row["x_m"]) == ("B", 1, True, 40.0)
+    assert (row["kind"], row["set_piece"], row["score"], row["y2_px"]) == ("free_kick", "100",
+                                                                           1.0, 56.0)  # fmt: skip
+    assert not out[out["box"] < b]["added"].any() and len(out) == len(pre) + 1
+    assert "added" in tr.with_labels(pre, {}).columns
+    assert len(tr.labelled_feet(pre, tr.checked_labels(saved), None, added)) == len(pre) + 1
+    assert tr.checked_added(tr.ReviewSession.start(pre, None).to_json(), pre, 0).empty
 
 
 def test_confirm_skips_frames_confirmed_before() -> None:

@@ -149,3 +149,39 @@ def test_an_svg_that_itself_reaches_past_the_page_is_reported(tmp_path: Path) ->
     html.write_text(PAGE.replace("BODY", svg))
     [o] = find_overflow(html, CHROME)
     assert o.element == "svg.topview" and o.bottom_mm > 0
+
+
+@needs_chrome
+def test_content_drawn_over_the_footer_is_reported(tmp_path: Path) -> None:
+    # Review finding: .page-body (flex: 1; min-height: 0) shrinks and its content is
+    # painted over .page-foot, still inside the page; rows there are unreadable in print.
+    page = (
+        "<html><head><style>body{margin:0}"
+        ".page{width:297mm;height:210mm;overflow:hidden;display:flex;"
+        "flex-direction:column;padding:13mm 16mm 11mm;box-sizing:border-box}"
+        ".page-body{flex:1;min-height:0}.page-foot{height:8mm}</style></head><body>"
+        '<section class="page"><div class="page-head" style="height:10mm">head</div>'
+        '<div class="page-body"><div class="filler" style="height:175mm">rows</div></div>'
+        '<div class="page-foot">foot</div></section></body></html>'
+    )
+    html = tmp_path / "r.html"
+    html.write_text(page)
+    [o] = find_overflow(html, CHROME)
+    assert o.element == "div.filler" and o.bottom_mm > 0
+
+
+@needs_chrome
+def test_a_generated_pilot_report_fits_its_pages(tmp_path: Path) -> None:
+    # Every report-path test mocks find_overflow; the svg false positive came from the
+    # report's top views, so one real report goes through Chrome.
+    import json
+
+    from test_pilot_report import _report_doc
+
+    from bfcv.pilot.report import write_report_html
+    from bfcv.render.report import doc_from_json
+
+    _report_doc(tmp_path)
+    write_report_html(doc_from_json(json.loads((tmp_path / "report_doc.json").read_text())),
+                      tmp_path)  # fmt: skip
+    assert find_overflow(tmp_path / "report_print.html", CHROME) == []

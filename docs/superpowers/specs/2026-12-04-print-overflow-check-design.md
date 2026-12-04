@@ -75,4 +75,7 @@ Considered:
 - Fail rather than warn (owner agreed).
 - Measure against the page's border box, not its padding box: text in the bottom margin
   is untidy but not lost. A stricter margin check can come later.
+- Amended after the final review: content inside `.page-body` is measured against the
+  body's bottom, because below it the content is painted over the page footer (the
+  body shrinks, `min-height: 0`) and is unreadable, though still inside the page.
 - Elements with zero size and the measuring marker itself are ignored.

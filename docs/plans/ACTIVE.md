@@ -73,7 +73,7 @@ Before acting, check current HEAD, repository instructions, local changes and av
 | W9 foot-point bias | Open |
 | W10 throughput | Partly addressed (seek). Batching stays at 1 |
 | Detector recall at corners | Open. Against GSR, defenders in the box are undercounted by 1 to 3 in most corners (crowd at the goal); the team check cannot add a missed box. Briefings claim attackers only until this improves |
-| Briefing print overflow | Rendered check delivered (branch `feat/print-overflow-check`): `corner_briefing`, the pilot report and `bfcv render` measure every page in headless Chrome and fail when content reaches past a page; `print_check` in the run output and the report's `run.json`. Skipped without Chrome. Real data: Tsukuba B, B2 and C1 briefings and the 118576, 118578 corners and 132831 reports pass. Content clipped by an inner container that fits the page is not checked (none in the CSS today) |
+| Briefing print overflow | Rendered check delivered (branch `feat/print-overflow-check`): `corner_briefing`, the pilot report and `bfcv render` measure every page in headless Chrome and fail when content reaches past a page or into its footer; `print_check` in the run output and the report's `run.json`. Skipped without Chrome. Real data: Tsukuba B, B2 and C1 briefings and the 118576, 118578 corners and 132831 reports pass. Content clipped by an inner container that fits the page is not checked (none in the CSS today) |
 | C2, H1 research code and training extra | Verify what a clean product install contains |
 | Packaging details | Verify: unknown run kind raises, CUDA torch on Linux, dataset `source_licence` check, SBOM and licence gate |
 | Line segmenter backbone licence | Verify |

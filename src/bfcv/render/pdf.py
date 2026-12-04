@@ -76,12 +76,16 @@ MM_PER_PX = 25.4 / 96
 # already reaches past is not listed again), as JSON in a <pre id="bfcv-overflow">. An
 # element is first cut to every ancestor below the page that clips (overflow other than
 # visible, as every inline svg does): what such an ancestor hides is not cut by the page.
+# Inside .page-body the bottom limit is the body's own bottom: below it, content would
+# be painted over the page footer (.page-body shrinks, min-height: 0), still unreadable.
 OVERFLOW_SCRIPT = (
     """<script>
 document.fonts.ready.then(() => {
   const out = [], over = new Set();
   document.querySelectorAll('.page').forEach((page, i) => {
     const p = page.getBoundingClientRect();
+    const pageBody = page.querySelector('.page-body');
+    const bodyBottom = pageBody ? pageBody.getBoundingClientRect().bottom : p.bottom;
     const clips = new Map([[page, {bottom: Infinity, right: Infinity}]]);
     const clipOf = el => {
       if (clips.has(el)) return clips.get(el);
@@ -98,7 +102,8 @@ document.fonts.ready.then(() => {
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) return;
       const c = clipOf(el.parentElement);
-      const bottom = Math.min(r.bottom, c.bottom) - p.bottom;
+      const limit = pageBody && pageBody !== el && pageBody.contains(el) ? bodyBottom : p.bottom;
+      const bottom = Math.min(r.bottom, c.bottom) - limit;
       const right = Math.min(r.right, c.right) - p.right;
       if (bottom <= 0.5 && right <= 0.5) return;
       over.add(el);

@@ -70,6 +70,7 @@ class ReportRun:
     pages: int
     skipped: list[str]
     pdf: str
+    print_check: str
 
 
 def load_checked_review(
@@ -310,13 +311,25 @@ def write_report_html(doc: Any, out: Path) -> int:
     return dark.count('<section class="page')
 
 
-def print_report_pdf(out: Path, chrome: Path | None) -> str:
-    """B8: ``report_print.html`` printed to ``report.pdf``; the line that says so."""
-    from bfcv.render.pdf import print_pdf
+def print_report_pdf(out: Path, chrome: Path | None) -> tuple[str, str]:
+    """B8: ``report_print.html`` checked for content cut from print, then printed to
+    ``report.pdf``; the line that says so and what the print check said.
 
-    if print_pdf(out / "report_print.html", out / "report.pdf", chrome):
-        return "report.pdf"
-    return "no report.pdf (PDF skipped: no Chrome found or it failed; set CHROME_BIN)"
+    Raises:
+        PilotError: if a page would cut content off; no ``report.pdf`` is left then, and
+            the HTML stays for inspection.
+    """
+    from bfcv.render import pdf
+
+    html = out / "report_print.html"
+    found = pdf.find_overflow(html, chrome)
+    if found:
+        (out / "report.pdf").unlink(missing_ok=True)
+        raise PilotError(pdf.overflow_message(html.name, found))
+    check = pdf.print_check_text(found, chrome)
+    if pdf.print_pdf(html, out / "report.pdf", chrome):
+        return "report.pdf", check
+    return "no report.pdf (PDF skipped: no Chrome found or it failed; set CHROME_BIN)", check
 
 
 def write_demo_page(doc: Any, out: Path) -> None:
@@ -395,13 +408,14 @@ def make_report(cfg: PilotReportConfig, workspace: Path, log: Log = progress) ->
         kick_boxes, out, cfg.clips.margin_px if cfg.clips is not None else 40,
     )  # fmt: skip
     pages = write_report_html(doc, out)
-    pdf = print_report_pdf(out, chrome_binary())
+    pdf, print_check = print_report_pdf(out, chrome_binary())
     revision = code_revision()
     soccertrack_demo.write_json(
         out / "run.json",
         {"config": cfg.name, "commit": revision.commit, "dirty": revision.dirty,
          "review_config": str(cfg.review_config), "set_pieces": len(table),
          "skipped": kicks.skipped, "left": state.left, "clips": clips, "pages": pages,
+         "print_check": print_check,
          "added_players": int(full["added_players"].sum())},
     )  # fmt: skip
-    return ReportRun(len(table), clips, pages, kicks.skipped, pdf)
+    return ReportRun(len(table), clips, pages, kicks.skipped, pdf, print_check)

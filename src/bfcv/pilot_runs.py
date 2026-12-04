@@ -193,14 +193,17 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
     if run.skipped:
         print(f"  left out: {', '.join(run.skipped)}")
     print(f"wrote: {cfg.out_dir}/report.html, report_print.html, set_pieces.csv; {run.pdf}")
+    print(f"print check: {run.print_check}")
     return 0
 
 
 def run_corner_briefing(cfg: CornerBriefingConfig, workspace: Path) -> int:
     """``bfcv run`` of a ``corner_briefing`` config: an opponent's corners over up to three
     matches, from their completed pilot reports (no video read, no model run)."""
+    from bfcv.render.pdf import chrome_binary
+
     try:
-        run = make_briefing(cfg, workspace)
+        run = make_briefing(cfg, workspace, chrome=chrome_binary())
     except PilotError as e:
         return _failed("run", e)
     matches = f"{run.matches} match{'es' if run.matches != 1 else ''}"
@@ -209,6 +212,7 @@ def run_corner_briefing(cfg: CornerBriefingConfig, workspace: Path) -> int:
     if run.missing_clips:
         print(f"  clip missing: {', '.join(run.missing_clips)}")
     print(f"wrote: {cfg.out_dir}/briefing.html, corners.csv")
+    print(f"print check: {run.print_check}")
     return 0
 
 
@@ -222,7 +226,12 @@ def render_report_files(out: Path, chrome: Path | None) -> int:
         print(f"bfcv render: no {path}; `bfcv run` the config first", file=sys.stderr)
         return 1
     pages = write_report_html(doc_from_json(json.loads(path.read_text())), out)
-    print(f"wrote: report.html, report_print.html ({pages} pages), {print_report_pdf(out, chrome)}")
+    try:
+        pdf, check = print_report_pdf(out, chrome)
+    except PilotError as e:
+        return _failed("render", e)
+    print(f"wrote: report.html, report_print.html ({pages} pages), {pdf}")
+    print(f"print check: {check}")
     return 0
 
 

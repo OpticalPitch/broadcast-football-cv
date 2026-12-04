@@ -716,15 +716,21 @@ class BriefingRun:
     usable: int
     clips: int
     missing_clips: list[str]
+    print_check: str
 
 
-def make_briefing(cfg: CornerBriefingConfig, workspace: Path, log: Log = progress) -> BriefingRun:
+def make_briefing(
+    cfg: CornerBriefingConfig, workspace: Path, log: Log = progress, chrome: Path | None = None
+) -> BriefingRun:
     """Write ``briefing.html`` (light, A4 landscape pages for print) and ``corners.csv``
-    under ``cfg.out_dir``.
+    under ``cfg.out_dir``, then measure the printed pages in ``chrome`` (none: not
+    checked, and ``print_check`` says so).
 
     Raises:
-        PilotError: as ``build_briefing``, or if the output would land under ``data/``.
+        PilotError: as ``build_briefing``, if the output would land under ``data/``, or
+            if a page would cut content off in print (the files stay for inspection).
     """
+    from bfcv.render import pdf
     from bfcv.render.briefing import briefing_html
     from bfcv.render.theme import LIGHT
 
@@ -747,5 +753,9 @@ def make_briefing(cfg: CornerBriefingConfig, workspace: Path, log: Log = progres
         w.writerows(corner_rows(b, out))
     opp = b.opponent_corners
     missing = [c.key for c in opp if c.clip is not None and not c.clip_exists]
+    found = pdf.find_overflow(html_path, chrome)
+    if found:
+        raise PilotError(pdf.overflow_message(html_path.name, found))
     return BriefingRun(html_path, csv_path, len(b.matches), len(opp),
-                       sum(c.usable for c in opp), len(b.clips), missing)  # fmt: skip
+                       sum(c.usable for c in opp), len(b.clips), missing,
+                       pdf.print_check_text(found, chrome))  # fmt: skip

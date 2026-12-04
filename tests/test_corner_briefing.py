@@ -28,11 +28,14 @@ from bfcv.pilot.briefing import (
     make_briefing,
 )
 from bfcv.pilot_report import SET_PIECE_COLUMNS
+from bfcv.render import pdf
 from bfcv.render.topview import BoxScene, Marker
 from bfcv.workspace import CONFIG_DIR_ENV, WORKSPACE_ENV
 
 REPO = Path(__file__).resolve().parents[1]
 FLAG = {"left": (0.6, 0.4), "right": (67.5, 0.8)}  # an attacker at the flag, still frame
+CHROME = pdf.chrome_binary()  # read before any test points CHROME_BIN elsewhere
+needs_chrome = pytest.mark.skipif(CHROME is None, reason="no Chrome; set CHROME_BIN")
 
 
 def _raw(name: str) -> dict:
@@ -125,6 +128,9 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "configs").mkdir()
     monkeypatch.setenv(WORKSPACE_ENV, str(tmp_path))
     monkeypatch.delenv(CONFIG_DIR_ENV, raising=False)
+    # `bfcv run` looks for Chrome to measure the printed pages: only the tests that ask
+    # for it start one.
+    monkeypatch.setenv("CHROME_BIN", str(tmp_path / "no-chrome"))
     return tmp_path
 
 
@@ -459,17 +465,21 @@ def test_the_side_summary_has_a_page_of_its_own(ws: Path) -> None:
     assert "Findings by side" in sides[0]
 
 
-def test_no_printed_page_holds_more_than_fits(ws: Path) -> None:
-    # The pages clip what does not fit (overflow: hidden). On the Tsukuba B briefing the
-    # fifth clip, three inventory rows and the side page's footnote were cut from print.
+def _fullest(ws: Path) -> CornerBriefingConfig:
+    """Twelve corners, every one tagged, five clips: the most a page has to hold."""
     corners = [_corner("1st", f"{i:02d}_corner", "A") for i in range(1, 13)]
     m1 = write_match(ws, "m1", "1001", corners)
     notes = {f"1st/{i:02d}_corner": {"tags": ["cross: central", "lands in the six-yard box"]}
              for i in range(1, 13)}  # fmt: skip
     for i in range(1, 6):
         notes[f"1st/{i:02d}_corner"] |= {"clip": True}
-    cfg = _cfg([{"report": m1, "opponent": {"1st": "A"}, "corners": notes}])
-    page = make_briefing(cfg, ws, log=lambda _: None).html.read_text()
+    return _cfg([{"report": m1, "opponent": {"1st": "A"}, "corners": notes}])
+
+
+def test_no_printed_page_holds_more_than_fits(ws: Path) -> None:
+    # The pages clip what does not fit (overflow: hidden). On the Tsukuba B briefing the
+    # fifth clip, three inventory rows and the side page's footnote were cut from print.
+    page = make_briefing(_fullest(ws), ws, log=lambda _: None).html.read_text()
     pages = re.findall(r'<section class="page">(.*?)</section>', page, flags=re.S)
     clips = [p.count('<div class="clip">') for p in pages if 'class="clip"' in p]
     assert sum(clips) == 5 and max(clips) <= 3
@@ -479,3 +489,38 @@ def test_no_printed_page_holds_more_than_fits(ws: Path) -> None:
     tags = [p for p in pages if "Analyst tags by side" in p]
     assert len(tags) == 1 and "Attackers in the box" not in tags[0]
     assert all("Analyst tags</td>" not in p for p in pages)
+
+
+def test_an_overflowing_briefing_page_fails_and_keeps_the_html(ws: Path, monkeypatch) -> None:
+    m1 = write_match(ws, "m1", "1001", [_corner("1st", "01_corner", "A")])
+    cfg = _cfg([{"report": m1, "opponent": {"1st": "A"}}])
+    cut = [pdf.Overflow(4, "tr", "1001/1st", 6.0, 0.0)]
+    monkeypatch.setattr(pdf, "find_overflow", lambda html, chrome: cut)
+    with pytest.raises(PilotError, match="page 4: tr"):
+        make_briefing(cfg, ws, log=lambda _: None, chrome=Path("/x/chrome"))
+    assert (ws / cfg.out_dir / "briefing.html").is_file()
+
+
+def test_bfcv_run_says_the_print_check_was_skipped_without_chrome(ws: Path, capsys) -> None:
+    m1 = write_match(ws, "m1", "1001", [_corner("1st", "01_corner", "A")])
+    raw = {"corner_briefing": {"opponent": "Rovers", "out_dir": "outputs/briefing",
+                               "matches": [{"report": m1, "opponent": {"1st": "A"}}]}}  # fmt: skip
+    (ws / "configs" / "rovers.yaml").write_text(yaml.safe_dump(raw))
+    assert cli.main(["run", "rovers"]) == 0
+    assert "print check: skipped (no Chrome)" in capsys.readouterr().out
+
+
+@needs_chrome
+def test_the_fullest_fixture_briefing_fits_its_pages(ws: Path) -> None:
+    run = make_briefing(_fullest(ws), ws, log=lambda _: None, chrome=CHROME)
+    assert run.print_check == "ok"
+
+
+@needs_chrome
+def test_five_clips_on_one_page_are_caught_in_chrome(ws: Path, monkeypatch) -> None:
+    # The Tsukuba B incident: before CLIPS_PER_PAGE was 3, the fifth clip was cut from print.
+    from bfcv.render import briefing as render_briefing
+
+    monkeypatch.setattr(render_briefing, "CLIPS_PER_PAGE", 5)
+    with pytest.raises(PilotError, match="content cut off in print: page"):
+        make_briefing(_fullest(ws), ws, log=lambda _: None, chrome=CHROME)

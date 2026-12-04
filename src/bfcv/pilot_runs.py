@@ -182,8 +182,10 @@ def run_pilot_report(cfg: PilotReportConfig, workspace: Path) -> int:
 def run_corner_briefing(cfg: CornerBriefingConfig, workspace: Path) -> int:
     """``bfcv run`` of a ``corner_briefing`` config: an opponent's corners over up to three
     matches, from their completed pilot reports (no video read, no model run)."""
+    from bfcv.render.pdf import chrome_binary
+
     try:
-        run = make_briefing(cfg, workspace)
+        run = make_briefing(cfg, workspace, chrome=chrome_binary())
     except PilotError as e:
         return _failed("run", e)
     matches = f"{run.matches} match{'es' if run.matches != 1 else ''}"
@@ -192,6 +194,7 @@ def run_corner_briefing(cfg: CornerBriefingConfig, workspace: Path) -> int:
     if run.missing_clips:
         print(f"  clip missing: {', '.join(run.missing_clips)}")
     print(f"wrote: {cfg.out_dir}/briefing.html, corners.csv")
+    print(f"print check: {run.print_check}")
     return 0
 
 

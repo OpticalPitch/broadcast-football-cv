@@ -124,3 +124,28 @@ def test_a_page_that_fits_reports_nothing(tmp_path: Path) -> None:
     html = tmp_path / "r.html"
     html.write_text(PAGE.replace("BODY", '<div style="height:210mm">flush</div>'))
     assert find_overflow(html, CHROME) == []
+
+
+@needs_chrome
+def test_drawing_an_svg_clips_itself_is_not_cut_by_the_page(tmp_path: Path) -> None:
+    # The pilot report's top views draw markers outside their viewBox; the svg clips
+    # them, so nothing reaches past the page (seen on all three real reports).
+    svg = (
+        '<div style="height:150mm"></div><svg viewBox="0 0 74 43" style="width:60mm">'
+        '<g class="markers"><circle cx="10" cy="200" r="1"/></g></svg>'
+    )
+    html = tmp_path / "r.html"
+    html.write_text(PAGE.replace("BODY", svg))
+    assert find_overflow(html, CHROME) == []
+
+
+@needs_chrome
+def test_an_svg_that_itself_reaches_past_the_page_is_reported(tmp_path: Path) -> None:
+    svg = (
+        '<div style="height:190mm"></div><svg class="topview" viewBox="0 0 74 43" '
+        'style="width:100mm"><rect width="74" height="43"/></svg>'
+    )
+    html = tmp_path / "r.html"
+    html.write_text(PAGE.replace("BODY", svg))
+    [o] = find_overflow(html, CHROME)
+    assert o.element == "svg.topview" and o.bottom_mm > 0

@@ -73,21 +73,37 @@ MM_PER_PX = 25.4 / 96
 
 # Appended before </body>: once the fonts are in, every element of a .page that reaches
 # more than 0.5 px past the page's border box, outermost only (an element whose parent
-# already reaches past is not listed again), as JSON in a <pre id="bfcv-overflow">.
+# already reaches past is not listed again), as JSON in a <pre id="bfcv-overflow">. An
+# element is first cut to every ancestor below the page that clips (overflow other than
+# visible, as every inline svg does): what such an ancestor hides is not cut by the page.
 OVERFLOW_SCRIPT = (
     """<script>
 document.fonts.ready.then(() => {
   const out = [], over = new Set();
   document.querySelectorAll('.page').forEach((page, i) => {
     const p = page.getBoundingClientRect();
+    const clips = new Map([[page, {bottom: Infinity, right: Infinity}]]);
+    const clipOf = el => {
+      if (clips.has(el)) return clips.get(el);
+      const up = clipOf(el.parentElement), cs = getComputedStyle(el);
+      let c = up;
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+        const r = el.getBoundingClientRect();
+        c = {bottom: Math.min(up.bottom, r.bottom), right: Math.min(up.right, r.right)};
+      }
+      clips.set(el, c);
+      return c;
+    };
     page.querySelectorAll('*').forEach(el => {
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) return;
-      const bottom = r.bottom - p.bottom, right = r.right - p.right;
+      const c = clipOf(el.parentElement);
+      const bottom = Math.min(r.bottom, c.bottom) - p.bottom;
+      const right = Math.min(r.right, c.right) - p.right;
       if (bottom <= 0.5 && right <= 0.5) return;
       over.add(el);
       if (over.has(el.parentElement)) return;
-      const cls = typeof el.className === 'string' ? el.className : '';
+      const cls = el.getAttribute('class') || '';
       out.push({page: i + 1,
                 element: [el.tagName.toLowerCase(), ...cls.split(/\\s+/).filter(Boolean)].join('.'),
                 text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60),

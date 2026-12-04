@@ -12,7 +12,7 @@ Before acting, check current HEAD, repository instructions, local changes and av
 
 ### Adding a match to a briefing
 
-1. Add `st2_review_<match>_corners` and `pilot_<match>_corners`, copied from the 118576 pair (a match without an 8-class file) or the 132831 pair (with one). Run the review, then the owner's team check. Record hands-on time.
+1. Add `st2_review_<match>_corners` and `pilot_<match>_corners`, copied from the 118576 pair (a match without an 8-class file) or the 132831 pair (with one). Run the review, then the owner's team check. In the check, Shift+click on the feet adds a player the detector missed (`x` removes one); a confirmed review is reopened with `bfcv teams <review> --recheck corner`. Record hands-on time (a re-check is timed apart).
 2. Run `bfcv lines st2_review_<match>_corners`. If a half exceeds `max_m`, do not brief on it. 132831 (far touch line 8.7 m off) is the example of what to avoid.
 3. Resolve the opponent's A/B label per half from the report's `taking` and `attacks` columns, checked against the event feed (`raw/<match>_player_nodes.csv`, cornerKick rows by team name). The `team` field of the review's corner list is not the attacked end. Reconcile the review's corner list with the event feed's regular-half corners.
 4. Compare the box counts with GSR at the kick frames, then run the pilot report and the `corner_briefing`. Reconcile every recorded corner, including skipped, excluded and unknown-side ones. Use the attacking team's view for left and right. Say which sides were confirmed and which were inferred.
@@ -72,7 +72,7 @@ Before acting, check current HEAD, repository instructions, local changes and av
 | W8 variable frame rate | Open. A sequential decoder fallback alone does not establish correct time-to-frame mapping |
 | W9 foot-point bias | Open |
 | W10 throughput | Partly addressed (seek). Batching stays at 1 |
-| Detector recall at corners | Open. Against GSR, defenders in the box are undercounted by 1 to 3 in most corners (crowd at the goal); the team check cannot add a missed box. Briefings claim attackers only until this improves |
+| Detector recall at corners | Open. Against GSR, defenders in the box are undercounted by 1 to 3 in most corners (crowd at the goal). The team check can now add a missed player (branch `feat/team-check-add-player`): Shift+click on the feet, placed in metres by the review's calibration; nothing a club receives tells added players apart; `added_players` per set piece in `set_pieces.csv` and the total in the report's `run.json` are internal. `bfcv eval` writes `box_counts` (corner kicks, outfield, the crowded box) for `checked` and `checked_added`; `checked` reproduces the baseline (defenders undercounted by 1 to 3 in 7 of 9 Tsukuba B corners in 118578, 6 of 12 in 118576). The gain needs the owner's re-check (`bfcv teams <review> --recheck corner`, then `bfcv eval <review>`). Briefings claim attackers only until then |
 | Briefing print overflow | Partly addressed. `.page` clips what does not fit; page capacities are fixed counts, checked by structure tests only. No automated check of rendered overflow |
 | C2, H1 research code and training extra | Verify what a clean product install contains |
 | Packaging details | Verify: unknown run kind raises, CUDA torch on Linux, dataset `source_licence` check, SBOM and licence gate |

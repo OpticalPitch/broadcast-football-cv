@@ -7,7 +7,7 @@ requires-python = ">=3.11,<3.14"
 dependencies = [
     # The product (`bfcv`): permissive licences only (MIT, BSD, Apache 2.0). Research
     # packages live in the `research` group and are never imported by a product module
-    # (tests/test_import_firewall.py). Licences: docs/licensing.md.
+    # (tests/test_import_firewall.py). Licences: docs/archive/licensing.md (historical).
     #
     # Pinned to the thesis uv.lock: homographies and every downstream golden are
     # compared bit for bit, and a different numpy/LAPACK build can change the last
@@ -118,7 +118,7 @@ embedding = [
 # The product detector and tracker, inference only: RF-DETR (Apache 2.0, sizes N/S/M/L
 # only) and a standalone ByteTrack, behind `Detector` and `Tracker`:
 # `uv sync --group rfdetr`. `rfdetr` is imported only in `bfcv.detection_rfdetr`,
-# `trackers` only in `bfcv.tracking`. Licences: docs/licensing.md.
+# `trackers` only in `bfcv.tracking`. Licences: docs/archive/licensing.md (historical).
 rfdetr = [
     "rfdetr==1.12.1",
     "trackers==2.7.0",
@@ -135,7 +135,7 @@ train = [
 # L1 pose round 2: MediaPipe BlazePose GHUM 3D behind `PoseEstimator`. Its own group, so the
 # pinned pipeline environment, the goldens and CI stay as they are: `uv sync --group
 # mediapipe`. Imported only in `bfcv.touch.pose_mediapipe`. Its opencv-contrib-python stays
-# out by the override above. Licences: docs/licensing.md.
+# out by the override above. Licences: docs/archive/licensing.md (historical).
 mediapipe = [
     "mediapipe==1.2.3",
 ]

@@ -117,7 +117,7 @@ def test_removing_an_added_player_removes_its_label() -> None:
     b = s.add(200.0, 56.0, 40.0, 30.0)
     assert not s.remove(0) and s.remove(b)
     assert b not in s.states[s.key].labels and not s.states[s.key].added
-    assert s.states[s.key].changes[-1] == {"box": b, "from": "A", "to": None}
+    assert s.states[s.key].changes[-1] == {"box": b, "from": "A", "to": None, "via": "remove"}
 
 
 def test_additions_survive_save_and_resume_and_old_files_still_load() -> None:
@@ -150,6 +150,34 @@ def test_a_recheck_reopens_one_kind_and_times_it_apart() -> None:
     again = tr.ReviewSession.start(pre, json.loads(json.dumps(s.to_json())))
     assert again.key == ("1st", 400) and again.states[("1st", 400)].reopened
     assert again.states[("1st", 300)].recheck_seconds == 3.0
+
+
+def test_stepping_back_to_a_rechecked_frame_stays_in_the_recheck() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    for k in s.states.values():
+        k.confirmed, k.seconds = True, 5.0
+    s.reopen("all")
+    s.shown_at = 0.0
+    s.confirm(2.0)  # 1st/100 re-checked in 2 s, now on 1st/200
+    s.back(3.0)  # back to 1st/100, confirmed again
+    s.cycle(0, now=4.0)
+    s.tick(4.5)
+    st = s.states[("1st", 100)]
+    assert (st.seconds, st.recheck_seconds) == (5.0, 3.5)
+    assert st.changes[-1] == {"box": 0, "from": "A", "to": "B", "via": "click", "t": 3.0,
+                              "recheck": True}  # fmt: skip
+    again = tr.ReviewSession.start(_prelabels(), json.loads(json.dumps(s.to_json())))
+    assert again.states[("1st", 100)].rechecked
+    old = s.to_json()
+    for v in old["frames"].values():
+        v.pop("rechecked")
+    loaded = tr.ReviewSession.start(_prelabels(), old)
+    assert loaded.states[("1st", 100)].rechecked  # from its re-check time
+    assert loaded.states[("1st", 200)].rechecked  # still reopened
+    fresh = tr.ReviewSession.start(_prelabels(), None).to_json()
+    for v in fresh["frames"].values():
+        v.pop("rechecked")
+    assert not tr.ReviewSession.start(_prelabels(), fresh).states[("1st", 100)].rechecked
 
 
 def test_a_second_recheck_waits_for_the_first() -> None:
@@ -191,6 +219,115 @@ def test_a_shift_click_adds_only_in_empty_space_on_the_pitch() -> None:
     assert (a.x_m, a.y_m) == pytest.approx((20.0, 5.6))
     assert tr.click(s, (5000.0, 56.0), True, _flat, 2.0) == "off the pitch: not added"
     assert len(s.states[s.key].added) == 1
+
+
+def _role_session() -> tr.ReviewSession:
+    pre = _prelabels().replace({"label": {"GK_A": "GK"}})
+    return tr.ReviewSession.start(pre, None, tr.ROLE_LABELS, {"1st": "A"})
+
+
+def test_a_label_key_sets_the_label_of_the_box_under_the_pointer() -> None:
+    s = _role_session()
+    s.shown_at = 10.0
+    assert tr.label_key(s, 0, ord("3"), 12.5) is None
+    assert s.states[s.key].labels[0] == "GK"
+    assert s.states[s.key].changes == [{"box": 0, "from": "A", "to": "GK", "via": "key", "t": 2.5}]
+    assert tr.label_key(s, 0, ord("0"), 13.0) is None
+    assert tr.label_key(s, 0, ord("4"), 13.0) is None
+    assert tr.label_key(s, 0, ord("2"), 13.0) is None
+    assert tr.label_key(s, 0, ord("1"), 13.0) is None
+    assert [c["to"] for c in s.states[s.key].changes] == ["GK", "other", "referee", "B", "A"]
+
+
+def test_a_label_key_without_a_box_or_its_label_changes_nothing() -> None:
+    s = _role_session()
+    assert tr.label_key(s, None, ord("2"), 1.0) == "no box under the pointer"
+    step9 = tr.ReviewSession.start(_prelabels(), None)  # GK_A / GK_B, no GK
+    assert tr.label_key(step9, 0, ord("3"), 1.0) == "no label GK in this check"
+    assert not s.states[s.key].changes and not step9.states[step9.key].changes
+    assert tr.label_key(step9, 0, ord("2"), 1.0) is None  # B exists in both sets
+
+
+def test_a_label_key_to_the_same_label_is_logged_as_no_change() -> None:
+    s = _role_session()
+    assert tr.label_key(s, 0, ord("1"), 1.0) == "already A"
+    assert s.states[s.key].labels[0] == "A"
+    [noop] = s.states[s.key].changes
+    assert noop["noop"] is True and (noop["from"], noop["to"], noop["via"]) == ("A", "A", "key")
+    for k in s.states.values():
+        k.confirmed = True
+    rows = {r["metric"]: r["value"] for r in tr.time_rows(s.to_json())}
+    assert rows["boxes_changed"] == 0.0 and rows["net_changes"] == 0.0
+    assert rows["actions"] == 1.0 and rows["noop_keys"] == 1.0
+
+
+def test_a_label_key_on_an_added_player_sets_the_next_addition_label() -> None:
+    s = _role_session()
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    assert tr.label_key(s, b, ord("2"), 1.0) is None
+    assert s.states[s.key].labels[s.add(260.0, 56.0, 45.0, 30.0)] == "B"
+
+
+def test_changes_carry_how_they_were_made_and_the_frame_time() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    s.shown_at = 0.0
+    s.cycle(0, now=1.0)
+    b = s.add(200.0, 56.0, 40.0, 30.0, now=2.0)
+    s.remove(b, now=3.0)
+    s.cycle(1)  # no clock: no time
+    assert s.states[s.key].changes == [
+        {"box": 0, "from": "A", "to": "B", "via": "click", "t": 1.0},
+        {"box": b, "from": None, "to": "A", "via": "add", "t": 2.0},
+        {"box": b, "from": "A", "to": None, "via": "remove", "t": 3.0},
+        {"box": 1, "from": "B", "to": "GK_A", "via": "click"},
+    ]
+    s.confirm(4.0)  # 4 s on the first frame; its time keeps counting on a later visit
+    s.back(5.0)
+    s.cycle(0, now=6.0)
+    assert s.states[("1st", 100)].changes[-1]["t"] == 5.0
+
+
+def test_time_rows_count_actions_and_net_changes_per_phase() -> None:
+    s = _role_session()
+    s.shown_at = 0.0
+    for t in (1.0, 2.0, 3.0, 4.0):  # A -> B -> GK -> referee -> other
+        s.cycle(0, now=t)
+    tr.label_key(s, 1, ord("1"), 6.0)  # B -> A
+    for k in s.states.values():
+        k.confirmed = True
+    first = {r["metric"]: r["value"] for r in tr.time_rows(s.to_json())}
+    assert (first["actions"], first["actions_click"], first["actions_key"]) == (5.0, 4.0, 1.0)
+    assert first["net_changes"] == 2.0 and first["actions_per_net_change"] == 2.5
+    assert first["seconds_to_last_change_median"] == 6.0  # one frame with timed changes
+    assert "recheck_actions" not in first
+    assert s.reopen("all") == 2
+    s.shown_at = 10.0
+    tr.label_key(s, 0, ord("1"), 12.0)  # other -> A
+    s.cycle(0, now=13.0)  # A -> B
+    s.cycle(0, now=14.0)  # B -> GK
+    tr.label_key(s, 0, ord("1"), 15.0)  # GK -> A: net, other -> A
+    for k in s.states.values():
+        k.confirmed, k.reopened = True, False
+    rows = {r["metric"]: r["value"] for r in tr.time_rows(s.to_json())}
+    assert (rows["actions"], rows["net_changes"]) == (5.0, 2.0)  # first check unchanged
+    assert rows["recheck_actions"] == 4.0 and rows["recheck_net_changes"] == 1.0
+    assert rows["recheck_actions_per_net_change"] == 4.0
+    assert rows["recheck_seconds_to_last_change_median"] == 5.0
+
+
+def test_time_rows_read_old_change_logs() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    s.cycle(0)
+    s.add(200.0, 56.0, 40.0, 30.0)
+    saved = s.to_json()
+    for v in saved["frames"].values():
+        v["confirmed"] = True
+        for c in v["changes"]:
+            c.pop("via", None)
+    rows = {r["metric"]: r["value"] for r in tr.time_rows(saved)}
+    assert (rows["actions_click"], rows["actions_add"], rows["actions_key"]) == (1.0, 1.0, 0.0)
+    assert np.isnan(rows["seconds_to_last_change_median"])
+    assert tr.ReviewSession.start(_prelabels(), saved).states[("1st", 100)].labels[0] == "B"
 
 
 def test_with_labels_appends_added_players_as_rows() -> None:
@@ -286,6 +423,36 @@ def test_focus_layout_fits_the_crowd_and_caps_at_the_zoom() -> None:
     assert (wide.x0, wide.x1) == (2860, 4060) and wide.y0 <= 160 and wide.y1 >= 620
 
 
+def test_window_sets_the_label_of_the_box_under_the_pointer_by_key(monkeypatch) -> None:
+    session = _role_session()
+    display = tr.Display(1800, 64, 40)
+    callback: list = []
+    for name in ("namedWindow", "destroyWindow", "imshow"):
+        monkeypatch.setattr(tr.cv2, name, lambda *a, **k: None)
+    monkeypatch.setattr(tr.cv2, "setMouseCallback", lambda _w, f: callback.append(f))
+    image = np.full((1080, 4096, 3), 90, np.uint8)
+    parts = tr.layout(4096, 1080, session.boxes[session.key][0], display)
+    part = next(p for p in parts if p.x0 <= 20 <= p.x1 and p.y0 <= 33 <= p.y1)
+    # display point of box 0's centre (frame 20, 33), below the status bar
+    at = (round((20 - part.x0) * part.scale), round((33 - part.y0) * part.scale) + part.top)
+
+    def keys():
+        callback[0](tr.cv2.EVENT_MOUSEMOVE, at[0], at[1] + tr.REVIEW_BAR_PX, 0, None)
+        yield ord("2")
+        yield ord("2")  # again: no change, logged as a no-op
+        callback[0](tr.cv2.EVENT_MOUSEMOVE, 5, 5, 0, None)  # over the status bar
+        yield ord("0")  # no box under the pointer: nothing
+        yield ord("q")
+
+    it = keys()
+    monkeypatch.setattr(tr.cv2, "waitKey", lambda _ms: next(it))
+    tr.run_review_window(session, lambda h, f: image, display, lambda s: None, "t")
+    st = session.states[("1st", 100)]
+    assert st.labels[0] == "B"
+    assert [(c["to"], c.get("noop", False)) for c in st.changes] == [("B", False), ("B", True)]
+    assert all(c["via"] == "key" and c["t"] >= 0 for c in st.changes)
+
+
 def test_window_opens_a_corner_on_its_focus_and_z_goes_to_the_overview(monkeypatch) -> None:
     corner = _corner_rows("1st", 100, "corner", [3.0, 8.0, 12.0, 16.0, 19.0])
     free = _corner_rows("1st", 300, "free_kick", [3.0, 8.0, 12.0])
@@ -298,7 +465,9 @@ def test_window_opens_a_corner_on_its_focus_and_z_goes_to_the_overview(monkeypat
     for name in ("namedWindow", "setMouseCallback", "destroyWindow"):
         monkeypatch.setattr(tr.cv2, name, lambda *a, **k: None)
     monkeypatch.setattr(
-        tr.cv2, "imshow", lambda _w, img: shown.append((session.key, img.shape[0] - tr.BAR_PX))
+        tr.cv2,
+        "imshow",
+        lambda _w, img: shown.append((session.key, img.shape[0] - tr.REVIEW_BAR_PX)),
     )
     monkeypatch.setattr(tr.cv2, "waitKey", lambda _ms: next(keys))
     image = np.full((1080, 4096, 3), 90, np.uint8)
@@ -320,13 +489,13 @@ def test_draw_keeps_box_lines_thin_when_zoomed() -> None:
     image = np.full((1080, 4096, 3), 90, np.uint8)
     (p,) = tr.zoom_layout(4096, 1080, tuple(xyxy[0, :2]), tr.Display(1800, 64, 40))
     out = tr.draw(image, session, [p], "t")
-    assert out.shape == (tr.BAR_PX + 900, 1800, 3)
-    body = out[tr.BAR_PX :]
+    assert out.shape == (tr.REVIEW_BAR_PX + 900, 1800, 3)
+    body = out[tr.REVIEW_BAR_PX :]
     x = round((xyxy[0, 0] - p.x0) * p.scale)
     y = round((xyxy[0, 1] + xyxy[0, 3]) / 2 - p.y0) * 3
     coloured = np.any(body[y, x - 6 : x + 7] != 90, axis=1)
     assert 1 <= coloured.sum() <= 3
-    hovered = tr.draw(image, session, [p], "t", hover=0)[tr.BAR_PX :]
+    hovered = tr.draw(image, session, [p], "t", hover=0)[tr.REVIEW_BAR_PX :]
     assert (hovered[y, x - 3] == 255).all() and not (body[y, x - 3] == 255).all()
 
 

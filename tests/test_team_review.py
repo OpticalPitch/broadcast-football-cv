@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -91,6 +92,45 @@ def test_session_cycles_times_and_resumes() -> None:
     assert len(again.states[("1st", 100)].changes) == 2
     again.shown_at = 10.0
     assert again.confirm(13.0)
+
+
+def test_added_box_takes_its_size_from_the_boxes_nearest_in_height() -> None:
+    xyxy = np.array([[0, 100, 20, 150], [50, 300, 80, 400], [90, 310, 120, 410],
+                     [200, 290, 230, 390], [300, 600, 360, 760]], float)  # fmt: skip
+    assert tr.added_box(xyxy, 500.0, 405.0) == (485.0, 305.0, 515.0, 405.0)  # 30 x 100
+    assert tr.added_box(np.zeros((0, 4)), 10.0, 80.0) == (-2.5, 10.0, 22.5, 80.0)
+
+
+def test_an_added_player_is_a_box_like_any_other() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    assert b == tr.ADDED_BOX_ID0 and s.box_at(200.0, 50.0) == b
+    assert s.states[s.key].labels[b] == "A"
+    assert s.cycle(b) == "B"
+    assert s.add(260.0, 56.0, 45.0, 30.0) == tr.ADDED_BOX_ID0 + 1
+    # sticky: the last added player's label now
+    assert s.states[s.key].labels[tr.ADDED_BOX_ID0 + 1] == "B"
+
+
+def test_removing_an_added_player_removes_its_label() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    assert not s.remove(0) and s.remove(b)
+    assert b not in s.states[s.key].labels and not s.states[s.key].added
+    assert s.states[s.key].changes[-1] == {"box": b, "from": "A", "to": None}
+
+
+def test_additions_survive_save_and_resume_and_old_files_still_load() -> None:
+    s = tr.ReviewSession.start(_prelabels(), None)
+    b = s.add(200.0, 56.0, 40.0, 30.0)
+    saved = json.loads(json.dumps(s.to_json()))
+    again = tr.ReviewSession.start(_prelabels(), saved)
+    assert again.states[("1st", 100)].added[b].x_m == 40.0
+    assert again.states[("1st", 100)].labels[b] == "A"
+    old = tr.ReviewSession.start(_prelabels(), None).to_json()
+    for v in old["frames"].values():
+        v.pop("added", None)
+    assert tr.ReviewSession.start(_prelabels(), old).states[("1st", 100)].added == {}
 
 
 def test_confirm_skips_frames_confirmed_before() -> None:

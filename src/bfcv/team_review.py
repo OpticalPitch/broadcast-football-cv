@@ -100,6 +100,11 @@ KEY_ZOOM = ord("z")
 WHITE = (255, 255, 255)
 KEYS_QUIT = (ord("q"), 27)
 BAR_PX = 78  # the status bar above the frame
+# A player the detector missed, added by the analyst: ids from here up, far above the
+# detector's box ids (row indices of a frame).
+ADDED_BOX_ID0 = 10000
+ADDED_DEFAULT_WH = (25.0, 70.0)  # px: an added box's size when the frame has no player box
+NOT_PLAYERS = ("referee", "other")
 
 
 @dataclass(frozen=True)
@@ -580,12 +585,51 @@ def prelabel(team: np.ndarray, keeper_goal: np.ndarray, defender: Mapping[int, i
 # The session ---------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Added:
+    """A player added by the analyst: the clicked foot point (video pixels), its pitch
+    position (metres, from the review's calibration at click time) and the estimated box."""
+
+    fx: float
+    fy: float
+    x_m: float
+    y_m: float
+    xyxy: tuple[float, float, float, float]
+
+    def to_json(self) -> dict[str, float]:
+        x1, y1, x2, y2 = self.xyxy
+        return {"fx": self.fx, "fy": self.fy, "x_m": self.x_m, "y_m": self.y_m,
+                "x1_px": x1, "y1_px": y1, "x2_px": x2, "y2_px": y2}  # fmt: skip
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> Added:
+        xyxy = tuple(float(d[c]) for c in COORDS)
+        return cls(float(d["fx"]), float(d["fy"]), float(d["x_m"]), float(d["y_m"]),
+                   xyxy)  # type: ignore[arg-type]  # fmt: skip
+
+
+def added_box(players_xyxy: np.ndarray, fx: float, fy: float) -> tuple[float, float, float, float]:
+    """The box of a player added with the feet at ``(fx, fy)``: centred on ``fx``, bottom
+    at ``fy``, width and height the medians of the three player boxes whose bottom is
+    nearest ``fy`` in height (size follows perspective); fewer than three: all of them;
+    none: ``ADDED_DEFAULT_WH``."""
+    xyxy = np.asarray(players_xyxy, float).reshape(-1, 4)
+    if len(xyxy):
+        near = xyxy[np.argsort(np.abs(xyxy[:, 3] - fy), kind="stable")[:3]]
+        w = float(np.median(near[:, 2] - near[:, 0]))
+        h = float(np.median(near[:, 3] - near[:, 1]))
+    else:
+        w, h = ADDED_DEFAULT_WH
+    return (fx - w / 2, fy - h, fx + w / 2, fy)
+
+
 @dataclass
 class FrameState:
     labels: dict[int, str]
     seconds: float = 0.0
     changes: list[dict[str, Any]] = field(default_factory=list)
     confirmed: bool = False
+    added: dict[int, Added] = field(default_factory=dict)
 
 
 @dataclass
@@ -601,6 +645,8 @@ class ReviewSession:
         labels: the label set a click cycles through.
         left: step 9b: half -> ``A`` or ``B``, the team defending the left goal; empty in
             step 9.
+        last_added: the label a newly added player gets: that of the last player added in
+            this session (after any cycling), at first ``labels[0]``.
     """
 
     frames: list[tuple[str, int]]
@@ -611,6 +657,7 @@ class ReviewSession:
     shown_at: float | None = None
     labels: tuple[str, ...] = LABELS
     left: dict[str, str] = field(default_factory=dict)
+    last_added: str | None = None
 
     @classmethod
     def start(
@@ -642,6 +689,7 @@ class ReviewSession:
                         float(v["seconds"]),
                         list(v["changes"]),
                         bool(v["confirmed"]),
+                        {int(b): Added.from_json(a) for b, a in v.get("added", {}).items()},
                     )
         session = cls(frames, boxes, states, home, labels=labels, left=sides)
         open_ = [i for i, k in enumerate(frames) if not states[k].confirmed]
@@ -652,10 +700,21 @@ class ReviewSession:
     def key(self) -> tuple[str, int]:
         return self.frames[self.pos]
 
+    def frame_boxes(self, key: tuple[str, int] | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """The frame's detector boxes, then its added players' boxes, with their ids."""
+        key = self.key if key is None else key
+        xyxy, ids = self.boxes[key]
+        added = self.states[key].added
+        if not added:
+            return xyxy, ids
+        extra = np.array([a.xyxy for a in added.values()], float)
+        return (np.vstack([xyxy.reshape(-1, 4), extra]),
+                np.concatenate([ids, np.fromiter(added, np.int64)]))  # fmt: skip
+
     def box_at(self, x: float, y: float, slack_px: float = 4.0) -> int | None:
         """The id of the box under a frame point (the smallest containing it, else the
-        nearest within ``slack_px`` of its edge), or None."""
-        xyxy, ids = self.boxes[self.key]
+        nearest within ``slack_px`` of its edge), or None. Added players count as boxes."""
+        xyxy, ids = self.frame_boxes()
         if not len(ids):
             return None
         dx = np.maximum(np.maximum(xyxy[:, 0] - x, x - xyxy[:, 2]), 0)
@@ -675,7 +734,34 @@ class ReviewSession:
         new = self.labels[(self.labels.index(old) + 1) % len(self.labels)]
         st.labels[box] = new
         st.changes.append({"box": box, "from": old, "to": new})
+        if box in st.added:
+            self.last_added = new
         return new
+
+    def add(self, fx: float, fy: float, x_m: float, y_m: float) -> int:
+        """Add a player the detector missed, feet at ``(fx, fy)`` (video pixels) and
+        ``(x_m, y_m)`` on the pitch, to the frame on screen; its label is ``last_added``.
+        Returns its box id."""
+        st = self.states[self.key]
+        xyxy, ids = self.boxes[self.key]
+        players = [i for i, b in enumerate(ids) if st.labels[int(b)] not in NOT_PLAYERS]
+        box = max([ADDED_BOX_ID0 - 1, *st.added]) + 1
+        label = self.last_added or self.labels[0]
+        st.added[box] = Added(fx, fy, x_m, y_m, added_box(xyxy[players], fx, fy))
+        st.labels[box] = label
+        st.changes.append({"box": box, "from": None, "to": label})
+        self.last_added = label
+        return box
+
+    def remove(self, box: int) -> bool:
+        """Remove an added player and its label from the frame on screen; False (nothing
+        done) for a detector box."""
+        st = self.states[self.key]
+        if box not in st.added:
+            return False
+        del st.added[box]
+        st.changes.append({"box": box, "from": st.labels.pop(box), "to": None})
+        return True
 
     def tick(self, now: float) -> None:
         """Add the time since the frame was shown to its seconds."""
@@ -720,6 +806,7 @@ class ReviewSession:
                     "seconds": st.seconds,
                     "changes": st.changes,
                     "confirmed": st.confirmed,
+                    "added": {str(b): a.to_json() for b, a in st.added.items()},
                 }
                 for (h, f), st in self.states.items()
             },
@@ -1178,7 +1265,7 @@ def draw(
 ) -> Image:
     """The stacked parts with every box drawn in its label's colour and a status bar; the
     box a click would change (``hover``) gets a white frame around its colour."""
-    xyxy, ids = session.boxes[session.key]
+    xyxy, ids = session.frame_boxes()
     st = session.states[session.key]
     shown = []
     for p in parts:
@@ -1208,7 +1295,8 @@ def draw(
     )
     lines = [
         f"{title}  frame {session.pos + 1}/{len(session.frames)} ({done} confirmed)  "
-        f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}",
+        f"half {half}: {side}  changes here: {len(st.changes)}  boxes: {counts}  "
+        f"added here: {len(st.added)}",
         "click a box: next label   z or right click: zoom at the pointer (again: overview)   "
         "Enter/space: confirm and next   b: back   w: write and quit   q: quit (saved)",
         "   ".join(LEGEND[lab] for lab in session.labels if lab in LEGEND),

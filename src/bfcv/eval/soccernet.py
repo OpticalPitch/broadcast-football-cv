@@ -1,5 +1,5 @@
-"""Per-run SoccerNet eval (research, `bfcv-research eval`): the six checks listed in the
-Project 1 plan, nothing more.
+"""Per-run SoccerNet eval (research, `python -m bfcv.research_cli eval`): the six checks
+listed in the Project 1 plan, nothing more.
 
 1. ``pc_in_box_bias``: clip-level bias of ``pc_in_box`` (pipeline minus GT).
 2. ``clip_mae``: clip-level MAE per metric vs GT.

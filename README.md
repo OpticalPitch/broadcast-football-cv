@@ -3,12 +3,12 @@
 Football set-piece analysis from match video: tactical top views, space control and clips
 per set piece. The previous README is archived at `docs/archive/README.md`.
 
-## Two entry points
+## Two command lines
 
 | Command | What it runs | Install |
 |---|---|---|
 | `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `run` of a `corner_briefing` config, `teams` (the analyst's check), `lines` (a review's calibration against the painted lines), `render` | `uv sync --group rfdetr` (`--group embedding`: embedding team assignment, experimental, on no product run yet) |
-| `bfcv-research` | Everything else: the SoccerNet thesis pipeline, detector rounds, touch, lines, SoccerTrack development runs | `uv sync --group research --group rfdetr` |
+| `python -m bfcv.research_cli` | Everything else: the SoccerNet thesis pipeline, detector rounds, touch, lines, SoccerTrack development runs. From the source tree only: the wheel ships the product (`tests/test_wheel.py`) | `uv sync --group research --group rfdetr` |
 
 The product's dependencies are permissive only (MIT, BSD, Apache 2.0). The `research`
 group holds Ultralytics (AGPL-3.0) and the other research-only packages; no product module

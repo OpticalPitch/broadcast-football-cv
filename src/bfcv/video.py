@@ -22,16 +22,13 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import cv2
 from dotenv import load_dotenv
 
 from bfcv.io import FRAMES_DIR, ClipInfo, frame_path
 from bfcv.shots import Shot, ShotConfig
-
-if TYPE_CHECKING:  # research (TVCalib); read only by the `videos:` run
-    from bfcv.calibration import TVCalibRunConfig
 
 ENV_VAR = "VIDEO_LOCAL_DIR"
 SOURCE_FILE = "source.json"
@@ -149,72 +146,6 @@ class ClipCut:
     clip: VideoClip
     first_frame: int
     last_frame: int | None
-
-
-@dataclass(frozen=True)
-class VideoRunConfig:
-    """The video part of a pipeline config (``videos`` and ``calibration`` sections).
-
-    Attributes:
-        clips: the clips, in run order.
-        frames_dir: where the frames of each clip are written, ``<frames_dir>/<clip_id>``,
-            relative to the repo root.
-        work_dir: scratch directory of the TVCalib runs, relative to the repo root.
-        jpeg_quality: quality of the written frames, 1 to 100.
-        calibration: settings of the live TVCalib run.
-        shots: shot segmentation of every file, None for one shot per entry.
-        fps: frame rate the clips are written at, None for the rate of each file.
-            Ranges in the config (``start_s``, ``anchor_frame``, shots) stay in the
-            file's own seconds and frames.
-    """
-
-    clips: tuple[VideoClip, ...]
-    frames_dir: Path
-    work_dir: Path
-    jpeg_quality: int
-    calibration: TVCalibRunConfig
-    shots: VideoShots | None = None
-    fps: float | None = None
-
-    @classmethod
-    def from_dict(cls, d: Mapping[str, Any], actions: Sequence[str]) -> VideoRunConfig:
-        """Read the sections; ``actions`` are the action classes that have a ball stage."""
-        from bfcv.calibration import TVCalibRunConfig  # research (TVCalib)
-
-        v = d["videos"]
-        cfg = cls(
-            clips=tuple(VideoClip.from_dict(c) for c in v["clips"]),
-            frames_dir=Path(v["frames_dir"]),
-            work_dir=Path(v["work_dir"]),
-            jpeg_quality=int(v["jpeg_quality"]),
-            calibration=TVCalibRunConfig.from_dict(d["calibration"]),
-            shots=VideoShots.from_dict(v["shots"]) if "shots" in v else None,
-            fps=None if v.get("fps") is None else float(v["fps"]),
-        )
-        if not cfg.clips:
-            raise ValueError("videos.clips must name at least one clip")
-        ids = [c.clip_id for c in cfg.clips]
-        if len(set(ids)) != len(ids):
-            raise ValueError(f"videos.clips: clip_id must be unique: {ids}")
-        for c in cfg.clips:
-            if any(bad in name for name in (c.clip_id, c.split) for bad in ("__", "/")):
-                raise ValueError(f"clip_id and split must not contain '__' or '/': {c.clip_id!r}")
-            if c.action_class not in (*actions, NO_ACTION):
-                raise ValueError(
-                    f"{c.clip_id}: action_class must be one of {[*actions, NO_ACTION]}"
-                )
-        if cfg.fps is not None and cfg.fps <= 0:
-            raise ValueError("videos.fps must be positive")
-        if not 1 <= cfg.jpeg_quality <= 100:
-            raise ValueError("videos.jpeg_quality must be between 1 and 100")
-        if cfg.shots is not None:
-            ranged = [c.clip_id for c in cfg.clips if c.has_range]
-            if ranged:
-                raise ValueError(
-                    f"with videos.shots a clip takes no start_s or end_s, the shots cut "
-                    f"the file: {ranged}"
-                )
-        return cfg
 
 
 def video_root(env_file: Path | None = None) -> Path:

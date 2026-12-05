@@ -24,14 +24,13 @@ from bfcv.calibration import (
     tvcalib_root,
 )
 from bfcv.io import ClipInfo, frame_path
-from bfcv.pipeline import PipelineConfig, load_config, run_clip
+from bfcv.pipeline import PipelineConfig, VideoRunConfig, load_config, run_clip
 from bfcv.shots import Shot
 from bfcv.video import (
     NO_ACTION,
     VIDEO_SPLIT,
     ClipCut,
     VideoClip,
-    VideoRunConfig,
     clip_info,
     extract_frame_range,
     extract_frames,

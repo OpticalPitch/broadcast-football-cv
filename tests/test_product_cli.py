@@ -57,7 +57,7 @@ def test_a_research_config_is_refused_by_name(
     monkeypatch.setenv(WORKSPACE_ENV, str(REPO))
     assert cli.main(["run", research]) == 1
     err = capsys.readouterr().err
-    assert "bfcv-research" in err and "team_review" in err
+    assert "bfcv.research_cli" in err and "team_review" in err
 
 
 def test_an_unknown_kind_is_an_error_not_a_research_parse(

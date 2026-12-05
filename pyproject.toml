@@ -30,14 +30,53 @@ dependencies = [
 ]
 
 [project.scripts]
-# Product commands only; the research line (SoccerNet, Ultralytics, TVCalib, touch, lines)
-# runs as `bfcv-research` and needs `uv sync --group research`.
+# The product command only. The research line (SoccerNet, Ultralytics, TVCalib, touch,
+# lines) runs from the source tree, never from the wheel:
+# `uv run --group research python -m bfcv.research_cli`.
 bfcv = "bfcv.cli:main"
-bfcv-research = "bfcv.research_cli:main"
 
 [build-system]
 requires = ["uv_build>=0.11.8,<0.12"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# Audit 2026-12-02 C2: the wheel holds the product only. Every module outside the
+# product's import closure stays out of the source distribution and so out of the wheel
+# (uv_build applies these to both). An editable install (`uv sync`) still sees the whole
+# source tree. tests/test_wheel.py checks that the wheel's modules are exactly the
+# product closure of tests/import_graph.py; a new module fails it until it is placed.
+source-exclude = [
+    "**/.DS_Store",
+    # research (CLAUDE.md, "Strict Separation")
+    "src/bfcv/research_cli.py",
+    "src/bfcv/calibration.py",
+    "src/bfcv/detection.py",
+    "src/bfcv/pipeline.py",
+    "src/bfcv/lines",
+    "src/bfcv/touch",
+    # outside the product closure: the SoccerNet line, detector rounds and training
+    "src/bfcv/ball.py",
+    "src/bfcv/click.py",
+    "src/bfcv/detection_cache.py",
+    "src/bfcv/goalkeeper_rule.py",
+    "src/bfcv/heldout.py",
+    "src/bfcv/match.py",
+    "src/bfcv/pseudo_labels.py",
+    "src/bfcv/training.py",
+    "src/bfcv/eval/clip_level.py",
+    "src/bfcv/eval/config.py",
+    "src/bfcv/eval/coverage.py",
+    "src/bfcv/eval/detector_round.py",
+    "src/bfcv/eval/gt_homography.py",
+    "src/bfcv/eval/heldout.py",
+    "src/bfcv/eval/matching.py",
+    "src/bfcv/eval/panorama_round.py",
+    "src/bfcv/eval/ranking.py",
+    "src/bfcv/eval/soccernet.py",
+    "src/bfcv/eval/substitution.py",
+    # the Streamlit demo runs from a file path (`streamlit run src/bfcv/demo/app.py`)
+    "src/bfcv/demo",
+]
 
 [tool.uv]
 # rtmlib lists opencv-contrib-python next to opencv-python. Both ship the cv2 module,
@@ -90,7 +129,7 @@ dev = [
 demo = [
     "streamlit>=1.50",
 ]
-# The research line (thesis, SoccerNet, TVCalib, touch, lines): `bfcv-research` only.
+# The research line (thesis, SoccerNet, TVCalib, touch, lines): `python -m bfcv.research_cli`.
 # Ultralytics and ultralytics-thop are AGPL-3.0 and must never reach the product
 # dependencies or a product module (CLAUDE.md, audit 2026-12-02 C1). Imported only by
 # `bfcv.detection` (ultralytics, huggingface-hub, lap through the Ultralytics tracker),
@@ -125,7 +164,7 @@ rfdetr = [
     # imported by `bfcv.tracking` for the detections type (MIT); comes with trackers
     "supervision==0.31.7",
 ]
-# Fine-tuning RF-DETR (`bfcv.training`, `bfcv-research run <train config>`): the training
+# Fine-tuning RF-DETR (`bfcv.training`, `python -m bfcv.research_cli run <train config>`): the training
 # extra pulls roboflow, peft, pytorch-lightning and COCO tooling that inference never
 # needs: `uv sync --group train`.
 train = [

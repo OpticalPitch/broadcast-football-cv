@@ -17,7 +17,7 @@ Commercial B2B football set-piece analysis tool (`bfcv`). Generates tactical top
 4. **Offline Weights:** Code must never download weights or checkpoints at runtime. All weights are resolved locally and verified via SHA-256.
 
 ## Architecture & Code Standards
-- **Strict Separation:** Product modules must never import research modules (`bfcv.detection`, `bfcv.touch`, `bfcv.lines`, `bfcv.pipeline`, `bfcv.calibration`). Research entry points stay isolated under `bfcv-research`.
+- **Strict Separation:** Product modules must never import research modules (`bfcv.detection`, `bfcv.touch`, `bfcv.lines`, `bfcv.pipeline`, `bfcv.calibration`). Research entry points stay isolated in `python -m bfcv.research_cli`, which runs from the source tree only; the wheel ships product modules only (`source-exclude` in `pyproject.toml`, checked by `tests/test_wheel.py`).
 - **Testable Library First:** Keep `cli.py` thin. All orchestration, tracking, calibration, and metric logic belongs in pure, unit-testable library modules—never inside CLI command handlers.
 - **No Source-Tree Coupling:** Never resolve data, weights, or outputs relative to `REPO_ROOT`. Resolve all paths via explicit YAML config or environment variables.
 - **Content-Addressed Caching:** Any cached intermediate artifact (detections, tracks, embeddings) must be keyed by a hash of inputs, config parameters, and model SHA-256.

@@ -18,6 +18,7 @@ from import_graph import (
     closure,
     imports_of,
     is_under,
+    lazy_closure,
     module_file,
     research_reached,
 )
@@ -47,6 +48,13 @@ def test_a_product_module_imports_no_research_code_even_lazily(module: str) -> N
 
 def test_the_product_import_closure_reaches_no_research_code() -> None:
     reached = research_reached(closure(PRODUCT_ROOTS))
+    assert not reached, "\n".join(reached)
+
+
+def test_no_product_path_reaches_research_code_even_lazily() -> None:
+    # A lazy import in a module the roots load (bfcv.video once reached bfcv.calibration
+    # this way) is a product path too; the wheel leaves research code out (audit C2).
+    reached = research_reached(lazy_closure(PRODUCT_ROOTS))
     assert not reached, "\n".join(reached)
 
 
@@ -139,9 +147,10 @@ def test_the_core_dependencies_leave_the_opt_in_features_to_their_groups() -> No
     assert _group(project, "embedding") <= _group(project, "research")
 
 
-def test_the_product_scripts_are_split() -> None:
+def test_the_wheel_installs_the_product_command_only() -> None:
     scripts = _pyproject()["project"]["scripts"]
-    assert scripts == {"bfcv": "bfcv.cli:main", "bfcv-research": "bfcv.research_cli:main"}
+    # The research CLI runs from the source tree (`python -m bfcv.research_cli`), audit C2.
+    assert scripts == {"bfcv": "bfcv.cli:main"}
 
 
 def _locked_product_closure() -> set[str]:

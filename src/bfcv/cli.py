@@ -11,7 +11,7 @@
 A config is ``<config_dir>/<name>.yaml`` or a path to a ``.yaml`` file; relative paths in
 it resolve against the workspace (``bfcv.workspace``). A config of any other kind is an
 error: research configs (SoccerNet, detector rounds, touch, lines, SoccerTrack development)
-run with ``bfcv-research``.
+run with ``python -m bfcv.research_cli`` from the source tree.
 
 This module stays thin: it parses the arguments and the config and hands them to the
 commands in ``bfcv.pilot_runs``, which print and set the exit code; the work itself is
@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROG,
         description="Set-piece analysis: pre-labels, the analyst's check, reports.",
-        epilog="Research configs run with `bfcv-research`.",
+        epilog="Research configs run with `python -m bfcv.research_cli`.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     for name, help_text in COMMANDS.items():
@@ -98,7 +98,8 @@ def config_kind(command: str, name: str, raw: Any) -> str:
         raise ConfigError(f"{name} has more than one kind: {found}")
     raise ConfigError(
         f"{name} is not a config `bfcv {command}` takes (top-level keys {sorted(raw)}; "
-        f"expected one of {list(allowed)}). Research configs run with `bfcv-research`."
+        f"expected one of {list(allowed)}). Research configs run with "
+        "`python -m bfcv.research_cli`."
     )
 
 

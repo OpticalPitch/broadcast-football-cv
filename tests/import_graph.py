@@ -168,6 +168,24 @@ def closure(roots: Iterable[str], lazy_roots: bool = False) -> dict[str, str | N
     return parent
 
 
+def lazy_closure(roots: Iterable[str]) -> dict[str, str | None]:
+    """Like ``closure``, but following lazy imports in every module, not only the roots:
+    every module some run of the roots may load, mapped to the module that first imported
+    it. Third-party modules are kept, not followed."""
+    roots = list(roots)
+    parent: dict[str, str | None] = {r: None for r in roots}
+    stack = list(roots)
+    while stack:
+        m = stack.pop()
+        if module_file(m) is None:
+            continue
+        for d in imports_of(m, lazy=True):
+            if d not in parent:
+                parent[d] = m
+                stack.append(d)
+    return parent
+
+
 def chain(module: str, parent: dict[str, str | None]) -> str:
     """``module <- importer <- ... <- root``."""
     links = [module]

@@ -1,7 +1,8 @@
-"""``bfcv-research``: the research line's command line.
+"""``python -m bfcv.research_cli``: the research line's command line. It runs from the
+source tree only; the wheel ships the product (audit 2026-12-02 C2).
 
-    bfcv-research run | eval | render | teams <config>
-    bfcv-research click | annotate <config> <clip_id>
+    python -m bfcv.research_cli run | eval | render | teams <config>
+    python -m bfcv.research_cli click | annotate <config> <clip_id>
 
 The SoccerNet thesis pipeline, detector rounds, touch, lines and the SoccerTrack
 development runs. It imports research modules (Ultralytics through ``bfcv.detection``)
@@ -163,6 +164,7 @@ from bfcv.pipeline import (
     ClipRun,
     PipelineConfig,
     Stages,
+    VideoRunConfig,
     build_stages,
     load_config,
     run_clip,
@@ -381,15 +383,14 @@ from bfcv.touch.window_teams import (
 from bfcv.tracking import ByteTrackTracker
 from bfcv.tracklets import TrackletsConfig
 from bfcv.training import RUN_CARD, TrainRefused, TrainRunConfig, fine_tune
+from bfcv.video import clip_info as video_clip_info
 from bfcv.video import (
-    VideoRunConfig,
     extract_frame_range,
     extract_frames,
     plan_clips,
     probe,
     video_root,
 )
-from bfcv.video import clip_info as video_clip_info
 from bfcv.workspace import config_path, workspace_root
 
 # Every relative path of a config resolves against the workspace (BFCV_WORKSPACE, else the
@@ -424,7 +425,7 @@ COMMANDS = {
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="bfcv-research",
+        prog="python -m bfcv.research_cli",
         description="Research line: SoccerNet pipeline, rounds, touch, lines, SoccerTrack runs.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -452,7 +453,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _config_path(command: str, config: str) -> Path | None:
     path = config_path(config, WORKSPACE)
     if not path.is_file():
-        print(f"bfcv-research {command}: config not found: {path}", file=sys.stderr)
+        print(f"research_cli {command}: config not found: {path}", file=sys.stderr)
         return None
     return path
 
@@ -466,12 +467,12 @@ PIPELINE_SECTIONS = ("cohort", "windows", "outputs")
 def _unknown_kind(command: str, path: Path, raw: Any) -> str | None:
     """Why ``raw`` is no SoccerNet pipeline config, or None if it is one."""
     if not isinstance(raw, Mapping):
-        return f"bfcv-research {command}: {path.stem} is not a YAML mapping"
+        return f"research_cli {command}: {path.stem} is not a YAML mapping"
     missing = [k for k in PIPELINE_SECTIONS if k not in raw]
     if not missing:
         return None
     return (
-        f"bfcv-research {command}: {path.stem} is of no known kind (top-level keys "
+        f"research_cli {command}: {path.stem} is of no known kind (top-level keys "
         f"{sorted(raw)}); a SoccerNet pipeline config also needs {missing}"
     )
 
@@ -483,7 +484,7 @@ def _teams(config: str) -> int:
         return 1
     raw = yaml.safe_load(path.read_text())
     if not isinstance(raw, Mapping) or "team_review" not in raw:
-        print(f"bfcv-research teams: {config} is not a team_review config", file=sys.stderr)
+        print(f"research_cli teams: {config} is not a team_review config", file=sys.stderr)
         return 1
     return pilot_runs.check_teams(TeamReviewConfig.from_dict(path.stem, raw), WORKSPACE)
 
@@ -562,7 +563,7 @@ def _run(config: str) -> int:
     with open(path) as f:
         raw = yaml.safe_load(f)
     if not isinstance(raw, Mapping):
-        print(f"bfcv-research run: {config} is not a YAML mapping", file=sys.stderr)
+        print(f"research_cli run: {config} is not a YAML mapping", file=sys.stderr)
         return 1
     if "soccertrack_labels" in raw:
         return _run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict(path.stem, raw))
@@ -4810,7 +4811,7 @@ def _panorama_detectors(
     pipeline = load_config(WORKSPACE / pipeline_config)
     backend = pipeline.detector
     if backend is None:
-        print(f"bfcv-research run: {pipeline_config} has no detector section", file=sys.stderr)
+        print(f"research_cli run: {pipeline_config} has no detector section", file=sys.stderr)
         return None
     cfg = PlayerDetectorConfig(
         weights=backend.weights,
@@ -4823,7 +4824,7 @@ def _panorama_detectors(
     try:
         weights = resolve_rfdetr_weights(backend.weights, rfdetr_weights_root(WORKSPACE / ".env"))
     except (RuntimeError, FileNotFoundError, ValueError) as e:
-        print(f"bfcv-research run: {e}", file=sys.stderr)
+        print(f"research_cli run: {e}", file=sys.stderr)
         return None
     if pipeline.num_threads is not None:
         set_num_threads(pipeline.num_threads)
@@ -7348,7 +7349,7 @@ def _eval(config: str) -> int:
     with open(path) as f:
         raw = yaml.safe_load(f)
     if not isinstance(raw, Mapping):
-        print(f"bfcv-research eval: {config} is not a YAML mapping", file=sys.stderr)
+        print(f"research_cli eval: {config} is not a YAML mapping", file=sys.stderr)
         return 1
     if "ball_box_cache" in raw or "detection_cache" in raw:
         print(f"bfcv eval: {config} writes a box cache and has nothing to score", file=sys.stderr)
@@ -7432,7 +7433,7 @@ def _eval(config: str) -> int:
         return _eval_dataset(path.stem, raw)
     if "eval" not in raw or "outputs" not in raw:
         print(
-            f"bfcv-research eval: {config} is of no known kind; a SoccerNet eval needs "
+            f"research_cli eval: {config} is of no known kind; a SoccerNet eval needs "
             "its eval and outputs sections",
             file=sys.stderr,
         )

@@ -11,10 +11,11 @@ workspace root, and ``.env`` is read from it.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from collections.abc import Mapping
-from importlib import metadata
+from importlib import metadata, resources
 from pathlib import Path
 
 from bfcv.eval.results import Revision
@@ -22,6 +23,8 @@ from bfcv.eval.results import Revision
 WORKSPACE_ENV = "BFCV_WORKSPACE"
 CONFIG_DIR_ENV = "BFCV_CONFIG_DIR"
 CONFIG_SUFFIXES = (".yaml", ".yml")
+# Written into the wheel by tools/build_wheel.py: the commit it was built from.
+BUILD_INFO = "build_info.json"
 
 
 def workspace_root(environ: Mapping[str, str] | None = None) -> Path:
@@ -55,9 +58,24 @@ def config_path(config: str, root: Path, environ: Mapping[str, str] | None = Non
     return config_dir(root, environ) / f"{config}.yaml"
 
 
+def build_revision() -> Revision | None:
+    """The commit a wheel was built from (``bfcv/build_info.json``, which
+    ``tools/build_wheel.py`` adds to the wheel); None in a checkout or a plain ``uv build``."""
+    try:
+        text = resources.files("bfcv").joinpath(BUILD_INFO).read_text(encoding="utf8")
+    except OSError:
+        return None
+    info = json.loads(text)
+    return Revision(commit=str(info["commit"]), dirty=bool(info["dirty"]))
+
+
 def code_revision() -> Revision:
-    """The code a run ran on: the git ``HEAD`` of the checkout the package is imported
-    from, else (an installed wheel) ``bfcv <version>``."""
+    """The code a run ran on: the commit a built wheel records (first, so a venv inside
+    some other git checkout cannot lend its ``HEAD``), else the git ``HEAD`` of the checkout
+    the package is imported from, else ``bfcv <version>``."""
+    built = build_revision()
+    if built is not None:
+        return built
     here = Path(__file__).resolve().parent
 
     def git(*args: str) -> str:

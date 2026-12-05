@@ -141,7 +141,7 @@ Dependency groups are not part of a wheel's metadata, so the detector (`rfdetr` 
 installed from the lock, then the wheel, neither resolving anything:
 
 ```bash
-uv build --wheel --out-dir dist
+uv run python tools/build_wheel.py --out-dir dist   # the wheel, with its commit
 uv export --frozen --no-dev --group rfdetr --no-emit-project --format requirements.txt -o req.txt
 uv venv /path/to/venv --python 3.11
 uv pip install --python /path/to/venv/bin/python --no-deps --require-hashes -r req.txt
@@ -156,8 +156,12 @@ pinned by sha256) and the analyst's checks under `data/clicks/`.
 weights and footage (local only): it runs `st2_review_118578_corners` (RF-DETR), `bfcv
 lines` and `pilot_118578_corners` in an empty workspace and compares the pre-labels and the
 report's `set_pieces.csv` with the checkout's outputs. Implemented; last passed 2026-12-05
-(identical outputs, review 361 s on M5 Pro/MPS). A wheel install records `bfcv <version>`
-as the commit in `run.json`, not the git commit.
+(identical outputs, review 361 s on M5 Pro/MPS).
+
+`tools/build_wheel.py` adds `bfcv/build_info.json` (commit, dirty) to the wheel, so a run
+from the installed wheel records the commit it was built from in `run.json`, as a checkout
+does. It refuses a dirty checkout unless `--allow-dirty`. A plain `uv build` wheel has no
+build info and records `bfcv <version>`.
 
 ## Checks
 

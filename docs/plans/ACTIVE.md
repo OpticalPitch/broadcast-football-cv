@@ -1,6 +1,6 @@
 # OpticalPitch: active plan
 
-Last updated: 2026-12-04. Audit baseline: `d1ce5cd`. Last reviewed main: `e217c72`.
+Last updated: 2026-12-05. Audit baseline: `d1ce5cd`. Last reviewed main: `8a02401`.
 
 Reference: `audits/opticalpitch-bfcv-audit-2026-12-02.md` holds the findings (W1 to W10, C1 to C3, H1 to H3), target architecture, phases and sources. It describes `d1ce5cd`, not current code. Read only the sections a task needs. Where it conflicts with this file or current HEAD, current HEAD wins, then this file.
 
@@ -37,8 +37,8 @@ Order (each step after the previous one):
    - The box line is the largest settled cause, so step 4 comes next.
    - GSR was wrong for 5 of the 22 players, so it is not ground truth for single players in a crowd. Counts within 1 stay the yardstick.
 4. **Boundary uncertainty and harmonised definitions: done 2026-12-04** (below). The definition cannot be settled from GSR, and the within-1 counts the briefings claim do not depend on it.
-5. **Overlap cue in the check**, only if the adjudication shows wrong duplicate removals matter. So far it does not (step 3: 1 confirmed removal as `other`, at most 6 more possible, none by the report's filter); decide after the second look at the keeper cases. Candidate from step 2, after the adjudication: better team pre-labels and visibility in the crowd at the far goal (the larger lever for check time on hard frames).
-6. **Phase 1 scorecard** from fresh pipeline artifacts (section 3).
+5. **Overlap cue in the check: not built (owner, 2026-12-04).** The owner decided against a second look at the keeper cases, kept the `box_counts` definition as it is and did not ask for the overlap cue: step 3 gave no evidence of wrong duplicate removals by the report's filter. Candidate from step 2 for later: better team pre-labels and visibility in the crowd at the far goal (the larger lever for check time on hard frames).
+6. **Phase 1 scorecard: measured 2026-12-05 at `8a02401`** (below). By the rule the gate fails on box coverage against GSR (free kicks); the owner accepted W2 as it is (2026-12-05), and the owner's fresh corner check shows no loss in box counts.
 
 No detector retraining before step 3 is done.
 
@@ -62,6 +62,25 @@ Results, 2026-12-04. Real footage: the owner's checks with added players (`check
 - The 3 attacker overcounts "within 0.3 m of the front line" are the grid too. The front line is at 88.5 m, and the nearest GSR value is 88.2 m. The owner's verdict "our box is right" stands, and GSR cannot contradict it.
 - Within 1 is 23 of 24 for both roles under every definition. Only exact counts move: 14 to 17 of 24 for defenders.
 - Recommendation: keep the report's box as it is (closed, ending at the goal line), and add no tolerance to the product. The definition shifts exact counts by up to 3 of 24 defender frames, below what GSR can resolve. Keep the claims at ±1. Changing the `box_counts` default to a common definition is the owner's decision: it would move the baseline numbers above without making them more accurate.
+
+**Phase 1 scorecard (step 6, 2026-12-05).** Val 118578, real footage, everything scored with the eval code at `8a02401`. Baselines: tracklets `11b90272` (2026-12-01), the two reviews' pre-labels made at `da0e916` and `ca67697` (both before W2), marks `591338af`. The scorecard command (roadmap B0) was never built: S1 (recall against MOT boxes) and S6 (ball) have no config, so the gate covers what the configs score. Gate rule (audit Phase 1): no metric worse beyond noise (0.01 for rates and control, 0.1 m for distances), and S2 or S4 better.
+
+| Change, how isolated | Result |
+|---|---|
+| W4, `st2_marks_118578` (S3) | Unchanged, all 69 rows identical. W4 runs on the club review only |
+| W5 alone, old tracks scored at HEAD (S4) | Identical to the baseline in every row. `st2_tracklets_118578` passes no teams and no kit features, so only the Hungarian assignment is new, and it picks the greedy links. The team constraint and kit cost (pilot after-kick, `appearance_weight` 0.5) are not on the scorecard |
+| W3 alone, old pre-labels and checks, eval at `9bacd09` against HEAD (S8) | Box control, checked, grid median 0.050 to 0.043; worst change +0.004 (`pc_mae_box_left_p90`, pre-labels). GSR's reference control uses the same model, so this is agreement with a changed reference, not accuracy |
+| W2 and HEAD tracking, fresh detections, 20 free-kick windows (S4, coverage) | Boxes per frame 22.9 to 22.4. Linked ids per GSR player: pitch 1.79 to 1.58, box 3.58 to 3.12; switches per player in the box 6.56 to 5.73. **Coverage within 2 m of GSR worse: box 0.611 to 0.592 (linked), 0.626 to 0.601 (filled); pitch 0.570 to 0.565** |
+| W2, fresh pre-labels, no analyst involved (S5, S8) | Free kicks: image purity 0.949 to 0.956 (clear 0.954 to 0.967), box control grid p90 0.209 to 0.134. Corners: pitch purity 0.72 to 0.78; image goalkeeper recall 0.73 to 0.67, precision 0.89 to 0.80 |
+| W2, owner's checks carried to the fresh boxes (S5, S7) | Not measurable fairly. Labels carried by IoU (at least 0.5, one to one; a dropped team box passes its label to a surviving twin labelled `other`, 5 cases at corners). Corners: in-box counts move by 1 in 9 of 22 team-frames, both ways; defenders exact 12 to 8 of 22, within 1 22 to 20 (`checked_added`). Gains come from fresh boxes the owner never saw (one duplicates a player the owner added by hand); losses from boxes W2 dropped |
+
+- What W2 drops (29 boxes with a team label across both reviews, crops inspected): mostly the narrow seam-cut half box beside a full box on the same player, a correct removal. In the crowd at the goal some dropped boxes may carry a second, partly hidden player: in 6 of the 29 the owner had labelled the dropped box and the box it overlaps as different teams. The crops cannot settle it.
+- Verdict under the rule: S4 improves, but box coverage drops by 0.019 to 0.025, beyond 0.01, so **the Phase 1 gate is not met**. The coverage is against GSR within 2 m; the roadmap's reference decision (2026-12-01) wanted S2 against clicked marks, which has no config, and GSR's positions are on a 1.05 by 0.68 m grid. The coverage drop and the 6 opposite-team overlaps point the same way, so it should not be dismissed as reference error.
+- Part of the S4 gain is mechanical: a duplicate box made a second track on one player. That gain is real for the product (a duplicate is a double-counted player), but it does not show better tracking.
+- Owner decision (2026-12-05): **W2 stays as it is.** The owner then checked the 11 corner frames of `st2_review_118578_corners` again on the fresh pre-labels (one pass, no re-check). The fresh pre-labels replaced the old ones; the old ones are in `outputs/st2_review_118578_corners.pre-w2/` and the old check in `data/clicks/st2_review_118578_corners.pre-w2.json` (local). The next runs of `pilot_118578_corners` and of the Tsukuba B and C1 briefings read the new check.
+- New check against the old one (old: check and re-check, old boxes; new: one check, fresh boxes; the analyst knew the frames, so the time is not comparable). With added players (`checked_added`), 22 team-frames: within 1 21 to 21, exact 13 to 16; defenders within 1 22 to 22, exact 12 to 12; attackers within 1 20 to 20, exact 14 to 20. Pitch purity 0.862 to 0.857, box control grid p90 0.052 to 0.060 (both within 0.01). Labels alone (`checked`, image-matched): purity 0.866 to 0.837, clear 1.000 to 0.989, goalkeeper recall 1.00 to 0.92 (2nd/56737: GSR's keeper has a box labelled A, in a crowd where the box's foot is near players of both teams). Players added: 8. Hands-on 1,120 s, 2.22 actions per net change (old check without the re-check: 1,191 s, 4.67).
+- Reading: the 6 possible hidden players W2 drops at corners do not show in the checked box counts; the analyst adds missed players in the check. The label-only purity drop compares two separate checks of unequal effort (old 1,872 s with the re-check), not the pipeline. The free-kick coverage drop (0.02 against GSR within 2 m) stands as measured; nobody has checked whether it reaches the report.
+- Local artifacts (not committed): `outputs/eval/st2_tracklets_118578__8a024019cd1d.parquet` (fresh tracks; the W5-only scoring at the same commit was overwritten, it matched the baseline exactly), `outputs/eval/st2_review_118578{,_corners}__8a024019cd1d.parquet` and `st2_marks_118578__8a024019cd1d.parquet` (old pre-labels at HEAD), fresh pre-labels in `outputs/phase1_fresh/`, old tracklet run in `outputs/st2_tracklets_118578.pre-w2-20261201/`. The fresh tracklet run took 2,140 s and 1,338 s per half on MPS, with the review pre-labels running alongside for part of it (not a timing measurement).
 
 **In parallel (owner-led, not waiting for the steps above):** the analyst conversation (section 4) and the broadcast feasibility experiment (section 4).
 
@@ -139,7 +158,7 @@ The steps below are the recipe for adding a match to a briefing; the evidence ru
 | Line segmenter backbone licence | Verify |
 | H3 native libraries | Open until verified: the macOS OpenCV and PyAV wheels bundle GPL x264/x265 (owner decision pending). Track for the actual distribution artifact |
 | Phase 0 gate | Partial: no AGPL package in the product install (CI checks). Open: GPL codecs (H3), SBOM, licence allowlist, real-detector CI (RF-DETR tests skip without weights) |
-| Phase 1 gate | Not measured. `st2_review_118578` evaluations at `da0e916` and `9bacd09` (after PR 187) are identical in all 73 rows because the pre-labels were never regenerated. Needs fresh pipeline artifacts (section 1, step 6) |
+| Phase 1 gate | Measured 2026-12-05 (section 1, step 6). S4 improves (box ids per player 3.58 to 3.12); box coverage within 2 m of GSR drops 0.019 to 0.025 after W2, so the rule fails; the owner accepted W2. Owner's fresh corner check: box counts with added players equal or better (exact 13 to 16 of 22). S1, S2 (against marks) and S6 have no config |
 | Release | Clean-install smoke test with real weights and cleared footage. Permitted footage uses for analysis, demos, delivery and training |
 
 Keep unverified findings open. Distinguish implementation evidence from club validation.

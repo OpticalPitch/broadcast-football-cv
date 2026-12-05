@@ -135,6 +135,30 @@ Nothing is resolved relative to the source tree:
   unset. A path to a `.yaml` file also works: `bfcv run path/to/config.yaml`.
 - `VIDEO_LOCAL_DIR`, `RFDETR_WEIGHTS_DIR`: match videos and pinned weights (`.env`).
 
+## Installing from the wheel (self-operation)
+
+Dependency groups are not part of a wheel's metadata, so the detector (`rfdetr` group) is
+installed from the lock, then the wheel, neither resolving anything:
+
+```bash
+uv build --wheel --out-dir dist
+uv export --frozen --no-dev --group rfdetr --no-emit-project --format requirements.txt -o req.txt
+uv venv /path/to/venv --python 3.11
+uv pip install --python /path/to/venv/bin/python --no-deps --require-hashes -r req.txt
+uv pip install --python /path/to/venv/bin/python --no-deps dist/bfcv-*.whl
+```
+
+A workspace needs `configs/`, `.env` (absolute `VIDEO_LOCAL_DIR` and `RFDETR_WEIGHTS_DIR`),
+`weights/teams/` (the reviews' goalkeeper feature model, a workspace path in its config,
+pinned by sha256) and the analyst's checks under `data/clicks/`.
+
+`uv run python tools/smoke_install.py` does all of this in a temp directory with real
+weights and footage (local only): it runs `st2_review_118578_corners` (RF-DETR), `bfcv
+lines` and `pilot_118578_corners` in an empty workspace and compares the pre-labels and the
+report's `set_pieces.csv` with the checkout's outputs. Implemented; last passed 2026-12-05
+(identical outputs, review 361 s on M5 Pro/MPS). A wheel install records `bfcv <version>`
+as the commit in `run.json`, not the git commit.
+
 ## Checks
 
 ```bash

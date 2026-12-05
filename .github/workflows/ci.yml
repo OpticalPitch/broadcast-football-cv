@@ -65,3 +65,30 @@ jobs:
 
       - name: Test (all)
         run: uv run pytest -m "not golden"
+
+  # The product install exactly (core, `rfdetr`, `embedding`; Linux, so CUDA torch) against
+  # tools/licence_policy.toml, and its SBOM with licences as an artifact (Phase 0 gate,
+  # docs/licensing.md). Native libraries inside wheels are not covered.
+  licences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          python-version: "3.11"
+          enable-cache: true
+
+      - name: Install (product groups only)
+        run: uv sync --locked --group rfdetr --group embedding
+
+      - name: Licence check
+        run: uv run --no-sync python tools/licences.py check
+
+      - name: SBOM
+        run: uv run --no-sync python tools/licences.py sbom sbom.cdx.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: sbom.cdx.json

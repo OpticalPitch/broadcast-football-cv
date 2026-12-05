@@ -3,7 +3,7 @@ code). Local only: it needs the RF-DETR weights and the videos named in `.env`.
 
     uv run python tools/smoke_install.py [--keep] [--base DIR]
 
-1. Builds the wheel from the checkout.
+1. Builds the wheel from the checkout with its commit (`tools/build_wheel.py`).
 2. Creates a fresh venv outside the repo and installs, without resolving anything, the
    locked core and `rfdetr` requirements (`uv export --frozen`, hashes checked), then the
    wheel. Dependency groups are not part of the wheel's metadata, so this is how a
@@ -14,7 +14,8 @@ code). Local only: it needs the RF-DETR weights and the videos named in `.env`.
    check of the review),
    runs `bfcv run st2_review_118578_corners` (RF-DETR on real footage), `bfcv lines` and
    `bfcv run pilot_118578_corners`.
-5. Compares the pre-labels and the report's `set_pieces.csv` with the checkout's outputs.
+5. Compares the pre-labels and the report's `set_pieces.csv` with the checkout's outputs,
+   and checks that the report's `run.json` records the checkout's commit.
 
 Writes `SMOKE.md` in the base directory and exits 1 if a step or a comparison fails.
 """
@@ -84,11 +85,11 @@ def main(argv: list[str] | None = None) -> int:
     failures: list[str] = []
     uv = shutil.which("uv") or "uv"
 
-    rev = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
+    rev = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
                          capture_output=True, text=True).stdout.strip()  # fmt: skip
     dirty = bool(subprocess.run(["git", "-C", str(REPO), "status", "--porcelain"],
                                 capture_output=True, text=True).stdout.strip())  # fmt: skip
-    log.append(f"Checkout `{rev}`{' (dirty)' if dirty else ''}; base `{base}`")
+    log.append(f"Checkout `{rev[:12]}`{' (dirty)' if dirty else ''}; base `{base}`")
     log.append("")
     log.append("## Steps")
 
@@ -101,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         return done
 
     # 1-2: wheel, locked requirements, fresh venv
-    if step("build wheel", [uv, "build", "--wheel", "--out-dir", str(dist), "--quiet", str(REPO)]):
+    build = [sys.executable, str(REPO / "tools" / "build_wheel.py"), "--out-dir", str(dist)]
+    if step("build wheel (with build info)", [*build, "--allow-dirty"]):
         (wheel,) = dist.glob("bfcv-*.whl")
         req = base / "requirements.txt"
         step("export locked requirements",
@@ -167,6 +169,9 @@ def main(argv: list[str] | None = None) -> int:
                        f"print check `{run.get('print_check')}`")  # fmt: skip
             if run.get("print_check") != "ok":
                 failures.append("print check")
+            if run.get("commit") != rev or run.get("dirty") != dirty:
+                failures.append("run provenance")
+                log.append(f"- provenance: expected commit `{rev}`, dirty {dirty}")
 
     log.append("\n## Result")
     log.append("ok" if not failures else f"FAILED: {', '.join(failures)}")

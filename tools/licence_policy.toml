@@ -1,0 +1,51 @@
+# Licence policy of the product install: the core dependencies and the groups `rfdetr`
+# and `embedding` (tools/licences.py, docs/licensing.md). Owner decisions 2026-12-05.
+# Run: uv run python tools/licences.py check
+
+# SPDX identifiers a product package may carry. An `A AND B` expression needs every term
+# here, an `A OR B` expression one of them.
+allowed = [
+    "MIT",
+    "MIT-CMU",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "PSF-2.0",
+    "CNRI-Python",
+    # Matplotlib's own PSF-style licence (permissive); no SPDX identifier.
+    "LicenseRef-Matplotlib",
+    # Weak copyleft per file (certifi, tqdm): allowed for packages used unmodified. A
+    # change to an MPL file that we distribute must be published (owner 2026-12-05).
+    "MPL-2.0",
+]
+
+# Packages whose metadata names no SPDX licence. Each was read from the licence file the
+# installed package ships; `version` is the version that was read. Another version fails
+# the check until it is read again.
+[override]
+cycler = { licence = "BSD-3-Clause", version = "0.12.1", source = "LICENSE" }
+jinja2 = { licence = "BSD-3-Clause", version = "3.1.6", source = "LICENSE.txt" }
+kiwisolver = { licence = "BSD-3-Clause", version = "1.5.0", source = "LICENSE (Modified BSD)" }
+markdown-it-py = { licence = "MIT", version = "4.2.0", source = "LICENSE, LICENSE.markdown-it" }
+matplotlib = { licence = "LicenseRef-Matplotlib", version = "3.10.9", source = "LICENSE" }
+mdurl = { licence = "MIT", version = "0.1.2", source = "LICENSE" }
+mpmath = { licence = "BSD-3-Clause", version = "1.3.0", source = "LICENSE" }
+numba = { licence = "BSD-2-Clause", version = "0.67.0", source = "LICENSE; vendored code in LICENSES.third-party" }
+numpy = { licence = "BSD-3-Clause", version = "2.1.1", source = "LICENSE.txt; bundled native libraries listed there (docs/licensing.md)" }
+opencv-python = { licence = "MIT AND Apache-2.0", version = "4.13.0.92", source = "LICENSE.txt (packaging), LICENSE-3RD-PARTY.txt (OpenCV); bundled FFmpeg (docs/licensing.md)" }
+python-dateutil = { licence = "Apache-2.0 AND BSD-3-Clause", version = "2.9.0.post0", source = "LICENSE (BSD applies to all code)" }
+safetensors = { licence = "Apache-2.0", version = "0.8.0", source = "LICENSE" }
+scipy = { licence = "BSD-3-Clause", version = "1.17.1", source = "LICENSE.txt; bundled native libraries listed there (docs/licensing.md)" }
+sympy = { licence = "BSD-3-Clause", version = "1.14.0", source = "LICENSE" }
+tokenizers = { licence = "Apache-2.0", version = "0.23.2", source = "classifier and PyPI; no licence file in the wheel" }
+torchvision = { licence = "BSD-3-Clause", version = "0.27.0", source = "LICENSE" }
+umap-learn = { licence = "BSD-3-Clause", version = "0.5.12", source = "LICENSE.txt" }
+
+# Allowed although their licence is not on the list, for self-operation only: OpticalPitch
+# runs bfcv; never distribute these (owner 2026-12-05, docs/licensing.md). Patterns match
+# package names (fnmatch).
+[exception]
+"nvidia-*" = "NVIDIA CUDA runtime, proprietary; installed by torch on Linux only"
+cuda-toolkit = "NVIDIA CUDA toolkit metapackage, no licence metadata; installed by torch on Linux only"

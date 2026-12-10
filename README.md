@@ -1,89 +1,225 @@
 # bfcv
 
-Football set-piece analysis from match video: tactical top views, space control and clips
-per set piece. The previous README is archived at `docs/archive/README.md`.
+Set-piece analysis from football match video. For every corner and free kick, `bfcv`
+finds the players, places them on the pitch, and writes a report: a top view at the kick,
+the box numbers (attackers against defenders, marking, the defensive line), the space each
+side reaches first after the kick, and the video clip. A briefing then sums up one
+opponent's corners over up to three matches.
 
-## Two command lines
+OpticalPitch runs `bfcv` itself. Clubs receive the outputs (HTML pages, PDFs, CSV files,
+clips), not the software (`docs/licensing.md`). The previous README is archived at
+`docs/archive/README.md`.
 
-| Command | What it runs | Install |
+## Status at a glance
+
+| | What |
+|---|---|
+| **Implemented** | Team review with the analyst's timed check, pilot report (HTML, PDF, CSV, clips), opponent corner briefing, painted-line calibration check, evaluation against SoccerTrack v2 ground truth, demo page with clip and animated top view, installable wheel with a clean-install smoke test |
+| **Experimental** | Box control numbers (a model estimate, not validated against outcomes); thresholds chosen on one match; automatic kick-frame detection (implemented, on in no config); embedding team assignment (`--group embedding`, on in no product run) |
+| **Planned** | Broadcast footage (feasibility experiment waiting for footage with rights); analyst validation of the briefing; report generation on Linux (clip encoding open, see below) |
+
+The current plan is `docs/plans/ACTIVE.md`.
+
+## Quick start
+
+Requires Python 3.11 and [uv](https://docs.astral.sh/uv/). On macOS, Google Chrome is used
+for the PDFs and the print check (both are skipped without it).
+
+```bash
+uv sync --group rfdetr        # the product with the RF-DETR detector
+```
+
+Create `.env` in the workspace with two absolute paths:
+
+```bash
+VIDEO_LOCAL_DIR=/path/to/videos          # match videos, e.g. soccertrack_v2/118578/...
+RFDETR_WEIGHTS_DIR=/path/to/weights      # pinned detector weights, checked by SHA-256
+```
+
+Weights are never downloaded at run time. A config names each weight file with its SHA-256
+and the run fails if the file is missing or different.
+
+## Analysing a match
+
+One match goes through four steps. The example uses the corners of SoccerTrack v2 match
+118578; each config's header comment lists its own commands.
+
+```bash
+# 1. Pre-labels: detect players at every kick and guess their teams (RF-DETR, minutes)
+uv run --group rfdetr bfcv run st2_review_118578_corners
+
+# 2. The analyst's check: a window per set piece to confirm or correct the teams, timed.
+#    Shift+click on a player's feet adds a player the detector missed.
+uv run bfcv teams st2_review_118578_corners
+uv run bfcv teams st2_review_118578_corners --recheck corner   # reopen confirmed frames
+
+# 3. Optional check of the calibration against the painted lines (flags, never refuses)
+uv run bfcv lines st2_review_118578_corners
+
+# 4. The report, from the checked teams
+uv run --group rfdetr bfcv run pilot_118578_corners
+```
+
+If a review config sets `kick_frames`, the first `bfcv teams` call locks the kick frames
+before step 1.
+
+Then, for an opponent across matches:
+
+```bash
+uv run bfcv run data/briefings/<opponent>.yaml   # reads finished reports only, no video
+```
+
+### Commands
+
+| Command | Takes | Does |
 |---|---|---|
-| `bfcv` | The product: `run` / `eval` of `team_review` and `pilot_report` configs, `run` of a `corner_briefing` config, `teams` (the analyst's check), `lines` (a review's calibration against the painted lines), `render` | `uv sync --group rfdetr` (`--group embedding`: embedding team assignment, experimental, on no product run yet) |
-| `python -m bfcv.research_cli` | Everything else: the SoccerNet thesis pipeline, detector rounds, touch, lines, SoccerTrack development runs. From the source tree only: the wheel ships the product (`tests/test_wheel.py`) | `uv sync --group research --group rfdetr` |
+| `bfcv run` | `team_review`, `pilot_report`, `corner_briefing` | Pre-labels, the report, or the briefing |
+| `bfcv teams` | `team_review` | Locks kick frames, then opens the analyst's check |
+| `bfcv lines` | `team_review` | Measures the calibration against the painted lines, per half |
+| `bfcv eval` | `team_review` | Scores a review against SoccerTrack v2 ground truth |
+| `bfcv render` | `pilot_report`, `panorama_demo` | Redraws a report or demo page from its saved document, without video or models |
 
-The product's dependencies are permissive only (MIT, BSD, Apache 2.0). The `research`
-group holds Ultralytics (AGPL-3.0) and the other research-only packages; no product module
-imports them, and `tests/test_import_firewall.py` checks it. `uv sync --group train` adds
-the RF-DETR training extra for fine-tuning.
+A config is a name (`configs/<name>.yaml`, or `$BFCV_CONFIG_DIR/<name>.yaml`) or a path
+to a `.yaml` file. A config of a kind the command does not take is an error.
 
-## Code layout (product)
+## What you get
 
-- `bfcv.cli`: arguments and config parsing only.
-- `bfcv.pilot_runs`: the commands; they print, turn `PilotError` into exit code 1, and
-  drive the analyst's windows.
-- `bfcv.pilot`: the pipeline as library functions that return data (`prelabels`,
-  `evaluation`, `after_kick`, `report`, `briefing`, `camera`, `models`), unit-tested
-  without video.
-- `bfcv.pilot_report`, `bfcv.pitch_control`, `bfcv.team_review`, `bfcv.render`: the
-  analysis and drawing they call.
+| Output | Where | Contents |
+|---|---|---|
+| Report | `outputs/<report>/report.html` | Dark screen page: per set piece the kick frame, top view, box numbers, box control curve, clip |
+| Print report | `report.pdf`, `report_print.html` | The same, light, A4 |
+| Table | `set_pieces.csv` | One row per set piece: time, team, box counts, box control, `calibration_line_m` |
+| Clips | `clips/*.mp4` | H.264 video around each kick |
+| Provenance | `run.json` | Config, commit (and whether the tree was dirty), sides per half, print check |
+| Briefing | `outputs/<briefing>/briefing.html`, `corners.csv` | A4 landscape pages on one opponent's corners |
 
-## Status of the space-control and calibration models
+Pages link clips by relative path: copy or send the whole output folder. Open a page
+directly from disk in a browser (`open outputs/<name>/report.html`). Previews that do not
+run JavaScript, such as Finder's Quick Look or an editor's HTML preview, show still frames
+only.
 
-- Implemented, on in every product config: the integrated space-control model
-  (`pitch_control.model: integrated`, after Spearman 2018) with player velocities after the
-  kick and a corner's ball flight from its flag. A side with no player is an error, never
-  an even 0.5. The thesis model (`logistic`) stays the default for research configs.
-- Implemented, on for the club review (`pilot_review_118578_club`): the prior-held marks
-  refit, the held-out mark check that refuses a fit, and the per-set-piece drift check.
-- Implemented, on in every product review config: the painted-line check
-  (`calibration.line_check`, `bfcv.line_check`). Per half it measures how far, in pitch
-  metres, the visible touchlines, goal lines, halfway line and box lines sit from where the
-  calibration puts them, over the half's kick frames. `bfcv run` writes `line_check.json`
-  and logs a half over `max_m`; `bfcv lines <review>` checks a finished run's saved kick
-  frames (exit code 1 when a half is flagged); the report adds `calibration_line_m` to
-  `set_pieces.csv`. It flags and never refuses. On the saved kick frames (2026-12-03) the
-  worst line per half was 0.5 to 1.8 m on 118577, 118578, 128057, 132877 and the club
-  marks, and 8.7 m (1st) and 8.8 m (2nd) on 132831, whose released keypoints sit off its
-  far touchline. `max_m: 3.0` is set between those two groups by eye, on six matches of
-  one dataset plus the club marks; it is not tuned. Known limits: a faint far touchline on sunlit, textured grass can be
-  mistaken for grass texture (118577's 1.8 m is partly that); a parallel marking within
-  the search window, nearer than the real line, would hide an error.
-- Experimental: the chosen thresholds (prior sigmas, `check`, `drift.max_m`, velocity
-  `min_speed_mps`) come from one match (val 118578) and are not tuned. `bfcv eval` cannot
-  score the club calibration (no GSR for that footage); the integrated model is scored
-  only for agreement with GSR positions under the same model, not against an outcome.
+## The demo page (SoccerTrack v2)
 
-## Runtime settings
+`outputs/st2_demo/index.html` shows the set pieces near the box of match 132877, 1st half:
+per set piece the real clip and the animated top view with box control, in sync.
 
-The `runtime` block of a `team_review` config changes how fast a run goes, never what it
-produces. The report reads it from the review config it names.
+- Click the clip, the top view or **Play** to play and pause. The slider scrubs.
+- **0.25x / 0.5x / 1x** set the speed of clip and top view together. 1x is real time
+  (25 fps).
+- Positions and teams are the dataset's annotations (GSR), not our detection. It is a
+  demonstration, not a measurement, and `bfcv eval` refuses it.
+- The real video may go to clubs with this page. It must not go on the website or in
+  public posts (owner, 2026-12-01; players' consent scope unverified).
 
-- Implemented, the default: `video_reader: seek`. The pre-labels, the after-kick boxes and
-  the clips seek to the frames they need. Before seeking, the reader checks the MP4 index:
-  constant frame rate, one media edit, and the same frame count and rate that OpenCV
-  reports. After every seek it checks the decoder's position. Any doubt sends the rest of
-  the call to the sequential reader. On club match 118578 (M5 Pro, MPS), a cold run of
-  the pre-labels plus the report fell from a median of 1,873 s to 1,389 s, with identical
-  outputs. RF-DETR now takes most of what is left.
-- Rollback: `runtime: {video_reader: sequential}` decodes every frame from the start, as
-  before.
-- Experimental, off: `tile_batch` (default 1) sends a frame's tiles through RF-DETR as one
-  batch. On MPS it is bit-identical and no faster. A value other than 1 is part of the
-  after-kick cache key.
-- The after-kick cache (`after_kick_v3`) is now keyed by the video's content fingerprint
-  (name, size, hash of its first and last MiB), not by its name alone. Caches written
-  before this change are rebuilt once on the next report.
-- `tools/bench_pilot.py` and `tools/bench_alternate.sh` time cold runs and check parity
-  between two runs. They are benchmark tools, not part of the product.
+```bash
+uv run bfcv render st2_demo                          # redraw the page from demo_doc.json
+uv run python -m bfcv.research_cli run st2_demo      # full rebuild from the video (research CLI)
+```
 
-## Opponent corner briefing
+## Data, licences and validation
 
-Implemented: `bfcv run <briefing>.yaml` writes `briefing.html` (A4 landscape pages, light,
-printable) and `corners.csv` under the config's `out_dir`. The briefing covers one
-opponent's attacking corners over one to three matches. It reads only completed pilot
-reports (`bfcv run` of each match's `pilot_report` config). It reads no video and runs no
-model. Clips are linked relative to the briefing's folder, so keep `outputs/` together.
+**Data sources.** SoccerTrack v2 (Scott et al., CC BY 4.0) for development and
+evaluation: panorama video, ground-truth positions (GSR) and event files. Rights-cleared
+club footage for the club pilot (`pilot_review_118578_club`). No SoccerNet data, frames or
+SoccerNet-trained weights in any product config.
 
-The analyst supplies a small config. Keep it under `data/` with the other analyst inputs,
+**Models.** RF-DETR N/S/M/L (Apache 2.0) for detection. Product dependencies are MIT, BSD
+or Apache 2.0 only; CI checks this (job `licences`, `tools/licences.py`,
+`docs/licensing.md`). Ultralytics (AGPL-3.0) is in the `research` group and no product
+module imports it (`tests/test_import_firewall.py`).
+
+**Validation.** `bfcv eval` scores a review against GSR: team purity, box counts per
+corner (with and without players the analyst added) and box control. Validation match: 118578. Reports and briefings label box control
+as a model estimate. It is compared with GSR positions under the same model, never against
+an outcome (goal, shot, first contact).
+
+**Leakage risks.**
+- The thresholds (prior sigmas, drift and line-check limits, velocity cut-off) were set on
+  118578, the same match the scorecard reads. Numbers on 118578 are therefore optimistic.
+- 128057 is the held-out test match. Use it once, for a final measurement; do not tune on
+  it.
+- `max_m: 3.0` for the line check was set by eye between the good matches (at most
+  1.8 m) and 132831 (8.7 m), on six matches of one dataset plus the club marks. It is not
+  tuned.
+- GSR positions sit on a 1.05 by 0.68 m grid, and GSR counts players behind the goal line
+  in the box while the report does not. Box counts within about 1 m of a line differ for
+  that reason alone.
+
+## Workspace and paths
+
+Nothing is resolved relative to the source tree.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `BFCV_WORKSPACE` | Root for relative config paths (`data/...`, `outputs/...`) and `.env` | Current directory |
+| `BFCV_CONFIG_DIR` | Where `bfcv run <name>` finds `<name>.yaml` | `<workspace>/configs` |
+| `VIDEO_LOCAL_DIR` | Match videos (in `.env`) | none |
+| `RFDETR_WEIGHTS_DIR` | Pinned detector weights (in `.env`) | none |
+
+A workspace also needs `weights/teams/` (the goalkeeper feature model a review config
+names, pinned by SHA-256) and the analyst's checks under `data/clicks/`. Analyst inputs
+(`data/`) and outputs (`outputs/`) stay out of git.
+
+## Installing from the wheel
+
+For running `bfcv` outside the checkout. Dependency groups are not part of a wheel's
+metadata, so the detector is installed from the lock first, then the wheel, neither
+resolving anything:
+
+```bash
+uv run python tools/build_wheel.py --out-dir dist   # the wheel, with its commit
+uv export --frozen --no-dev --group rfdetr --no-emit-project --format requirements.txt -o req.txt
+uv venv /path/to/venv --python 3.11
+uv pip install --python /path/to/venv/bin/python --no-deps --require-hashes -r req.txt
+uv pip install --python /path/to/venv/bin/python --no-deps dist/bfcv-*.whl
+```
+
+`tools/build_wheel.py` writes the commit into the wheel, so `run.json` records it as a
+checkout does. It refuses a dirty checkout unless `--allow-dirty`. A plain `uv build`
+wheel records only `bfcv <version>`.
+
+`uv run python tools/smoke_install.py` does all of the above in a temporary directory with
+real weights and footage (local only), runs a review, `bfcv lines` and a report in an
+empty workspace, and compares the outputs with the checkout's. Last passed 2026-12-05,
+outputs identical (review 361 s on M5 Pro/MPS).
+
+## Model and runtime details
+
+**Space control.** Implemented and on in every product config: the integrated model
+(`pitch_control.model: integrated`, after Spearman 2018) with player velocities after the
+kick and, for a corner, the ball's flight from its flag. A side with no player is an
+error, never an even 0.5. Research configs keep the thesis model (`logistic`).
+
+**Calibration checks.**
+- Implemented, on for the club review only: the refit from the analyst's marks, a
+  held-out mark check that refuses a bad fit, and a drift check per set piece.
+- Implemented, on in every product review: the painted-line check
+  (`calibration.line_check`). It measures in pitch metres how far the visible lines sit
+  from where the calibration puts them, per half, writes `line_check.json`, and flags a
+  half over `max_m`. On 2026-12-03 the worst line per half was 0.5 to 1.8 m on 118577,
+  118578, 128057, 132877 and the club marks, and 8.7 / 8.8 m on 132831 (its keypoints are off the far
+  touchline, so its far-side positions are unreliable).
+- Known limits: a faint far touchline on sunlit grass can be mistaken for texture; a
+  parallel marking nearer than the real line would hide an error.
+
+**Video reading.** The default `runtime: {video_reader: seek}` jumps to the frames it
+needs after checking the MP4 index (constant frame rate, one edit, frame count and rate
+as OpenCV reports them) and verifies the decoder's position after every seek. Any doubt
+falls back to sequential decoding. On club match 118578 (M5 Pro, MPS) a cold run fell
+from a median of 1,873 s to 1,389 s with identical outputs. `video_reader: sequential`
+is the rollback. `tile_batch` (default 1) is experimental and gave no speed-up on MPS.
+
+**Caching.** The after-kick cache is keyed by the video's content fingerprint (name,
+size, hashes of its first and last MiB), the frames, tiles, detector config with its
+SHA-256, and the kit model.
+
+**Known open issue.** Clips are written as H.264 (`avc1`) where OpenCV has the encoder.
+The Linux OpenCV wheel does not, so on a Linux server clips would fall back to `mp4v`,
+which most browsers do not play. Checked on macOS only.
+
+## Opponent corner briefing: config
+
+The briefing reads only finished pilot reports. Keep its config under `data/briefings/`,
 out of git:
 
 ```yaml
@@ -106,64 +242,52 @@ corner_briefing:
           exclude: "camera cut"       # why the setup is not usable
 ```
 
-Per match only `report` and `opponent` are required. The A/B labels come from each match's
-team check. They are not stable between matches, and they can swap between halves of
-one match (118578 labels the team defending the left goal `A` in both halves).
+- **Team labels.** A and B come from each match's team check. They are not stable
+  between matches and can swap between halves of one match, hence `opponent` per half.
+- **Coverage.** Every corner in the review counts, including those the report left out.
+  The count reads "recorded corners" until every match is `corners_complete`. A match
+  with no corner by either team is flagged.
+- **Side.** Left or right as the attacking team sees it: from the analyst, else from the
+  positions at the kick (an attacker within 3 m of a flag), else `unknown`.
+- **Usable setup.** No team counted with more than 11 players, and not excluded. Every
+  finding's denominator is the usable corners from that side. "Across matches" needs two
+  corners from the side in each of two matches.
+- **Experimental.** Box control is the model's estimate and is labelled so. Starting-shape
+  counts depend on detection and calibration near the goal (about 1 m).
 
-- Coverage: every corner in the review's run card counts (the analyst's kick list or the
-  dataset's events), including those the report left out. The count reads "recorded
-  corners" until every match is marked `corners_complete`. A match with no corner by either
-  team is flagged, since its kick list may hold free kicks only.
-- Side: left or right as the attacking team sees it. It comes from the analyst, else from
-  the positions at the kick (an attacking outfield player within 3 m of a flag of the
-  attacked goal line), else it is `unknown` and gets its own column.
-- Usable setup: in the report, no team counted with more than 11 players, and not
-  excluded. Every finding's denominator is the usable corners from that side. A tag seen
-  in one match reads "repeated in one match"; "across matches" needs two different
-  matches. A config that names the same match, report or review twice is refused.
-- Experimental: box control in the briefing is the model's estimate and is labelled as
-  such. Starting-shape counts depend on detection and calibration near the goal (about
-  1 m).
+## Research command line
 
-## Workspace
-
-Nothing is resolved relative to the source tree:
-
-- `BFCV_WORKSPACE`: the root that relative config paths (`data/...`, `outputs/...`) and
-  `.env` are resolved against; the current directory when unset.
-- `BFCV_CONFIG_DIR`: where `bfcv run <name>` finds `<name>.yaml`; `<workspace>/configs` when
-  unset. A path to a `.yaml` file also works: `bfcv run path/to/config.yaml`.
-- `VIDEO_LOCAL_DIR`, `RFDETR_WEIGHTS_DIR`: match videos and pinned weights (`.env`).
-
-## Installing from the wheel (self-operation)
-
-Dependency groups are not part of a wheel's metadata, so the detector (`rfdetr` group) is
-installed from the lock, then the wheel, neither resolving anything:
+`python -m bfcv.research_cli` runs everything outside the product: the SoccerNet thesis
+pipeline, detector rounds, touch and line models, SoccerTrack development runs and the full
+`st2_demo` build. It runs from the source tree only; the wheel ships the product modules
+alone (`tests/test_wheel.py`).
 
 ```bash
-uv run python tools/build_wheel.py --out-dir dist   # the wheel, with its commit
-uv export --frozen --no-dev --group rfdetr --no-emit-project --format requirements.txt -o req.txt
-uv venv /path/to/venv --python 3.11
-uv pip install --python /path/to/venv/bin/python --no-deps --require-hashes -r req.txt
-uv pip install --python /path/to/venv/bin/python --no-deps dist/bfcv-*.whl
+uv sync --group research --group rfdetr
+uv run python -m bfcv.research_cli run <config>
 ```
 
-A workspace needs `configs/`, `.env` (absolute `VIDEO_LOCAL_DIR` and `RFDETR_WEIGHTS_DIR`),
-`weights/teams/` (the reviews' goalkeeper feature model, a workspace path in its config,
-pinned by sha256) and the analyst's checks under `data/clicks/`.
+The Streamlit viewer (`uv run --group demo streamlit run src/bfcv/demo/app.py`) is
+research too. It shows SoccerNet frames and is served to `localhost` only.
 
-`uv run python tools/smoke_install.py` does all of this in a temp directory with real
-weights and footage (local only): it runs `st2_review_118578_corners` (RF-DETR), `bfcv
-lines` and `pilot_118578_corners` in an empty workspace and compares the pre-labels and the
-report's `set_pieces.csv` with the checkout's outputs. Implemented; last passed 2026-12-05
-(identical outputs, review 361 s on M5 Pro/MPS).
+`uv sync --group train` adds the RF-DETR training extra for fine-tuning.
 
-`tools/build_wheel.py` adds `bfcv/build_info.json` (commit, dirty) to the wheel, so a run
-from the installed wheel records the commit it was built from in `run.json`, as a checkout
-does. It refuses a dirty checkout unless `--allow-dirty`. A plain `uv build` wheel has no
-build info and records `bfcv <version>`.
+## Code layout (product)
 
-## Checks
+- `bfcv.cli`: argument and config parsing only.
+- `bfcv.pilot_runs`: the commands. They print, turn `PilotError` into exit code 1 and
+  drive the analyst's windows.
+- `bfcv.pilot`: the pipeline as library functions that return data (`prelabels`,
+  `evaluation`, `after_kick`, `report`, `briefing`, `camera`, `models`), unit-tested
+  without video.
+- `bfcv.pilot_report`, `bfcv.pitch_control`, `bfcv.team_review`, `bfcv.render`: the
+  analysis and drawing they call.
+
+Product modules never import research modules (`bfcv.detection`, `bfcv.touch`,
+`bfcv.lines`, `bfcv.pipeline`, `bfcv.calibration`); `tests/test_import_firewall.py`
+checks it.
+
+## Development
 
 ```bash
 uv run pytest -q -m "not slow"

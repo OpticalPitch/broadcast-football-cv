@@ -106,3 +106,20 @@ def test_the_page_stays_light() -> None:
         deep=(),
     )  # fmt: skip
     assert len(demo_html(big, DARK).encode()) < 10_000_000
+
+
+def test_the_clip_and_the_top_view_start_playback_on_click(doc) -> None:
+    html = demo_html(doc, DARK)
+    # A visible play symbol over each clip; the clip and the top view are click targets.
+    assert html.count('class="clip"') == 2 and html.count('class="overlay"') == 2
+    assert "sec.querySelector('.clip').addEventListener('click'" in html
+    assert "sec.querySelector('.view').addEventListener('click'" in html
+
+
+def test_the_speed_can_be_slowed_for_analysis(doc) -> None:
+    html = demo_html(doc, DARK)
+    for rate in ("0.25", "0.5", "1"):
+        assert html.count(f'data-rate="{rate}"') == 2
+    # 1x is the default; the video's rate and the fallback clock both follow the choice.
+    assert html.count('data-rate="1" aria-pressed="true"') == 2
+    assert "video.playbackRate = rate" in html and "* rate" in html

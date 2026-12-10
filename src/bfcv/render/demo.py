@@ -4,8 +4,10 @@ sync, with the box control curve and the box numbers (B8).
 One page, dark like the website, to send and to show live (owner 2026-12-01: the real
 video may go to clubs; not on the website or in public posts). The top view is SVG; a
 small inline script moves the players (one marker per GSR track, fixed index), the ball
-and the control bands with the video's clock. ``DemoDoc`` round-trips through JSON
-(``demo_doc.json``) so the page can be redrawn without the pipeline.
+and the control bands with the video's clock. A click on the clip or the top view plays
+and pauses, and the speed can be slowed to 0.5x or 0.25x for analysis. ``DemoDoc``
+round-trips through JSON (``demo_doc.json``) so the page can be redrawn without the
+pipeline.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from bfcv.render.topview import BoxScene, Marker, box_view_svg, view_depth
 from bfcv.soccertrack_demo import to_still
 
 CHART_WIDTH = 960
+SPEEDS = ("0.25", "0.5", "1")  # playback rates offered; 1 is the default
 e = html.escape
 
 
@@ -173,13 +176,32 @@ section.sp h2 { font-size: 40px; margin-top: 10px; }
 .media video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block;
   border-radius: 14px; background: #000;
   border: 1px solid var(--hairline); }
-.media .view { border: 1px solid var(--hairline); border-radius: 14px; padding: 14px 10px 6px; }
+.media .clip { position: relative; cursor: pointer; }
+.media .overlay { position: absolute; inset: 0; display: flex; align-items: center;
+  justify-content: center; pointer-events: none; transition: opacity 0.15s; }
+.media .overlay span { width: 72px; height: 72px; border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55); border: 2px solid rgba(242, 242, 242, 0.85);
+  display: flex; align-items: center; justify-content: center; }
+.media .overlay span::after { content: ""; margin-left: 6px; border-style: solid;
+  border-width: 14px 0 14px 22px; border-color: transparent transparent transparent #f2f2f2; }
+.media .clip:hover .overlay span { background: var(--accent); }
+section.sp.playing .overlay { opacity: 0; }
+.media .view { border: 1px solid var(--hairline); border-radius: 14px; padding: 14px 10px 6px;
+  cursor: pointer; }
 .media .view svg { width: 100%; height: auto; display: block; }
 .controls { display: flex; align-items: center; gap: 16px; margin-top: 16px; }
 .controls button { font-family: "Saira", sans-serif; font-size: 14px; letter-spacing: 0.08em;
   text-transform: uppercase; color: #f2f2f2; background: var(--accent); border: 0;
   border-radius: 999px; padding: 9px 22px; cursor: pointer; min-width: 104px; }
 .controls button:hover { background: #056b2f; }
+.controls .speed { display: flex; gap: 4px; }
+.controls .speed button { min-width: 0; padding: 7px 12px; font-size: 13px;
+  background: transparent; color: var(--muted); border: 1px solid var(--hairline);
+  text-transform: none; letter-spacing: 0.02em; }
+.controls .speed button:hover { background: transparent; color: var(--text);
+  border-color: var(--text); }
+.controls .speed button[aria-pressed=true] { color: var(--text); border-color: var(--accent);
+  background: rgba(6, 125, 55, 0.25); }
 .controls input[type=range] { flex: 1; -webkit-appearance: none; appearance: none;
   height: 2px; background: var(--hairline); border-radius: 2px; outline: none; }
 .controls input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px;
@@ -212,13 +234,13 @@ DEMO_JS = """
 document.querySelectorAll('section.sp').forEach(function (sec) {
   var d = JSON.parse(sec.querySelector('script.data').textContent);
   var video = sec.querySelector('video'), svg = sec.querySelector('svg.topview');
-  var range = sec.querySelector('input[type=range]'), btn = sec.querySelector('button');
+  var range = sec.querySelector('input[type=range]'), btn = sec.querySelector('button.play');
   var out = sec.querySelector('.time'), cursor = sec.querySelector('[data-cursor]');
   var bands = svg.querySelector('g.bands'), marks = svg.querySelector('g.marks');
   var ball = svg.querySelector('.ball'), els = [];
   svg.querySelectorAll('[data-i]').forEach(function (el) { els[+el.dataset.i] = el; });
   var duration = d.positions.length / d.fps, lastBand = -1;
-  var playing = false, t0 = 0, s0 = 0, useVideo = true;
+  var playing = false, t0 = 0, s0 = 0, useVideo = true, rate = 1;
   video.addEventListener('error', function () { useVideo = false; });
   function place(el, p) {
     if (!p) { el.style.display = 'none'; return; }
@@ -245,23 +267,38 @@ document.querySelectorAll('section.sp').forEach(function (sec) {
   }
   function now() {
     if (useVideo && video.readyState > 0) { return video.currentTime; }
-    return s0 + (performance.now() - t0) / 1000;
+    return s0 + (performance.now() - t0) / 1000 * rate;
   }
-  function stop(t) { playing = false; video.pause(); btn.textContent = 'Play'; draw(t); }
+  function stop(t) {
+    playing = false; video.pause(); btn.textContent = 'Play';
+    sec.classList.remove('playing'); draw(t);
+  }
   function loop() {
     if (!playing) { return; }
     var t = now();
     if (t >= duration - 0.02 || (useVideo && video.ended)) { stop(Math.min(t, duration)); return; }
     draw(t); requestAnimationFrame(loop);
   }
-  btn.addEventListener('click', function () {
+  function toggle() {
     if (playing) { stop(now()); return; }
     var t = +range.value >= duration - 0.05 ? 0 : +range.value;
-    video.currentTime = t; s0 = t; t0 = performance.now();
-    playing = true; btn.textContent = 'Pause';
+    video.currentTime = t; video.playbackRate = rate; s0 = t; t0 = performance.now();
+    playing = true; btn.textContent = 'Pause'; sec.classList.add('playing');
     var p = video.play();
     if (p && p.catch) { p.catch(function () { useVideo = false; }); }
     requestAnimationFrame(loop);
+  }
+  btn.addEventListener('click', toggle);
+  sec.querySelector('.clip').addEventListener('click', toggle);
+  sec.querySelector('.view').addEventListener('click', toggle);
+  sec.querySelectorAll('.speed button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var t = now(); rate = +b.dataset.rate; video.playbackRate = rate;
+      s0 = t; t0 = performance.now();
+      sec.querySelectorAll('.speed button').forEach(function (o) {
+        o.setAttribute('aria-pressed', o === b ? 'true' : 'false');
+      });
+    });
   });
   range.max = duration;
   range.addEventListener('input', function () {
@@ -326,17 +363,24 @@ def _section(s: DemoSetPiece, doc: DemoDoc, theme: Theme) -> str:
         f'<div class="label muted">{e(k)}</div></div>'
         for v, k in s.stats
     )
+    speed = "".join(
+        f'<button type="button" data-rate="{r}" aria-pressed="{"true" if r == "1" else "false"}">'
+        f"{r}x</button>"
+        for r in SPEEDS
+    )
+    speed = f'<div class="speed" role="group" aria-label="Playback speed">{speed}</div>'
     return (
         f'<section class="sp" id="sp-{e(s.key)}">'
         f'<p class="eyebrow">{e(doc.team_names[s.taking])} attacking</p>'
         f"<h2>{e(s.heading)}</h2>"
         '<div class="media">'
-        f'<div><video src="{e(s.clip)}" muted playsinline preload="auto"></video></div>'
+        f'<div class="clip"><video src="{e(s.clip)}" muted playsinline preload="auto"></video>'
+        '<div class="overlay" aria-hidden="true"><span></span></div></div>'
         f'<div class="view">{box_view_svg(s.scene, theme, depth_m=depth)}</div></div>'
-        '<div class="controls"><button type="button">Play</button>'
+        '<div class="controls"><button type="button" class="play">Play</button>'
         '<input type="range" min="0" max="10" step="0.04" value="0" '
         'aria-label="Time after the kick">'
-        '<span class="time">+0.0 s</span></div>'
+        f'<span class="time">+0.0 s</span>{speed}</div>'
         f'<div class="lower"><div><p class="eyebrow">Box control of the attacking side, '
         f"seconds after the kick</p>{chart}{_legend(theme, doc)}</div>"
         f'<div class="stats">{stats}</div></div>'

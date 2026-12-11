@@ -24,6 +24,17 @@ def frame_cols(n: int) -> dict[str, object]:
     }
 
 
+def frames() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "run_id": ["r"] * 3,
+            "frame": [1, 2, 3],
+            "source_frame": [0, 2, 5],
+            "t_s": [0.0, 2 / 60, 5 / 60],
+        }
+    )
+
+
 def shots() -> pd.DataFrame:
     return pd.DataFrame(
         {
@@ -31,9 +42,13 @@ def shots() -> pd.DataFrame:
             "shot_id": [0, 1],
             "first_frame": [1, 51],
             "last_frame": [50, 90],
+            "first_source_frame": [0, 120],
+            "last_source_frame": [119, 215],
             "shot_type": ["main_wide", "close"],
             "live_candidate": [True, False],
-            "score_raw": [0.9, None],
+            "green_share": [0.6, 0.1],
+            "box_height_share": [0.08, None],
+            "n_boxes": [14.0, None],
         }
     )
 
@@ -126,6 +141,7 @@ def possession() -> pd.DataFrame:
 
 
 BUILDERS = {
+    "frames": frames,
     "shots": shots,
     "detections": detections,
     "tracks": tracks,
@@ -270,6 +286,12 @@ def test_dist_unit_follows_dist() -> None:
 def test_shot_ends_after_it_starts() -> None:
     df = shots().assign(last_frame=[1, 50])
     with pytest.raises(SchemaError, match="last_frame before first_frame"):
+        schema.validate("shots", df)
+
+
+def test_shot_source_range_ends_after_it_starts() -> None:
+    df = shots().assign(last_source_frame=[0, 100])
+    with pytest.raises(SchemaError, match="last_source_frame before first_source_frame"):
         schema.validate("shots", df)
 
 

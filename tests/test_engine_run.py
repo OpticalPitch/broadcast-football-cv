@@ -78,7 +78,7 @@ def write_registry(directory: Path, analysis: str = "owner-research-decision") -
 
 def run_shots(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
     calls["shots"] += 1
-    n = ctx.source.n_frames
+    n = ctx.source.container_n_frames
     return {
         "shots": pd.DataFrame(
             {
@@ -86,9 +86,13 @@ def run_shots(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
                 "shot_id": [0],
                 "first_frame": [1],
                 "last_frame": [n],
+                "first_source_frame": [0],
+                "last_source_frame": [n - 1],
                 "shot_type": ["main_wide"],
                 "live_candidate": [True],
-                "score_raw": [float(ctx.params.get("threshold", 0.5))],
+                "green_share": [float(ctx.params.get("threshold", 0.5))],
+                "box_height_share": [np.nan],
+                "n_boxes": [np.nan],
             }
         )
     }
@@ -272,7 +276,8 @@ def test_source_card_describes_the_video(ws: dict[str, Path]) -> None:
     assert source["path"] == VIDEO
     assert source["source_id"] == "test_streams"
     assert source["camera_type"] == "broadcast"
-    assert (source["width_px"], source["height_px"], source["n_frames"]) == (64, 48, N_FRAMES)
+    size = (source["width_px"], source["height_px"], source["container_n_frames"])
+    assert size == (64, 48, N_FRAMES)
     assert source["native_fps"] == pytest.approx(25.0)
     assert source["processed_fps"] == 25.0
     assert source["teams_source"] == "config"
@@ -295,6 +300,26 @@ def _with_detector() -> Stage:
         keys=frozenset({"detector"}),
         weights=lambda params: (WEIGHTS_SHA,),
     )
+
+
+def test_bad_parameters_fail_before_any_stage_runs(ws: dict[str, Path]) -> None:
+    def check(params: Mapping[str, Any]) -> None:
+        if params.get("r", 0) < 0:
+            raise ValueError("r must not be negative")
+
+    checked = Stage(
+        "possession",
+        "1",
+        ("possession",),
+        run_possession,
+        needs=("shots",),
+        keys=frozenset({"r"}),
+        check=check,
+    )
+    stages = {**STAGES, "possession": checked}
+    with pytest.raises(EngineError, match="stage possession: r must not be negative"):
+        run(ws, config(stages={"shots": {}, "possession": {"r": -1}}), stages)
+    assert not calls
 
 
 def test_unregistered_weights_are_refused(ws: dict[str, Path]) -> None:

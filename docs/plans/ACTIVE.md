@@ -93,7 +93,8 @@ CSV and JSON for analyst exports.
 | `frames.parquet` | the time base, written by ingest: processed `frame`, decoded `source_frame`, presentation time `t_s`; the one table without `shot_id` |
 | `shots.parquet` | shot range in processed and decoded frames, shot type, live candidate, the main-camera signals (green share, box height share, boxes per frame) |
 | `detections.parquet` | class, box in pixels, raw score, detector hash |
-| `tracks.parquet` | shot-local `track_id`, nullable `match_track_id` (never a player identity), box, foot point, nullable pitch metres, observed or interpolated, team, raw team score, calibration valid |
+| `tracklets.parquet` | written by tracking (step 1.4): `track_id` unique within the run and inside one shot, `det_id` of the detection, role (one per tracklet), box, foot point, raw score, `backfilled` |
+| `tracks.parquet` | written by the assembly stage (step 1.7, no model): `track_id`, nullable `match_track_id` (never a player identity), nullable `tracklet_id` and `det_id` (set exactly on observed rows), box, foot point, nullable pitch metres, observed or interpolated, team, raw team score, calibration valid |
 | `ball.parquet` | pixels, observed, bridged or missing, nullable pitch metres on the ground-plane assumption, speed, projection reliable |
 | `calibration.parquet` | image-to-pitch homography, key frame or propagated, valid, reason, loss, jump |
 | `possession.parquet` | ball control state, controller, team possession state, evidence (distance and its unit), raw confidence |
@@ -274,6 +275,16 @@ Thresholds are in metres and seconds and are set on development data only.
   0.5 s), after a cut until re-established, or no distance available.
 - **Image fallback:** distance in units of the nearer player's box height times 1.8 m,
   flagged, with lower confidence.
+
+**Clarification for step 2.1 (owner, 2026-12-11).** The two bullets above conflict: a
+non-live shot is called out of play, while the absence of a live main-camera shot is
+called unknown. A replay, close-up or off-camera interval is not evidence that the ball
+is out of play. Step 2.1 separates four states before any possession metric is built:
+observed out of play (ball beyond the lines on a valid calibration, or a restart seen),
+replay footage (match time shown again; never counted twice), unobserved live play (the
+match goes on off camera) and unknown match state. It fixes the possession denominator
+under those states and how replayed match time is kept out of it. This does not widen
+step 1.4.
 
 Statistics: team A share = A / (A + B) over observed live play, always reported with
 contested, unattributed, dead and unknown seconds, coverage (A + B over segment length)

@@ -402,8 +402,8 @@ there. Nothing is selected on the test split; it was not read.
 
 ### 5.3 Step 1.5 proposal: camera motion and ball (for owner review, 2026-12-11)
 
-Status: proposed, no code yet. Points marked **Decision** change this plan and need the
-owner's answer.
+Status: approved by the owner 2026-12-11 (all four questions as recommended, end of this
+section); implementation on `phase1/ball`.
 
 **What GSR valid asks of a ball stage.** Measured on the labels, the S2 and S0 boxes
 cached at step 1.4 (every frame, from score 0.01) and the images, 2026-12-11:
@@ -537,7 +537,7 @@ RANSAC fit keeps the majority motion; revisit if C1 fails on frames with little
 texture), tiles over the whole frame (Project 2: 1.4 s per frame), a trained ball
 model, a ball across cuts, player-to-ball rules (Phase 2).
 
-**Questions for the owner.**
+**Questions for the owner** (answered 2026-12-11: all four as recommended).
 
 1. The contract change in design point 3 and the units in design point 4.
 2. Arm K0c: the step 1.4 ByteTrack on people boxes mapped into the shot's stabilised
@@ -609,7 +609,7 @@ component is scored on GSR.
 | 1.2 | Ingest and shots stages | `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Done 2026-12-11: 27 new tests (engine 109); NPL Victoria window `03469` (real footage): 3,600 decoded frames (header 3,804), 1,500 processed, one main-camera shot, confirmed on a contact sheet, highest cut score 0.145 against the 0.3 threshold; cold 13 s, warm 0.3 s, 845 MiB peak. Cut precision and recall not measured: this window has no cut. Deviations accepted by the owner 2026-12-11: contract v1 amended without a version bump (new `frames`; `shots` signals replace `score_raw`); `source.json` frame count and duration renamed `container_*`. Registry rows gain `root` (`VIDEO_LOCAL_DIR` or `SOCCERNET_LOCAL_DIR`) so SoccerNet GSR can be registered; only `VIDEO_LOCAL_DIR` rows cover engine videos |
 | 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Done 2026-12-11: `engine/detect.py` (one arm per run, every box from a score floor up, weights gated by the registry) and `engine/bench_detection.py` (same detector code on GSR); 35 new tests (engine 164). GSR valid in section 5.1: S2 best (person AP50 0.921, player recall 0.922, ball recall 0.591), 0.27 s per frame on RF-DETR, 0.06 on Soccana. NPL Victoria window `03469` with S2 (real footage): 1,500 frames in 403 s (0.27 s per frame), median 8 players per frame at score 0.5, contact sheet checked (a spectator behind the boards taken as a player, the keeper as a player). Deviations: T2 benchmarked too; ball on tiles moved to step 1.5 (it needs a ball position); thresholds leave one game out (valid has three games); registry rows take their root (`footage_for` for GSR) |
 | 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Done 2026-12-11: `engine/track.py` writes `tracklets` (a fresh tracker per shot, ids unique within a run, elapsed time fed on every frame, backfill of births), `tracks` gains `tracklet_id` and `det_id`; `engine/bench_tracking.py` on GSR valid with arms K0, K0b, K1 and oracles K2, K3 on S2, S0 and GSR boxes (section 5.2). Provisional: K0 ByteTrack at its starting values, no linking in the stage; S2 IDF1 0.671, 5.96 in-view switches and 2.85 cross-team transfers per person-minute, coverage 0.946. Real footage: NPL Victoria `03469` (ids hold, a fast pan breaks them) and Venezuela `01542` (three shots, ids reset at both cuts). Deviations in section 5.2 |
-| 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Proposed 2026-12-11 (section 5.3), awaiting owner review (M). Consider a separate ball detector (S2's ball recall) next to the people detector (owner, 2026-12-11), judged end to end |
+| 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Approved 2026-12-11 (section 5.3), in progress (M). Consider a separate ball detector (S2's ball recall) next to the people detector (owner, 2026-12-11), judged end to end |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Planned (M) |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration | Planned (M) |
 | 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: separate player and ball detectors (S0 for people, S2 for the ball) against S2 alone, end to end; K0 against K0b on possession's lines (section 5.2) |

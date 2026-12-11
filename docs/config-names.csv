@@ -62,6 +62,7 @@ b5_touch_track_stacked,touch_classifier_trackball_stacked,"B5, learned touch cla
 b5_touch_track_stacked_kick,touch_classifier_trackball_stacked_kick,"B5, learned touch classifier (Project 2 plan)"
 b5_touch_track_temporal,touch_classifier_trackball_temporal,"B5, learned touch classifier (Project 2 plan)"
 bench_ball,bench_ball,research engine benchmark (ACTIVE.md)
+bench_ball_gaps,bench_ball_gaps,research engine benchmark (ACTIVE.md)
 bench_detection,bench_detection,research engine benchmark (ACTIVE.md)
 bench_tracking,bench_tracking,research engine benchmark (ACTIVE.md)
 demo,touch_demo,Project 2 Streamlit demo

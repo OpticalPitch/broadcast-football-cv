@@ -92,3 +92,5 @@ engine_run:
       break_penalty: 2.0
       static_extent_diam: 3.0
       static_weight: 0.2
+      gap_fill_max_s: null  # step 1.5a (section 5.4) decides
+      gap_check_diam: null

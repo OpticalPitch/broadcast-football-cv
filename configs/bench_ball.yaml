@@ -82,6 +82,8 @@ engine_bench_ball:
       break_penalty: 2.0
       static_extent_diam: 3.0
       static_weight: 0.2
+      gap_fill_max_s: null  # stage version 2 (step 1.5a); null and null are version 1's rows
+      gap_check_diam: null
     # The first point is Project 2's: floor 0.05, start 0.25, bridges up to 10 frames.
     grid:
       min_score: [0.05, 0.01]  # S2 has some box on the ball in 81.5% of frames from 0.01

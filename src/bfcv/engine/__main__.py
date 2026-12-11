@@ -5,9 +5,10 @@ A config is ``<config dir>/<name>.yaml`` or a path to a YAML file, with exactly 
 top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``),
 ``engine_bench_detection`` (``bfcv.engine.bench_detection.BenchConfig``) or
 ``engine_bench_tracking`` (``bfcv.engine.bench_tracking.BenchConfig``; ``--arm`` names
-the detectors whose boxes to predict, the expensive part) or ``engine_bench_ball``
-(``bfcv.engine.bench_ball.BenchConfig``; reads the tracking benchmark's cached boxes). A video is
-resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
+the detectors whose boxes to predict, the expensive part), ``engine_bench_ball``
+(``bfcv.engine.bench_ball.BenchConfig``; reads the tracking benchmark's cached boxes) or
+``engine_bench_ball_gaps`` (``bfcv.engine.bench_ball_gaps.BenchConfig``; the same boxes). A
+video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
 
@@ -24,7 +25,7 @@ import pandas as pd
 import yaml
 from dotenv import load_dotenv
 
-from bfcv.engine import bench_ball, bench_detection, bench_tracking
+from bfcv.engine import bench_ball, bench_ball_gaps, bench_detection, bench_tracking
 from bfcv.engine.run import (
     EngineConfig,
     EngineError,
@@ -75,7 +76,7 @@ def _load(config: str, workspace: Path, kind: str | Sequence[str]) -> tuple[str,
 
 def bench_kind(config: str, workspace: Path) -> str:
     """The top-level key of a benchmark config."""
-    kinds = (bench_detection.KIND, bench_tracking.KIND, bench_ball.KIND)
+    kinds = (bench_detection.KIND, bench_tracking.KIND, bench_ball.KIND, bench_ball_gaps.KIND)
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
 
@@ -120,6 +121,16 @@ def load_ball_bench_config(config: str, workspace: Path) -> bench_ball.BenchConf
     return bench_ball.BenchConfig.from_dict(name, raw[bench_ball.KIND])
 
 
+def load_gaps_bench_config(config: str, workspace: Path) -> bench_ball_gaps.BenchConfig:
+    """The ``engine_bench_ball_gaps`` config named by ``config``.
+
+    Raises:
+        EngineError: if the file is missing or not such a config.
+    """
+    name, raw = _load(config, workspace, bench_ball_gaps.KIND)
+    return bench_ball_gaps.BenchConfig.from_dict(name, raw[bench_ball_gaps.KIND])
+
+
 def gsr_dir(env_file: Path) -> Path:
     """The directory ``SOCCERNET_LOCAL_DIR`` names (``.env`` loaded first).
 
@@ -158,8 +169,22 @@ def _bench_ball(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_ball_gaps(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_ball_gaps runs no detector: --arm does not apply")
+    cfg = load_gaps_bench_config(args.config, workspace)
+    result = bench_ball_gaps.run_bench(cfg, workspace, gsr_dir(workspace / ".env"), code_revision())
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(bench_ball_gaps.summary_table(result.rows).round(3))
+    print(f"recommended: {result.recommended}")
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
     kind = bench_kind(args.config, workspace)
+    if kind == bench_ball_gaps.KIND:
+        return _bench_ball_gaps(args, workspace)
     if kind == bench_tracking.KIND:
         return _bench_tracking(args, workspace)
     if kind == bench_ball.KIND:

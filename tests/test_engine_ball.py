@@ -41,6 +41,8 @@ BALL: dict[str, Any] = {
     "break_penalty": 2.0,
     "static_extent_diam": 3.0,
     "static_weight": 0.2,
+    "gap_fill_max_s": None,
+    "gap_check_diam": None,
 }
 
 
@@ -82,6 +84,8 @@ def test_frame_counts_follow_the_frame_rate() -> None:
         ({"max_gap_s": 0}, "max_gap_s"),
         ({"min_tracklet_len": 0}, "min_tracklet_len"),
         ({"fps": 25}, "unknown keys"),
+        ({"gap_fill_max_s": -0.1}, "gap_fill_max_s"),
+        ({"gap_check_diam": 0}, "gap_check_diam"),
     ],
 )
 def test_bad_parameters_are_refused(change: dict[str, Any], message: str) -> None:
@@ -120,6 +124,84 @@ def test_a_gap_longer_than_the_bridge_is_missing() -> None:
     out = ball.ball_shot(frames, boxes(rows), params(), 25.0)
     assert (out.loc[out["frame"].between(10, 24), "ball_state"] == "missing").all()
     assert out.loc[out["ball_state"] == "missing", ["x_px", "diameter_px"]].isna().all().all()
+
+
+# Gap rules (step 1.5a) ---------------------------------------------------------------------
+
+
+def test_bridge_residual_allows_one_change_of_velocity() -> None:
+    z = np.zeros(2)
+    v = np.array([400.0, 0.0])
+    # Constant velocity, then a kick half way: 0.4 s right, then 0.2 s right, 0.2 s down.
+    assert ball.bridge_residual(z, v, np.array([160.0, 0.0]), v, 0.4) == pytest.approx(0.0)
+    down = np.array([0.0, 400.0])
+    assert ball.bridge_residual(z, v, np.array([80.0, 80.0]), down, 0.4) == pytest.approx(0.0)
+    # Arriving 50 px off any one-kick path.
+    assert ball.bridge_residual(z, v, np.array([160.0, 50.0]), v, 0.4) == pytest.approx(50.0)
+
+
+def gapped(gap: range, after: Any = None) -> pd.DataFrame:
+    """A ball right at 16 px a frame over 40 frames, unseen on ``gap``; ``after(f)``
+    gives its centre after the gap instead."""
+    rows = []
+    for f in range(1, 41):
+        if f in gap:
+            continue
+        x, y = (100.0 + 16.0 * (f - 1), 300.0) if after is None or f < gap.start else after(f)
+        rows.append((f, x, y, 0.8))
+    return boxes(rows)
+
+
+def test_gaps_are_labelled_by_kind_and_length() -> None:
+    frames = np.arange(1, 41)
+    out = ball.ball_shot(frames, gapped(range(15, 19)), params(), 25.0)
+    gap = out[out["frame"].between(15, 18)]
+    assert (gap["gap_kind"] == "predicted").all() and (gap["gap_frames"] == 4).all()
+    out = ball.ball_shot(frames, gapped(range(15, 23)), params(), 25.0)  # over max_gap
+    gap = out[out["frame"].between(15, 22)]
+    assert (gap["ball_state"] == "bridged").all()
+    assert (gap["gap_kind"] == "bridge").all() and (gap["gap_frames"] == 8).all()
+    assert (out.loc[out["ball_state"] == "observed", "gap_kind"] == "").all()
+
+
+def test_a_gap_over_the_fill_limit_turns_missing() -> None:
+    frames, b = np.arange(1, 41), gapped(range(15, 23))  # 8 frames, 0.32 s
+    kept = ball.ball_shot(frames, b, params(gap_fill_max_s=0.4), 25.0)
+    assert (kept.loc[kept["frame"].between(15, 22), "ball_state"] == "bridged").all()
+    cut = ball.ball_shot(frames, b, params(gap_fill_max_s=0.2), 25.0)
+    gap = cut[cut["frame"].between(15, 22)]
+    assert (gap["ball_state"] == "missing").all() and gap["x_px"].isna().all()
+    assert gap["diameter_px"].isna().all()
+    none = ball.ball_shot(frames, gapped(range(15, 19)), params(gap_fill_max_s=0), 25.0)
+    assert set(none["ball_state"]) == {"observed", "missing"}
+
+
+def test_the_check_keeps_a_touch_and_refuses_a_jump() -> None:
+    frames = np.arange(1, 41)
+    # A touch in the gap: right at 16 px a frame up to frame 18, then down at 16.
+    touch = gapped(range(15, 23), lambda f: (100.0 + 16 * 17, 300.0 + 16 * (f - 18)))
+    out = ball.ball_shot(frames, touch, params(gap_check_diam=1.0), 25.0)
+    assert (out.loc[out["frame"].between(15, 22), "ball_state"] == "bridged").all()
+    # Another object after the gap: 60 px below where any one-kick path could arrive.
+    jump = gapped(range(15, 23), lambda f: (100.0 + 16.0 * (f - 1), 360.0))
+    loose = ball.ball_shot(frames, jump, params(), 25.0)
+    assert (loose.loc[loose["frame"].between(15, 22), "ball_state"] == "bridged").all()
+    out = ball.ball_shot(frames, jump, params(gap_check_diam=1.0), 25.0)
+    assert (out.loc[out["frame"].between(15, 22), "ball_state"] == "missing").all()
+
+
+def test_the_check_leaves_predicted_gaps_and_observed_rows_alone() -> None:
+    frames, b = np.arange(1, 41), gapped(range(15, 19))
+    base = ball.ball_shot(frames, b, params(), 25.0)
+    out = ball.ball_shot(frames, b, params(gap_check_diam=1e-6), 25.0)
+    assert (out.loc[out["frame"].between(15, 18), "ball_state"] == "bridged").all()
+    for change in ({"gap_check_diam": 1e-6}, {"gap_fill_max_s": 0.0}):
+        other = ball.ball_shot(frames, gapped(range(15, 23)), params(**change), 25.0)
+        ref = ball.ball_shot(frames, gapped(range(15, 23)), params(), 25.0)
+        obs = ref["ball_state"] == "observed"
+        assert (other.loc[obs, "ball_state"] == "observed").all()
+        pd.testing.assert_frame_equal(other[obs], ref[obs])
+    assert base.equals(ball.ball_shot(frames, b, params(), 25.0))
 
 
 def test_the_same_track_at_25_and_50_fps_once_frame_counts_are_seconds() -> None:

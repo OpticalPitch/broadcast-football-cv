@@ -1195,9 +1195,10 @@ def run_bench(
         from bfcv.engine import bench_ball  # imports this module
 
         assert cfg.camera_motion is not None
-        motion_rows, motion_key = bench_ball.motion_for(
+        motion_rows, motion_card = bench_ball.motion_for(
             cfg.camera_motion["config"], cfg.camera_motion["arm"], workspace, gsr_dir, log
         )
+        motion_key = str(motion_card["key"])
     rows: list[dict[str, Any]] = []
     cards: dict[str, Any] = {}
     n_frames = len(labels.frames)

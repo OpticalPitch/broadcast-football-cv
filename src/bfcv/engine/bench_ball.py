@@ -395,9 +395,9 @@ def cached_motion(
 
 def motion_for(
     config: str, arm: str, workspace: Path, gsr_dir: Path, log: Callable[[str], None] = print
-) -> tuple[pd.DataFrame, str]:
+) -> tuple[pd.DataFrame, Mapping[str, Any]]:
     """One motion arm of a ball benchmark config on its split, from the cache (estimated
-    when missing), for another benchmark: the rows and the cache key."""
+    when missing), for another benchmark: the rows and the card (``cached_motion``)."""
     import yaml
 
     from bfcv.workspace import config_path
@@ -428,7 +428,7 @@ def motion_for(
             pool,
             log,
         )
-    return rows, str(card["key"])
+    return rows, card
 
 
 def clip_motion(rows: pd.DataFrame, clip: str) -> FrameMotion:

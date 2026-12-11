@@ -70,9 +70,10 @@ engine_run:
       min_inliers: 20
       mask: {score_floor: 0.3, margin: 0.1}
     ball:
-      # Step 1.5: B1, Project 2's chain in image pixels (compensation none), at the grid
-      # point chosen on all of GSR valid (section 5.3), until step 1.8. Lengths in ball
-      # diameters, times in seconds (owner decision of 2026-12-11).
+      # Step 1.5a: B1a, Project 2's chain in image pixels (compensation none) with no
+      # position on a frame without a box (gap_fill_max_s 0), at the grid point chosen on
+      # all of GSR valid by section 5.4's rule (link up to 0.8 s), until step 1.8. Lengths
+      # in ball diameters, times in seconds (owner decision of 2026-12-11).
       compensation: none
       min_score: 0.05
       start_score: 0.25
@@ -85,8 +86,10 @@ engine_run:
       max_gap_s: 0.2
       min_tracklet_len: 2
       max_speed_diamps: 160.0
-      max_bridge_s: 0.4
+      max_bridge_s: 0.8  # the chain's link rule only: no gap is filled
       switch_penalty: 0.25
       break_penalty: 2.0
       static_extent_diam: 3.0
       static_weight: 0.2
+      gap_fill_max_s: 0.0  # bridged positions are wrong more often than right (5.4)
+      gap_check_diam: null

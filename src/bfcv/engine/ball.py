@@ -26,9 +26,16 @@ bridges between linked pieces) and writes the ``ball_image`` table. No model run
     chain for that step).
 
 - Rows: ``observed`` where the chain took a box (``det_id`` and ``score_raw`` name it;
-  the position is the smoothed one), ``bridged`` between two linked pieces, ``missing``
-  elsewhere. ``diameter_px`` is the box's longer side on observed rows, interpolated in
-  time on bridged rows.
+  the position is the smoothed one), ``bridged`` on a frame without a box that still has
+  a position, ``missing`` elsewhere. ``diameter_px`` is the box's longer side on observed
+  rows, interpolated in time on bridged rows. A gap (a run of bridged frames) is of one
+  of two kinds: ``predicted`` inside one tracklet (the Kalman filter and smoother
+  through at most ``max_gap_s`` without a box) or ``bridge`` between two linked pieces
+  (a straight line, at most ``max_bridge_s``).
+- Gap rules (step 1.5a, section 5.4), after the chain, which they do not change: a gap
+  longer than ``gap_fill_max_s`` turns missing; a bridge turns missing unless its ends
+  agree with at most one change of velocity inside it, within ``gap_check_diam`` ball
+  diameters (``bridge_residual``). Null switches a rule off. Observed rows never change.
 
 Module-level imports are core dependencies only.
 """
@@ -70,10 +77,16 @@ KEYS = frozenset(
         "break_penalty",
         "static_extent_diam",
         "static_weight",
+        "gap_fill_max_s",
+        "gap_check_diam",
     }
 )
+_NULLABLE = frozenset({"gap_fill_max_s", "gap_check_diam"})
 _BOX = ["x1_px", "y1_px", "x2_px", "y2_px"]
 _OUT = ["frame", "x_px", "y_px", "diameter_px", "ball_state", "det_id", "score_raw"]
+# Diagnostics next to the contract columns (not written to ``ball_image``): the kind of
+# gap a bridged row is in ("" elsewhere) and its length in frames (0 elsewhere).
+GAP_COLUMNS = ["gap_kind", "gap_frames"]
 
 
 @dataclass(frozen=True)
@@ -98,6 +111,8 @@ class BallParams:
     break_penalty: float
     static_extent_diam: float
     static_weight: float
+    gap_fill_max_s: float | None = None
+    gap_check_diam: float | None = None
 
     @classmethod
     def from_dict(cls, d: Any) -> BallParams:
@@ -112,7 +127,8 @@ class BallParams:
         p = cls(
             compensation=str(d["compensation"]),
             min_tracklet_len=int(d["min_tracklet_len"]),
-            **{k: float(d[k]) for k in KEYS - {"compensation", "min_tracklet_len"}},
+            **{k: float(d[k]) for k in KEYS - {"compensation", "min_tracklet_len"} - _NULLABLE},
+            **{k: None if d[k] is None else float(d[k]) for k in _NULLABLE},
         )
         if not 0 <= p.min_score <= p.start_score <= 1:
             raise EngineError("ball: 0 <= min_score <= start_score <= 1")
@@ -131,6 +147,10 @@ class BallParams:
             raise EngineError(f"ball: {bad} must be over 0")
         if p.min_tracklet_len < 1 or p.max_bridge_s < 0:
             raise EngineError("ball: min_tracklet_len at least 1, max_bridge_s at least 0")
+        if p.gap_fill_max_s is not None and not p.gap_fill_max_s >= 0:
+            raise EngineError("ball: gap_fill_max_s must be null or at least 0")
+        if p.gap_check_diam is not None and not p.gap_check_diam > 0:
+            raise EngineError("ball: gap_check_diam must be null or over 0")
         return p
 
     def chain_config(self, fps: float, diameter_px: float) -> ChainBallConfig:
@@ -196,8 +216,9 @@ def _chain(
     motion: FrameMotion | None,
 ) -> pd.DataFrame:
     """One chain over ``frames`` (ascending) on boxes given by centre and diameter, in
-    whatever pixels they are in. Returns ``frame``, ``x``, ``y``, ``observed``, ``lost``,
-    ``det_id`` (-1 where not observed)."""
+    whatever pixels they are in, with the gap rules applied. Returns ``frame``, ``x``,
+    ``y``, ``observed``, ``lost``, ``det_id`` (-1 where not observed), ``gap_kind``,
+    ``gap_frames`` (``GAP_COLUMNS``, before the rules removed a gap)."""
     n = len(frames)
     out = pd.DataFrame(
         {
@@ -207,6 +228,8 @@ def _chain(
             "observed": np.zeros(n, bool),
             "lost": np.ones(n, bool),
             "det_id": np.full(n, -1, dtype=np.int64),
+            "gap_kind": np.full(n, "", dtype=object),
+            "gap_frames": np.zeros(n, dtype=np.int64),
         }
     )
     starters = diam[score >= params.start_score]
@@ -221,18 +244,88 @@ def _chain(
     for i, f in enumerate(det_frames.tolist()):
         by_frame.setdefault(int(f), []).append(i)
     picked = np.full(n, -1, dtype=np.int64)
+    box_diam = np.full(n, np.nan)
+    piece_of = np.full(n, -1, dtype=np.int64)  # rows from a piece's first to last box
+    n_pieces = 0
     for run in runs:
         for piece in run:
+            piece_of[row_of[int(piece.frames[0])] : row_of[int(piece.frames[-1])] + 1] = n_pieces
+            n_pieces += 1
             for f, xy in zip(piece.frames, piece.xy_px, strict=True):
                 cand = np.asarray(by_frame[int(f)])
                 i = cand[int(np.argmin(np.hypot(*(centre[cand] - xy).T)))]
                 picked[row_of[int(f)]] = det_ids[i]
+                box_diam[row_of[int(f)]] = diam[i]
     out["det_id"] = picked
     out["x"], out["y"] = track.xy_px[:, 0], track.xy_px[:, 1]
     out["observed"], out["lost"] = track.observed, track.lost
     if ((out["det_id"] >= 0) != out["observed"]).any():
         raise EngineError("ball: the chain's observed frames and its boxes disagree")
+    _gap_rules(out, track.v_pxps, box_diam, piece_of, params, fps)
     return out
+
+
+def bridge_residual(
+    p_a: NDArray[np.float64],
+    v_a: NDArray[np.float64],
+    p_b: NDArray[np.float64],
+    v_b: NDArray[np.float64],
+    duration_s: float,
+) -> float:
+    """How far a gap's ends are from agreeing with one change of velocity inside it.
+
+    The ball leaves ``p_a`` at ``v_a``; at some time ``t`` in ``[0, duration_s]`` a touch,
+    deflection or bounce changes its velocity once, to ``v_b``, at which it reaches
+    ``p_b``. Returns the smallest distance ``|p_a + v_a t + v_b (T - t) - p_b|`` over
+    ``t`` (pixels; velocities in pixels per second). Constant velocity is ``v_a = v_b``.
+    """
+    c = p_a + v_b * duration_s - p_b
+    u = v_a - v_b
+    uu = float(u @ u)
+    t = 0.0 if uu == 0 else float(np.clip(-(c @ u) / uu, 0.0, duration_s))
+    return float(np.hypot(*(c + u * t)))
+
+
+def _gap_rules(
+    out: pd.DataFrame,
+    v_pxps: NDArray[np.float64],
+    box_diam: NDArray[np.float64],
+    piece_of: NDArray[np.int64],
+    params: BallParams,
+    fps: float,
+) -> None:
+    """Label every gap (``gap_kind``, ``gap_frames``), then apply the gap rules in place:
+    a gap the rules refuse turns missing (``lost``, no position)."""
+    observed = out["observed"].to_numpy()
+    gap = ~out["lost"].to_numpy() & ~observed
+    if not gap.any():
+        return
+    frames = out["frame"].to_numpy(np.int64)
+    xy = out[["x", "y"]].to_numpy(np.float64)
+    max_frames = (
+        None if params.gap_fill_max_s is None else math.floor(params.gap_fill_max_s * fps + 1e-9)
+    )
+    kind = out["gap_kind"].to_numpy(object, copy=True)
+    length = out["gap_frames"].to_numpy(np.int64, copy=True)
+    drop = np.zeros(len(out), bool)
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], gap.astype(np.int8), [0]])))
+    for start, stop in zip(edges[::2], edges[1::2], strict=True):  # rows [start, stop)
+        a, b = start - 1, stop  # the observed rows at the gap's ends
+        if a < 0 or b >= len(out) or not (observed[a] and observed[b]):
+            raise EngineError("ball: a gap without an observed row at each end")
+        is_bridge = piece_of[start] < 0
+        kind[start:stop] = "bridge" if is_bridge else "predicted"
+        length[start:stop] = stop - start
+        refuse = max_frames is not None and stop - start > max_frames
+        if not refuse and is_bridge and params.gap_check_diam is not None:
+            residual = bridge_residual(
+                xy[a], v_pxps[a], xy[b], v_pxps[b], float(frames[b] - frames[a]) / fps
+            )
+            refuse = residual > params.gap_check_diam * (box_diam[a] + box_diam[b]) / 2
+        drop[start:stop] = refuse
+    out["gap_kind"], out["gap_frames"] = kind, length
+    out.loc[drop, ["x", "y"]] = np.nan
+    out.loc[drop, "lost"] = True
 
 
 def ball_shot(
@@ -251,7 +344,7 @@ def ball_shot(
             needed unless ``params.compensation`` is ``none``.
 
     Returns:
-        ``_OUT`` columns, one row per frame.
+        ``_OUT`` and ``GAP_COLUMNS`` columns, one row per frame.
     """
     frames = np.asarray(frames, dtype=np.int64)
     if params.compensation != "none":
@@ -333,8 +426,10 @@ def ball_shot(
             "ball_state": state,
             "det_id": pd.Series(det_col).where(observed).astype("Int64").to_numpy(),
             "score_raw": score_col,
+            "gap_kind": rows["gap_kind"].to_numpy(object),
+            "gap_frames": rows["gap_frames"].to_numpy(np.int64),
         }
-    )[_OUT]
+    )[_OUT + GAP_COLUMNS]
 
 
 def ball_image_table(
@@ -403,7 +498,7 @@ def run(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
 
 BALL = Stage(
     name="ball",
-    version="1",
+    version="2",
     outputs=("ball_image",),
     run=run,
     needs=("ingest", "shots", "detect", "motion"),

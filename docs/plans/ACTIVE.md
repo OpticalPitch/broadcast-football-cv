@@ -670,17 +670,20 @@ in-view switches 8.01, 4.89, 5.49 against 9.78, 5.21, 8.84.
    the person's median against 1.38) and are the box around a warped quadrilateral, so
    neighbours may overlap more; a candidate, not verified (diagnostic scripts, not in
    the results files).
-6. Masking makes motion good enough for step 1.7. C1 halves C0's error after 1 s (0.34
-   against 0.67 m median) and cuts it by three after 5 s, in every game: players moving
-   with the camera do pull the unmasked fit. After 1 s, the 0.34 m median is four times
-   the oracle's floor; key frames every 25 frames carried by C1 would add about a third
-   of a metre at the median on GSR (people's positions, not lines).
+6. Masking matters for motion. C1 halves C0's error after 1 s (0.34 against 0.67 m
+   median) and cuts it by three after 5 s, in every game: players moving with the camera
+   do pull the unmasked fit. After 1 s, the 0.34 m median is four times the oracle's
+   floor (people's positions, not lines). This is a first indication for step 1.7, not a
+   validation of calibration over time (owner review, 2026-12-11): step 1.7 measures the
+   propagated calibration itself, its drift as it accumulates, its error distribution
+   and its valid coverage.
 7. S2 against S0: 14 points of hit on every chain arm (0.718 against 0.580), as the
    ceiling predicted (0.89 against 0.70).
 8. Balls under 8 px are almost never hit (0.14); they are 4% of labelled frames.
 9. Off-ball share is understated: B1 places a ball on 65% of the 3,061 frames GSR leaves
    without one (B0 17%). GSR may leave a visible ball unlabelled, but most such frames
-   are likely a ball out of the picture.
+   are likely a ball out of the picture. Checked on a sample at step 1.5a (section 5.4):
+   about 61% of those positions are on a wrong object.
 
 **Provisional recommendation** (until step 1.8). Camera motion: C1 (`motion` block of the
 engine configs). Ball: B1 on S2, Project 2's chain in image pixels, score floor 0.05,
@@ -688,8 +691,9 @@ start score 0.25, bridges up to 0.4 s: the grid point with the highest hit withi
 0.20 bound on all of valid (hit 0.715, off 0.193, in sample). B2 is not better by a
 consistent margin, so the simpler arm, which does not depend on motion, stays; B3 is
 rejected. B4 was not run: B1 is above the 0.65 target. K0c is measured and worse than K0
-on every input; step 1.8 keeps K0 and K0b, and K0c only if the cause in finding 5 is found
-and fixed. The motion stage stays for calibration (step 1.7). Worth a proposal before
+on every input; step 1.8 keeps K0 and K0b. The cause of K0c's loss is an open research
+finding, deferred unless it becomes relevant downstream (owner, 2026-12-11). Camera
+compensation stays off for the ball and people trackers; C1 serves calibration only. The motion stage stays for calibration (step 1.7). Worth a proposal before
 Phase 2, because possession reads the off-ball share directly: bridges only between
 tracklets that agree in velocity, or a shorter bridge bound, with a grid fixed before
 results.
@@ -746,6 +750,284 @@ benchmark rerun, K0c included: about 12 min wall, main process peak RSS 3.5 GB.
   and set-piece goldens are unchanged and green.
 - The engine configs `engine_npl_vic_03469` and `engine_venezuela_01542` gain the
   `motion` and `ball` stages.
+
+### 5.4 Ball tracking reliability (step 1.5a, 2026-12-11)
+
+Status: done 2026-12-11 on `phase1/ball-reliability` (stacked on `phase1/ball`),
+benchmark run. Requested by the owner 2026-12-11 after the step 1.5 review; the plan
+below was committed (`9f43c08`) before any new arm was run. Results follow the plan.
+
+**Why.** B1's off-ball share (0.199) sits at section 8's bound, and possession reads it
+directly. Bridged rows are on the ball in 31% of cases and give about half of it. From
+the rounded step 1.5 figures, dropping every bridged position would move B1 to about
+0.677 hit and 0.108 off. That is a hypothesis from aggregates; this step measures it.
+
+**What "bridged" is.** In B1, a positioned frame without a box comes from one of two
+mechanisms, both written as `bridged`. A predicted gap lies inside one tracklet: the
+Kalman filter predicts through at most `max_gap_s` (0.2 s) without an accepted box, then
+the RTS smoother fills it. A bridge lies between two linked pieces of the chain: up to
+`max_bridge_s` (0.4 s) on a straight line. Both are measured, separately.
+
+**Design.** No new model, dependency or detector run. The chain is unchanged: it picks
+the same boxes, so observed rows do not change. Two output rules, applied in the ball
+stage after the chain, turn positions into `missing`:
+
+1. `gap_fill_max_s`: a run of positioned frames without a box longer than this is
+   missing (null: no limit). It applies to predicted gaps and bridges.
+2. `gap_check_diam`: a bridge (between pieces only) is missing unless its endpoints agree
+   with at most one change of velocity inside the gap. With the smoothed positions and
+   velocities at the last box before the gap (p_A, v_A) and the first box after it (p_B,
+   v_B), over the gap's duration T, the residual is the smallest distance
+   |p_A + v_A t + v_B (T - t) - p_B| over t in [0, T]: the ball leaves A at its own
+   velocity, a touch, deflection or bounce at time t changes it once, and it arrives at
+   B at B's velocity. Constant velocity is the case v_A = v_B, not an assumption. The
+   bridge is kept if the residual is at most this many ball diameters (the mean of the
+   two endpoint boxes); null: no check. The camera's motion is part of both velocities
+   (image pixels), so a steady pan needs no correction; a change of pan speed inside
+   the gap counts against the bridge, which then turns missing, the safe side.
+
+Stage `ball` goes to version 2 with the two keys; null and null reproduce step 1.5's B1.
+The chain's own link rule (`max_bridge_s`, which decides which tracklets join) stays as
+in step 1.5: changing it changes which boxes are observed, a different mechanism.
+
+**Arms**, all S2, compensation none, each on the step 1.5 chain grid (score floor 0.05
+and 0.01, start score 0.25 and 0.1, link up to 0.4 and 0.8 s; 8 points) times its own
+values. Fixed here before any result:
+
+| Arm | `gap_fill_max_s` | `gap_check_diam` | Points |
+|---|---|---|---|
+| B1 | null | null | 8 (step 1.5's B1, reproduced) |
+| B1a | 0 (no position without a box) | null | 8 |
+| B1b | 0.1, 0.2, 0.4 | null | 24 |
+| B1c | null | 1, 2 | 16 |
+| B1d | 0.1, 0.2, 0.4 | 1, 2 | 48 |
+
+At 25 fps, 0.1, 0.2 and 0.4 s are gaps of at most 2, 5 and 10 frames. B1d runs with the
+others (the chain runs take seconds); it is only recommended under the rule below.
+
+**Selection rule**, fixed here. A wrong position costs possession more than a missing one
+(a missing ball turns possession unknown; a wrong one assigns it), so the utility is
+U = hit - 2 off: a position is worth returning only if it is right at least two times in
+three.
+
+1. Within an arm, per game: the point with the highest U on the other two games pooled,
+   among points with hit at least 0.65 and off at most 0.20 there; if none, the point
+   with the lowest off. Ties go to the earlier point.
+2. Between arms, on the held-out results: an arm replaces B1 only if pooled hit is at
+   least 0.65 and off at most 0.20, off falls in every game, and pooled off falls by at
+   least 3 points. Among arms that qualify, the highest pooled U; within 1 point of U,
+   the simpler arm (B1a, then B1b, B1c, B1d).
+3. Off at about 0.15 or lower is the desirable target, reported, not a gate. Game 3 is
+   reported on its own against the 0.20 bound.
+
+If no arm qualifies, B1 stays, the limitation is recorded and Phase 1 goes on.
+
+**Metrics**, pooled and per game; denominators:
+
+- Over labelled frames (`n_gt`, frames with at least one GSR ball): hit, off, none;
+  observed coverage and bridged coverage (positions of that state); U.
+- Over positions on labelled frames: precision, hit / (hit + off).
+- Over positions of one state on labelled frames: hit observed, hit bridged.
+- Over bridged positions on labelled frames: hit and median error in diameters by gap
+  length (1 to 2, 3 to 5, 6 to 10, over 10 frames) and by kind (predicted, bridge).
+- Over labelled frames: hit by ball size (under 8, 8 to 12, 12 to 20, over 20 px), by
+  occlusion (the labelled ball's centre inside a GSR person box, or not; GSR has no
+  visibility flag) and by camera speed (C0, as step 1.5).
+- Over all frames: lost runs (frames in runs without a position over 0.5 s). Over frames
+  without a GSR ball: share with a position. Chain seconds per frame.
+
+**Quality metadata, decided by this rule before the run.** For the recommended
+configuration, a candidate column is added to `ball_image` only if hit among bridged
+positions differs by at least 15 points between its bins, each with at least 200
+labelled frames: `gap_s` (the duration of the gap a bridged row fills, set exactly on
+bridged rows) and `gap_kind` (predicted or bridge). Both are physical facts of the track,
+not scores; no confidence or probability column is added. If the recommended arm has no
+bridged rows, nothing is added. `ball_state` keeps observed, bridged and missing apart in
+every case, so possession can refuse bridged rows on its own.
+
+**Frames without a GSR ball** (finding 9 of section 5.3). B1 (step 1.5's configuration)
+puts a ball on 65% of the 3,061 frames without a label. Not every such position is
+wrong. A sample of 56 frames: 4 cells (observed or bridged, times a label gap of at most
+0.5 s or longer), 12 frames each, 4 per game, drawn at random (fixed seed) within the
+cell and spread over C0's camera speed bins; plus 8 frames whose position moved under one
+diameter over the previous second (static predictions). Each frame shown as a crop at full
+resolution around the position and the whole frame, with the distance to the GSR ball
+at the edges of the label gap. Classes: visible but unlabelled ball (position on it),
+ball out of the picture, ball occluded, wrong object with the ball visible elsewhere,
+ambiguous. First pass by Claude; the sheet goes to the owner for the cases that need
+the owner's eye. Shares are reported per cell with their counts; whole-population shares only
+weighted by cell size, and only as an indication (56 frames). The Venezuela `01542`
+static point (shot 1) gets its own strip at full resolution. Annotation limits are
+reported apart from model failures. GSR (research under the NDA) and the Venezuela
+window (owner decision 4) both allow this evaluation; sheets stay under `outputs/`.
+
+**Protocol.** GSR valid only; the test split is not read. LOGO as above. Cached S2 boxes
+and C0 motion (camera speed only). Results to `outputs/eval/bench_ball_gaps__<commit>.parquet`.
+All of this is development data seen before: the numbers are not an independent
+validation; step 1.8's single test pass is.
+
+**Not in step 1.5a.** B4 (crop re-detection), unless the reliability analysis shows the
+missing boxes, not the choice among them, limit the result; camera compensation for ball
+or people (C1 stays for calibration only); the cause of K0c's loss (an open finding,
+deferred); a new model or tracker; the possession engine.
+
+**Tests.** Gap rules: a long gap turns missing, a short one stays; null and null equal
+version 1's rows; a bridge with a touch in the middle (one velocity change) passes, a
+jump to another object fails; predicted gaps are not checked; observed rows never
+change; config keys fail loudly. Set-piece goldens and the firewall stay green.
+
+**As built.** Stage `ball` version 2 (`engine/ball.py`): `gap_fill_max_s` and
+`gap_check_diam` as planned, applied per shot after the chain, in the pixels the chain
+runs in; `bridge_residual` is the one-change-of-velocity test. Null and null give step
+1.5's rows: B1's grid reproduces section 5.3's grid numbers exactly. The stage also
+returns each row's gap kind and length as diagnostics; they are not written to
+`ball_image`. Benchmark `engine/bench_ball_gaps.py` and `configs/bench_ball_gaps.yaml`,
+with the arms, grids and rule of the plan (commit `9f43c08`, before the run).
+`bench_ball.motion_for` returns the motion card (sizes for the camera speed).
+
+**Results.** M5 Pro, `configs/bench_ball_gaps.yaml` at `12ee775` (clean tree), results
+`outputs/eval/bench_ball_gaps__12ee775b8092.parquet`; 198 s wall, peak RSS 2.8 GB, chain
+0.1 ms per frame on every arm. Held out under LOGO, pooled over the 3 games (40,439
+labelled frames):
+
+| Arm | Hit | Off | None | Precision | U | Observed cov | Bridged cov | Hit observed | Hit bridged | Lost runs | Unlabelled with a position |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| B1 | 0.715 | 0.193 | 0.092 | 0.788 | 0.330 | 0.785 | 0.123 | 0.861 | 0.322 | 0.109 | 0.602 |
+| B1a | 0.675 | 0.121 | 0.204 | 0.848 | 0.432 | 0.796 | 0 | 0.848 | | 0.092 | 0.459 |
+| B1b | 0.695 | 0.134 | 0.171 | 0.839 | 0.427 | 0.787 | 0.042 | 0.860 | 0.437 | 0.107 | 0.457 |
+| B1c | 0.715 | 0.154 | 0.131 | 0.823 | 0.406 | 0.786 | 0.083 | 0.861 | 0.463 | 0.106 | 0.530 |
+| B1d | 0.695 | 0.128 | 0.177 | 0.844 | 0.438 | 0.787 | 0.036 | 0.860 | 0.498 | 0.107 | 0.450 |
+
+Per game (hit / off; games 2, 3, 5):
+
+| Arm | Game 2 | Game 3 | Game 5 |
+|---|---|---|---|
+| B1 | 0.713 / 0.152 | 0.654 / 0.264 | 0.787 / 0.150 |
+| B1a | 0.677 / 0.092 | 0.612 / 0.151 | 0.743 / 0.114 |
+| B1b | 0.693 / 0.106 | 0.632 / 0.188 | 0.768 / 0.098 |
+| B1c | 0.714 / 0.128 | 0.652 / 0.209 | 0.786 / 0.117 |
+| B1d | 0.693 / 0.103 | 0.632 / 0.179 | 0.767 / 0.094 |
+
+LOGO choices: B1 took step 1.5's point (floor 0.05, start 0.25, link 0.4 s) in every
+game; B1b and B1d the 0.1 s fill limit and B1c and B1d the 1-diameter check in every
+game, with links up to 0.4 or 0.8 s. Bridged positions of B1 at step 1.5's point (2,022
+bridges and 2,962 predicted frames on labelled frames), hit and median error in ball
+diameters by gap length:
+
+| Kind | 1 to 2 frames | 3 to 5 | 6 to 10 |
+|---|---|---|---|
+| Bridge (between pieces, straight line) | 0.19, 6.1 (309) | 0.07, 12.9 (610) | 0.15, 22.3 (1,103) |
+| Predicted (inside a tracklet) | 0.49, 1.0 (1,391) | 0.41, 1.8 (1,571) | |
+| Bridge kept by the 1-diameter check | 0.62, 0.7 (79) | 0.42, 1.4 (67) | 0.76, 0.5 (164) |
+
+Hit of B1 against B1a by condition: labelled ball inside a GSR person box 0.488 against
+0.406 (11,200 frames), outside 0.803 against 0.779 (29,239); under 8 px 0.140 against
+0.119; camera under 2 px per frame 0.654 against 0.625, over 10 px 0.772 against 0.719.
+
+**Findings.**
+
+1. The hypothesis holds. At step 1.5's point, dropping every position without a box
+   moves hit from 0.715 to 0.676 and off from 0.193 to 0.109 (predicted from the
+   rounded aggregates: 0.677 and 0.108). Under LOGO: 0.675 and 0.121.
+2. Bridges between pieces are almost never on the ball: 13% of 2,022 frames, median 6
+   to 22 diameters away. They are jumps from the ball to another object (or back), not
+   interpolation of a hidden ball. Predicted gaps inside a tracklet are near the ball
+   (median 1.0 to 1.8 diameters) but inside one diameter only 41 to 49% of the time.
+3. The trajectory check works where it is meant to: it keeps 310 of 2,022 bridge frames, and
+   those are on the ball 62 to 76% of the time against 7 to 19% for all of them. B1c
+   keeps B1's hit (0.715) and lowers off to 0.154, in every game.
+4. Every new arm qualifies under the rule: off falls in every game and by at least 3
+   points pooled, with hit above 0.65. B1d has the highest U (0.438), B1a is within 0.01
+   (0.432), so the rule picks B1a, the simpler. All five arms leave lost runs about
+   unchanged: gaps under 0.5 s never made a lost run.
+5. Game 3: off goes from 0.264 to 0.151 under B1a, under the 0.20 bound; its hit drops to
+   0.612, under 0.65 (pooled 0.675). B1c keeps game 3 at 0.652 hit but 0.209 off.
+6. What is left of off is the chain taking a wrong box: observed rows are on the ball in
+   85 to 86%, and the remaining 0.12 is all observed. B4 would not help (it adds boxes
+   where none were found); the frames without a GSR ball below show the same failure.
+7. Occlusion matters: the ball is hit in 49% of frames where its centre is inside a
+   person box against 80% elsewhere; dropping gaps costs most there (0.488 to 0.406).
+
+**Frames without a GSR ball.** B1 at step 1.5's point puts a ball on 1,844 of the 3,061
+frames GSR leaves without one (60%; step 1.5's 65% was the LOGO mix). By cell: observed
+in a label gap over 0.5 s 1,172, bridged long 464, bridged short 121, observed short 87;
+96 static. Sample of 56 frames (`outputs/bench_ball_gaps/adjudication/`, sheets and
+`sample.csv`), first pass by Claude:
+
+| Cell (frames) | Visible ball | Occluded, position near | Out of picture | Wrong object | Ambiguous |
+|---|---|---|---|---|---|
+| Bridged, short gap (121) | 1 | 4 | 1 | 5 | 1 |
+| Bridged, long gap (464) | 2 | 0 | 0 | 9 | 1 |
+| Observed, short gap (87) | 3 | 3 | 0 | 5 | 1 |
+| Observed, long gap (1,172) | 1 | 0 | 0 | 7 | 4 |
+| Static (extra 8) | 0 | 0 | 0 | 8 | 0 |
+
+Weighted by cell size, as an indication only (48 frames, one adjudicator): about 61% of
+these positions are on a wrong object, 15% on or next to a hidden or visible ball, 24%
+unclear. Wrong objects are boots and socks of players near the ball, spectators and
+signs in the stands, a marker on the grass and empty grass at the end of a bridge. All 8
+static predictions are wrong objects (an object in the stands four times, standing
+players' boots three times, a marker once). So GSR's missing labels are mostly real
+(no ball in sight, often a stoppage), finding 9 of section 5.3 holds, and the off share
+on labelled frames understates the stage's wrong positions. Annotation limits are real
+but smaller: 7 of the 48 frames show the ball with no GSR label (#2, #15, #19, #26,
+#28, #32, #43), the ball held out of play in #15 and probably by the keeper in #19. For
+the owner's eye: the ambiguous #11, #18, #27, #40, #45, #47 and #48 (#47 and #48 show a
+second ball-like object by the touchline during a 7.9 s label gap) and the visible-ball
+calls #2, #15 and #19.
+
+Venezuela `01542`, shot 1 (the goal camera): at four times zoom over frames 54 to 112 the
+point is a lamp on the far structure above the advertising boards, against the hills,
+not a ball. Wrong object, kept as observed because the static test only down-weights a
+static tracklet when nothing else competes. B1a does not touch it (it is observed).
+
+**Quality metadata.** By the rule fixed before the run, nothing is added: the
+recommended arm has no bridged rows. Had bridges been kept, `gap_kind` would have
+qualified (bridge against predicted, 13% against 45% hit). `ball_state` keeps observed,
+bridged and missing apart, so a later configuration with bridges can still be refused
+row by row by possession.
+
+**Recommendation** (provisional, until step 1.8). B1a: Project 2's chain on S2 in image
+pixels, no position on a frame without a box (`gap_fill_max_s: 0`), score floor 0.05,
+start score 0.25, link up to 0.8 s (the 5.4 rule applied to all of valid: U 0.459 at
+hit 0.678 and off 0.109, in sample). The engine configs carry it. B1c is the
+alternative if coverage matters more than the rule's weight on wrong positions (same
+hit as B1, off 0.154); B1d's 0.006 more U does not pay for two rules. Camera
+compensation stays off; C1 stays for calibration.
+
+**Real footage** (checked by eye by Claude). NPL Victoria `03469` with B1a: observed
+84.9%, missing 15.1%, longest run without a position 23 frames (0.9 s); at 1 s steps
+the mark is on the ball on 49 of the 50 frames with a position (1,301 near the boards,
+doubtful as at step 1.5). The 3 doubtful bridged frames of step 1.5 are now missing, and
+so are 4 bridged frames that were on or next to the ball; frames 395 to 430 of the fast pan: 31
+observed on the ball, 5 missing (step 1.5's bridge on the ball). Venezuela `01542`:
+observed 89.9%, missing 10.1%; shot 1 still carries the lamp.
+
+**Is the pipeline ready for step 1.6?** Yes for the ball: B1a meets section 8 pooled
+(hit 0.675, off 0.121) with off under 0.15, and possession receives only observed
+positions. Not solved, and recorded as limitations: game 3's hit (0.612); wrong boxes
+taken by the chain, which are now the whole off share; positions on frames without a
+visible ball (stoppages, static objects), which GSR's labelled frames do not count.
+Step 1.6 does not depend on them. The static-object case (a static tracklet with no
+competitor is still taken) is the cheapest next lever, for a proposal at step 1.8 or
+2.3 with a grid fixed before results, not now.
+
+**Limitations.**
+
+- All on GSR valid, seen at step 1.5: a development result, not a validation. Step 1.8's
+  test pass is the first independent one.
+- The utility weight (2) is a stated preference, not a measured cost, and the ranking
+  depends on it: at a weight of 1, B1d leads and B1a is last of the new arms; at 0.5,
+  B1c leads.
+- The occlusion proxy is a box test, not GSR visibility.
+- The adjudication is one adjudicator on 56 frames; shares are indications.
+- The gap kind of a removed gap is kept only as a diagnostic, not in the table.
+
+**Deviations from the plan.** None in arms, grid or rule. The sample's 8 static frames
+came from 4 clips (one object in the stands drawn four times); the cells were drawn as
+planned. B1's LOGO numbers differ slightly from section 5.3's (0.715 and 0.193 against
+0.718 and 0.199) because the within-arm rule now maximises U instead of hit; the grid
+numbers are identical.
 
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
@@ -806,8 +1088,9 @@ component is scored on GSR.
 | 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Done 2026-12-11: `engine/detect.py` (one arm per run, every box from a score floor up, weights gated by the registry) and `engine/bench_detection.py` (same detector code on GSR); 35 new tests (engine 164). GSR valid in section 5.1: S2 best (person AP50 0.921, player recall 0.922, ball recall 0.591), 0.27 s per frame on RF-DETR, 0.06 on Soccana. NPL Victoria window `03469` with S2 (real footage): 1,500 frames in 403 s (0.27 s per frame), median 8 players per frame at score 0.5, contact sheet checked (a spectator behind the boards taken as a player, the keeper as a player). Deviations: T2 benchmarked too; ball on tiles moved to step 1.5 (it needs a ball position); thresholds leave one game out (valid has three games); registry rows take their root (`footage_for` for GSR) |
 | 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Done 2026-12-11: `engine/track.py` writes `tracklets` (a fresh tracker per shot, ids unique within a run, elapsed time fed on every frame, backfill of births), `tracks` gains `tracklet_id` and `det_id`; `engine/bench_tracking.py` on GSR valid with arms K0, K0b, K1 and oracles K2, K3 on S2, S0 and GSR boxes (section 5.2). Provisional: K0 ByteTrack at its starting values, no linking in the stage; S2 IDF1 0.671, 5.96 in-view switches and 2.85 cross-team transfers per person-minute, coverage 0.946. Real footage: NPL Victoria `03469` (ids hold, a fast pan breaks them) and Venezuela `01542` (three shots, ids reset at both cuts). Deviations in section 5.2 |
 | 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Done 2026-12-11: `engine/motion.py` writes `camera_motion`, `engine/ball.py` writes `ball_image`; `engine/bench_ball.py` on GSR valid (section 5.3); 43 new test functions (engine 254 tests). Provisional: C1 masked motion (0.34 m median after 1 s against 0.67 unmasked) and B1, Project 2's chain on S2 in image pixels: hit 0.718, off 0.199 (game 3: 0.28), against 0.605 and 0.080 for the top box. Compensation does not help the ball (B2 +0.2 points, inconsistent; B3 -2.4) nor people (K0c: S2 in-view switches 5.96 to 7.68). Real footage: NPL Victoria `03469` (ball held through the fast pan) and Venezuela `01542` (motion invalid exactly at the cuts). Deviations in section 5.3. The separate ball detector is dropped (owner, 2026-12-11) |
+| 1.5a | Ball tracking reliability: bridged positions, frames without a GSR ball | `engine/ball.py`, `engine/bench_ball.py` | GSR ball | Done 2026-12-11: stage `ball` v2 with gap rules (`gap_fill_max_s`, `gap_check_diam`); `engine/bench_ball_gaps.py` (section 5.4). Bridges between pieces are on the ball in 13% of cases. Provisional: B1a, no position without a box: hit 0.675, off 0.121 (B1 0.715, 0.193), off lower in every game (game 3: 0.264 to 0.151; its hit 0.612). Frames without a GSR ball: about 61% of positions there are wrong objects (56-frame sample by Claude, owner to check 10). Real footage: NPL Victoria `03469` and Venezuela `01542` rerun with B1a |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Planned (M) |
-| 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration | Planned (M) |
+| 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Planned (M) |
 | 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3) |
 
 ### Phase 2: possession engine and visualisation (v0.2)

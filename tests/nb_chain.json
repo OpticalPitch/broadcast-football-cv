@@ -1,92 +1,92 @@
 {
-  "b2_pose_gt": [
-    "nb_pose_gt",
+  "touch_pose_gtball": [
+    "touch_soccana_pose_gtball",
     [
       [
-        "outputs/b2_pose_gt/",
-        "outputs/nb_pose_gt/"
+        "outputs/touch_pose_gtball/",
+        "outputs/touch_soccana_pose_gtball/"
       ]
     ]
   ],
-  "b3_pose_track": [
-    "nb_pose_track",
+  "touch_pose_trackball": [
+    "touch_soccana_pose_trackball",
     [
       [
-        "outputs/b3_pose_track/",
-        "outputs/nb_pose_track/"
+        "outputs/touch_pose_trackball/",
+        "outputs/touch_soccana_pose_trackball/"
       ]
     ]
   ],
-  "b5_touch_gt_stacked": [
-    "nb_touch_gt",
+  "touch_classifier_gtball_stacked": [
+    "touch_soccana_classifier_gtball",
     [
       [
-        "outputs/b2_pose_gt/",
-        "outputs/nb_pose_gt/"
+        "outputs/touch_pose_gtball/",
+        "outputs/touch_soccana_pose_gtball/"
       ],
       [
-        "outputs/b5_touch_gt_stacked/",
-        "outputs/nb_touch_gt/"
+        "outputs/touch_classifier_gtball_stacked/",
+        "outputs/touch_soccana_classifier_gtball/"
       ]
     ]
   ],
-  "b5_touch_track_stacked": [
-    "nb_touch_track",
+  "touch_classifier_trackball_stacked": [
+    "touch_soccana_classifier_trackball",
     [
       [
-        "outputs/b3_pose_track/",
-        "outputs/nb_pose_track/"
+        "outputs/touch_pose_trackball/",
+        "outputs/touch_soccana_pose_trackball/"
       ],
       [
-        "outputs/b5_touch_track_stacked/",
-        "outputs/nb_touch_track/"
+        "outputs/touch_classifier_trackball_stacked/",
+        "outputs/touch_soccana_classifier_trackball/"
       ]
     ]
   ],
-  "b5_touch_track_stacked_kick": [
-    "nb_touch_track_kick",
+  "touch_classifier_trackball_stacked_kick": [
+    "touch_soccana_classifier_trackball_kick",
     [
       [
-        "outputs/b5_touch_track_stacked_kick/",
-        "outputs/nb_touch_track_kick/"
+        "outputs/touch_classifier_trackball_stacked_kick/",
+        "outputs/touch_soccana_classifier_trackball_kick/"
       ],
       [
-        "outputs/b5_touch_track_stacked/",
-        "outputs/nb_touch_track/"
+        "outputs/touch_classifier_trackball_stacked/",
+        "outputs/touch_soccana_classifier_trackball/"
       ]
     ]
   ],
-  "b5_attr_gt_stacked": [
-    "nb_attr_gt",
+  "touch_attr_gtball_stacked": [
+    "touch_soccana_attr_gtball",
     [
       [
-        "outputs/b2_pose_gt/",
-        "outputs/nb_pose_gt/"
+        "outputs/touch_pose_gtball/",
+        "outputs/touch_soccana_pose_gtball/"
       ],
       [
-        "outputs/b5_touch_gt_stacked/",
-        "outputs/nb_touch_gt/"
+        "outputs/touch_classifier_gtball_stacked/",
+        "outputs/touch_soccana_classifier_gtball/"
       ],
       [
-        "outputs/b5_attr_gt_stacked/",
-        "outputs/nb_attr_gt/"
+        "outputs/touch_attr_gtball_stacked/",
+        "outputs/touch_soccana_attr_gtball/"
       ]
     ]
   ],
-  "b5_attr_track_stacked": [
-    "nb_attr_track",
+  "touch_attr_trackball_stacked": [
+    "touch_soccana_attr_trackball",
     [
       [
-        "outputs/b3_pose_track/",
-        "outputs/nb_pose_track/"
+        "outputs/touch_pose_trackball/",
+        "outputs/touch_soccana_pose_trackball/"
       ],
       [
-        "outputs/b5_touch_track_stacked_kick/",
-        "outputs/nb_touch_track_kick/"
+        "outputs/touch_classifier_trackball_stacked_kick/",
+        "outputs/touch_soccana_classifier_trackball_kick/"
       ],
       [
-        "outputs/b5_attr_track_stacked/",
-        "outputs/nb_attr_track/"
+        "outputs/touch_attr_trackball_stacked/",
+        "outputs/touch_soccana_attr_trackball/"
       ]
     ]
   ]

@@ -84,7 +84,10 @@ def _classifier(name: str) -> dict:
 
 @pytest.mark.parametrize("ball", ["gt", "track"])
 def test_the_temporal_configs_differ_from_the_trees_in_the_model_only(ball: str) -> None:
-    trees, temporal = _classifier(f"b5_touch_{ball}_nms5"), _classifier(f"b5_touch_{ball}_temporal")
+    trees, temporal = (
+        _classifier(f"touch_classifier_{ball}ball_nms5"),
+        _classifier(f"touch_classifier_{ball}ball_temporal"),
+    )
     cfg = ClassifierRunConfig.from_dict("t", temporal)
     assert cfg.classifier.window_radius == 7 and cfg.classifier.nms_radius == 5
     assert cfg.classifier.model == Conv1dConfig(32, 3, 0.2, 30, 0.001, 0.0001, 256, 0)
@@ -99,12 +102,15 @@ def test_the_temporal_configs_differ_from_the_trees_in_the_model_only(ball: str)
     assert temporal["classifier"].pop("window_radius") == 7
     assert trees["score"].pop("pass_rule") != temporal["score"].pop("pass_rule")
     trees.pop("outputs")
-    assert temporal.pop("outputs")["touches"] == f"outputs/b5_touch_{ball}_temporal/touches.parquet"
+    assert (
+        temporal.pop("outputs")["touches"]
+        == f"outputs/touch_classifier_{ball}ball_temporal/touches.parquet"
+    )
     assert temporal == trees
 
 
 def test_a_convolutional_model_needs_a_window() -> None:
-    raw = _classifier("b5_touch_gt_temporal")["classifier"]
+    raw = _classifier("touch_classifier_gtball_temporal")["classifier"]
     raw["window_radius"] = 0
     with pytest.raises(ValueError, match="window_radius of at least 1"):
         ClassifierConfig.from_dict(raw)
@@ -116,8 +122,12 @@ def test_a_convolutional_model_needs_a_window() -> None:
 
 @pytest.mark.parametrize("ball", ["gt", "track"])
 def test_the_stacked_tree_configs_are_the_control_of_the_temporal_run(ball: str) -> None:
-    stacked = ClassifierRunConfig.from_dict("s", _classifier(f"b5_touch_{ball}_stacked"))
-    temporal = ClassifierRunConfig.from_dict("t", _classifier(f"b5_touch_{ball}_temporal"))
+    stacked = ClassifierRunConfig.from_dict(
+        "s", _classifier(f"touch_classifier_{ball}ball_stacked")
+    )
+    temporal = ClassifierRunConfig.from_dict(
+        "t", _classifier(f"touch_classifier_{ball}ball_temporal")
+    )
     (control,) = temporal.classifier.diagnostics
     assert stacked.classifier.model == control.model
     assert stacked.classifier.window_radius == temporal.classifier.window_radius == 7
@@ -127,4 +137,4 @@ def test_the_stacked_tree_configs_are_the_control_of_the_temporal_run(ball: str)
     assert stacked.classifier.diagnostics == () and stacked.pass_rule is None
     assert stacked.features == temporal.features
     assert stacked.ball == temporal.ball and stacked.pose == temporal.pose
-    assert stacked.output == Path(f"outputs/b5_touch_{ball}_stacked/touches.parquet")
+    assert stacked.output == Path(f"outputs/touch_classifier_{ball}ball_stacked/touches.parquet")

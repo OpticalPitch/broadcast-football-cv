@@ -1,0 +1,248 @@
+old_name,new_name,old_prefix_meaning
+a1_dinov2_teams,pipeline_teams_dinov2,"A1, team assignment in the box (Project 1 plan)"
+a1_siglip_teams,pipeline_teams_siglip,"A1, team assignment in the box (Project 1 plan)"
+a2_attack_fallback,pipeline_attack_fallback,"A2, ball coverage (Project 1 plan)"
+a2_ball_fallback,pipeline_ball_click_fallback,"A2, ball coverage (Project 1 plan)"
+a2_ball_track,pipeline_ball_track,"A2, ball coverage (Project 1 plan)"
+a2_clip_attack,pipeline_clip_attack,"A2, ball coverage (Project 1 plan)"
+a2_corner_tiles,pipeline_corner_ball_tiles,"A2, ball coverage (Project 1 plan)"
+a2_fit31,pipeline_fit_window31,"A2, ball coverage (Project 1 plan)"
+a2_player_margin,pipeline_player_margin,"A2, ball coverage (Project 1 plan)"
+a2_team_colour,pipeline_team_colour,"A2, ball coverage (Project 1 plan)"
+a5_pixabay,pipeline_video_pixabay,"A5, video-agnostic pipeline (Project 1 plan)"
+a5_roundtrip,pipeline_video_roundtrip,"A5, video-agnostic pipeline (Project 1 plan)"
+a6_dataset,detector_dataset_s2,"A6, detector fine-tune on event clips, S2 (Project 1 plan)"
+a6_r2,detector_round_r2,"A6, detector fine-tune on event clips, S2 (Project 1 plan)"
+a6_shots,detector_shots_wyscout,"A6, detector fine-tune on event clips, S2 (Project 1 plan)"
+a6_shots_streams,detector_shots_streams,"A6, detector fine-tune on event clips, S2 (Project 1 plan)"
+a6_train_rfdetr_medium,detector_train_s2_576,"A6, detector fine-tune on event clips, S2 (Project 1 plan)"
+a6_train_rfdetr_medium_1120,detector_train_s2,"A6, detector fine-tune on event clips, S2 (Project 1 plan)"
+app_first_contact_gt,touch_app_first_contact_gtball,P2-M3 applications (Project 2 plan)
+app_first_contact_gt_stacked,touch_app_first_contact_gtball_stacked,P2-M3 applications (Project 2 plan)
+app_first_contact_track,touch_app_first_contact_trackball,P2-M3 applications (Project 2 plan)
+app_first_contact_track_stacked,touch_app_first_contact_trackball_stacked,P2-M3 applications (Project 2 plan)
+app_pass_reception_gt,touch_app_pass_reception_gtball,P2-M3 applications (Project 2 plan)
+app_pass_reception_gt_stacked,touch_app_pass_reception_gtball_stacked,P2-M3 applications (Project 2 plan)
+app_pass_reception_track,touch_app_pass_reception_trackball,P2-M3 applications (Project 2 plan)
+app_pass_reception_track_stacked,touch_app_pass_reception_trackball_stacked,P2-M3 applications (Project 2 plan)
+app_pressure_gt,touch_app_pressure_gtball,P2-M3 applications (Project 2 plan)
+app_pressure_gt_stacked,touch_app_pressure_gtball_stacked,P2-M3 applications (Project 2 plan)
+app_pressure_track,touch_app_pressure_trackball,P2-M3 applications (Project 2 plan)
+app_pressure_track_stacked,touch_app_pressure_trackball_stacked,P2-M3 applications (Project 2 plan)
+b1_touch_labels,touch_labels,"B1, touch labels (Project 2 plan)"
+b2_pose_gt,touch_pose_gtball,"B2, pose (Project 2 plan)"
+b3_ball_box_cache,touch_ball_box_cache,"B3, rule-based contact (Project 2 plan)"
+b3_ball_track,touch_ball_track,"B3, rule-based contact (Project 2 plan)"
+b3_ball_track_stab,touch_ball_track_stab,"B3, rule-based contact (Project 2 plan)"
+b3_camera_motion,touch_camera_motion,"B3, rule-based contact (Project 2 plan)"
+b3_contact_gt,touch_contact_rule_gtball,"B3, rule-based contact (Project 2 plan)"
+b3_contact_track,touch_contact_rule_trackball,"B3, rule-based contact (Project 2 plan)"
+b3_kink_gt,touch_kink_baseline_gtball,"B3, rule-based contact (Project 2 plan)"
+b3_kink_track,touch_kink_baseline_trackball,"B3, rule-based contact (Project 2 plan)"
+b3_pose_track,touch_pose_trackball,"B3, rule-based contact (Project 2 plan)"
+b4_depth_gt,touch_depth_gtball,"B4, depth check (Project 2 plan)"
+b4_depth_track,touch_depth_trackball,"B4, depth check (Project 2 plan)"
+b5_attr_gt,touch_attr_gtball,"B5, learned touch classifier (Project 2 plan)"
+b5_attr_gt_k5,touch_attr_gtball_k5,"B5, learned touch classifier (Project 2 plan)"
+b5_attr_gt_stacked,touch_attr_gtball_stacked,"B5, learned touch classifier (Project 2 plan)"
+b5_attr_track,touch_attr_trackball,"B5, learned touch classifier (Project 2 plan)"
+b5_attr_track_k5,touch_attr_trackball_k5,"B5, learned touch classifier (Project 2 plan)"
+b5_attr_track_stacked,touch_attr_trackball_stacked,"B5, learned touch classifier (Project 2 plan)"
+b5_camera_motion_leadin,touch_camera_motion_leadin,"B5, learned touch classifier (Project 2 plan)"
+b5_pose_gt_k5,touch_pose_gtball_k5,"B5, learned touch classifier (Project 2 plan)"
+b5_pose_track_k5,touch_pose_trackball_k5,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_gt,touch_classifier_gtball,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_gt_nms5,touch_classifier_gtball_nms5,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_gt_stacked,touch_classifier_gtball_stacked,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_gt_temporal,touch_classifier_gtball_temporal,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_track,touch_classifier_trackball,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_track_kick,touch_classifier_trackball_kick,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_track_nms5,touch_classifier_trackball_nms5,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_track_stacked,touch_classifier_trackball_stacked,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_track_stacked_kick,touch_classifier_trackball_stacked_kick,"B5, learned touch classifier (Project 2 plan)"
+b5_touch_track_temporal,touch_classifier_trackball_temporal,"B5, learned touch classifier (Project 2 plan)"
+bench_detection,bench_detection,research engine benchmark (ACTIVE.md)
+demo,touch_demo,Project 2 Streamlit demo
+e1_fit_attr,touch_fit_attr_final,"E1, full-match plan"
+e1_fit_touch,touch_fit_classifier_final,"E1, full-match plan"
+engine_npl_vic_03469,engine_npl_vic_03469,research engine (ACTIVE.md)
+explore_wyscout_setpieces,explore_wyscout_setpieces,exploration
+h1_heldout,heldout_gsr,"H1, held-out test on labelled GSR clips (Project 1 plan)"
+h1c_loss_guard,heldout_gsr_loss_guard,"H1c, calibration loss guard (Project 1 plan)"
+h1g_team_colour,heldout_gsr_team_colour,"H1g, colour team feature (Project 1 plan)"
+l1_lines_check,lines_extract_check,"L1, licensing-driven detector and line rounds (Project 1 plan)"
+l1_lines_round,lines_round,"L1, licensing-driven detector and line rounds (Project 1 plan)"
+l1_lines_train,lines_train,"L1, licensing-driven detector and line rounds (Project 1 plan)"
+l1_lines_train_timing,lines_train_timing,"L1, licensing-driven detector and line rounds (Project 1 plan)"
+l1_rfdetr_medium,pipeline_rfdetr_coco,"L1, licensing-driven detector and line rounds (Project 1 plan)"
+l1_rfdetr_medium_1120,pipeline_rfdetr_coco_1120,"L1, licensing-driven detector and line rounds (Project 1 plan)"
+l1_rfdetr_medium_a6,pipeline_rfdetr_s2,"L1, licensing-driven detector and line rounds (Project 1 plan)"
+nb_attr_gt,touch_soccana_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_attr_gt_iou03,touch_soccana_attr_gtball_iou03,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_attr_track,touch_soccana_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_attr_track_iou03,touch_soccana_attr_trackball_iou03,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_b7coco_attr_gt,touch_soccana_body7coco_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_b7coco_attr_track,touch_soccana_body7coco_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_b7coco_pose_gt,touch_soccana_body7coco_pose_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_b7coco_pose_track,touch_soccana_body7coco_pose_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_b7coco_touch_gt,touch_soccana_body7coco_classifier_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_b7coco_touch_track,touch_soccana_body7coco_classifier_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_b7coco_touch_track_kick,touch_soccana_body7coco_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mix_attr_gt,touch_soccana_mix_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mix_attr_track,touch_soccana_mix_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mix_touch_track_kick,touch_soccana_mix_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mppose_attr_gt,touch_soccana_mediapipe_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mppose_attr_track,touch_soccana_mediapipe_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mppose_pose_gt,touch_soccana_mediapipe_pose_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mppose_pose_track,touch_soccana_mediapipe_pose_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mppose_touch_gt,touch_soccana_mediapipe_classifier_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mppose_touch_track,touch_soccana_mediapipe_classifier_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_mppose_touch_track_kick,touch_soccana_mediapipe_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_nopose_attr_gt,touch_soccana_nopose_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_nopose_attr_track,touch_soccana_nopose_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_nopose_touch_gt,touch_soccana_nopose_classifier_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_nopose_touch_track,touch_soccana_nopose_classifier_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_nopose_touch_track_kick,touch_soccana_nopose_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_player_boxes,touch_soccana_player_boxes,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_pose_gt,touch_soccana_pose_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_pose_track,touch_soccana_pose_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_rfkp_attr_gt,touch_soccana_rfkpose_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_rfkp_attr_track,touch_soccana_rfkpose_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_rfkp_pose_gt,touch_soccana_rfkpose_pose_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_rfkp_pose_track,touch_soccana_rfkpose_pose_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_rfkp_touch_gt,touch_soccana_rfkpose_classifier_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_rfkp_touch_track,touch_soccana_rfkpose_classifier_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_rfkp_touch_track_kick,touch_soccana_rfkpose_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_attr_gt,touch_soccana_tile_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_attr_track,touch_soccana_tile_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_boxes_gt,touch_soccana_tile_boxes_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_boxes_track,touch_soccana_tile_boxes_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_pose_gt,touch_soccana_tile_pose_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_pose_track,touch_soccana_tile_pose_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_touch_gt,touch_soccana_tile_classifier_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_touch_track,touch_soccana_tile_classifier_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tile_touch_track_kick,touch_soccana_tile_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_attr_gt,touch_soccana_tilelink_attr_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_attr_track,touch_soccana_tilelink_attr_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_boxes_gt,touch_soccana_tilelink_boxes_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_boxes_track,touch_soccana_tilelink_boxes_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_pose_gt,touch_soccana_tilelink_pose_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_pose_track,touch_soccana_tilelink_pose_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_touch_gt,touch_soccana_tilelink_classifier_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_touch_track,touch_soccana_tilelink_classifier_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_tilelink_touch_track_kick,touch_soccana_tilelink_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_touch_gt,touch_soccana_classifier_gtball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_touch_track,touch_soccana_classifier_trackball,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nb_touch_track_kick,touch_soccana_classifier_trackball_kick,"NB, touch chain without ground-truth boxes (Project 2 plan)"
+nc_first_contact,touch_soccana_app_first_contact,"NC, applications without ground truth (Project 2 plan)"
+nc_first_contact_l1,touch_soccana_app_first_contact_level1,"NC, applications without ground truth (Project 2 plan)"
+nc_pass_reception,touch_soccana_app_pass_reception,"NC, applications without ground truth (Project 2 plan)"
+nc_pass_reception_l1,touch_soccana_app_pass_reception_level1,"NC, applications without ground truth (Project 2 plan)"
+nc_pressure,touch_soccana_app_pressure,"NC, applications without ground truth (Project 2 plan)"
+nc_pressure_l1,touch_soccana_app_pressure_level1,"NC, applications without ground truth (Project 2 plan)"
+nc_window_calib,touch_soccana_window_calib,"NC, applications without ground truth (Project 2 plan)"
+nc_window_teams,touch_soccana_window_teams,"NC, applications without ground truth (Project 2 plan)"
+nd_attr_track,touch_rfdetr_attr_trackball,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_ball_track,touch_rfdetr_ball_track,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_detections,touch_rfdetr_detections,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_detections_timing_cpu,touch_rfdetr_detections_timing_cpu,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_detections_timing_mps,touch_rfdetr_detections_timing_mps,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_first_contact,touch_rfdetr_app_first_contact,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_pass_reception,touch_rfdetr_app_pass_reception,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_player_boxes,touch_rfdetr_player_boxes,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_pose_track,touch_rfdetr_pose_trackball,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_pressure,touch_rfdetr_app_pressure,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_rfkp_attr_track,touch_rfdetr_rfkpose_attr_trackball,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_rfkp_first_contact,touch_rfdetr_rfkpose_app_first_contact,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_rfkp_pass_reception,touch_rfdetr_rfkpose_app_pass_reception,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_rfkp_pose_track,touch_rfdetr_rfkpose_pose_trackball,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_rfkp_pressure,touch_rfdetr_rfkpose_app_pressure,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_rfkp_touch_track,touch_rfdetr_rfkpose_classifier_trackball,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_rfkp_touch_track_kick,touch_rfdetr_rfkpose_classifier_trackball_kick,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_touch_track,touch_rfdetr_classifier_trackball,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_touch_track_kick,touch_rfdetr_classifier_trackball_kick,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+nd_window_teams,touch_rfdetr_window_teams,"ND, touch chain on the RF-DETR detector (Project 2 plan)"
+ndt_attr_track,touch_rfdetr_soccanaball_attr_trackball,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_first_contact,touch_rfdetr_soccanaball_app_first_contact,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_pass_reception,touch_rfdetr_soccanaball_app_pass_reception,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_pose_track,touch_rfdetr_soccanaball_pose_trackball,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_pressure,touch_rfdetr_soccanaball_app_pressure,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_rfkp_attr_track,touch_rfdetr_soccanaball_rfkpose_attr_trackball,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_rfkp_first_contact,touch_rfdetr_soccanaball_rfkpose_app_first_contact,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_rfkp_pass_reception,touch_rfdetr_soccanaball_rfkpose_app_pass_reception,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_rfkp_pose_track,touch_rfdetr_soccanaball_rfkpose_pose_trackball,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_rfkp_pressure,touch_rfdetr_soccanaball_rfkpose_app_pressure,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_rfkp_touch_track,touch_rfdetr_soccanaball_rfkpose_classifier_trackball,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_rfkp_touch_track_kick,touch_rfdetr_soccanaball_rfkpose_classifier_trackball_kick,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_touch_track,touch_rfdetr_soccanaball_classifier_trackball,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+ndt_touch_track_kick,touch_rfdetr_soccanaball_classifier_trackball_kick,ND fourth arm: RF-DETR players with the Soccana ball (Project 2 plan)
+pilot_117092_corners,setpiece_report_117092_corners,set-piece pilot reports
+pilot_118576_corners,setpiece_report_118576_corners,set-piece pilot reports
+pilot_118578,setpiece_report_118578,set-piece pilot reports
+pilot_118578_club,setpiece_report_118578_club,set-piece pilot reports
+pilot_118578_corners,setpiece_report_118578_corners,set-piece pilot reports
+pilot_132831,setpiece_report_132831,set-piece pilot reports
+pilot_132877,setpiece_report_132877,set-piece pilot reports
+pilot_132877_zoom,setpiece_report_132877_zoom,set-piece pilot reports
+pilot_review_118578_club,setpiece_team_check_118578_club,set-piece pilot reports
+st2_calib_117092,soccertrack_calib_117092,SoccerTrack v2 plan
+st2_calib_117093,soccertrack_calib_117093,SoccerTrack v2 plan
+st2_calib_clicks_117093,soccertrack_calib_clicks_117093,SoccerTrack v2 plan
+st2_calib_marks,soccertrack_calib_marks,SoccerTrack v2 plan
+st2_calib_trainval,soccertrack_calib_trainval,SoccerTrack v2 plan
+st2_chain_s2_128057,soccertrack_chain_s2_128057,SoccerTrack v2 plan
+st2_chain_s2_132831,soccertrack_chain_s2_132831,SoccerTrack v2 plan
+st2_chain_t2_128057,soccertrack_chain_t2_128057,SoccerTrack v2 plan
+st2_chain_t2_132831,soccertrack_chain_t2_132831,SoccerTrack v2 plan
+st2_dataset,soccertrack_detector_dataset,SoccerTrack v2 plan
+st2_demo,soccertrack_demo,SoccerTrack v2 plan
+st2_detection,soccertrack_detection,SoccerTrack v2 plan
+st2_detection_1b,soccertrack_detection_1b,SoccerTrack v2 plan
+st2_gk_rule,soccertrack_goalkeeper_rule,SoccerTrack v2 plan
+st2_gk_t2,soccertrack_goalkeeper_t2,SoccerTrack v2 plan
+st2_labels,soccertrack_labels,SoccerTrack v2 plan
+st2_marks_117092,soccertrack_pitch_marks_117092,SoccerTrack v2 plan
+st2_marks_117093,soccertrack_pitch_marks_117093,SoccerTrack v2 plan
+st2_marks_118575,soccertrack_pitch_marks_118575,SoccerTrack v2 plan
+st2_marks_118576,soccertrack_pitch_marks_118576,SoccerTrack v2 plan
+st2_marks_118577,soccertrack_pitch_marks_118577,SoccerTrack v2 plan
+st2_marks_118578,soccertrack_pitch_marks_118578,SoccerTrack v2 plan
+st2_marks_128058,soccertrack_pitch_marks_128058,SoccerTrack v2 plan
+st2_marks_132877,soccertrack_pitch_marks_132877,SoccerTrack v2 plan
+st2_pipeline_t2,pipeline_rfdetr_t2,SoccerTrack v2 plan
+st2_pitch_control,soccertrack_pitch_control,SoccerTrack v2 plan
+st2_positions,soccertrack_positions,SoccerTrack v2 plan
+st2_positions_2b,soccertrack_positions_2b,SoccerTrack v2 plan
+st2_r3,soccertrack_detector_round_r3,SoccerTrack v2 plan
+st2_r3_test,soccertrack_detector_round_r3_test,SoccerTrack v2 plan
+st2_review_117092_corners,setpiece_team_check_117092_corners,SoccerTrack v2 plan
+st2_review_118576_corners,setpiece_team_check_118576_corners,SoccerTrack v2 plan
+st2_review_118577,setpiece_team_check_118577,SoccerTrack v2 plan
+st2_review_118578,setpiece_team_check_118578,SoccerTrack v2 plan
+st2_review_118578_corners,setpiece_team_check_118578_corners,SoccerTrack v2 plan
+st2_review_128057,setpiece_team_check_128057,SoccerTrack v2 plan
+st2_review_132831,setpiece_team_check_132831,SoccerTrack v2 plan
+st2_review_132877,setpiece_team_check_132877,SoccerTrack v2 plan
+st2_review_132877_zoom,setpiece_team_check_132877_zoom,SoccerTrack v2 plan
+st2_seeds,soccertrack_label_seeds,SoccerTrack v2 plan
+st2_seeds_t2,soccertrack_label_seeds_t2,SoccerTrack v2 plan
+st2_team_feature,soccertrack_team_feature_train,SoccerTrack v2 plan
+st2_team_feature_b,soccertrack_team_feature_train_b,SoccerTrack v2 plan
+st2_teams_feat_117093,soccertrack_teams_feature_117093,SoccerTrack v2 plan
+st2_teams_feat_118578,soccertrack_teams_feature_118578,SoccerTrack v2 plan
+st2_teams_feat_128057,soccertrack_teams_feature_128057,SoccerTrack v2 plan
+st2_teams_feat_132831,soccertrack_teams_feature_132831,SoccerTrack v2 plan
+st2_teams_gk,soccertrack_teams_goalkeepers,SoccerTrack v2 plan
+st2_teams_gkpos,soccertrack_teams_goalkeeper_position,SoccerTrack v2 plan
+st2_teams_gsr,soccertrack_teams_gsr,SoccerTrack v2 plan
+st2_teams_hsv,soccertrack_teams_hsv,SoccerTrack v2 plan
+st2_teams_lab,soccertrack_teams_lab,SoccerTrack v2 plan
+st2_teams_t2_117093,soccertrack_teams_t2_117093,SoccerTrack v2 plan
+st2_teams_t2_118578,soccertrack_teams_t2_118578,SoccerTrack v2 plan
+st2_teams_t2_128057,soccertrack_teams_t2_128057,SoccerTrack v2 plan
+st2_teams_t2_132831,soccertrack_teams_t2_132831,SoccerTrack v2 plan
+st2_teams_track,soccertrack_teams_track,SoccerTrack v2 plan
+st2_testset,soccertrack_detector_testset,SoccerTrack v2 plan
+st2_tracklets_118578,soccertrack_tracklets_118578,SoccerTrack v2 plan
+st2_train_rfdetr_medium,soccertrack_detector_train_t2,SoccerTrack v2 plan
+thesis_baseline,thesis_baseline,thesis baseline

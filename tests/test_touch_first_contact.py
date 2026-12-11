@@ -231,16 +231,16 @@ def test_the_configs_load() -> None:
         with open(REPO_ROOT / "configs" / f"{name}.yaml") as f:
             return FirstContactRunConfig.from_dict(name, yaml.safe_load(f))
 
-    gt, track = load("app_first_contact_gt"), load("app_first_contact_track")
+    gt, track = load("touch_app_first_contact_gtball"), load("touch_app_first_contact_trackball")
     assert gt.homography == "labels" and gt.homographies is None and gt.max_seed_frame is None
-    assert gt.input_touches == Path("outputs/b5_attr_gt/touches.parquet")
+    assert gt.input_touches == Path("outputs/touch_attr_gtball/touches.parquet")
     assert track.homography == "carried" and track.max_seed_frame == 31
-    assert track.input_touches == Path("outputs/b5_attr_track/touches.parquet")
-    assert track.lead_in_motion == Path("outputs/b5_camera_motion_leadin/camera_motion.parquet")
+    assert track.input_touches == Path("outputs/touch_attr_trackball/touches.parquet")
+    assert track.lead_in_motion == Path("outputs/touch_camera_motion_leadin/camera_motion.parquet")
     assert gt.pitch_control == PitchControlConfig(
-        "app_first_contact_gt", 60, 40, max_speed=5.0, reaction_time=0.7, sigma=0.45
+        "touch_app_first_contact_gtball", 60, 40, max_speed=5.0, reaction_time=0.7, sigma=0.45
     )
-    with open(REPO_ROOT / "configs" / "app_first_contact_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_app_first_contact_gtball.yaml") as f:
         raw = yaml.safe_load(f)
     raw["first_contact"]["homography"] = "carried"
     with pytest.raises(ValueError, match="if and only if the homography is carried"):
@@ -251,7 +251,7 @@ def test_the_configs_load() -> None:
 def contact_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with one clip: a static camera, five players, three labelled touches."""
     for name in ("gt", "track"):
-        with open(REPO_ROOT / "configs" / f"app_first_contact_{name}.yaml") as f:
+        with open(REPO_ROOT / "configs" / f"touch_app_first_contact_{name}ball.yaml") as f:
             config = yaml.safe_load(f)
         config["touch_labels"] = {
             "touches": "labels/touches.csv",

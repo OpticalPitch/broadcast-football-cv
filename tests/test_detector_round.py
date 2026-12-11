@@ -159,7 +159,7 @@ def _dataset(repo: Path) -> str:
 
 def _raw(dataset_sha256: str | None = None) -> dict[str, Any]:
     """The round config of the repo, pointed at the synthetic dataset."""
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_r2.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "detector_round_r2.yaml").read_text())
     section = raw["detector_round"]
     section["dataset"], section["out_dir"], section["results_dir"] = "out/ds", "out/r2", "out/eval"
     section["dataset_sha256"] = dataset_sha256
@@ -187,9 +187,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_the_round_config_of_the_repo_is_the_fixed_round() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_r2.yaml").read_text())
-    cfg = DetectorRoundConfig.from_dict("a6_r2", raw)
-    assert cfg.dataset == Path("outputs/a6_dataset")
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "detector_round_r2.yaml").read_text())
+    cfg = DetectorRoundConfig.from_dict("detector_round_r2", raw)
+    assert cfg.dataset == Path("outputs/detector_dataset_s2")
     # Pinned 2026-11-22 after valid and test were corrected (plan, A6, PR 3).
     assert cfg.dataset_sha256 == A6_DATASET_SHA256
     assert (cfg.val_split, cfg.test_split) == ("valid", "test")
@@ -214,7 +214,7 @@ def test_the_round_config_of_the_repo_is_the_fixed_round() -> None:
     assert cfg.system("S1").thresholds is None and cfg.system("S2").thresholds is None
     assert cfg.system("S0").ids(PERSON, "ball") == (0, 2)
     assert cfg.system("S2").ids(BALL_TILES, "ball") == (3,)
-    # Owner decision of 2026-11-22, the same value as l1_rfdetr_medium_a6.
+    # Owner decision of 2026-11-22, the same value as pipeline_rfdetr_s2.
     assert cfg.system("S2").settings["agnostic_nms_iou"] == 0.7
     # The 1120 px run taken at PR 5 (2026-11-23): S2 pinned, S1 at its resolution.
     s2 = cfg.system("S2").settings
@@ -550,7 +550,7 @@ def test_set_2_must_come_from_the_machine_threads_and_commit_of_set_1(tmp_path: 
     raw = _raw()
     raw["detector_round"]["set2"]["results"] |= {"S0": "e/s0.parquet", "S2": "e/s2.parquet"}
     cfg = DetectorRoundConfig.from_dict("r2", raw)
-    assert cfg.num_threads == 8  # a6_r2 pins it
+    assert cfg.num_threads == 8  # detector_round_r2 pins it
     made = {"commit": SHA, "machine": "M", "num_threads": 8}
     _pipeline_results(tmp_path / "e/s0.parquet", mae=0.1, bias=0.1, autonomous=28)
     _pipeline_results(tmp_path / "e/s2.parquet", mae=0.1, bias=0.1, autonomous=28)

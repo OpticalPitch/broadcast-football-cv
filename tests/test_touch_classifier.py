@@ -219,13 +219,13 @@ def test_f1_and_the_classifier_pass_line() -> None:
 
 
 def _config(name: str) -> dict:
-    with open(REPO_ROOT / "configs" / f"b5_touch_{name}.yaml") as f:
+    with open(REPO_ROOT / "configs" / f"touch_classifier_{name}.yaml") as f:
         return yaml.safe_load(f)
 
 
 def test_configs_load_and_carry_the_fixed_protocol_and_pass_rule() -> None:
-    gt = ClassifierRunConfig.from_dict("b5_touch_gt", _config("gt"))
-    track = ClassifierRunConfig.from_dict("b5_touch_track", _config("track"))
+    gt = ClassifierRunConfig.from_dict("touch_classifier_gtball", _config("gtball"))
+    track = ClassifierRunConfig.from_dict("touch_classifier_trackball", _config("trackball"))
     assert gt.ball == "gt" and gt.ball_track is None
     assert track.ball == "track" and track.ball_track is not None
     assert gt.pose != track.pose and gt.output != track.output
@@ -262,14 +262,14 @@ def test_configs_load_and_carry_the_fixed_protocol_and_pass_rule() -> None:
     ],
 )
 def test_config_errors(section: str, key: str, value: object, message: str) -> None:
-    raw = _config("gt")
+    raw = _config("gtball")
     raw[section][key] = value
     with pytest.raises(ValueError, match=message):
         ClassifierRunConfig.from_dict("x", raw)
 
 
 def test_config_checks_the_radius_of_the_pass_rule() -> None:
-    raw = _config("gt")
+    raw = _config("gtball")
     raw["score"]["pass_rule"]["radius"] = 3
     with pytest.raises(ValueError, match="pass_rule.radius"):
         ClassifierRunConfig.from_dict("x", raw)
@@ -318,7 +318,7 @@ def _labels(clip_id: str) -> dict:
 @pytest.fixture
 def classifier_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with four labelled clips from three matches and a small classifier config."""
-    config = _config("gt")
+    config = _config("gtball")
     config["touch_labels"] = {
         "windows": "labels/touch_windows.csv",
         "touches": "labels/touches.csv",
@@ -475,7 +475,7 @@ def test_a_config_without_pose_groups_needs_no_pose_table(
 def test_a_config_reading_poses_needs_the_pose_table(
     groups: list[str], diagnostic: list[str]
 ) -> None:
-    raw = _config("gt")
+    raw = _config("gtball")
     del raw["paths"]["pose"]
     raw["classifier"]["feature_groups"] = groups
     raw["classifier"]["diagnostics"] = [
@@ -523,16 +523,16 @@ def test_run_holds_out_whole_matches_when_the_config_says_so(
 
 @pytest.mark.parametrize("ball", ["gt", "track"])
 def test_the_peak_radius_configs_differ_in_the_radius_outputs_and_pass_rule_only(ball: str) -> None:
-    base, wide = _config(ball), _config(f"{ball}_nms5")
+    base, wide = _config(f"{ball}ball"), _config(f"{ball}ball_nms5")
     assert wide["classifier"].pop("nms_radius") == 5 and base["classifier"].pop("nms_radius") == 2
     assert wide.pop("outputs") == {
-        "touches": f"outputs/b5_touch_{ball}_nms5/touches.parquet",
-        "frame_scores": f"outputs/b5_touch_{ball}_nms5/frame_scores.parquet",
+        "touches": f"outputs/touch_classifier_{ball}ball_nms5/touches.parquet",
+        "frame_scores": f"outputs/touch_classifier_{ball}ball_nms5/frame_scores.parquet",
     }
     base.pop("outputs")
     assert wide["score"].pop("pass_rule") != base["score"].pop("pass_rule")
     assert wide == base
-    ClassifierRunConfig.from_dict(f"b5_touch_{ball}_nms5", _config(f"{ball}_nms5"))
+    ClassifierRunConfig.from_dict(f"touch_classifier_{ball}ball_nms5", _config(f"{ball}ball_nms5"))
 
 
 def test_run_a_temporal_config_with_the_trees_as_a_control(

@@ -9,7 +9,7 @@ indices are 1-based.
 
 The frozen cache is ``data/cache/b3_ball_boxes/``; ``detect_ball_boxes`` and
 ``save_ball_boxes`` are the writer of the pre-work, ported from its script, and run as
-``bfcv run b3_ball_box_cache`` into ``outputs/``.
+``bfcv run touch_ball_box_cache`` into ``outputs/``.
 """
 
 from __future__ import annotations

@@ -207,7 +207,7 @@ Import `review_arm` into `pilot_runs`' module namespace so the monkeypatch takes
 - [ ] **Step 2: Run** `uv run pytest tests/test_team_review.py tests/test_product_cli.py -q`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Manual smoke (owner's machine, GUI):** `uv run bfcv teams st2_review_118576_corners --recheck corner`; Shift+click one missed defender; `x` removes it; Shift+click again; `w`. Expected: window opens on the first corner, added box drawn in its label colour, `clicks.json` holds one `added` entry and `recheck_seconds`. Claude cannot drive the window: list this step for the owner in the final message instead of running it.
+- [ ] **Step 5: Manual smoke (owner's machine, GUI):** `uv run bfcv teams setpiece_team_check_118576_corners --recheck corner`; Shift+click one missed defender; `x` removes it; Shift+click again; `w`. Expected: window opens on the first corner, added box drawn in its label colour, `clicks.json` holds one `added` entry and `recheck_seconds`. Claude cannot drive the window: list this step for the owner in the final message instead of running it.
 - [ ] **Step 6: Commit** `feat(teams): Shift+click adds a missed player; --recheck`
 
 ### Task 4: Readers: labels, duplicates, report, after the kick
@@ -305,7 +305,7 @@ Write the fixtures inline with the columns `with_labels` returns (`half, frame, 
 - [ ] **Step 2: Run** `uv run pytest tests/test_pilot_evaluation.py -q`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `uv run pytest -q -m "not slow"`. Expected: PASS.
-- [ ] **Step 5: Real data, baseline check (no GUI needed).** Run `uv run bfcv eval st2_review_118578_corners` and `uv run bfcv eval st2_review_118576_corners` from the main checkout's workspace (`BFCV_WORKSPACE` pointing at it if run from the worktree). Expected: `box_counts / checked / defenders_*` agree with the baseline: defenders undercounted by 1 to 3 in 7 of 9 (118578) and 6 of 12 (118576) Tsukuba B corners, attackers within 1 in all usable ones. Check that the pitch frame is 0..105 x 0..68 on these files; if not, fix the box test, not the baseline. Record the numbers. `checked_added` equals `checked` until the owner adds players.
+- [ ] **Step 5: Real data, baseline check (no GUI needed).** Run `uv run bfcv eval setpiece_team_check_118578_corners` and `uv run bfcv eval setpiece_team_check_118576_corners` from the main checkout's workspace (`BFCV_WORKSPACE` pointing at it if run from the worktree). Expected: `box_counts / checked / defenders_*` agree with the baseline: defenders undercounted by 1 to 3 in 7 of 9 (118578) and 6 of 12 (118576) Tsukuba B corners, attackers within 1 in all usable ones. Check that the pitch frame is 0..105 x 0..68 on these files; if not, fix the box test, not the baseline. Record the numbers. `checked_added` equals `checked` until the owner adds players.
 - [ ] **Step 6: Commit** `feat(eval): box counts against GSR with and without added players`
 
 ### Task 6: Docs

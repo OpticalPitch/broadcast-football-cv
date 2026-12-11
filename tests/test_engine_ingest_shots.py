@@ -32,7 +32,7 @@ from bfcv.shots import Shot, ShotConfig
 
 REVISION = Revision(commit="0" * 40, dirty=False)
 
-# The owner's cut settings (configs/a6_shots_streams.yaml) with a green-share rule, so the
+# The owner's cut settings (configs/detector_shots_streams.yaml) with a green-share rule, so the
 # synthetic test needs no detector.
 GREEN_PARAMS: dict[str, Any] = {
     "cut": {

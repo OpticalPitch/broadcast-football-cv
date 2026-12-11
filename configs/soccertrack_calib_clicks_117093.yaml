@@ -1,0 +1,39 @@
+# A5, SoccerTrack v2 step 4 (Project 1 plan, A5, "SoccerTrack v2") with the bound against
+# the owner's clicked pitch marks (owner decision of 2026-11-26, value 1.0 m): on match
+# 117093 only, so the bound is informative. Everything else as soccertrack_calib_117093, which
+# stays as run with its bound against GSR. SoccerTrack v2 is CC BY 4.0 (docs/licensing.md).
+# No detector runs. Nothing from the footage is committed.
+panorama_calibration:
+  matches:
+    - match_dir: soccertrack_v2/117093  # under VIDEO_LOCAL_DIR
+      half: 1st  # the half of the MOT minutes (step 1)
+      gsr: 117093_1st-002.json  # GSR of that half
+      mot: mot/117093.txt  # MOT frames 0 to 5975
+      offset: 1  # MOT frame m is video and GSR frame m + 1 + 1 (step 1b)
+      intrinsics: raw/117093_camera_intrinsics.npz  # K, D, Knew read only; rvecs/tvecs never
+      homography: raw/117093_homography.npy  # pitch metres (corner origin) to undistorted pixels
+      keypoints: raw/117093_keypoints.json  # 65 pitch points with their video pixel
+      gsr_fit: true  # step 2b's arm as a ceiling: its keypoint errors only
+      clicks: data/clicks/soccertrack_117093_marks.csv  # the owner's 19 marks (bfcv click soccertrack_pitch_marks_117093 117093)
+  roles: [player, goalkeeper]  # the GSR roles MOT tracks are tied to
+  every: 25  # every 25th MOT frame, the labelling plan's frames: 240 on 117093
+  keypoint_smoothing: 1.0  # the keypoints arm of step 2
+  refit:  # K (fx, fy, cx, cy), D (k1..k4) and the homography, fitted together from released
+    loss: soft_l1  # robust to a keypoint clicked wrong
+    f_scale_px: 5  # the released reprojection error is 8.6 px
+    max_nfev: 5000  # the fit stops with an error if it does not converge within this
+  tps_smoothings: [0.1, 1, 10, 100, 1000]  # refit_tps, chosen by leave-one-out on the keypoints
+  gsr_fit: {smoothings: [0.1, 1, 10, 100, 1000], folds: 5}  # step 2b's cross-validation
+  out_dir: outputs/soccertrack_calib_clicks_117093
+
+score:
+  within_m: [1, 2, 3]
+  thirds_m: [35, 70]  # pitch thirds in x
+  bound:  # against GSR, set before the first run; reported since the owner's decision of 2026-11-26
+    arms: [refit, refit_tps]
+    within_m: 3
+    share: 0.9  # in every third, on the median match
+  click_bound:  # the step's bound (owner, 2026-11-26): held-out clicked marks, median match
+    arms: [keypoints, refit_tps]
+    max_median_m: 1.0
+  results_dir: outputs/eval

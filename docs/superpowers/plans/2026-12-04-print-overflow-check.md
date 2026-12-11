@@ -254,6 +254,6 @@ Expected: all pass, ruff clean.
 
 - [ ] **Step 6: Real-data check (local, not committed)**
 
-Run `uv run bfcv run data/briefings/tsukuba_b_corners.yaml` and `uv run bfcv render outputs/pilot_118576_corners` (or that report's `out_dir`). Expected: `print check: ok` for both. Record the result for the PR description.
+Run `uv run bfcv run data/briefings/tsukuba_b_corners.yaml` and `uv run bfcv render outputs/setpiece_report_118576_corners` (or that report's `out_dir`). Expected: `print check: ok` for both. Record the result for the PR description.
 
 - [ ] **Step 7: Commit** `feat(briefing): fail the briefing when a printed page overflows`, then update `docs/plans/ACTIVE.md` section 3 row "Briefing print overflow" to say the rendered check exists, and commit `docs(plan): rendered overflow check delivered`.

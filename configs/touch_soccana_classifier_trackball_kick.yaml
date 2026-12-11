@@ -1,0 +1,64 @@
+# NB (Project 2), the chain without ground-truth boxes: `touch_classifier_trackball_stacked_kick` with the player
+# boxes taken from the pipeline (`pipeline_boxes`) and the paths moved; nothing else
+# changes (tests/test_nb_chain_configs.py). Comments below are those of the original.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB.
+
+paths:
+  # Box cache, tracklet settings and window camera motion: those of the round 3 ball track.
+  ball_track_config: configs/touch_ball_track_stab.yaml
+  # Written by `bfcv run touch_camera_motion_leadin`: frame 1 to the first cached frame.
+  lead_in_motion: outputs/touch_camera_motion_leadin/camera_motion.parquet
+  # Written by `bfcv run pipeline_ball_click_fallback`: the resting ball of every clip, pitch metres.
+  ball_positions: outputs/pipeline_ball_click_fallback/ball_positions.parquet
+  homographies: data/golden/homographies_tvcalib.parquet  # cached TVCalib, never recomputed
+  clicks: data/clicks/ball_clicks.csv  # the 5 clips where the locator found no ball
+  # Written by `bfcv run touch_classifier_trackball`.
+  classifier_touches: outputs/touch_soccana_classifier_trackball/touches.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+rest_kick:
+  # Set on 2026-10-06 before the premise checks: a tracklet rests while its boxes stay
+  # within 1 ball diameter of the median of its first 5 boxes, camera motion taken out; a
+  # candidate rests for at least 10 boxes. The kick is the frame after the rest ends.
+  rest_diam: 1.0
+  seed_boxes: 5
+  min_rest_boxes: 10
+  # Read off the cohort in premise check 2 and fixed by the user on 2026-10-06: the ball's
+  # resting tracklet lies within 2.3 diameters of the carried seed in 27 of 28 clips (3.9
+  # in one), the closest other object picked at 3.7. Also the scale of the static rule
+  # (3 diameters, 0.66 m). Beyond it there is no kick from the rest.
+  max_seed_dist_diam: 3.0
+  seed_frames: [1, 2, 3, 4, 5]  # as ball.rest_frame and rest_window_end of pipeline_ball_click_fallback
+  replace_radius: 5  # classifier touches within 5 frames of the kick are the same event
+
+score:
+  touch_radii: [2, 5]
+  results_dir: outputs/eval
+  # Fixed by the user on 2026-10-06 after premise check 2 and before the first run, at
+  # +-5: corner kicks at least 10 of 17, free-kick kicks at least 14 of 16 (the classifier
+  # alone: 4 and 14), and F1 over all clips not below the classifier alone (scored in the
+  # same eval). Expected from the check: 12 and 16.
+  pass_rule:
+    radius: 5
+    min_kick_recall: {Corner: 0.588, Direct free-kick: 0.875}
+
+outputs:
+  # The touch_classifier_trackball touches with the kick put in: split, clip_id, action_class,
+  # frame_idx, track_id, body_point, dist_norm, change_diam_per_frame (empty for the kick).
+  touches: outputs/touch_soccana_classifier_trackball_kick/touches.parquet
+  # One row per clip: split, clip_id, action_class, status, seed_source, seed_frame,
+  # n_candidates, seed_dist_diam, n_rest_boxes, kick_frame, track_id.
+  kicks: outputs/touch_soccana_classifier_trackball_kick/kicks.parquet
+
+pipeline_boxes:  # NB: the pipeline's player boxes in place of the labels' boxes
+  table: outputs/touch_soccana_player_boxes/player_boxes.parquet  # written by `bfcv run touch_soccana_player_boxes`
+  # The labels name ground-truth track ids. A labelled player is the pipeline box paired
+  # with its ground-truth box on the touch frame (Hungarian on the IoU), from this IoU on.
+  label_min_iou: 0.5

@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _cfg(match: str = "132831") -> tr.TeamReviewConfig:
-    raw = yaml.safe_load((ROOT / f"configs/st2_review_{match}.yaml").read_text())
-    return tr.TeamReviewConfig.from_dict(f"st2_review_{match}", raw)
+    raw = yaml.safe_load((ROOT / f"configs/setpiece_team_check_{match}.yaml").read_text())
+    return tr.TeamReviewConfig.from_dict(f"setpiece_team_check_{match}", raw)
 
 
 def test_configs_hold_the_values_the_owner_set() -> None:
@@ -26,7 +26,9 @@ def test_configs_hold_the_values_the_owner_set() -> None:
         assert c.pass_rule == {
             "seconds_median_max": 20.0, "purity_min": 0.98, "pc_grid_above_gsr_max": 0.01,
         }  # fmt: skip
-        assert c.keepers.tau == 0.16 and c.keepers.config == Path("configs/st2_team_feature_b.yaml")
+        assert c.keepers.tau == 0.16 and c.keepers.config == Path(
+            "configs/soccertrack_team_feature_train_b.yaml"
+        )
         assert c.detector.weights.file == "st2_train_rfdetr_medium.pth"  # T2, inlined
         assert (c.detector.player.classes, c.detector.seed) == ((0, 2), 10)
         assert c.team.kmeans.n_clusters == 2 and c.team.crop.y_hi == 0.45
@@ -39,7 +41,7 @@ def test_configs_hold_the_values_the_owner_set() -> None:
 
 
 def test_config_refuses_clicks_outside_data() -> None:
-    raw = yaml.safe_load((ROOT / "configs/st2_review_128057.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/setpiece_team_check_128057.yaml").read_text())
     raw["team_review"]["clicks"] = "outputs/x.json"
     with pytest.raises(ValueError, match="data/clicks"):
         tr.TeamReviewConfig.from_dict("x", raw)
@@ -542,13 +544,13 @@ def test_labelled_feet_applies_checked_labels_and_drops_non_players() -> None:
 
 
 def test_step_9b_configs_differ_from_step_9_in_labels_scoring_and_match() -> None:
-    old = yaml.safe_load((ROOT / "configs/st2_review_128057.yaml").read_text())
+    old = yaml.safe_load((ROOT / "configs/setpiece_team_check_128057.yaml").read_text())
     for match in ("118578", "118577"):
         c = _cfg(match)
         assert (c.label_set, c.match_by, c.image_max_px) == ("role", "image", 25.0)
         assert c.labels == ("A", "B", "GK", "referee", "other")
         assert c.pass_rule == _cfg("128057").pass_rule
-        new = yaml.safe_load((ROOT / f"configs/st2_review_{match}.yaml").read_text())
+        new = yaml.safe_load((ROOT / f"configs/setpiece_team_check_{match}.yaml").read_text())
         a, b = dict(new["team_review"]), dict(old["team_review"])
         for k in ("match", "match_dir", "halves", "events", "calibration", "clicks", "out_dir",
                   "labels"):  # fmt: skip
@@ -615,8 +617,8 @@ def test_image_pass_rows_need_every_value() -> None:
 
 
 def test_corners_from_the_ball_need_every_half_s_ball_file() -> None:
-    raw = yaml.safe_load((ROOT / "configs/st2_review_118578_corners.yaml").read_text())
-    cfg = tr.TeamReviewConfig.from_dict("st2_review_118578_corners", raw)
+    raw = yaml.safe_load((ROOT / "configs/setpiece_team_check_118578_corners.yaml").read_text())
+    cfg = tr.TeamReviewConfig.from_dict("setpiece_team_check_118578_corners", raw)
     assert cfg.kinds == ("corner",) and cfg.corners_file is None
     assert all(isinstance(cfg.corners(h), tr.BallCorners) for h in cfg.halves)
     assert cfg.corners(cfg.halves[0]).flag_m == 2.0
@@ -658,7 +660,11 @@ def test_corner_takers_say_who_defends_each_goal() -> None:
 
 
 def test_configs_with_corners_take_the_side_from_the_takers() -> None:
-    for name in ("st2_review_118578_corners", "pilot_review_118578_club", "st2_review_132877_zoom"):
+    for name in (
+        "setpiece_team_check_118578_corners",
+        "setpiece_team_check_118578_club",
+        "setpiece_team_check_132877_zoom",
+    ):
         raw = yaml.safe_load((ROOT / f"configs/{name}.yaml").read_text())
         assert tr.TeamReviewConfig.from_dict(name, raw).side_from_takers_m == 3.0
     assert _cfg("118578").side_from_takers_m is None  # step 9b as measured
@@ -718,7 +724,7 @@ def test_a_box_with_both_sides_at_its_foot_is_ambiguous() -> None:
 
 
 def test_image_align_is_a_score_setting() -> None:
-    raw = yaml.safe_load((ROOT / "configs/st2_review_118578_corners.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/setpiece_team_check_118578_corners.yaml").read_text())
     assert tr.TeamReviewConfig.from_dict("c", raw).image_align == "frame_median"
     assert _cfg("118578").image_align is None
     raw["score"]["image_align"] = "affine"
@@ -839,14 +845,14 @@ def test_read_kicks_takes_the_locked_frames_and_refuses_unlocked_or_stale_ones(
 
 
 def test_the_kick_frames_file_needs_kicks_and_lies_under_data() -> None:
-    raw = yaml.safe_load((ROOT / "configs/pilot_review_118578_club.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/setpiece_team_check_118578_club.yaml").read_text())
     raw["team_review"]["kick_frames"] = "data/clicks/kicks_118578.json"
     cfg = tr.TeamReviewConfig.from_dict("x", raw)
     assert cfg.kick_frames == Path("data/clicks/kicks_118578.json")
     raw["team_review"]["kick_frames"] = "outputs/kicks.json"
     with pytest.raises(ValueError, match="under data"):
         tr.TeamReviewConfig.from_dict("x", raw)
-    st = yaml.safe_load((ROOT / "configs/st2_review_118578.yaml").read_text())
+    st = yaml.safe_load((ROOT / "configs/setpiece_team_check_118578.yaml").read_text())
     st["team_review"]["kick_frames"] = "data/clicks/kicks.json"
     with pytest.raises(ValueError, match="set kicks too"):
         tr.TeamReviewConfig.from_dict("x", st)

@@ -37,7 +37,7 @@ from bfcv.workspace import workspace_root
 
 # The workspace (BFCV_WORKSPACE, else the current directory), not the source tree.
 REPO_ROOT = workspace_root()
-DEFAULT_CONFIG = "demo"
+DEFAULT_CONFIG = "touch_demo"
 
 
 @st.cache_data(show_spinner=False)

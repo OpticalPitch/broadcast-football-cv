@@ -1,0 +1,54 @@
+# NC3 (Project 2), app_pressure without ground truth, level L1: the touches
+# and player boxes of the chain without ground-truth boxes (`touch_soccana_attr_trackball`,
+# `touch_soccana_player_boxes`), the teams of the labels through the box pairs
+# (`gt_side`), the homography of the original.
+# Otherwise `touch_app_pressure_trackball_stacked` (level L0), value for value; its comments follow.
+# The eval names the labelled players by the pipeline box paired with their ground-truth
+# box on the frame (IoU 0.5, the label bridge of NB step B).
+# Definitions and rule: docs/archive/plans/project2-touch-detection-plan.md, NC. Fixed on
+# 2026-10-16 before the run.
+#
+# Chain rerun of 2026-10-09 on the touches of the stacked-tree detector
+# (`touch_classifier_gtball_stacked`, `touch_classifier_trackball_stacked`): `touch_app_pressure_trackball` with its input and output
+# paths moved to the new tables. Nothing else differs; the text below is that config's.
+#
+# Application (Project 2, P2-M3), pressure at receipt on the pipeline ball: for every pass of
+# `touch_app_pass_reception_trackball` the opponent nearest the receiver on the reception frame, his distance on the
+# pitch and his closing speed. `bfcv run touch_app_pressure_trackball` writes one row per pass, `bfcv eval touch_app_pressure_trackball`
+# compares the passes found with the right players against the same values from the hand
+# labels. Ground-truth player boxes and teams, label homographies. Not a pipeline config.
+#
+# Every value below was fixed on 2026-10-09, before the first run on the cohort.
+
+paths:
+  # Written by `bfcv run touch_app_pass_reception_trackball`.
+  passes: outputs/touch_soccana_app_pass_reception_level1/passes.parquet
+
+pipeline_boxes:  # NC3: boxes and teams of `bfcv run touch_soccana_window_teams`
+  table: outputs/touch_soccana_window_teams/player_teams.parquet
+  team_column: gt_side
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+pressure:
+  # Closing speed: the distance to the opponent nearest on the reception frame, 10 frames
+  # earlier minus on the reception frame, over 0.4 s. Only frames before the reception.
+  lookback_frames: 10
+  fps: 25
+
+score:  # counts and medians, no pass rule: the pass list is scored by touch_app_pass_reception_trackball
+  radius: 5  # frames, both touches of a pass, as in the pass eval
+  near_m: 2.0  # an opponent this close is counted as near
+  far_m: 1.0  # distance differences to the labels above this are counted
+  results_dir: outputs/eval
+
+outputs:
+  # One row per pass: split, clip_id, action_class, status, pass_frame, reception_frame,
+  # passer_id, receiver_id, opponent_id, opp_dist_m, closing_mps (positive: closing in).
+  pressure: outputs/touch_soccana_app_pressure_level1/pressure.parquet

@@ -18,11 +18,16 @@ from bfcv.touch.config import BallBoxCacheRunConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FROZEN = "data/cache/b3_ball_boxes"
-READERS = ["b3_ball_track", "b3_ball_track_stab", "b3_camera_motion", "b5_camera_motion_leadin"]
+READERS = [
+    "touch_ball_track",
+    "touch_ball_track_stab",
+    "touch_camera_motion",
+    "touch_camera_motion_leadin",
+]
 
 
 def _raw() -> dict:
-    with open(REPO_ROOT / "configs" / "b3_ball_box_cache.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_ball_box_cache.yaml") as f:
         return yaml.safe_load(f)
 
 
@@ -34,10 +39,10 @@ def test_the_readers_take_the_frozen_cache(config: str) -> None:
 
 
 def test_the_repo_config_holds_the_values_of_the_pre_work() -> None:
-    cfg = BallBoxCacheRunConfig.from_dict("b3_ball_box_cache", _raw())
+    cfg = BallBoxCacheRunConfig.from_dict("touch_ball_box_cache", _raw())
     assert dict(cfg.variants) == {"full1280": None, "tiles2x": "Corner"}
     assert (cfg.conf_floor, cfg.pad_frames) == (0.05, 5)
-    assert cfg.pipeline_config == Path("configs/a2_ball_fallback.yaml")
+    assert cfg.pipeline_config == Path("configs/pipeline_ball_click_fallback.yaml")
     assert not cfg.out_dir.is_relative_to("data")
 
 
@@ -60,7 +65,7 @@ def test_a_variant_needs_an_action_with_tiles_before_any_weights_load() -> None:
     raw = _raw()
     raw["ball_box_cache"]["variants"] = {"tiles_fk": "Direct free-kick"}  # tiles: null there
     cfg = BallBoxCacheRunConfig.from_dict("x", raw)
-    pipeline = load_config(REPO_ROOT / "configs" / "a2_ball_fallback.yaml")
+    pipeline = load_config(REPO_ROOT / "configs" / "pipeline_ball_click_fallback.yaml")
     with pytest.raises(ValueError, match="'Direct free-kick' has no tiles"):
         cli._ball_cache_detectors(cfg, pipeline)
 

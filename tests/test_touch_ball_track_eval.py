@@ -131,13 +131,13 @@ def test_summary_lines_have_a_row_per_clip_action_and_all() -> None:
 
 
 def test_config_loads_and_checks_the_pass_rule_radius() -> None:
-    path = REPO_ROOT / "configs" / "b3_ball_track.yaml"
+    path = REPO_ROOT / "configs" / "touch_ball_track.yaml"
     cfg = load_ball_track_run_config(path)
     assert cfg.variant == "tiles2x" and cfg.touch_radii == (2, 5) and cfg.lost_run == 5
     assert cfg.pass_rule == RULE and cfg.baseline_min_score == 0.25
     assert cfg.camera_motion is None
-    stab = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_stab.yaml")
-    assert stab.camera_motion == Path("outputs/b3_camera_motion/camera_motion.parquet")
+    stab = load_ball_track_run_config(REPO_ROOT / "configs" / "touch_ball_track_stab.yaml")
+    assert stab.camera_motion == Path("outputs/touch_camera_motion/camera_motion.parquet")
     assert stab.track == cfg.track and stab.output != cfg.output
     assert "~" not in str(cfg.boxes_dir)
     with open(path) as f:
@@ -159,7 +159,7 @@ def _labels() -> dict:
 
 
 def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: tuple[str, ...]) -> None:
-    with open(REPO_ROOT / "configs" / "b3_ball_track.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_ball_track.yaml") as f:
         config = yaml.safe_load(f)
     config["touch_labels"] = {
         "windows": "labels/touch_windows.csv",
@@ -260,7 +260,7 @@ def test_run_with_camera_motion_reports_the_static_test(
 def test_run_refuses_a_ball_track_output_under_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with open(REPO_ROOT / "configs" / "b3_ball_track.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_ball_track.yaml") as f:
         config = yaml.safe_load(f)
     config["outputs"]["ball_track"] = "data/labels/ball_track.parquet"
     (tmp_path / "configs").mkdir()

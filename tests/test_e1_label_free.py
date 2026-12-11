@@ -35,17 +35,17 @@ APPLY = {"trained_model": {"apply": "weights/touch/m"}}
 
 # Each run kind of E1's chain with the config of the chain E1 runs (ND fourth arm).
 CHAIN = [
-    ("b3_camera_motion", CameraMotionRunConfig, {}),
-    ("b3_ball_track_stab", BallTrackRunConfig, {}),
-    ("ndt_rfkp_pose_track", PoseRunConfig, {}),
-    ("ndt_rfkp_touch_track", ClassifierRunConfig, APPLY),
-    ("ndt_rfkp_touch_track_kick", RestKickRunConfig, {}),
-    ("ndt_rfkp_attr_track", AttributionRunConfig, APPLY),
-    ("nd_window_teams", WindowTeamsRunConfig, {}),
-    ("nc_window_calib", WindowCalibRunConfig, {}),
-    ("ndt_rfkp_first_contact", FirstContactRunConfig, {}),
-    ("ndt_rfkp_pass_reception", PassReceptionRunConfig, {}),
-    ("ndt_rfkp_pressure", PressureRunConfig, {}),
+    ("touch_camera_motion", CameraMotionRunConfig, {}),
+    ("touch_ball_track_stab", BallTrackRunConfig, {}),
+    ("touch_rfdetr_soccanaball_rfkpose_pose_trackball", PoseRunConfig, {}),
+    ("touch_rfdetr_soccanaball_rfkpose_classifier_trackball", ClassifierRunConfig, APPLY),
+    ("touch_rfdetr_soccanaball_rfkpose_classifier_trackball_kick", RestKickRunConfig, {}),
+    ("touch_rfdetr_soccanaball_rfkpose_attr_trackball", AttributionRunConfig, APPLY),
+    ("touch_rfdetr_window_teams", WindowTeamsRunConfig, {}),
+    ("touch_soccana_window_calib", WindowCalibRunConfig, {}),
+    ("touch_rfdetr_soccanaball_rfkpose_app_first_contact", FirstContactRunConfig, {}),
+    ("touch_rfdetr_soccanaball_rfkpose_app_pass_reception", PassReceptionRunConfig, {}),
+    ("touch_rfdetr_soccanaball_rfkpose_app_pressure", PressureRunConfig, {}),
 ]
 
 
@@ -88,11 +88,21 @@ def test_each_run_kind_of_the_chain_takes_the_clips_of_the_table(
 @pytest.mark.parametrize(
     ("name", "kind", "extra", "reads"),
     [
-        ("b5_touch_gt", ClassifierRunConfig, {}, "the ground-truth ball"),
-        ("b2_pose_gt", PoseRunConfig, {}, "the ground-truth ball"),
-        ("ndt_rfkp_touch_track", ClassifierRunConfig, {}, "the touch labels to train on"),
-        ("ndt_rfkp_attr_track", AttributionRunConfig, {}, "the touch labels to train on"),
-        ("app_first_contact_track_stacked", FirstContactRunConfig, {}, "player boxes"),
+        ("touch_classifier_gtball", ClassifierRunConfig, {}, "the ground-truth ball"),
+        ("touch_pose_gtball", PoseRunConfig, {}, "the ground-truth ball"),
+        (
+            "touch_rfdetr_soccanaball_rfkpose_classifier_trackball",
+            ClassifierRunConfig,
+            {},
+            "the touch labels to train on",
+        ),
+        (
+            "touch_rfdetr_soccanaball_rfkpose_attr_trackball",
+            AttributionRunConfig,
+            {},
+            "the touch labels to train on",
+        ),
+        ("touch_app_first_contact_trackball_stacked", FirstContactRunConfig, {}, "player boxes"),
     ],
 )
 def test_a_config_that_reads_the_labels_is_refused_on_a_clip_table(
@@ -112,7 +122,7 @@ def test_a_config_that_reads_the_labels_is_refused_on_a_clip_table(
 def test_the_ball_track_runs_on_a_match_and_is_not_scored(
     match_repo: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw = _on_match(_raw("b3_ball_track_stab"), match_repo)
+    raw = _on_match(_raw("touch_ball_track_stab"), match_repo)
     raw["paths"] = {}  # no camera motion
     raw["ball_boxes"] |= {"dir": "out/e1/ball"}
     raw["outputs"] = {"ball_track": "out/e1/ball_track.parquet"}
@@ -162,7 +172,7 @@ def test_the_teams_run_on_a_match_without_ground_truth_pairs(
         "assign_window_teams",
         lambda rows, assigner, images: np.where(rows["track_id"] % 2 == 0, 0, 1),
     )
-    raw = _on_match(_raw("nd_window_teams"), match_repo)
+    raw = _on_match(_raw("touch_rfdetr_window_teams"), match_repo)
     raw["paths"] = raw["paths"] | {
         "player_boxes": "out/e1/boxes.parquet",
         "pairs": "out/e1/no_pairs.parquet",  # not there, and not read

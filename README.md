@@ -84,18 +84,18 @@ One match goes through four steps. The example uses the corners of SoccerTrack v
 
 ```bash
 # 1. Pre-labels: detect players at every kick and guess their teams (RF-DETR, minutes)
-uv run --group rfdetr bfcv run st2_review_118578_corners
+uv run --group rfdetr bfcv run setpiece_team_check_118578_corners
 
 # 2. The analyst's check: a window per set piece to confirm or correct the teams, timed.
 #    Shift+click on a player's feet adds a player the detector missed.
-uv run bfcv teams st2_review_118578_corners
-uv run bfcv teams st2_review_118578_corners --recheck corner   # reopen confirmed frames
+uv run bfcv teams setpiece_team_check_118578_corners
+uv run bfcv teams setpiece_team_check_118578_corners --recheck corner   # reopen confirmed frames
 
 # 3. Optional check of the calibration against the painted lines (flags, never refuses)
-uv run bfcv lines st2_review_118578_corners
+uv run bfcv lines setpiece_team_check_118578_corners
 
 # 4. The report, from the checked teams
-uv run --group rfdetr bfcv run pilot_118578_corners
+uv run --group rfdetr bfcv run setpiece_report_118578_corners
 ```
 
 If a review config sets `kick_frames`, the first `bfcv teams` call locks the kick frames
@@ -138,7 +138,7 @@ only.
 
 ### The demo page (SoccerTrack v2)
 
-`outputs/st2_demo/index.html` shows the set pieces near the box of match 132877, 1st half:
+`outputs/soccertrack_demo/index.html` shows the set pieces near the box of match 132877, 1st half:
 per set piece the real clip and the animated top view with box control, in sync.
 
 - Click the clip, the top view or **Play** to play and pause. The slider scrubs.
@@ -150,15 +150,15 @@ per set piece the real clip and the animated top view with box control, in sync.
   public posts (owner, 2026-12-01; players' consent scope unverified).
 
 ```bash
-uv run bfcv render st2_demo                          # redraw the page from demo_doc.json
-uv run python -m bfcv.research_cli run st2_demo      # full rebuild from the video (research CLI)
+uv run bfcv render soccertrack_demo                       # redraw the page from demo_doc.json
+uv run python -m bfcv.research_cli run soccertrack_demo   # full rebuild from the video (research CLI)
 ```
 
 ### Data, licences and validation (set-piece application)
 
 **Data sources.** SoccerTrack v2 (Scott et al., CC BY 4.0) for development and
 evaluation: panorama video, ground-truth positions (GSR) and event files. Rights-cleared
-club footage for the club pilot (`pilot_review_118578_club`). No SoccerNet data, frames or
+club footage for the club pilot (`setpiece_team_check_118578_club`). No SoccerNet data, frames or
 SoccerNet-trained weights in any product config.
 
 **Models.** RF-DETR N/S/M/L (Apache 2.0) for detection. Product dependencies are MIT, BSD
@@ -297,7 +297,7 @@ corner_briefing:
 
 `python -m bfcv.research_cli` runs the earlier research runs: the SoccerNet thesis
 pipeline, detector rounds, touch and line models, SoccerTrack development runs and the full
-`st2_demo` build. It runs from the source tree only; the wheel ships the set-piece
+`soccertrack_demo` build. It runs from the source tree only; the wheel ships the set-piece
 application alone (`tests/test_wheel.py`). New run kinds get their own thin entry point
 instead of growing this module; the engine's will be `python -m bfcv.engine`.
 
@@ -312,6 +312,9 @@ research too. It shows SoccerNet frames and is served to `localhost` only.
 `uv sync --group train` adds the RF-DETR training extra for fine-tuning.
 
 ## Code layout
+
+`docs/repo-layout.md` explains every top-level folder; `configs/README.md` explains the
+config names (renamed on 2026-12-11, old names in `docs/config-names.csv`).
 
 - `bfcv.engine` (in progress): continuous video in, versioned contract tables out.
   `bfcv.possession` (planned) reads those tables; `bfcv.render` draws them.

@@ -25,7 +25,7 @@ def test_there_are_review_configs() -> None:
 @pytest.mark.parametrize("path", REVIEWS, ids=lambda p: p.stem)
 def test_the_inlined_detector_is_t2(path: Path) -> None:
     review = TeamReviewConfig.from_dict(path.stem, yaml.safe_load(path.read_text()))
-    t2 = load_config(REPO / "configs" / "st2_pipeline_t2.yaml")
+    t2 = load_config(REPO / "configs" / "pipeline_rfdetr_t2.yaml")
     assert t2.detector is not None
     d = review.detector
     assert d.weights == t2.detector.weights

@@ -29,7 +29,7 @@ OpticalPitch (package `bfcv`) is a research-first football computer vision and m
 - **Research line:** thesis and SoccerNet runs stay in `python -m bfcv.research_cli`. Do not grow `research_cli.py`; new run kinds get their own thin entry point.
 - **No source-tree coupling:** never resolve data, weights or outputs relative to `REPO_ROOT`. Use explicit config or environment variables (`bfcv.workspace`).
 - **Content-addressed caching:** cached artefacts are keyed by input fingerprints, config, model SHA-256 and code version.
-- **Config hygiene:** configs are self-contained; unknown keys and run kinds fail loudly.
+- **Config hygiene:** configs are self-contained; unknown keys and run kinds fail loudly. Name new configs by the prefixes of `configs/README.md` (old names: `docs/config-names.csv`).
 - **Physical units:** spatial thresholds and motion models use pitch metres and seconds. An image-space fallback must be scale-normalised, flagged and carry lower confidence.
 - **Evidence:** do not select a default model or threshold without the benchmark in `ACTIVE.md`. Tune on development data only; a held-out set is used once per decision. Do not start an expensive training run without a written proposal and owner approval.
 

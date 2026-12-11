@@ -409,6 +409,6 @@ def test_train_config_refuses_overlapping_seeds_and_a_wrong_render_checksum(tmp_
 
 
 def test_committed_train_configs_pin_the_current_renderer():
-    for path in Path("configs").glob("l1_lines_train*.yaml"):
+    for path in Path("configs").glob("lines_train*.yaml"):
         cfg = train_mod.TrainConfig.from_dict(path.stem, yaml.safe_load(path.read_text()))
         assert train_mod.render_checksum(cfg.render) == cfg.render_checksum, path

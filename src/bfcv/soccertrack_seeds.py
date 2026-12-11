@@ -4,7 +4,7 @@ An RF-DETR checkpoint runs on tiles of every labelled frame (run kind
 ``soccertrack_seeds``, group ``rfdetr``) and its boxes are kept from a score floor: the
 released COCO checkpoint with its ``person`` and ``sports ball`` classes, or a checkpoint
 fine-tuned on the four classes (``class_names``), run as round R3 runs it (a person line
-with its classes merged across at ``agnostic_nms_iou``, a ball line). ``st2_labels`` reads
+with its classes merged across at ``agnostic_nms_iou``, a ball line). ``soccertrack_labels`` reads
 that table and turns it into pre-labels (its ``detector_seeds`` section, or a pilot's own):
 referee seeds from the boxes of ``referee_class`` no MOT box covers on or beside the pitch,
 and ball seeds moved onto a detected ball near the dataset's seed. Every seed is corrected

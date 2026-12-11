@@ -2,8 +2,10 @@
 ``python -m bfcv.engine bench <config> [--arm NAME ...]``: run a benchmark config.
 
 A config is ``<config dir>/<name>.yaml`` or a path to a YAML file, with exactly one
-top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``) or
-``engine_bench_detection`` (``bfcv.engine.bench_detection.BenchConfig``). A video is
+top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``),
+``engine_bench_detection`` (``bfcv.engine.bench_detection.BenchConfig``) or
+``engine_bench_tracking`` (``bfcv.engine.bench_tracking.BenchConfig``; ``--arm`` names
+the detectors whose boxes to predict, the expensive part). A video is
 resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -21,7 +23,7 @@ import pandas as pd
 import yaml
 from dotenv import load_dotenv
 
-from bfcv.engine import bench_detection
+from bfcv.engine import bench_detection, bench_tracking
 from bfcv.engine.run import (
     EngineConfig,
     EngineError,
@@ -57,15 +59,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _load(config: str, workspace: Path, kind: str) -> tuple[str, Any]:
+def _load(config: str, workspace: Path, kind: str | Sequence[str]) -> tuple[str, Any]:
+    kinds = (kind,) if isinstance(kind, str) else tuple(kind)
     path = config_path(config, workspace)
     if not path.is_file():
         raise EngineError(f"config not found: {path}")
     raw = yaml.safe_load(path.read_text())
-    if not isinstance(raw, Mapping) or set(raw) != {kind}:
+    if not isinstance(raw, Mapping) or len(raw) != 1 or next(iter(raw)) not in kinds:
         keys = sorted(raw) if isinstance(raw, Mapping) else type(raw).__name__
-        raise EngineError(f"{path.stem}: expected exactly one top-level key {kind!r}, got {keys}")
-    return path.stem, raw[kind]
+        want = kinds[0] if len(kinds) == 1 else f"one of {list(kinds)}"
+        raise EngineError(f"{path.stem}: expected exactly one top-level key {want!r}, got {keys}")
+    return path.stem, raw
+
+
+def bench_kind(config: str, workspace: Path) -> str:
+    """The top-level key of a benchmark config."""
+    _, raw = _load(config, workspace, (bench_detection.KIND, bench_tracking.KIND))
+    return str(next(iter(raw)))
 
 
 def load_engine_config(config: str, workspace: Path) -> EngineConfig:
@@ -74,7 +84,8 @@ def load_engine_config(config: str, workspace: Path) -> EngineConfig:
     Raises:
         EngineError: if the file is missing or not an ``engine_run`` config.
     """
-    return EngineConfig.from_dict(*_load(config, workspace, KIND))
+    name, raw = _load(config, workspace, KIND)
+    return EngineConfig.from_dict(name, raw[KIND])
 
 
 def load_bench_config(config: str, workspace: Path) -> bench_detection.BenchConfig:
@@ -83,7 +94,18 @@ def load_bench_config(config: str, workspace: Path) -> bench_detection.BenchConf
     Raises:
         EngineError: if the file is missing or not such a config.
     """
-    return bench_detection.BenchConfig.from_dict(*_load(config, workspace, bench_detection.KIND))
+    name, raw = _load(config, workspace, bench_detection.KIND)
+    return bench_detection.BenchConfig.from_dict(name, raw[bench_detection.KIND])
+
+
+def load_tracking_bench_config(config: str, workspace: Path) -> bench_tracking.BenchConfig:
+    """The ``engine_bench_tracking`` config named by ``config``.
+
+    Raises:
+        EngineError: if the file is missing or not such a config.
+    """
+    name, raw = _load(config, workspace, bench_tracking.KIND)
+    return bench_tracking.BenchConfig.from_dict(name, raw[bench_tracking.KIND])
 
 
 def gsr_dir(env_file: Path) -> Path:
@@ -99,7 +121,23 @@ def gsr_dir(env_file: Path) -> Path:
     return Path(base)
 
 
+def _bench_tracking(args: argparse.Namespace, workspace: Path) -> int:
+    cfg = load_tracking_bench_config(args.config, workspace)
+    result = bench_tracking.run_bench(
+        cfg, workspace, gsr_dir(workspace / ".env"), code_revision(), args.arm
+    )
+    if result.missing:
+        print(f"predicted: {list(result.ran)}; still missing: {list(result.missing)}")
+        return 0
+    with pd.option_context("display.width", 250, "display.max_columns", 20):
+        print(bench_tracking.summary_table(result.rows).round(3))
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
+    if bench_kind(args.config, workspace) == bench_tracking.KIND:
+        return _bench_tracking(args, workspace)
     cfg = load_bench_config(args.config, workspace)
     result = bench_detection.run_bench(
         cfg, workspace, gsr_dir(workspace / ".env"), code_revision(), args.arm

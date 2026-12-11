@@ -1,13 +1,14 @@
 [project]
 name = "bfcv"
 version = "0.1.0"
-description = "Football set-piece analysis from match video: top views, space control and clips"
+description = "OpticalPitch: football computer vision and match intelligence from match video (research)"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
-    # The product (`bfcv`): permissive licences only (MIT, BSD, Apache 2.0). Research
-    # packages live in the `research` group and are never imported by a product module
-    # (tests/test_import_firewall.py). Licences: docs/licensing.md.
+    # Core: permissive licences only (MIT, BSD, Apache 2.0). Restricted packages live in
+    # optional groups and are imported only inside adapter modules, never by the set-piece
+    # application or the engine's core (tests/test_import_firewall.py, docs/decisions.md D2).
+    # Licences and the research-first operating model: docs/licensing.md.
     #
     # Pinned to the thesis uv.lock: homographies and every downstream golden are
     # compared bit for bit, and a different numpy/LAPACK build can change the last

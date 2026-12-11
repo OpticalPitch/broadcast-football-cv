@@ -99,6 +99,9 @@ TEAM_POSSESSION = ("A", "B", "contested", "unattributed", "dead", "unknown")
 DIST_UNITS = ("m", "px_norm", "none")
 # The image-to-pitch homography, row-major.
 H_COLUMNS = tuple(f"h{r}{c}" for r in range(3) for c in range(3))
+# The camera motion: the homography from the previous processed frame's pixels to this
+# frame's, row-major.
+M_COLUMNS = tuple(f"m{r}{c}" for r in range(3) for c in range(3))
 
 
 def _frame_columns() -> tuple[Column, ...]:
@@ -213,6 +216,39 @@ TRACKS = Table(
     pairs=(("pitch_x_m", "pitch_y_m"), ("tracklet_id", "det_id")),
 )
 
+# Written by the motion stage (step 1.5): how the picture moved since the previous
+# processed frame of the same shot. A shot's first frame has no motion (invalid), so
+# nothing is carried across a cut.
+CAMERA_MOTION = Table(
+    "camera_motion",
+    (
+        *_frame_columns(),
+        *(Column(n, "float", nullable=True) for n in M_COLUMNS),
+        Column("valid", "bool"),
+        Column("n_inliers", "int", min_value=0),
+    ),
+    key=("frame",),
+)
+
+# Written by the ball stage (step 1.5): the ball in the image, one row per processed
+# frame. ``det_id`` and ``score_raw`` name the box an observed row measured; a bridged
+# row is a straight line between two observed ones of the same shot. Pitch metres come
+# with the assembly stage's ``ball`` table (step 1.7).
+BALL_IMAGE = Table(
+    "ball_image",
+    (
+        *_frame_columns(),
+        Column("x_px", "float", nullable=True),
+        Column("y_px", "float", nullable=True),
+        Column("diameter_px", "float", nullable=True, min_value=0.0),
+        Column("ball_state", "str", choices=BALL_STATES),
+        Column("det_id", "int", nullable=True, min_value=0),
+        Column("score_raw", "float", nullable=True),
+    ),
+    key=("frame",),
+    pairs=(("x_px", "y_px"), ("det_id", "score_raw")),
+)
+
 BALL = Table(
     "ball",
     (
@@ -261,7 +297,19 @@ POSSESSION = Table(
 )
 
 TABLES: dict[str, Table] = {
-    t.name: t for t in (FRAMES, SHOTS, DETECTIONS, TRACKLETS, TRACKS, BALL, CALIBRATION, POSSESSION)
+    t.name: t
+    for t in (
+        FRAMES,
+        SHOTS,
+        DETECTIONS,
+        TRACKLETS,
+        TRACKS,
+        CAMERA_MOTION,
+        BALL_IMAGE,
+        BALL,
+        CALIBRATION,
+        POSSESSION,
+    )
 }
 
 
@@ -349,6 +397,24 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
         observed = df["pos_source"] == "observed"
         if (observed == df["tracklet_id"].isna()).any():
             raise SchemaError("tracks: tracklet_id must be set exactly on observed rows")
+    if name == "camera_motion":
+        m = df[list(M_COLUMNS)]
+        if (m.isna().any(axis=1) & m.notna().any(axis=1)).any():
+            raise SchemaError("camera_motion: homography partly null")
+        if (df["valid"] & m.isna().any(axis=1)).any():
+            raise SchemaError("camera_motion: valid frame without a homography")
+        if len(df):
+            first = df.loc[df.groupby("shot_id")["frame"].idxmin()]
+            if first["valid"].any():
+                raise SchemaError("camera_motion: motion into a shot's first frame")
+    if name == "ball_image":
+        missing = df["ball_state"] == "missing"
+        if (missing != df["x_px"].isna()).any():
+            raise SchemaError(
+                "ball_image: image position must be null exactly when the ball is missing"
+            )
+        if ((df["ball_state"] == "observed") == df["det_id"].isna()).any():
+            raise SchemaError("ball_image: det_id must be set exactly on observed rows")
     if name == "ball":
         missing = df["ball_state"] == "missing"
         if (missing != df["x_px"].isna()).any():

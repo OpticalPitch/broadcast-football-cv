@@ -25,6 +25,11 @@ Arms, fixed before the run:
 
   Oracle arms read ground truth and are reference only: never selected, never in the
   stage. Kit cost and re-identification are not arms (section 5.2).
+- ``motion: stabilised`` arms (step 1.5, section 5.3): the same tracker on boxes mapped
+  into the pixels of the clip's first frame by the camera motion that the ball benchmark
+  chose (``camera_motion``: its config and motion arm, read from its cache), so a pan
+  does not move a standing player in the tracker's eyes; the tracklets keep the image
+  boxes. The same tracker, not another one; no linking.
 
 Protocol:
 
@@ -127,6 +132,7 @@ BENCH_KEYS = frozenset(
         "gsr_boxes",
         "trackers",
         "linking",
+        "camera_motion",
         "arms",
     }
 )
@@ -152,15 +158,22 @@ def _grid(name: str, section: Any) -> tuple[dict[str, Any], list[dict[str, Any]]
 
 @dataclass(frozen=True)
 class ArmSpec:
-    """One arm: a tracker kind and how its tracklets are linked."""
+    """One arm: a tracker kind, how its tracklets are linked, and whether its boxes are
+    stabilised by the camera's motion first."""
 
     name: str
     tracker: str
     linking: str
+    stabilised: bool = False
 
     @property
     def oracle(self) -> bool:
         return self.linking in ORACLE_LINKINGS
+
+    @property
+    def variant(self) -> str:
+        """The tracker output it reads: the kind, or the kind on stabilised boxes."""
+        return f"{self.tracker}+stabilised" if self.stabilised else self.tracker
 
 
 @dataclass(frozen=True)
@@ -182,6 +195,8 @@ class BenchConfig:
         tracker_points: per tracker kind, its grid points (stage parameters).
         link_points: the linking grid points (``tracklets.Association`` keys).
         arms: arm name to its spec.
+        camera_motion: the ball benchmark's config and motion arm that stabilised arms
+            take their motion from; None without such arms.
     """
 
     name: str
@@ -203,6 +218,7 @@ class BenchConfig:
     link_points: tuple[Association, ...]
     link_raw: tuple[dict[str, Any], ...]
     arms: Mapping[str, ArmSpec]
+    camera_motion: Mapping[str, str] | None = None
 
     @classmethod
     def from_dict(cls, name: str, d: Any) -> BenchConfig:
@@ -241,13 +257,33 @@ class BenchConfig:
         if not isinstance(raw_arms, Mapping) or not raw_arms:
             raise EngineError(f"{name}: arms must name at least one arm")
         for arm_name, spec in raw_arms.items():
-            if not isinstance(spec, Mapping) or set(spec) != {"tracker", "linking"}:
-                raise EngineError(f"{name}: arm {arm_name} needs exactly tracker and linking")
+            if (
+                not isinstance(spec, Mapping)
+                or not {"tracker", "linking"} <= set(spec)
+                or (set(spec) - {"tracker", "linking", "motion"})
+            ):
+                raise EngineError(
+                    f"{name}: arm {arm_name} needs tracker and linking, and may set motion"
+                )
             if spec["tracker"] not in tracker_points:
                 raise EngineError(f"{name}: arm {arm_name}: unknown tracker {spec['tracker']!r}")
             if spec["linking"] not in LINKINGS:
                 raise EngineError(f"{name}: arm {arm_name}: linking must be one of {LINKINGS}")
-            arms[str(arm_name)] = ArmSpec(str(arm_name), str(spec["tracker"]), str(spec["linking"]))
+            stabilised = spec.get("motion", "image") == "stabilised"
+            if spec.get("motion", "image") not in ("image", "stabilised"):
+                raise EngineError(f"{name}: arm {arm_name}: motion must be image or stabilised")
+            if stabilised and (spec["linking"] != "none" or d["camera_motion"] is None):
+                raise EngineError(
+                    f"{name}: arm {arm_name}: stabilised needs camera_motion and no linking"
+                )
+            arms[str(arm_name)] = ArmSpec(
+                str(arm_name), str(spec["tracker"]), str(spec["linking"]), stabilised
+            )
+        camera_motion = d["camera_motion"]
+        if camera_motion is not None and (
+            not isinstance(camera_motion, Mapping) or set(camera_motion) != {"config", "arm"}
+        ):
+            raise EngineError(f"{name}: camera_motion must be null or have config and arm")
         cfg = cls(
             name=name,
             dataset=str(d["dataset"]),
@@ -268,6 +304,7 @@ class BenchConfig:
             link_points=link_points,
             link_raw=tuple(link_raw),
             arms=arms,
+            camera_motion=None if camera_motion is None else dict(camera_motion),
         )
         if cfg.fps <= 0 or cfg.nominal_height_m <= 0 or cfg.workers < 1:
             raise EngineError(f"{name}: fps and nominal_height_m over 0, workers at least 1")
@@ -470,6 +507,39 @@ def track_all(
     if not parts:
         return pd.DataFrame(columns=cols), seconds
     return pd.concat(parts, ignore_index=True)[cols], seconds
+
+
+def stabilised_boxes(boxes: pd.DataFrame, motion_rows: pd.DataFrame) -> pd.DataFrame:
+    """``boxes`` (``clip``, ``frame``, box columns) mapped into the pixels of the first
+    frame of their clip's motion segment (``motion.reference_transforms``): the box
+    around the four mapped corners.
+
+    Raises:
+        EngineError: if a box's frame has no motion row.
+    """
+    from bfcv.engine import motion
+
+    parts = []
+    by_clip = {c: g for c, g in motion_rows.groupby("clip", sort=False)}
+    for clip, g in boxes.groupby("clip", sort=False):
+        m = motion.frame_motion(by_clip.get(clip, motion_rows.iloc[:0]), str(clip))
+        _, to_ref = motion.reference_transforms(m)
+        row_of = {int(f): i for i, f in enumerate(m.frame_idx)}
+        rows = g["frame"].map(row_of)
+        if rows.isna().any():
+            raise EngineError(f"{clip}: frames without camera motion")
+        h = to_ref[rows.to_numpy(np.int64)]
+        b = g[BOX].to_numpy(np.float64)
+        corners = np.stack(
+            [b[:, [0, 1]], b[:, [2, 1]], b[:, [2, 3]], b[:, [0, 3]]], axis=1
+        )  # (N, 4, 2)
+        homog = np.concatenate([corners, np.ones((len(b), 4, 1))], axis=2)
+        mapped = np.einsum("nij,nkj->nki", h, homog)
+        xy = mapped[:, :, :2] / mapped[:, :, 2:3]
+        out = g.copy()
+        out[BOX] = np.column_stack([xy.min(axis=1), xy.max(axis=1)])
+        parts.append(out)
+    return pd.concat(parts) if parts else boxes.copy()
 
 
 def oracle_homographies(people: pd.DataFrame) -> dict[int, np.ndarray]:
@@ -1120,6 +1190,14 @@ def run_bench(
     labels = load_labels(split)
     games = games_of(labels)
     out_dir = workspace / cfg.out_dir
+    motion_rows, motion_key = None, ""
+    if any(a.stabilised for a in cfg.arms.values()):
+        from bfcv.engine import bench_ball  # imports this module
+
+        assert cfg.camera_motion is not None
+        motion_rows, motion_key = bench_ball.motion_for(
+            cfg.camera_motion["config"], cfg.camera_motion["arm"], workspace, gsr_dir, log
+        )
     rows: list[dict[str, Any]] = []
     cards: dict[str, Any] = {}
     n_frames = len(labels.frames)
@@ -1144,30 +1222,51 @@ def run_bench(
                         )
                     },
                 )
-            # Tracker grids: every point tracked and scored once on every clip.
+            # Tracker grids: every point tracked and scored once on every clip; again on
+            # stabilised boxes for a kind that a stabilised arm uses.
             tracked: dict[str, list[pd.DataFrame]] = {}
             scored: dict[str, list[dict[str, dict[str, Any]]]] = {}
             track_seconds: dict[str, list[float]] = {}
-            for kind, points in cfg.tracker_points.items():
-                tracked[kind], scored[kind], track_seconds[kind] = [], [], []
+            variants = [(kind, False) for kind in cfg.tracker_points]
+            variants += sorted({(a.tracker, True) for a in cfg.arms.values() if a.stabilised})
+            for kind, stab in variants:
+                points = cfg.tracker_points[kind]
+                vkey = f"{kind}+stabilised" if stab else kind
+                tracked[vkey], scored[vkey], track_seconds[vkey] = [], [], []
+                feed, extra = boxes, {}
+                if stab:
+                    feed = stabilised_boxes(boxes, motion_rows)  # type: ignore[arg-type]
+                    extra = {"camera_motion": motion_key}
                 for i, (params, raw) in enumerate(zip(points, cfg.tracker_raw[kind], strict=True)):
-                    log(f"{inp} {kind} point {i + 1}/{len(points)}")
+                    log(f"{inp} {vkey} point {i + 1}/{len(points)}")
                     t_rows, seconds = cached_tracklets(
-                        boxes, labels, params, raw, key_in, out_dir / "tracklets", cfg.fps
+                        feed,
+                        labels,
+                        params,
+                        {**raw, **extra},
+                        key_in,
+                        out_dir / "tracklets",
+                        cfg.fps,
                     )
-                    tracked[kind].append(t_rows)
-                    track_seconds[kind].append(seconds)
-                    scored[kind].append(score_variant(cfg, labels, t_rows, "none", None, pool))
+                    if stab:  # scored on the image boxes the tracklets came from
+                        t_rows = t_rows.drop(columns=BOX).merge(
+                            boxes[["clip", "frame", "det_id", *BOX]],
+                            on=["clip", "frame", "det_id"],
+                            validate="1:1",
+                        )[t_rows.columns]
+                    tracked[vkey].append(t_rows)
+                    track_seconds[vkey].append(seconds)
+                    scored[vkey].append(score_variant(cfg, labels, t_rows, "none", None, pool))
                     rows += _rows(
-                        f"{inp}/{kind}/grid{i}/{POOLED}",
-                        aggregate(list(scored[kind][-1].values()), cfg.fps),
+                        f"{inp}/{vkey}/grid{i}/{POOLED}",
+                        aggregate(list(scored[vkey][-1].values()), cfg.fps),
                     )
-            choices = {kind: logo_choice(scored[kind], games) for kind in cfg.tracker_points}
+            choices = {v: logo_choice(scored[v], games) for v in scored}
             for arm in cfg.arms.values():
-                choice = choices[arm.tracker]
+                choice = choices[arm.variant]
                 if arm.linking == "none":
-                    result = held_out(scored[arm.tracker], choice, games, cfg.fps)
-                    secs = [track_seconds[arm.tracker][choice[g]] for g in games]
+                    result = held_out(scored[arm.variant], choice, games, cfg.fps)
+                    secs = [track_seconds[arm.variant][choice[g]] for g in games]
                     result[POOLED]["track_s_per_frame"] = float(np.mean(secs)) / n_frames
                     params_used = {g: cfg.tracker_raw[arm.tracker][choice[g]] for g in games}
                 else:
@@ -1212,6 +1311,7 @@ def run_bench(
                 cards.setdefault(inp, {"detections": det_card, "arms": {}})["arms"][arm.name] = {
                     "tracker": arm.tracker,
                     "linking": arm.linking,
+                    "stabilised": arm.stabilised,
                     "oracle": arm.oracle,
                     "chosen": params_used,
                 }

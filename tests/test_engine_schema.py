@@ -130,6 +130,28 @@ def ball() -> pd.DataFrame:
     )
 
 
+def camera_motion() -> pd.DataFrame:
+    m = np.eye(3).ravel()
+    cols = {name: [None, float(m[i]), None] for i, name in enumerate(schema.M_COLUMNS)}
+    return pd.DataFrame(
+        {**frame_cols(3), **cols, "valid": [False, True, False], "n_inliers": [0, 640, 0]}
+    )
+
+
+def ball_image() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            **frame_cols(3),
+            "x_px": [100.0, None, 104.0],
+            "y_px": [50.0, None, 52.0],
+            "diameter_px": [14.0, None, 14.0],
+            "ball_state": ["observed", "missing", "bridged"],
+            "det_id": pd.array([2, None, None], dtype="Int64"),
+            "score_raw": [0.6, None, None],
+        }
+    )
+
+
 def calibration() -> pd.DataFrame:
     h = np.eye(3).ravel()
     cols = {name: [float(h[i]), None] for i, name in enumerate(schema.H_COLUMNS)}
@@ -167,6 +189,8 @@ BUILDERS = {
     "detections": detections,
     "tracklets": tracklets,
     "tracks": tracks,
+    "camera_motion": camera_motion,
+    "ball_image": ball_image,
     "ball": ball,
     "calibration": calibration,
     "possession": possession,
@@ -375,3 +399,42 @@ def test_observed_track_row_keeps_its_tracklet() -> None:
     df = tracks().assign(det_id=pd.array([None, None], dtype="Int64"))
     with pytest.raises(SchemaError, match="null together"):
         schema.validate("tracks", df)
+
+
+def test_no_camera_motion_into_a_shot_first_frame() -> None:
+    df = camera_motion()
+    for name in schema.M_COLUMNS:
+        df[name] = df[name].astype(float)
+    df.loc[0, list(schema.M_COLUMNS)] = np.eye(3).ravel()
+    df.loc[0, "valid"] = True
+    with pytest.raises(SchemaError, match="first frame"):
+        schema.validate("camera_motion", df)
+    # A new shot starts at frame 3: its first frame may not carry motion either.
+    df = camera_motion().assign(shot_id=[0, 0, 1])
+    schema.validate("camera_motion", df)
+    df.loc[2, list(schema.M_COLUMNS)] = np.eye(3).ravel()
+    df.loc[2, "valid"] = True
+    with pytest.raises(SchemaError, match="first frame"):
+        schema.validate("camera_motion", df)
+
+
+def test_valid_camera_motion_needs_a_homography() -> None:
+    df = camera_motion()
+    df.loc[1, "m00"] = None
+    with pytest.raises(SchemaError, match="partly null"):
+        schema.validate("camera_motion", df)
+    df = camera_motion().assign(valid=[False, False, True])
+    with pytest.raises(SchemaError, match="without a homography"):
+        schema.validate("camera_motion", df)
+
+
+def test_ball_image_rules() -> None:
+    df = ball_image().assign(ball_state=["observed", "bridged", "bridged"])
+    with pytest.raises(SchemaError, match="missing"):
+        schema.validate("ball_image", df)
+    df = ball_image().assign(ball_state=["bridged", "missing", "bridged"])
+    with pytest.raises(SchemaError, match="det_id"):
+        schema.validate("ball_image", df)
+    df = ball_image().assign(score_raw=[None, None, None])
+    with pytest.raises(SchemaError, match="null together"):
+        schema.validate("ball_image", df)

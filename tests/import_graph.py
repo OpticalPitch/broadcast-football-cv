@@ -70,6 +70,9 @@ ENGINE_CORE = (
     "bfcv.engine.bench_detection",
     "bfcv.engine.track",
     "bfcv.engine.bench_tracking",
+    "bfcv.engine.motion",
+    "bfcv.engine.ball",
+    "bfcv.engine.bench_ball",
 )
 
 # The product: entry point, runs and the module families CLAUDE.md names. Their own

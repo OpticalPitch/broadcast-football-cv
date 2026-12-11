@@ -128,6 +128,36 @@ Leakage: Soccana trained on SoccerNet (GSR is its home ground); S2's labels came
 Soccana and S2 saw frames of every stream match; SoccerTrack 118578 already set thresholds
 (optimistic); SoccerTrack 128057 is the held-out test match, used once.
 
+### 5.1 Detection on GSR valid (step 1.3, 2026-12-11)
+
+`configs/bench_detection.yaml` at `7fbfa5f`, M5 Pro, MPS. Real footage: SoccerNet GSR valid,
+58 clips of 3 games, every 25th frame (1,740 frames; 28,374 people, 1,636 balls). Rules of
+round R2: people merged at IoU 0.5, the ball within one diameter; GSR `other` boxes are
+ignore regions. Operating thresholds leave one game out (each game scored at the F1-best
+threshold of the other two); AP needs none. Results:
+`outputs/eval/bench_detection__7fbfa5f4f34c.parquet`.
+
+| Arm | AP50 person | Person recall | Person precision | Player recall | Ball recall | Ball precision | s per frame | Peak RSS |
+|---|---|---|---|---|---|---|---|---|
+| S0 Soccana | 0.910 | 0.901 | 0.929 | 0.906 | 0.465 | 0.766 | 0.058 | 4.1 GB |
+| S1 COCO | 0.887 | 0.888 | 0.912 | 0.901 | 0.550 | 0.796 | 0.270 | 1.4 GB |
+| S2 A6-1120 | **0.921** | **0.919** | **0.947** | **0.922** | **0.591** | **0.843** | 0.277 | 1.3 GB |
+| T2 SoccerTrack | 0.898 | 0.895 | 0.910 | 0.902 | 0.548 | 0.752 | 0.276 | 1.3 GB |
+
+- S2 leads every quality line, in all three games for people. Against S0: 1.8 points of
+  person F1 (0.933 against 0.915) and 12.6 points of ball recall, at 4.8 times the time.
+  The selection rule (section 5) is applied at step 1.8, with tracking and ball in view.
+- People under 50 px tall (4% of people): recall 0.46 (S1) to 0.66 (S2, T2). Balls under
+  8 px: 0.02 to 0.05 (64 balls).
+- Player recall is about 0.92 at F1-best thresholds, under the provisional 0.95 of
+  section 8; a lower threshold trades precision for it. Not tuned here.
+- Goalkeepers: S2 and S0 have no keeper class (S2's goalkeeper AP50 0.00, as expected
+  from its training labels); T2 0.23. Risk 6.
+- Ball AP50 at IoU 0.5 is low for S0 and S2 (0.05, 0.08) while their centre-rule recall is
+  not: their ball boxes are shaped unlike GSR's. The centre rule is the one judged.
+- Leakage: GSR is Soccana's home ground and S2's train labels are Soccana's, so S0 and S2
+  are favoured. The test split was not read.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -173,8 +203,8 @@ component is scored on GSR.
 | Step | Change | Reuses | Validation | Status |
 |---|---|---|---|---|
 | 1.1 | `engine/schema.py`, `engine/run.py`, `engine/__main__.py` | `video.video_fingerprint`, `eval.results`, `workspace` | synthetic video: resume, cache hit and miss, schema rejection | Done 2026-12-11: 82 tests (contracts, cache, resume, registry gate, entry point); smoke run on one stream window writes `source.json` and `run.json` |
-| 1.2 | Ingest and shots stages | `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Done 2026-12-11: 27 new tests (engine 109); NPL Victoria window `03469` (real footage): 3,600 decoded frames (header 3,804), 1,500 processed, one main-camera shot, confirmed on a contact sheet, highest cut score 0.145 against the 0.3 threshold; cold 13 s, warm 0.3 s, 845 MiB peak. Cut precision and recall not measured: this window has no cut. Deviations accepted by the owner 2026-12-11: contract v1 amended without a version bump (new `frames`; `shots` signals replace `score_raw`); `source.json` frame count and duration renamed `container_*` |
-| 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Planned (M) |
+| 1.2 | Ingest and shots stages | `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Done 2026-12-11: 27 new tests (engine 109); NPL Victoria window `03469` (real footage): 3,600 decoded frames (header 3,804), 1,500 processed, one main-camera shot, confirmed on a contact sheet, highest cut score 0.145 against the 0.3 threshold; cold 13 s, warm 0.3 s, 845 MiB peak. Cut precision and recall not measured: this window has no cut. Deviations accepted by the owner 2026-12-11: contract v1 amended without a version bump (new `frames`; `shots` signals replace `score_raw`); `source.json` frame count and duration renamed `container_*`. Registry rows gain `root` (`VIDEO_LOCAL_DIR` or `SOCCERNET_LOCAL_DIR`) so SoccerNet GSR can be registered; only `VIDEO_LOCAL_DIR` rows cover engine videos |
+| 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Done 2026-12-11: `engine/detect.py` (one arm per run, every box from a score floor up, weights gated by the registry) and `engine/bench_detection.py` (same detector code on GSR); 35 new tests (engine 164). GSR valid in section 5.1: S2 best (person AP50 0.921, player recall 0.922, ball recall 0.591), 0.27 s per frame on RF-DETR, 0.06 on Soccana. NPL Victoria window `03469` with S2 (real footage): 1,500 frames in 403 s (0.27 s per frame), median 8 players per frame at score 0.5, contact sheet checked (a spectator behind the boards taken as a player, the keeper as a player). Deviations: T2 benchmarked too; ball on tiles moved to step 1.5 (it needs a ball position); thresholds leave one game out (valid has three games); registry rows take their root (`footage_for` for GSR) |
 | 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Planned (M) |
 | 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Planned (M) |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Planned (M) |

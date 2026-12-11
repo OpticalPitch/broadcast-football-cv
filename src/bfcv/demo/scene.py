@@ -30,8 +30,8 @@ class PipelineScene:
     """NC: where a variant without labels takes its players and homographies from.
 
     Attributes:
-        player_teams: box table with the team clusters of ``bfcv run nc_window_teams``.
-        window_homographies: key frame homographies of ``bfcv run nc_window_calib``.
+        player_teams: box table with the team clusters of ``bfcv run touch_soccana_window_teams``.
+        window_homographies: key frame homographies of ``bfcv run touch_soccana_window_calib``.
         camera_motion: camera motion table over the padded windows.
     """
 
@@ -350,7 +350,7 @@ def pipeline_player(rows: pd.DataFrame, frame: int, gt_track_id: int | None) -> 
     """The pipeline box a labelled player is paired with on a frame (NC), or None.
 
     Args:
-        rows: one clip's rows of the ``nc_window_teams`` table.
+        rows: one clip's rows of the ``touch_soccana_window_teams`` table.
         frame: frame index.
         gt_track_id: the labelled player's ground-truth track id.
     """

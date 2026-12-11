@@ -7,7 +7,8 @@ OpticalPitch (package `bfcv`) is a research-first football computer vision and m
 - **Current work:** `docs/plans/ACTIVE.md`, the one active roadmap. Read it first.
 - **Evidence at the scope change:** `audits/opticalpitch-research-first-audit-2026-12-11.md`. The older audit (`audits/opticalpitch-bfcv-audit-2026-12-02.md`, commit `d1ce5cd`) is historical. Read only the sections a task needs. Current HEAD and `ACTIVE.md` take precedence.
 - **Decisions:** `docs/decisions.md` (one entry per architectural decision, with its reason).
-- **Legacy docs:** anything under `docs/archive/` is historical. Never treat archived plans as active requirements.
+- **Legacy docs:** anything under `docs/archive/` is historical (index: `docs/archive/README.md`). Never treat archived plans as active requirements.
+- **One plan:** a step's proposal and plan are a section of `ACTIVE.md`. Do not commit separate plan or spec files (for instance a skill's `docs/superpowers/`); keep such drafts outside the repo.
 - **Baseline:** tag `v0.1.0-setpiece-baseline` preserves the set-piece product as it was.
 
 ## Licences, data and weights (research-first)
@@ -29,7 +30,7 @@ OpticalPitch (package `bfcv`) is a research-first football computer vision and m
 - **Research line:** thesis and SoccerNet runs stay in `python -m bfcv.research_cli`. Do not grow `research_cli.py`; new run kinds get their own thin entry point.
 - **No source-tree coupling:** never resolve data, weights or outputs relative to `REPO_ROOT`. Use explicit config or environment variables (`bfcv.workspace`).
 - **Content-addressed caching:** cached artefacts are keyed by input fingerprints, config, model SHA-256 and code version.
-- **Config hygiene:** configs are self-contained; unknown keys and run kinds fail loudly.
+- **Config hygiene:** configs are self-contained; unknown keys and run kinds fail loudly. Name new configs by the prefixes of `configs/README.md` (old names: `docs/config-names.csv`).
 - **Physical units:** spatial thresholds and motion models use pitch metres and seconds. An image-space fallback must be scale-normalised, flagged and carry lower confidence.
 - **Evidence:** do not select a default model or threshold without the benchmark in `ACTIVE.md`. Tune on development data only; a held-out set is used once per decision. Do not start an expensive training run without a written proposal and owner approval.
 

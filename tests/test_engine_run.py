@@ -52,6 +52,7 @@ def write_registry(directory: Path, analysis: str = "owner-research-decision") -
     footage = {c: "" for c in registry.footage_columns()}
     footage.update(
         source_id="test_streams",
+        root="VIDEO_LOCAL_DIR",
         local_path="streams",
         camera_type="broadcast",
         analysis=analysis,

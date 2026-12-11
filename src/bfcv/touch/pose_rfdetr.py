@@ -1,6 +1,6 @@
 """RF-DETR Keypoint Preview behind `bfcv.interfaces.PoseEstimator` (L1 pose round 2).
 
-Code and weights are Apache 2.0, trained on COCO Keypoints (`docs/licensing.md`, Table 5).
+Code and weights are Apache 2.0, trained on COCO Keypoints (`docs/licensing-register.md`, Table 5).
 ``rfdetr`` lives in the optional dependency group ``rfdetr``; this is the only touch
 module that imports it, and only inside ``from_config``. Weights are a local file under
 ``RFDETR_WEIGHTS_DIR``, downloaded once by hand and pinned by sha256; with the file in

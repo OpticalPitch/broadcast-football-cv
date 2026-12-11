@@ -90,15 +90,24 @@ def _score_order(pred: pd.DataFrame) -> NDArray[np.intp]:
     return np.argsort(-pred["score"].to_numpy(float), kind="stable")
 
 
-def _true_positives(gt: pd.DataFrame, pred: pd.DataFrame, iou: float) -> NDArray[np.bool_]:
-    """Per prediction, by falling score: True if it takes a free ground-truth box of its
-    image at an IoU of ``iou`` or more (the one it overlaps most)."""
+def _match(
+    gt: pd.DataFrame, pred: pd.DataFrame, iou: float
+) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
+    """Greedy matching by falling score: each prediction takes the free ground-truth box
+    of its image it overlaps most, if that IoU is ``iou`` or more.
+
+    Returns:
+        ``hits`` per prediction by falling score, and ``found`` per ground-truth box in
+        row order.
+    """
     order = _score_order(pred)
     images = pred["image"].to_numpy()
     boxes = pred[COORDS].to_numpy(float)
-    gt_boxes = {
-        name: rows[COORDS].to_numpy(float) for name, rows in gt.groupby("image", sort=False)
+    gt_rows = {
+        name: np.flatnonzero(gt["image"].to_numpy() == name) for name in gt["image"].unique()
     }
+    gt_all = gt[COORDS].to_numpy(float).reshape(-1, 4)
+    gt_boxes = {name: gt_all[rows] for name, rows in gt_rows.items()}
     taken = {name: np.zeros(len(b), dtype=bool) for name, b in gt_boxes.items()}
     overlap = {name: box_iou(boxes[images == name], gt_boxes[name]) for name in gt_boxes}
     row_in_image = {name: np.flatnonzero(images == name) for name in gt_boxes}
@@ -117,7 +126,27 @@ def _true_positives(gt: pd.DataFrame, pred: pd.DataFrame, iou: float) -> NDArray
         if ious[best] >= iou:
             taken[name][best] = True
             hits[n] = True
-    return hits
+    found = np.zeros(len(gt), dtype=bool)
+    for name, rows in gt_rows.items():
+        found[rows] = taken[name]
+    return hits, found
+
+
+def _true_positives(gt: pd.DataFrame, pred: pd.DataFrame, iou: float) -> NDArray[np.bool_]:
+    """Per prediction, by falling score: True if it takes a free ground-truth box of its
+    image at an IoU of ``iou`` or more (the one it overlaps most)."""
+    return _match(gt, pred, iou)[0]
+
+
+def gt_found(
+    gt: pd.DataFrame, pred: pd.DataFrame, iou: float, min_score: float
+) -> NDArray[np.bool_]:
+    """Per ground-truth box in row order: True if a prediction of at least ``min_score``
+    takes it, matched as in ``count_matches``. For recall over a subset of the ground
+    truth (a size bin) without changing the matching."""
+    if len(gt) == 0:
+        return np.zeros(0, dtype=bool)
+    return _match(gt, pred[pred["score"] >= min_score], iou)[1]
 
 
 def _judged(

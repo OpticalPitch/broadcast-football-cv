@@ -24,9 +24,9 @@ REPO = cli.WORKSPACE  # the real repo; tests point cli.WORKSPACE at a temp folde
 
 
 def _config(**over: Any) -> PanoramaRoundConfig:
-    raw = yaml.safe_load((REPO / "configs" / "st2_r3.yaml").read_text())
+    raw = yaml.safe_load((REPO / "configs" / "soccertrack_detector_round_r3.yaml").read_text())
     raw["panorama_round"] |= over
-    return PanoramaRoundConfig.from_dict("st2_r3", raw)
+    return PanoramaRoundConfig.from_dict("soccertrack_detector_round_r3", raw)
 
 
 def _truth() -> Truth:
@@ -108,55 +108,73 @@ def test_run_and_eval_on_a_synthetic_dataset(
         {"name": "tr", "match": "900001", "frames": 3, "seed": 0},
         {"name": "va", "match": "900002", "frames": 2, "seed": 0},
     ]
-    assert cli._run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict("st2_labels", raw)) == 0
+    assert (
+        cli._run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict("soccertrack_labels", raw))
+        == 0
+    )
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "st2_labels.yaml").write_text(yaml.safe_dump(raw))
-    labels_out = tmp_path / "out" / "st2_labels"
+    (tmp_path / "configs" / "soccertrack_labels.yaml").write_text(yaml.safe_dump(raw))
+    labels_out = tmp_path / "out" / "soccertrack_labels"
     for name in ("tr", "va"):
         (labels_out / name / "corrected.json").write_text(
             (labels_out / name / "prelabels.json").read_text()
         )
-    d = yaml.safe_load((REPO / "configs" / "st2_dataset.yaml").read_text())
-    d["soccertrack_dataset"] |= {"train": ["tr"], "valid": ["va"], "out_dir": "out/st2_dataset"}
+    d = yaml.safe_load((REPO / "configs" / "soccertrack_detector_dataset.yaml").read_text())
+    d["soccertrack_dataset"] |= {
+        "train": ["tr"],
+        "valid": ["va"],
+        "out_dir": "out/soccertrack_detector_dataset",
+    }
     d["soccertrack_dataset"]["tiles"]["tile_px"] = 600
-    assert cli._run_soccertrack_dataset(SoccerTrackDatasetConfig.from_dict("st2_dataset", d)) == 0
-    sha = json.loads((tmp_path / "out" / "st2_dataset" / "manifest.json").read_text())[
-        "dataset_sha256"
-    ]
+    assert (
+        cli._run_soccertrack_dataset(
+            SoccerTrackDatasetConfig.from_dict("soccertrack_detector_dataset", d)
+        )
+        == 0
+    )
+    sha = json.loads(
+        (tmp_path / "out" / "soccertrack_detector_dataset" / "manifest.json").read_text()
+    )["dataset_sha256"]
 
-    r = yaml.safe_load((REPO / "configs" / "st2_r3.yaml").read_text())
+    r = yaml.safe_load((REPO / "configs" / "soccertrack_detector_round_r3.yaml").read_text())
     p = r["panorama_round"]
-    p |= {"dataset": "out/st2_dataset", "dataset_sha256": sha, "images": "out/st2_labels",
-          "out_dir": "out/st2_r3", "results_dir": "out/eval"}  # fmt: skip
+    p |= {"dataset": "out/soccertrack_detector_dataset", "dataset_sha256": sha,
+          "images": "out/soccertrack_labels", "out_dir": "out/soccertrack_detector_round_r3",
+          "results_dir": "out/eval"}  # fmt: skip
     p["tiles"]["tile_px"] = 600
     p["systems"]["T0"]["class_names"] = {0: "person", 3: "ball"}
     p["systems"]["T2"]["weights"]["sha256"] = None
     monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, root: tmp_path / "w.pth")
     monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "load_rfdetr", lambda path, device, res: _FakeModel())
-    cfg = PanoramaRoundConfig.from_dict("st2_r3", r)
+    cfg = PanoramaRoundConfig.from_dict("soccertrack_detector_round_r3", r)
     assert cli._run_panorama_round(cfg) == 1  # T2 is not pinned
     assert "not pinned" in capsys.readouterr().err
     p["systems"]["T2"]["weights"]["sha256"] = "0" * 64
-    cfg = PanoramaRoundConfig.from_dict("st2_r3", r)
+    cfg = PanoramaRoundConfig.from_dict("soccertrack_detector_round_r3", r)
     assert cli._eval_panorama_round(cfg) == 1  # no boxes yet
     assert cli._run_panorama_round(cfg) == 0
-    boxes = pd.read_parquet(tmp_path / "out" / "st2_r3" / "T1.parquet")
+    boxes = pd.read_parquet(tmp_path / "out" / "soccertrack_detector_round_r3" / "T1.parquet")
     assert set(boxes["line"]) == {"person", "ball"} and boxes["image"].nunique() == 2
     assert cli._eval_panorama_round(cfg) == 0
     out = capsys.readouterr().out
     assert "pass rule, T2 against T1" in out
-    (table,) = (tmp_path / "out" / "eval").glob("st2_r3__*.parquet")
+    (table,) = (tmp_path / "out" / "eval").glob("soccertrack_detector_round_r3__*.parquet")
     results = pd.read_parquet(table)
     assert {"r3", "pass_rule"} <= set(results["check"])
     # Another dataset is refused.
     p["dataset_sha256"] = "1" * 64
-    assert cli._eval_panorama_round(PanoramaRoundConfig.from_dict("st2_r3", r)) == 1
+    assert (
+        cli._eval_panorama_round(PanoramaRoundConfig.from_dict("soccertrack_detector_round_r3", r))
+        == 1
+    )
 
 
 def test_the_test_round_is_r3_with_thresholds_fixed_from_val() -> None:
-    r3 = yaml.safe_load((REPO / "configs" / "st2_r3.yaml").read_text())["panorama_round"]
-    raw = yaml.safe_load((REPO / "configs" / "st2_r3_test.yaml").read_text())
+    r3 = yaml.safe_load((REPO / "configs" / "soccertrack_detector_round_r3.yaml").read_text())[
+        "panorama_round"
+    ]
+    raw = yaml.safe_load((REPO / "configs" / "soccertrack_detector_round_r3_test.yaml").read_text())
     t = raw["panorama_round"]
     for key in (
         "systems",
@@ -172,7 +190,7 @@ def test_the_test_round_is_r3_with_thresholds_fixed_from_val() -> None:
         "pass_rule",
     ):
         assert t[key] == r3[key], key  # fmt: skip
-    cfg = PanoramaRoundConfig.from_dict("st2_r3_test", raw)
+    cfg = PanoramaRoundConfig.from_dict("soccertrack_detector_round_r3_test", raw)
     assert cfg.split == "test" and cfg.by_match and cfg.hand_classes == ("referee", "ball")
     # R3's operating thresholds on val (plan, step 5, "R3, the result").
     assert cfg.fixed == {"T0": {"person": 0.61, "ball": 0.69}, "T1": {"person": 0.37, "ball": 0.29},
@@ -203,8 +221,8 @@ def test_a_label_is_hand_drawn_unless_it_is_a_seed_kept() -> None:
     from bfcv.eval.panorama_round import hand_drawn, hand_metrics
 
     assert hand_drawn(labels, seeds, 0.5).tolist() == [False, False, True, True]
-    raw = yaml.safe_load((REPO / "configs" / "st2_r3_test.yaml").read_text())
-    cfg = PanoramaRoundConfig.from_dict("st2_r3_test", raw)
+    raw = yaml.safe_load((REPO / "configs" / "soccertrack_detector_round_r3_test.yaml").read_text())
+    cfg = PanoramaRoundConfig.from_dict("soccertrack_detector_round_r3_test", raw)
     truth = Truth(frames=pd.DataFrame({"image": ["a"], "match": ["m"]}), labels=labels,
                   regions=labels.iloc[:0])  # fmt: skip
     pred = pd.DataFrame(
@@ -229,42 +247,45 @@ def test_a_test_set_is_scored_once_at_fixed_thresholds_per_match(
     raw["soccertrack_labels"]["pilots"] = [
         {"name": "te", "match": "900003", "frames": 3, "seed": 0},
     ]
-    assert cli._run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict("st2_labels", raw)) == 0
+    assert (
+        cli._run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict("soccertrack_labels", raw))
+        == 0
+    )
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "st2_labels.yaml").write_text(yaml.safe_dump(raw))
-    labels_out = tmp_path / "out" / "st2_labels"
+    (tmp_path / "configs" / "soccertrack_labels.yaml").write_text(yaml.safe_dump(raw))
+    labels_out = tmp_path / "out" / "soccertrack_labels"
     (labels_out / "te" / "corrected.json").write_text(
         (labels_out / "te" / "prelabels.json").read_text()
     )
-    d = yaml.safe_load((REPO / "configs" / "st2_testset.yaml").read_text())
-    d["soccertrack_dataset"] |= {"test": ["te"], "out_dir": "out/st2_testset"}
-    dcfg = SoccerTrackDatasetConfig.from_dict("st2_testset", d)
+    d = yaml.safe_load((REPO / "configs" / "soccertrack_detector_testset.yaml").read_text())
+    d["soccertrack_dataset"] |= {"test": ["te"], "out_dir": "out/soccertrack_detector_testset"}
+    dcfg = SoccerTrackDatasetConfig.from_dict("soccertrack_detector_testset", d)
     assert cli._run_soccertrack_dataset(dcfg) == 0
-    ds = tmp_path / "out" / "st2_testset"
+    ds = tmp_path / "out" / "soccertrack_detector_testset"
     manifest = json.loads((ds / "manifest.json").read_text())
     assert manifest["test"] == ["te"] and not (ds / "tiles.parquet").exists()
     assert (ds / "frames" / "test.json").is_file() and (ds / "ignore" / "test.json").is_file()
     assert not (ds / "train").exists() and not (ds / "valid").exists()
 
-    r = yaml.safe_load((REPO / "configs" / "st2_r3_test.yaml").read_text())
+    r = yaml.safe_load((REPO / "configs" / "soccertrack_detector_round_r3_test.yaml").read_text())
     p = r["panorama_round"]
     p |= {
-        "dataset": "out/st2_testset",
+        "dataset": "out/soccertrack_detector_testset",
         "dataset_sha256": manifest["dataset_sha256"],
-        "images": "out/st2_labels",
-        "out_dir": "out/st2_r3_test",
+        "images": "out/soccertrack_labels",
+        "out_dir": "out/soccertrack_detector_round_r3_test",
         "results_dir": "out/eval",
     }
-    p["hand_drawn"]["seeds"] = ["out/st2_labels/te/prelabels.parquet"]
+    p["hand_drawn"]["seeds"] = ["out/soccertrack_labels/te/prelabels.parquet"]
     p["tiles"]["tile_px"] = 600
     p["systems"]["T0"]["class_names"] = {0: "person", 3: "ball"}  # fmt: skip
     monkeypatch.setattr(cli, "resolve_rfdetr_weights", lambda w, root: tmp_path / "w.pth")
     monkeypatch.setattr(cli, "rfdetr_weights_root", lambda env=None: tmp_path)
     monkeypatch.setattr(cli, "load_rfdetr", lambda path, device, res: _FakeModel())
-    cfg = PanoramaRoundConfig.from_dict("st2_r3_test", r)
+    cfg = PanoramaRoundConfig.from_dict("soccertrack_detector_round_r3_test", r)
     assert cli._run_panorama_round(cfg) == 0
     assert cli._eval_panorama_round(cfg) == 0
-    (table,) = (tmp_path / "out" / "eval").glob("st2_r3_test__*.parquet")
+    (table,) = (tmp_path / "out" / "eval").glob("soccertrack_detector_round_r3_test__*.parquet")
     results = pd.read_parquet(table)
     assert {"r3", "r3_match", "pass_rule"} <= set(results["check"])
     t2 = results[(results["variant"] == "T2") & (results["check"] == "r3")].set_index("metric")

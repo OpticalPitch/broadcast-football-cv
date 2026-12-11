@@ -1,0 +1,40 @@
+# NB (Project 2), step D3: the box table of touch_soccana_tile_boxes_trackball with the added boxes named by
+# the tracker's tracks. No detection is run; boxes, frames and confidences are those of
+# the table read. `bfcv run touch_soccana_tilelink_boxes_trackball` writes the table,
+# `bfcv eval touch_soccana_tilelink_boxes_trackball` scores it as touch_soccana_player_boxes is scored.
+#
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB step D3.
+# Fixed on 2026-10-13 before the run.
+
+paths:
+  tile_boxes: outputs/touch_soccana_tile_boxes_trackball/player_boxes.parquet  # `bfcv run touch_soccana_tile_boxes_trackball`
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+tile_relink:
+  first_id: 100000  # ids from here on are added boxes (touch_soccana_tile_boxes_trackball); new ids start here
+  # An added box takes the id of a tracker track that has no box on its frame and has one
+  # within this many frames before or after (the reach of the attribution) that overlaps
+  # it with this IoU or more. One to one per frame: nearest frame first, then largest IoU.
+  track_frames: 3
+  track_min_iou: 0.3
+  # Without a track: the id of the added box of the previous frame it overlaps most, from
+  # this IoU on, unless that id is already on the frame; else a new id. As D2.
+  link_min_iou: 0.3
+
+score:
+  # A pipeline box and a ground-truth box of a frame are a pair from this IoU
+  # (Hungarian per frame on the IoU).
+  min_iou: 0.5
+  loose_iou: 0.3  # the touch coverage is also given at this bound
+  results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run
+
+outputs:
+  player_boxes: outputs/touch_soccana_tilelink_boxes_trackball/player_boxes.parquet
+  pairs: outputs/touch_soccana_tilelink_boxes_trackball/pairs.parquet  # written by `eval`

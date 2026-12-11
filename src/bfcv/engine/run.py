@@ -60,6 +60,7 @@ ATTACK_DIRECTIONS = ("left_to_right", "right_to_left", "unknown")
 STAGE_MODULES: dict[str, str] = {
     "ingest": "bfcv.engine.ingest:INGEST",
     "shots": "bfcv.engine.shots:SHOTS",
+    "detect": "bfcv.engine.detect:DETECT",
 }
 
 

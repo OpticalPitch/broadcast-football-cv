@@ -20,8 +20,8 @@ KMEANS = KMeansParams(2, 10, 42, "k-means++", 300, 1e-4, "lloyd")
 
 
 def _cfg() -> tf.TeamFeatureConfig:
-    raw = yaml.safe_load((ROOT / "configs/st2_team_feature.yaml").read_text())
-    return tf.TeamFeatureConfig.from_dict("st2_team_feature", raw)
+    raw = yaml.safe_load((ROOT / "configs/soccertrack_team_feature_train.yaml").read_text())
+    return tf.TeamFeatureConfig.from_dict("soccertrack_team_feature_train", raw)
 
 
 def test_config_holds_the_values_the_owner_set() -> None:
@@ -41,7 +41,7 @@ def test_config_holds_the_values_the_owner_set() -> None:
 
 
 def test_config_refuses_a_report_match_among_the_train_matches() -> None:
-    raw = yaml.safe_load((ROOT / "configs/st2_team_feature.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/soccertrack_team_feature_train.yaml").read_text())
     raw["team_feature"]["report_matches"] = ["117093"]
     with pytest.raises(ValueError, match="report match"):
         tf.TeamFeatureConfig.from_dict("x", raw)
@@ -238,8 +238,8 @@ def test_train_model_runs_one_epoch_on_cpu() -> None:
 
 
 def _cfg_b() -> tf.TeamFeatureConfig:
-    raw = yaml.safe_load((ROOT / "configs/st2_team_feature_b.yaml").read_text())
-    return tf.TeamFeatureConfig.from_dict("st2_team_feature_b", raw)
+    raw = yaml.safe_load((ROOT / "configs/soccertrack_team_feature_train_b.yaml").read_text())
+    return tf.TeamFeatureConfig.from_dict("soccertrack_team_feature_train_b", raw)
 
 
 def test_config_b_differs_from_the_first_only_in_the_augmentation_and_paths() -> None:

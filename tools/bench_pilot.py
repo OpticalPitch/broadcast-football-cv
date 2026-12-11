@@ -37,9 +37,9 @@ from typing import Any
 
 import yaml
 
-REVIEW = "configs/pilot_review_118578_club.yaml"
-REPORT = "configs/pilot_118578_club.yaml"
-PRODUCTION_REVIEW_OUT = "outputs/pilot_review_118578_club"
+REVIEW = "configs/setpiece_team_check_118578_club.yaml"
+REPORT = "configs/setpiece_report_118578_club.yaml"
+PRODUCTION_REVIEW_OUT = "outputs/setpiece_team_check_118578_club"
 
 
 # ---------------------------------------------------------------------------- prepare
@@ -146,7 +146,7 @@ def input_identity(workspace: Path) -> dict[str, Any]:
     from bfcv.video import video_root
 
     review = TeamReviewConfig.from_dict(
-        "pilot_review_118578_club", yaml.safe_load((workspace / REVIEW).read_text())
+        "setpiece_team_check_118578_club", yaml.safe_load((workspace / REVIEW).read_text())
     )
     root = video_root(workspace / ".env")
     out: dict[str, Any] = {}

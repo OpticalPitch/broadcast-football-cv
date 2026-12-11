@@ -197,7 +197,7 @@ def test_team_method_picks_the_config() -> None:
     from bfcv.team_embedding import EmbeddingTeamConfig
 
     assert isinstance(load_config(CONFIG).team, HsvKMeansConfig)
-    for name in ("a1_siglip_teams", "a1_dinov2_teams"):
+    for name in ("pipeline_teams_siglip", "pipeline_teams_dinov2"):
         a1 = load_config(REPO_ROOT / "configs" / f"{name}.yaml")
         assert isinstance(a1.team, EmbeddingTeamConfig)
         assert a1.team.kmeans.n_clusters == 2
@@ -213,7 +213,7 @@ def test_unknown_team_method_raises() -> None:
         PipelineConfig.from_dict("x", d)
 
 
-@pytest.mark.parametrize("name", ["a1_siglip_teams", "a1_dinov2_teams"])
+@pytest.mark.parametrize("name", ["pipeline_teams_siglip", "pipeline_teams_dinov2"])
 def test_a1_config_differs_from_thesis_only_in_team_and_outputs(name: str) -> None:
     import yaml
 
@@ -290,11 +290,11 @@ def _raw_config(name: str) -> dict:
 
 
 def test_a2_config_differs_from_a1_only_in_ball_stage_and_outputs() -> None:
-    a1, a2 = _raw_config("a1_dinov2_teams"), _raw_config("a2_corner_tiles")
+    a1, a2 = _raw_config("pipeline_teams_dinov2"), _raw_config("pipeline_corner_ball_tiles")
     changed = {k for k in a1.keys() | a2.keys() if a1.get(k) != a2.get(k)}
     assert changed == {"ball_tracker", "ball_detector", "outputs"}
 
-    cfg = load_config(REPO_ROOT / "configs" / "a2_corner_tiles.yaml")
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_corner_ball_tiles.yaml")
     assert cfg.ball_tracker is None and cfg.ball_detector is not None
     bd = cfg.ball_detector
     assert (bd.predict.conf, bd.predict.imgsz, bd.max_frame, bd.pitch_margin_m) == (
@@ -321,7 +321,7 @@ def test_a2_config_differs_from_a1_only_in_ball_stage_and_outputs() -> None:
     ],
 )
 def test_bad_ball_stage_config_raises(edit, match: str) -> None:
-    d = _raw_config("a2_corner_tiles")
+    d = _raw_config("pipeline_corner_ball_tiles")
     edit(d)
     with pytest.raises(ValueError, match=match):
         PipelineConfig.from_dict("x", d)
@@ -355,60 +355,41 @@ def test_player_pitch_margin_keeps_only_extra_off_pitch_players(tmp_path: Path) 
 
 
 def _pipeline_config_paths() -> list[Path]:
-    """Every experiment config; ``b1_*`` to ``b5_*``, ``nb_*``, ``nc_*``, ``nd_*``, ``app_*``
-    and ``demo`` are touch configs without a pipeline, ``a5_*`` run on video files
-    (``test_video.py``), and ``h1_*``, ``h1c_*`` and ``h1g_*`` are ``a2_attack_fallback`` on
-    every labelled clip
-    (``test_heldout.py``), and ``a6_shots`` and ``a6_dataset`` cut video files into shots and frames
-    without a pipeline (``test_cli_shots.py``, ``test_cli_dataset.py``), ``a6_train_*`` train
-    a detector (``test_training.py``), ``a6_r2`` scores detectors on labelled frames
-    (``test_detector_round.py``), ``l1_*`` are
-    ``a2_team_colour`` with another detector backend (``test_pipeline_rfdetr.py``), and
-    ``explore_*`` are explorations on video files, outside the plan's numbers
-    (``test_explore_configs_are_a2_team_colour_on_video``), ``pilot_*`` are pilot
-    reports (``test_pilot_report.py``), and ``engine_*`` are research engine runs
-    (``test_engine_ingest_shots.py``)."""
+    """Every set-piece pipeline config (``pipeline_*`` and ``thesis_baseline``). Left out:
+    ``touch_*`` are touch configs without a pipeline, ``pipeline_video_*`` run on video files
+    (``test_video.py``), ``heldout_*`` are ``pipeline_attack_fallback`` on every labelled clip
+    (``test_heldout.py``), ``detector_*`` cut shots and frames, train a detector or score
+    detectors (``test_cli_shots.py``, ``test_cli_dataset.py``, ``test_training.py``,
+    ``test_detector_round.py``), ``pipeline_rfdetr_*`` are ``pipeline_team_colour`` with
+    another detector backend (``test_pipeline_rfdetr.py``), ``lines_*`` train and score the
+    line segmenter (``test_lines.py``), ``soccertrack_*`` and ``setpiece_*`` are SoccerTrack
+    v2 runs and set-piece reports (``test_pilot_report.py``), ``explore_*`` are explorations
+    on video files, outside the plan's numbers
+    (``test_explore_configs_are_a2_team_colour_on_video``), ``engine_*`` are research engine
+    runs (``test_engine_ingest_shots.py``), and ``bench_*`` engine benchmarks
+    (``test_engine_detect.py``). ``configs/README.md`` explains the prefixes."""
     paths = sorted((REPO_ROOT / "configs").glob("*.yaml"))
-    return [
-        p
-        for p in paths
-        if not p.stem.startswith(
-            (
-                "b1_",
-                "b2_",
-                "b3_",
-                "b4_",
-                "b5_",
-                "nb_",
-                "nc_",
-                "nd_",
-                "ndt_",
-                "e1_",
-                "st2_",
-                "pilot_",
-                "app_",
-                "demo",
-                "a5_",
-                "h1_",
-                "h1c_",
-                "h1g_",
-                "a6_shots",
-                "a6_dataset",
-                "a6_train_",
-                "a6_r2",
-                "l1_",
-                "explore_",
-                "engine_",
-            )
-        )
-    ]
+    left_out = (
+        "touch_",
+        "pipeline_video_",
+        "pipeline_rfdetr_",
+        "heldout_",
+        "detector_",
+        "lines_",
+        "soccertrack_",
+        "setpiece_",
+        "explore_",
+        "engine_",
+        "bench_",
+    )
+    return [p for p in paths if not p.stem.startswith(left_out)]
 
 
-def test_explore_configs_are_a2_team_colour_on_video() -> None:
-    """An exploration runs ``a2_team_colour`` unchanged on video files: only its own
+def test_explore_configs_are_pipeline_team_colour_on_video() -> None:
+    """An exploration runs ``pipeline_team_colour`` unchanged on video files: only its own
     homography table, its outputs and its ``videos`` and ``calibration`` sections differ,
     and it has no ``eval`` section (the clips have no labels)."""
-    base = yaml.safe_load((REPO_ROOT / "configs" / "a2_team_colour.yaml").read_text())
+    base = yaml.safe_load((REPO_ROOT / "configs" / "pipeline_team_colour.yaml").read_text())
     paths = sorted((REPO_ROOT / "configs").glob("explore_*.yaml"))
     assert paths
     for path in paths:
@@ -420,20 +401,25 @@ def test_explore_configs_are_a2_team_colour_on_video() -> None:
         assert all(str(v).startswith(f"outputs/{path.stem}/") for v in raw["outputs"].values())
 
 
-VOTING_CONFIGS = ("a2_clip_attack", "a2_ball_track", "a2_ball_fallback", "a2_attack_fallback")
+VOTING_CONFIGS = (
+    "pipeline_clip_attack",
+    "pipeline_ball_track",
+    "pipeline_ball_click_fallback",
+    "pipeline_attack_fallback",
+)
 
 
 def test_every_config_sets_the_player_margin() -> None:
     for path in _pipeline_config_paths():
         margin = load_config(path).player_pitch_margin_m
         expected = {
-            "a2_player_margin": 2.0,
-            "a2_clip_attack": 3.0,
-            "a2_ball_track": 3.0,
-            "a2_ball_fallback": 3.0,
-            "a2_attack_fallback": 3.0,
-            "a2_fit31": 3.0,
-            "a2_team_colour": 3.0,
+            "pipeline_player_margin": 2.0,
+            "pipeline_clip_attack": 3.0,
+            "pipeline_ball_track": 3.0,
+            "pipeline_ball_click_fallback": 3.0,
+            "pipeline_attack_fallback": 3.0,
+            "pipeline_fit_window31": 3.0,
+            "pipeline_team_colour": 3.0,
         }.get(path.stem, 0.0)
         assert margin == expected, path.stem
 
@@ -442,26 +428,28 @@ def test_only_the_latest_a2_configs_vote_the_attacking_team() -> None:
     for path in _pipeline_config_paths():
         pc = load_config(path).pitch_control
         if path.stem in (
-            "a2_clip_attack",
-            "a2_ball_track",
-            "a2_ball_fallback",
-            "a2_attack_fallback",
-            "a2_fit31",
-            "a2_team_colour",
+            "pipeline_clip_attack",
+            "pipeline_ball_track",
+            "pipeline_ball_click_fallback",
+            "pipeline_attack_fallback",
+            "pipeline_fit_window31",
+            "pipeline_team_colour",
         ):
             assert (pc.attack_team, pc.attack_gate_m) == ("clip", 5.0)
         else:
             assert (pc.attack_team, pc.attack_gate_m) == ("frame", None), path.stem
 
 
-def test_a2_player_margin_differs_from_corner_tiles_only_in_margin_and_outputs() -> None:
-    base, margin = _raw_config("a2_corner_tiles"), _raw_config("a2_player_margin")
+def test_pipeline_player_margin_differs_from_corner_tiles_only_in_margin_and_outputs() -> None:
+    base, margin = _raw_config("pipeline_corner_ball_tiles"), _raw_config("pipeline_player_margin")
     changed = {k for k in base.keys() | margin.keys() if base.get(k) != margin.get(k)}
     assert changed == {"player_pitch_margin_m", "outputs"}
 
 
-def test_a2_clip_attack_differs_from_player_margin_only_in_margin_attack_and_outputs() -> None:
-    base, clip = _raw_config("a2_player_margin"), _raw_config("a2_clip_attack")
+def test_pipeline_clip_attack_differs_from_player_margin_only_in_margin_attack_and_outputs() -> (
+    None
+):
+    base, clip = _raw_config("pipeline_player_margin"), _raw_config("pipeline_clip_attack")
     changed = {k for k in base.keys() | clip.keys() if base.get(k) != clip.get(k)}
     assert changed == {"player_pitch_margin_m", "pitch_control", "outputs"}
     pc_base, pc_clip = base["pitch_control"], clip["pitch_control"]
@@ -470,86 +458,101 @@ def test_a2_clip_attack_differs_from_player_margin_only_in_margin_attack_and_out
     assert clip["ball_detector"]["pitch_margin_m"] == 2.0  # the ball stage is unchanged
 
 
-def test_a2_ball_track_differs_from_clip_attack_only_in_ball_track_and_outputs() -> None:
-    base, track = _raw_config("a2_clip_attack"), _raw_config("a2_ball_track")
+def test_pipeline_ball_track_differs_from_clip_attack_only_in_ball_track_and_outputs() -> None:
+    base, track = _raw_config("pipeline_clip_attack"), _raw_config("pipeline_ball_track")
     changed = {k for k in base.keys() | track.keys() if base.get(k) != track.get(k)}
     assert changed == {"ball_track", "outputs"}
-    assert track["outputs"]["ball_track"] == "outputs/a2_ball_track/ball_track.parquet"
+    assert track["outputs"]["ball_track"] == "outputs/pipeline_ball_track/ball_track.parquet"
 
-    cfg = load_config(REPO_ROOT / "configs" / "a2_ball_track.yaml")
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_ball_track.yaml")
     assert cfg.ball_track is not None
     assert (cfg.ball_track.fps, cfg.ball_track.max_gap) == (25.0, cfg.ball.max_interp_gap)
 
 
-def test_only_a2_ball_track_and_fallback_have_a_ball_track() -> None:
+def test_only_pipeline_ball_track_and_fallback_have_a_ball_track() -> None:
     for path in _pipeline_config_paths():
         has_track = load_config(path).ball_track is not None
         assert has_track == (
             path.stem
             in (
-                "a2_ball_track",
-                "a2_ball_fallback",
-                "a2_attack_fallback",
-                "a2_fit31",
-                "a2_team_colour",
+                "pipeline_ball_track",
+                "pipeline_ball_click_fallback",
+                "pipeline_attack_fallback",
+                "pipeline_fit_window31",
+                "pipeline_team_colour",
             )
         ), path.stem
 
 
-def test_a2_ball_fallback_differs_from_ball_track_only_in_fallback_and_outputs() -> None:
-    base, fallback = _raw_config("a2_ball_track"), _raw_config("a2_ball_fallback")
+def test_pipeline_ball_click_fallback_differs_from_ball_track_only_in_fallback_and_outputs() -> (
+    None
+):
+    base, fallback = _raw_config("pipeline_ball_track"), _raw_config("pipeline_ball_click_fallback")
     changed = {k for k in base.keys() | fallback.keys() if base.get(k) != fallback.get(k)}
     assert changed == {"ball_fallback", "outputs"}
-    cfg = load_config(REPO_ROOT / "configs" / "a2_ball_fallback.yaml")
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_ball_click_fallback.yaml")
     assert cfg.ball_fallback is not None
     assert cfg.ball_fallback.clicks == Path("data/clicks/ball_clicks.csv")
 
 
-def test_a2_attack_fallback_differs_from_ball_fallback_only_in_the_attack_fallback() -> None:
-    base, depth = _raw_config("a2_ball_fallback"), _raw_config("a2_attack_fallback")
+def test_pipeline_attack_fallback_differs_from_ball_fallback_only_in_the_attack_fallback() -> None:
+    base, depth = (
+        _raw_config("pipeline_ball_click_fallback"),
+        _raw_config("pipeline_attack_fallback"),
+    )
     changed = {k for k in base.keys() | depth.keys() if base.get(k) != depth.get(k)}
     assert changed == {"pitch_control", "outputs"}
     pc = dict(depth["pitch_control"])
     assert pc.pop("attack_fallback") == "farther_from_goal" and pc == base["pitch_control"]
     for path in _pipeline_config_paths():
-        latest = path.stem in ("a2_attack_fallback", "a2_fit31", "a2_team_colour")
+        latest = path.stem in (
+            "pipeline_attack_fallback",
+            "pipeline_fit_window31",
+            "pipeline_team_colour",
+        )
         expected = "farther_from_goal" if latest else "frame"
         assert load_config(path).pitch_control.attack_fallback == expected, path.stem
 
 
-def test_only_a2_ball_fallback_has_a_fallback() -> None:
+def test_only_pipeline_ball_click_fallback_has_a_fallback() -> None:
     for path in _pipeline_config_paths():
         has_fallback = load_config(path).ball_fallback is not None
         assert has_fallback == (
-            path.stem in ("a2_ball_fallback", "a2_attack_fallback", "a2_fit31", "a2_team_colour")
+            path.stem
+            in (
+                "pipeline_ball_click_fallback",
+                "pipeline_attack_fallback",
+                "pipeline_fit_window31",
+                "pipeline_team_colour",
+            )
         ), path.stem
 
 
-def test_a2_fit31_differs_from_attack_fallback_only_in_the_fitting_window() -> None:
-    base, fit = _raw_config("a2_attack_fallback"), _raw_config("a2_fit31")
+def test_pipeline_fit_window31_differs_from_attack_fallback_only_in_the_fitting_window() -> None:
+    base, fit = _raw_config("pipeline_attack_fallback"), _raw_config("pipeline_fit_window31")
     changed = {k for k in base.keys() | fit.keys() if base.get(k) != fit.get(k)}
     assert changed == {"windows", "outputs"}
     assert fit["windows"] == {**base["windows"], "fitting_window": 31}
-    cfg = load_config(REPO_ROOT / "configs" / "a2_fit31.yaml")
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_fit_window31.yaml")
     # The tracked frames are the pitch control window, the frames with a homography.
     assert cfg.fitting_window == 2 * cfg.frame_window + 1
     assert cfg.ball_detector is not None and cfg.ball_detector.max_frame == cfg.fitting_window
     for path in _pipeline_config_paths():
-        if path.stem not in ("a2_fit31", "a2_team_colour"):
+        if path.stem not in ("pipeline_fit_window31", "pipeline_team_colour"):
             assert load_config(path).fitting_window == 250, path.stem
 
 
-def test_a2_team_colour_differs_from_fit31_only_in_the_colour_feature() -> None:
-    base, colour = _raw_config("a2_fit31"), _raw_config("a2_team_colour")
+def test_pipeline_team_colour_differs_from_fit31_only_in_the_colour_feature() -> None:
+    base, colour = _raw_config("pipeline_fit_window31"), _raw_config("pipeline_team_colour")
     changed = {k for k in base.keys() | colour.keys() if base.get(k) != colour.get(k)}
-    # num_threads (2026-11-21) is set in a2_team_colour for R2, not in a2_fit31.
+    # num_threads (2026-11-21) is set in pipeline_team_colour for R2, not in pipeline_fit_window31.
     assert changed - {"num_threads"} == {"team", "outputs"}
     team = dict(colour["team"])
-    assert team.pop("colour") == _raw_config("h1g_team_colour")["team"]["colour"]
+    assert team.pop("colour") == _raw_config("heldout_gsr_team_colour")["team"]["colour"]
     assert team == base["team"]
     for path in _pipeline_config_paths():
         has_colour = getattr(load_config(path).team, "colour", None) is not None
-        assert has_colour == (path.stem == "a2_team_colour"), path.stem
+        assert has_colour == (path.stem == "pipeline_team_colour"), path.stem
 
 
 def test_ball_fallback_without_ball_detector_raises() -> None:
@@ -616,7 +619,7 @@ def test_configs_without_fallback_keep_the_thesis_ball_schema(tmp_path: Path) ->
 
 def test_ball_track_without_ball_detector_raises() -> None:
     d = _raw_config("thesis_baseline")
-    d["ball_track"] = _raw_config("a2_ball_track")["ball_track"]
+    d["ball_track"] = _raw_config("pipeline_ball_track")["ball_track"]
     with pytest.raises(ValueError, match="ball_track needs ball_detector"):
         PipelineConfig.from_dict("x", d)
 

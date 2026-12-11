@@ -152,14 +152,14 @@ def test_summary_lines_have_a_row_per_clip_action_and_all() -> None:
 
 
 def test_configs_load_and_check_the_ball_source() -> None:
-    with open(REPO_ROOT / "configs" / "b3_kink_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_kink_baseline_gtball.yaml") as f:
         raw = yaml.safe_load(f)
-    gt = ContactRunConfig.from_dict("b3_kink_gt", raw)
-    with open(REPO_ROOT / "configs" / "b3_kink_track.yaml") as f:
-        track = ContactRunConfig.from_dict("b3_kink_track", yaml.safe_load(f))
+    gt = ContactRunConfig.from_dict("touch_kink_baseline_gtball", raw)
+    with open(REPO_ROOT / "configs" / "touch_kink_baseline_trackball.yaml") as f:
+        track = ContactRunConfig.from_dict("touch_kink_baseline_trackball", yaml.safe_load(f))
     assert gt.ball == "gt" and gt.ball_track is None and gt.touch_radii == (2, 5)
     assert track.ball == "track"
-    assert track.ball_track == Path("outputs/b3_ball_track_stab/ball_track.parquet")
+    assert track.ball_track == Path("outputs/touch_ball_track_stab/ball_track.parquet")
     # Only the ball differs between the two baselines.
     assert gt.contact == track.contact and gt.camera_motion == track.camera_motion
     assert gt.output != track.output
@@ -178,23 +178,33 @@ def test_configs_load_and_check_the_ball_source() -> None:
 
 def test_contact_configs_share_the_baseline_settings_and_carry_the_pass_rule() -> None:
     cfgs = {}
-    for name in ("kink_gt", "kink_track", "contact_gt", "contact_track"):
-        with open(REPO_ROOT / "configs" / f"b3_{name}.yaml") as f:
-            cfgs[name] = ContactRunConfig.from_dict(f"b3_{name}", yaml.safe_load(f))
-    gt, track = cfgs["contact_gt"], cfgs["contact_track"]
+    for name in (
+        "kink_baseline_gtball",
+        "kink_baseline_trackball",
+        "contact_rule_gtball",
+        "contact_rule_trackball",
+    ):
+        with open(REPO_ROOT / "configs" / f"touch_{name}.yaml") as f:
+            cfgs[name] = ContactRunConfig.from_dict(f"touch_{name}", yaml.safe_load(f))
+    gt, track = cfgs["contact_rule_gtball"], cfgs["contact_rule_trackball"]
     # The rule runs on the candidates of its baseline: same trajectory change settings.
-    assert gt.contact == cfgs["kink_gt"].contact == track.contact == cfgs["kink_track"].contact
+    assert (
+        gt.contact
+        == cfgs["kink_baseline_gtball"].contact
+        == track.contact
+        == cfgs["kink_baseline_trackball"].contact
+    )
     assert gt.proximity == track.proximity and gt.proximity.max_dist == 0.20
-    assert gt.pose == Path("outputs/b2_pose_gt/pose.parquet")
-    assert track.pose == Path("outputs/b3_pose_track/pose.parquet")
-    assert track.ball_track == cfgs["kink_track"].ball_track
+    assert gt.pose == Path("outputs/touch_pose_gtball/pose.parquet")
+    assert track.pose == Path("outputs/touch_pose_trackball/pose.parquet")
+    assert track.ball_track == cfgs["kink_baseline_trackball"].ball_track
     assert gt.pass_radius == track.pass_radius == 5
     assert gt.pass_rule["Corner"] == ContactPassRule(0.773, 0.589, 0.90)
     assert gt.pass_rule["Direct free-kick"] == ContactPassRule(0.742, 0.520, 0.90)
     assert track.pass_rule["Corner"] == ContactPassRule(0.499, 0.469, 0.80)
     assert track.pass_rule["Direct free-kick"] == ContactPassRule(0.447, 0.469, 0.80)
     assert gt.sweep_min_change == (0.5, 0.7, 1.0) and gt.sweep_max_dist == (0.15, 0.20, 0.30)
-    with open(REPO_ROOT / "configs" / "b3_contact_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_contact_rule_gtball.yaml") as f:
         raw = yaml.safe_load(f)
     raw["score"]["pass_rule"]["radius"] = 3
     with pytest.raises(ValueError, match="pass_rule.radius"):
@@ -249,7 +259,7 @@ def contact_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with one labelled clip, a second clip without a window, and both configs."""
     (tmp_path / "configs").mkdir()
     for name in ("gt", "track"):
-        with open(REPO_ROOT / "configs" / f"b3_kink_{name}.yaml") as f:
+        with open(REPO_ROOT / "configs" / f"touch_kink_baseline_{name}ball.yaml") as f:
             config = yaml.safe_load(f)
         config["touch_labels"] = {
             "windows": "labels/touch_windows.csv",
@@ -365,7 +375,7 @@ def test_run_refuses_a_touch_output_under_data(
 def test_run_and_eval_the_contact_rule(
     contact_repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with open(REPO_ROOT / "configs" / "b3_contact_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_contact_rule_gtball.yaml") as f:
         config = yaml.safe_load(f)
     config["touch_labels"] = {
         "windows": "labels/touch_windows.csv",

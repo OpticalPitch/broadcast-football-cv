@@ -235,24 +235,24 @@ def test_pass_line_checks_the_kicks_per_action_and_f1_against_the_baseline() -> 
 
 
 def test_configs_load_with_the_fixed_rule_and_pass_bounds() -> None:
-    with open(REPO_ROOT / "configs" / "b5_touch_track_kick.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_classifier_trackball_kick.yaml") as f:
         raw = yaml.safe_load(f)
-    cfg = RestKickRunConfig.from_dict("b5_touch_track_kick", raw)
+    cfg = RestKickRunConfig.from_dict("touch_classifier_trackball_kick", raw)
     assert cfg.rest_kick == RestKickConfig(1.0, 5, 10, 3.0, (1, 2, 3, 4, 5), 5)
     assert cfg.pass_rule == RestKickPassRule(5, {"Corner": 0.588, "Direct free-kick": 0.875})
     # 10 of 17 and 14 of 16 pass, one kick fewer does not.
     assert 10 / 17 >= 0.588 > 9 / 17 and 14 / 16 >= 0.875 > 13 / 16
     assert cfg.ball == "track" and (REPO_ROOT / cfg.ball_track_config).is_file()
-    assert cfg.classifier_touches == Path("outputs/b5_touch_track/touches.parquet")
+    assert cfg.classifier_touches == Path("outputs/touch_classifier_trackball/touches.parquet")
     raw["score"]["pass_rule"]["radius"] = 3
     with pytest.raises(ValueError, match="pass_rule.radius"):
         RestKickRunConfig.from_dict("x", raw)
-    with open(REPO_ROOT / "configs" / "b5_camera_motion_leadin.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_camera_motion_leadin.yaml") as f:
         lead_raw = yaml.safe_load(f)
-    with open(REPO_ROOT / "configs" / "b3_camera_motion.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_camera_motion.yaml") as f:
         window_raw = yaml.safe_load(f)
-    lead = CameraMotionRunConfig.from_dict("b5_camera_motion_leadin", lead_raw)
-    window = CameraMotionRunConfig.from_dict("b3_camera_motion", window_raw)
+    lead = CameraMotionRunConfig.from_dict("touch_camera_motion_leadin", lead_raw)
+    window = CameraMotionRunConfig.from_dict("touch_camera_motion", window_raw)
     assert lead.lead_in_first_frame == 1 and window.lead_in_first_frame is None
     assert lead.motion == window.motion and lead.output != window.output
 
@@ -284,9 +284,9 @@ def _labels() -> dict:
 def kick_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with two clips: boxes on a ball that rests until its kick and is not
     seen after it, a logo that never moves, and every table the run reads."""
-    with open(REPO_ROOT / "configs" / "b5_touch_track_kick.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_classifier_trackball_kick.yaml") as f:
         config = yaml.safe_load(f)
-    with open(REPO_ROOT / "configs" / "b3_ball_track_stab.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_ball_track_stab.yaml") as f:
         track_config = yaml.safe_load(f)
     track_config["ball_boxes"]["dir"] = str(tmp_path / "boxes")
     track_config["paths"]["camera_motion"] = "out/window_motion.parquet"

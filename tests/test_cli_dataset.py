@@ -377,8 +377,8 @@ def test_an_ignore_region_in_train_stops_the_eval(
 
 
 def test_the_dataset_config_of_the_repo_holds_the_frozen_split() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
-    cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "detector_dataset_s2.yaml").read_text())
+    cfg = DatasetRunConfig.from_dict("detector_dataset_s2", raw)
     assert cfg.split_frozen is True
     # Option A of 2026-11-21: Rosenborg in valid and test, an EFL match in test.
     wyscout = {m.folder.removeprefix("wyscout/"): m for m in cfg.matches if "wyscout/" in m.folder}
@@ -402,14 +402,14 @@ def test_the_dataset_config_of_the_repo_holds_the_frozen_split() -> None:
     assert {(m.split, cfg.cap(m)) for m in streams} == {("train", 50)}
     assert sum(cfg.cap(m) for m in cfg.matches) == 2950
     assert cfg.classes == CLASSES and cfg.sampling.per_match == 200 and cfg.sampling.stride_s == 1.0
-    assert cfg.out_dir == Path("outputs/a6_dataset") and cfg.root == Path(".")
+    assert cfg.out_dir == Path("outputs/detector_dataset_s2") and cfg.root == Path(".")
     assert set(cfg.class_names.values()) == {"player", "referee", "ball"}
     assert cfg.ignore_class == "ignore" and cfg.ignore_splits == ("valid", "test")
 
 
 def test_the_pseudo_labels_of_the_repo_config_are_frozen_as_audited() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
-    cfg = DatasetRunConfig.from_dict("a6_dataset", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "detector_dataset_s2.yaml").read_text())
+    cfg = DatasetRunConfig.from_dict("detector_dataset_s2", raw)
     pseudo = cli._pseudo_config(cfg, raw)
     # Frozen by the owner on 2026-11-21 after the audit, values unchanged.
     assert pseudo is not None and pseudo.split == "train" and pseudo.frozen is True
@@ -436,12 +436,12 @@ def test_the_pseudo_labels_of_the_repo_config_are_frozen_as_audited() -> None:
         "ball_precision": 0.90,
     }
     # The second opinion is S1 of the round, on the same checkpoint.
-    r2 = yaml.safe_load((REPO_ROOT / "configs" / "a6_r2.yaml").read_text())
+    r2 = yaml.safe_load((REPO_ROOT / "configs" / "detector_round_r2.yaml").read_text())
     s1 = r2["detector_round"]["systems"]["S1"]
     assert pseudo.second_opinion["weights"] == s1["weights"]
     # The section is not part of what fixes the frame list: a sampled list stays valid.
     without = {**raw, "dataset": {k: v for k, v in raw["dataset"].items() if k != "pseudo_labels"}}
-    assert DatasetRunConfig.from_dict("a6_dataset", without).settings() == cfg.settings()
+    assert DatasetRunConfig.from_dict("detector_dataset_s2", without).settings() == cfg.settings()
 
 
 class ScriptedDetector:

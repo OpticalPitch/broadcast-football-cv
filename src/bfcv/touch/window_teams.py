@@ -71,7 +71,7 @@ def paired_sides(
     Args:
         rows: ``PLAYER_BOX_COLUMNS`` rows of one clip.
         pairs: ``player_boxes.PAIR_COLUMNS`` rows of the clip (``bfcv eval
-            nb_player_boxes``); they hold tracked boxes only.
+            touch_soccana_player_boxes``); they hold tracked boxes only.
         gt: the clip's ground-truth boxes by frame.
 
     Returns:
@@ -203,7 +203,7 @@ def to_pipeline_ids(
     """A reference table from the labels with its player ids named as the pipeline's.
 
     NC3: a labelled player is the pipeline box paired with his ground-truth box on the
-    frame (the label bridge of NB step B, the pairs of ``nb_player_boxes``), and
+    frame (the label bridge of NB step B, the pairs of ``touch_soccana_player_boxes``), and
     ``NO_PIPELINE_BOX`` without one, so that no found player can be him.
 
     Args:

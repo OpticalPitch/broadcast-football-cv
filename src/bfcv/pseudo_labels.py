@@ -3,7 +3,7 @@
 The train split is not corrected by hand (owner decision of 2026-11-20). Teachers label
 its frames instead: the current detector (Soccana) for players and referees at the
 pipeline's predict settings and for the ball as the pre-labels run it (on tiles in
-``a6_dataset``), and a second detector (RF-DETR with COCO weights) as a second opinion on
+``detector_dataset_s2``), and a second detector (RF-DETR with COCO weights) as a second opinion on
 people. Every box from a score floor up is cached per teacher; the rule below then labels
 each frame or drops it.
 

@@ -2,7 +2,7 @@
 
 A product config carries its own ``detector:`` section (the ``PlayerDetectorConfig``
 below), so a product run never reads a research pipeline config. The values that used to
-come from ``configs/st2_pipeline_t2.yaml`` (T2) are inlined in the product configs; a
+come from ``configs/pipeline_rfdetr_t2.yaml`` (T2) are inlined in the product configs; a
 research test checks the two stay equal.
 """
 

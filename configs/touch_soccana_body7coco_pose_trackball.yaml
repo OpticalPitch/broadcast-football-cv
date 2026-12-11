@@ -1,0 +1,39 @@
+# L1 pose round 2 (Project 2 plan): `touch_soccana_pose_trackball` with the poses of Body7 reduced to COCO 17;
+# the pose model and the paths changed, nothing else (tests/test_nb_chain_configs.py).
+# NB (Project 2), the chain without ground-truth boxes: `touch_pose_trackball` with the player
+# boxes taken from the pipeline (`pipeline_boxes`) and the paths moved; nothing else
+# changes (tests/test_nb_chain_configs.py). Comments below are those of the original.
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB.
+
+paths:
+  ball_track: outputs/touch_ball_track_stab/ball_track.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  windows: data/labels/touch_windows.csv
+
+pose:
+  # L1 pose round 2, diagnostic arm: the Body7 poses of `touch_soccana_pose_trackball` reduced to COCO 17
+  # (bfcv.touch.skeleton: head the nose, heel and toe the ankle), no new inference.
+  backend: table
+  source: outputs/touch_soccana_pose_trackball/pose.parquet
+  skeleton: coco17
+  # Selection check 2026-10-04: the touching player is among the nearest 2 in 98.6%
+  # (corners) and 100% (free kicks) of the labelled touches.
+  nearest_k: 2
+  # Lost runs of the track up to 10 frames are interpolated, as contact.max_bridge: the
+  # contact rule reads the ball there, so the pose has to exist there.
+  ball_max_bridge: 10
+  min_keypoint_score: 0.3
+
+outputs:
+  pose: outputs/touch_soccana_body7coco_pose_trackball/pose.parquet
+
+pipeline_boxes:  # NB: the pipeline's player boxes in place of the labels' boxes
+  table: outputs/touch_soccana_player_boxes/player_boxes.parquet  # written by `bfcv run touch_soccana_player_boxes`
+  # The labels name ground-truth track ids. A labelled player is the pipeline box paired
+  # with its ground-truth box on the touch frame (Hungarian on the IoU), from this IoU on.
+  label_min_iou: 0.5

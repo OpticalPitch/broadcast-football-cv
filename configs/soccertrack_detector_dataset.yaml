@@ -1,0 +1,29 @@
+# Round R3 (Project 1 plan, A5, SoccerTrack v2, step 5; values set by the owner on
+# 2026-11-27, "passt so"): the detector dataset from the hand-corrected phase 2 exports.
+#
+#   uv run bfcv run soccertrack_detector_dataset
+#
+# Reads outputs/soccertrack_labels/<pilot>/corrected.json, writes outputs/soccertrack_detector_dataset/: train/ and
+# valid/ (1080 px tiles and _annotations.coco.json, the layout `train:` reads), frames/
+# (the valid frames whole, for scoring), ignore/valid.json, tiles.parquet, manifest.json.
+# It prints the dataset checksum that soccertrack_detector_train_t2 pins.
+soccertrack_dataset:
+  labels_config: configs/soccertrack_labels.yaml
+  # The split is the dataset's own (owner, 2026-11-26); test (128057, 132831) is not
+  # labelled yet and is not in this dataset.
+  train: [pilot, pilot_tracks, ref_117092, ref_118576, ref_118577, ref_128058, ref_132877]
+  valid: [val_118578]
+  tiles:  # the detector's tiles of A5 step 1: 5 tiles across 4096 px
+    tile_px: 1080
+    overlap: 0.12
+    min_visible: 0.4  # a box cut by a tile edge goes in with its clipped part from 40%
+    # 132877 is 4096 by 1084: its second tile row would start 4 px below the first and
+    # count the match twice. A row or column adding under 10% of a tile is left out.
+    min_new: 0.1
+  cleaning:  # the two rules of the labelling plan (2026-11-27)
+    referee_merge_iou: 0.3  # two referee boxes above this are one official
+    referee_inside_share: 0.5  # a referee box more than half inside a player is dropped
+    seed_tol_px: 0.5  # a box is a seed when every coordinate lies this close to it
+  jpeg_quality: 100
+  split_frozen: true  # the split of the plan, set with the round by the owner
+  out_dir: outputs/soccertrack_detector_dataset

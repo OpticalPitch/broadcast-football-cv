@@ -120,8 +120,8 @@ def test_position_scores_and_the_bound() -> None:
 
 
 def test_the_shipped_config_reads() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_117093.yaml").read_text())
-    cfg = PanoramaCalibrationConfig.from_dict("st2_calib_117093", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_calib_117093.yaml").read_text())
+    cfg = PanoramaCalibrationConfig.from_dict("soccertrack_calib_117093", raw)
     assert [m.name for m in cfg.matches] == ["117093"] and cfg.matches[0].gsr_fit
     assert cfg.bound == Bound(("refit", "refit_tps"), 3.0, 0.9)
     raw["panorama_calibration"]["matches"] *= 2
@@ -161,7 +161,7 @@ def _step4_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_117093.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_calib_117093.yaml").read_text())
     raw["panorama_calibration"]["matches"][0] |= {
         "gsr": "g.json",
         "mot": "mot/m.txt",
@@ -237,8 +237,10 @@ def test_clicked_marks_are_scored_by_the_arm_fitted_without_them() -> None:
 
 
 def test_the_click_bound_needs_clicks_for_every_match() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_clicks_117093.yaml").read_text())
-    cfg = PanoramaCalibrationConfig.from_dict("st2_calib_clicks_117093", raw)
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_calib_clicks_117093.yaml").read_text()
+    )
+    cfg = PanoramaCalibrationConfig.from_dict("soccertrack_calib_clicks_117093", raw)
     assert cfg.click_bound is not None and cfg.click_bound.max_median_m == 1.0
     assert cfg.matches[0].clicks == Path("data/clicks/soccertrack_117093_marks.csv")
     del raw["panorama_calibration"]["matches"][0]["clicks"]
@@ -313,16 +315,16 @@ def test_marks_arm_holds_out_each_clicked_mark_and_all_its_clicks() -> None:
 
 
 def test_the_marks_config_reads_and_refuses_what_it_cannot_fit() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_marks.yaml").read_text())
-    cfg = PanoramaCalibrationConfig.from_dict("st2_calib_marks", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_calib_marks.yaml").read_text())
+    cfg = PanoramaCalibrationConfig.from_dict("soccertrack_calib_marks", raw)
     assert cfg.marks is not None and (cfg.marks.start, cfg.marks.smoothing) == ("other", 1000.0)
     assert "marks" in cfg.click_bound.arms  # type: ignore[union-attr]
     for key, value, message in (("start", "neighbour", "other or own"), ("smoothing", 0, "over 0")):
-        bad = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_marks.yaml").read_text())
+        bad = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_calib_marks.yaml").read_text())
         bad["panorama_calibration"]["marks"][key] = value
         with pytest.raises(ValueError, match=message):
             PanoramaCalibrationConfig.from_dict("x", bad)
-    one = yaml.safe_load((REPO_ROOT / "configs" / "st2_calib_marks.yaml").read_text())
+    one = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_calib_marks.yaml").read_text())
     one["panorama_calibration"]["matches"] = one["panorama_calibration"]["matches"][:1]
     with pytest.raises(ValueError, match="needs two matches"):
         PanoramaCalibrationConfig.from_dict("x", one)

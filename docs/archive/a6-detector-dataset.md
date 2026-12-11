@@ -1,8 +1,8 @@
 # A6: detector dataset and fine-tune, runbook (archived)
 
-**Archived 2026-11-28.** A6 was closed by the owner on 2026-11-23 after round R2 (Project 1 plan, A6); the status table below is as of 2026-11-21 and was not kept up. Kept for how the A6 dataset, its CVAT tasks and R2 were made. CVAT setup: [../runbooks/cvat.md](../runbooks/cvat.md).
+**Archived 2026-11-28.** A6 was closed by the owner on 2026-11-23 after round R2 (Project 1 plan, A6); the status table below is as of 2026-11-21 and was not kept up. Kept for how the A6 dataset, its CVAT tasks and R2 were made. CVAT setup: [cvat.md](cvat.md).
 
-How to run A6 step by step: the commands, the hand correction in CVAT, and what each step writes. Decisions, definitions and every measured number are in [plans/project1-pitch-control-plan.md](../plans/project1-pitch-control-plan.md), section A6, which stays the source of truth. This page says how; the plan says what and why.
+How to run A6 step by step: the commands, the hand correction in CVAT, and what each step writes. Decisions, definitions and every measured number are in [plans/project1-pitch-control-plan.md](plans/project1-pitch-control-plan.md), section A6, which stays the source of truth. This page says how; the plan says what and why.
 
 Every number on this page is from the train frames of this footage, the research dataset. None of them is a product measurement.
 
@@ -100,7 +100,7 @@ Definitions and pass rule are fixed in the plan (R2) before the run.
 
 ## CVAT
 
-Install, start, stop and the general troubleshooting moved to [../runbooks/cvat.md](../runbooks/cvat.md) on 2026-11-28. What follows is A6's own project, tasks and label rules.
+Install, start, stop and the general troubleshooting moved to [cvat.md](cvat.md) on 2026-11-28. What follows is A6's own project, tasks and label rules.
 
 ### Project and tasks
 

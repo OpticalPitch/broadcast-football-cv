@@ -1,4 +1,4 @@
-# B5 (docs/plans/product-roadmap.md): the team check at corners, on val 118578, so the
+# B5 (product roadmap; tag v0.1.0-setpiece-baseline, docs/archive/product-roadmap.md): the team check at corners, on val 118578, so the
 # check's time and purity at corners (S5) are read on the match the scorecard chooses on.
 # 118578 has no 8-class file; its corners come from the 12-class file and the dataset's
 # ball (``corners.from_ball``: the first event after an OUT, not a throw-in or free kick,

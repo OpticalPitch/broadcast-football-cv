@@ -1,7 +1,7 @@
 """MediaPipe Pose Landmarker behind `bfcv.interfaces.PoseEstimator` (L1 pose round 2).
 
 BlazePose GHUM 3D is Apache 2.0, trained on Google's own consented images
-(`docs/licensing.md`, Table 5). The ``mediapipe`` package lives in the optional dependency
+(`docs/licensing-register.md`, Table 5). The ``mediapipe`` package lives in the optional dependency
 group ``mediapipe``; this is the only module that imports it, and only inside
 ``from_config``, so the module itself imports in the core environment.
 

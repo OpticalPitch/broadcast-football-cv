@@ -14,7 +14,7 @@
 #   uv run bfcv lines setpiece_team_check_117092_corners                 # calibration on the lines
 #   uv run bfcv teams setpiece_team_check_117092_corners                 # the owner checks, timed
 #
-# SoccerTrack v2 is CC BY 4.0 (docs/archive/licensing.md), consent scope UNVERIFIED.
+# SoccerTrack v2 is CC BY 4.0 (docs/licensing-register.md), consent scope UNVERIFIED.
 team_review:
   match: "117092"
   match_dir: soccertrack_v2/117092  # under VIDEO_LOCAL_DIR

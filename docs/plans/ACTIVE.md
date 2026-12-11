@@ -158,10 +158,10 @@ threshold of the other two); AP needs none. Results:
 - Leakage: GSR is Soccana's home ground and S2's train labels are Soccana's, so S0 and S2
   are favoured. The test split was not read.
 
-### 5.2 Step 1.4 proposal: tracking (for owner review, 2026-12-11)
+### 5.2 Step 1.4 plan: tracking (approved by the owner 2026-12-11)
 
-Status: proposed, no code yet. Points marked **Decision** change this plan and need the
-owner's answer.
+Status: approved 2026-12-11, no code yet. Points marked **Decision** change this plan;
+the owner's answers are under Owner decisions.
 
 **What GSR valid asks of a tracker.** Measured on the labels and frames, 2026-12-11:
 58 clips of 30 s at 25 fps (43,500 frames, 3 games), 1,349 person tracks (players,
@@ -247,13 +247,13 @@ goldens and the firewall stay green.
 re-identification, BoT-SORT, kit embeddings, camera-motion compensation (step 1.5 builds
 it; K1 can be rerun with it then).
 
-**Questions for the owner.**
+**Owner decisions (2026-12-11).**
 
-1. The contract change in design point 2.
+1. The contract change in design point 2: accepted. `track` writes `tracklets`; `tracks`
+   comes from the assembly stage.
 2. OC-SORT, from the same `trackers` package (no new dependency, no re-identification),
-   as arm K0b? It is the usual occlusion-robust alternative to ByteTrack and costs
-   minutes on the cached detections. Recommended: yes, dropped at step 1.8 unless it
-   beats K0.
+   is added as arm K0b, the usual occlusion-robust alternative to ByteTrack. It costs
+   minutes on the cached detections and is dropped at step 1.8 unless it beats K0.
 
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
@@ -302,7 +302,7 @@ component is scored on GSR.
 | 1.1 | `engine/schema.py`, `engine/run.py`, `engine/__main__.py` | `video.video_fingerprint`, `eval.results`, `workspace` | synthetic video: resume, cache hit and miss, schema rejection | Done 2026-12-11: 82 tests (contracts, cache, resume, registry gate, entry point); smoke run on one stream window writes `source.json` and `run.json` |
 | 1.2 | Ingest and shots stages | `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Done 2026-12-11: 27 new tests (engine 109); NPL Victoria window `03469` (real footage): 3,600 decoded frames (header 3,804), 1,500 processed, one main-camera shot, confirmed on a contact sheet, highest cut score 0.145 against the 0.3 threshold; cold 13 s, warm 0.3 s, 845 MiB peak. Cut precision and recall not measured: this window has no cut. Deviations accepted by the owner 2026-12-11: contract v1 amended without a version bump (new `frames`; `shots` signals replace `score_raw`); `source.json` frame count and duration renamed `container_*`. Registry rows gain `root` (`VIDEO_LOCAL_DIR` or `SOCCERNET_LOCAL_DIR`) so SoccerNet GSR can be registered; only `VIDEO_LOCAL_DIR` rows cover engine videos |
 | 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Done 2026-12-11: `engine/detect.py` (one arm per run, every box from a score floor up, weights gated by the registry) and `engine/bench_detection.py` (same detector code on GSR); 35 new tests (engine 164). GSR valid in section 5.1: S2 best (person AP50 0.921, player recall 0.922, ball recall 0.591), 0.27 s per frame on RF-DETR, 0.06 on Soccana. NPL Victoria window `03469` with S2 (real footage): 1,500 frames in 403 s (0.27 s per frame), median 8 players per frame at score 0.5, contact sheet checked (a spectator behind the boards taken as a player, the keeper as a player). Deviations: T2 benchmarked too; ball on tiles moved to step 1.5 (it needs a ball position); thresholds leave one game out (valid has three games); registry rows take their root (`footage_for` for GSR) |
-| 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Proposed 2026-12-11 (section 5.2), awaiting owner review (M) |
+| 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Approved 2026-12-11 (section 5.2), not started (M) |
 | 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Planned (M) |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Planned (M) |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration | Planned (M) |

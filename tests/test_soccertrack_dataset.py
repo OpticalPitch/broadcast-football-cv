@@ -71,15 +71,15 @@ def test_a_tile_row_that_adds_almost_nothing_is_left_out() -> None:
 
 
 def test_the_config() -> None:
-    raw = yaml.safe_load((REPO / "configs" / "st2_dataset.yaml").read_text())
-    cfg = SoccerTrackDatasetConfig.from_dict("st2_dataset", raw)
+    raw = yaml.safe_load((REPO / "configs" / "soccertrack_detector_dataset.yaml").read_text())
+    cfg = SoccerTrackDatasetConfig.from_dict("soccertrack_detector_dataset", raw)
     assert cfg.valid == ("val_118578",) and cfg.split_frozen
     raw["soccertrack_dataset"]["valid"] = ["pilot"]
     with pytest.raises(ValueError, match="in train and in valid"):
         SoccerTrackDatasetConfig.from_dict("x", raw)
-    train = yaml.safe_load((REPO / "configs" / "st2_train_rfdetr_medium.yaml").read_text())
-    t = TrainRunConfig.from_dict("st2_train_rfdetr_medium", train)
-    assert t.dataset == Path("outputs/st2_dataset") and t.resolution == 1120
+    train = yaml.safe_load((REPO / "configs" / "soccertrack_detector_train_t2.yaml").read_text())
+    t = TrainRunConfig.from_dict("soccertrack_detector_train_t2", train)
+    assert t.dataset == Path("outputs/soccertrack_detector_dataset") and t.resolution == 1120
 
 
 def test_the_run_writes_tiles_the_training_run_accepts(
@@ -91,18 +91,22 @@ def test_the_run_writes_tiles_the_training_run_accepts(
         {"name": "tr", "match": "900001", "frames": 3, "seed": 0},
         {"name": "va", "match": "900002", "frames": 2, "seed": 0},
     ]
-    labels = SoccerTrackLabelsConfig.from_dict("st2_labels", raw)
+    labels = SoccerTrackLabelsConfig.from_dict("soccertrack_labels", raw)
     assert cli._run_soccertrack_labels(labels) == 0
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "st2_labels.yaml").write_text(yaml.safe_dump(raw))
-    d = yaml.safe_load((REPO / "configs" / "st2_dataset.yaml").read_text())
-    d["soccertrack_dataset"] |= {"train": ["tr"], "valid": ["va"], "out_dir": "out/st2_dataset"}
+    (tmp_path / "configs" / "soccertrack_labels.yaml").write_text(yaml.safe_dump(raw))
+    d = yaml.safe_load((REPO / "configs" / "soccertrack_detector_dataset.yaml").read_text())
+    d["soccertrack_dataset"] |= {
+        "train": ["tr"],
+        "valid": ["va"],
+        "out_dir": "out/soccertrack_detector_dataset",
+    }
     d["soccertrack_dataset"]["tiles"]["tile_px"] = 600
-    cfg = SoccerTrackDatasetConfig.from_dict("st2_dataset", d)
+    cfg = SoccerTrackDatasetConfig.from_dict("soccertrack_detector_dataset", d)
 
     assert cli._run_soccertrack_dataset(cfg) == 1  # nothing exported yet
     assert "is missing" in capsys.readouterr().err
-    out = tmp_path / "out" / "st2_labels"
+    out = tmp_path / "out" / "soccertrack_labels"
     for name in ("tr", "va"):
         coco = json.loads((out / name / "prelabels.json").read_text())
         ref = {"id": 3, "name": "referee"}
@@ -120,7 +124,7 @@ def test_the_run_writes_tiles_the_training_run_accepts(
         (out / name / "corrected.json").write_text(json.dumps(coco))
 
     assert cli._run_soccertrack_dataset(cfg) == 0
-    ds = tmp_path / "out" / "st2_dataset"
+    ds = tmp_path / "out" / "soccertrack_detector_dataset"
     manifest = json.loads((ds / "manifest.json").read_text())
     assert manifest["cleaning"]["tr"]["referee_merged"] == 1
     tiles = pd.read_parquet(ds / "tiles.parquet")
@@ -135,8 +139,11 @@ def test_the_run_writes_tiles_the_training_run_accepts(
     assert not any(c["name"] == "ignore" for c in whole["categories"])
 
     # The train: kind takes the dataset once its checksum is pinned.
-    t = yaml.safe_load((REPO / "configs" / "st2_train_rfdetr_medium.yaml").read_text())
-    t["train"] |= {"dataset": "out/st2_dataset", "dataset_sha256": manifest["dataset_sha256"]}
+    t = yaml.safe_load((REPO / "configs" / "soccertrack_detector_train_t2.yaml").read_text())
+    t["train"] |= {
+        "dataset": "out/soccertrack_detector_dataset",
+        "dataset_sha256": manifest["dataset_sha256"],
+    }
     assert check_dataset(TrainRunConfig.from_dict("t", t), tmp_path)["split_frozen"] is True
     # Built again, the same checksum.
     assert cli._run_soccertrack_dataset(cfg) == 0

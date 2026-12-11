@@ -28,13 +28,13 @@ def _touch(frame: int, track_id: int | None = 7, part: str = "foot") -> TouchLab
 
 
 def _raw_config() -> dict:
-    with open(REPO_ROOT / "configs" / "b1_touch_labels.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_labels.yaml") as f:
         return yaml.safe_load(f)
 
 
 def test_repo_config_loads() -> None:
-    cfg = load_touch_label_config(REPO_ROOT / "configs" / "b1_touch_labels.yaml")
-    assert cfg.name == "b1_touch_labels"
+    cfg = load_touch_label_config(REPO_ROOT / "configs" / "touch_labels.yaml")
+    assert cfg.name == "touch_labels"
     assert cfg.actions == ("Corner", "Direct free-kick")
     assert cfg.touches == Path("data/labels/touches.csv")
     assert cfg.windows == Path("data/labels/touch_windows.csv")

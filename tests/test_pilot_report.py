@@ -187,19 +187,19 @@ def test_render_fails_on_overflow(tmp_path: Path, monkeypatch, capsys) -> None:
 
 
 def test_the_shipped_config_reads_and_refuses_what_it_cannot_make() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
-    cfg = PilotReportConfig.from_dict("pilot_118578", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_report_118578.yaml").read_text())
+    cfg = PilotReportConfig.from_dict("setpiece_report_118578", raw)
     assert cfg.attacks == "events" and cfg.clips is not None and cfg.show_frames  # owner, B8
     for key, value, message in (
         ("levels", [0.4], "levels"),
         ("duplicate_overlap", 0, "duplicate_overlap"),
         ("title", " ", "title"),
     ):
-        bad = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
+        bad = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_report_118578.yaml").read_text())
         bad["pilot_report"][key] = value
         with pytest.raises(ValueError, match=message):
             PilotReportConfig.from_dict("x", bad)
-    bad = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578.yaml").read_text())
+    bad = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_report_118578.yaml").read_text())
     bad["pilot_report"]["clips"]["width_px"] = 641
     with pytest.raises(ValueError, match="width_px"):
         PilotReportConfig.from_dict("x", bad)
@@ -234,22 +234,28 @@ def test_kick_times_become_set_pieces_of_their_half_in_time_order(tmp_path: Path
 def test_a_clubs_review_takes_kick_times_and_clicked_marks_in_place_of_the_dataset() -> None:
     from bfcv.team_review import TeamReviewConfig
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
-    cfg = TeamReviewConfig.from_dict("pilot_review_118578_club", raw)
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / "setpiece_team_check_118578_club.yaml").read_text()
+    )
+    cfg = TeamReviewConfig.from_dict("setpiece_team_check_118578_club", raw)
     assert cfg.kicks == Path("data/kicks/118578_kicks.csv") and cfg.events is None
     assert cfg.marks is not None and cfg.marks.smoothing == 1000.0 and cfg.keypoints is None
     assert all(h.gsr is None for h in cfg.halves)
-    both = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
+    both = yaml.safe_load(
+        (REPO_ROOT / "configs" / "setpiece_team_check_118578_club.yaml").read_text()
+    )
     both["team_review"]["events"] = "events.json"
     with pytest.raises(ValueError, match="either events"):
         TeamReviewConfig.from_dict("x", both)
-    neither = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
+    neither = yaml.safe_load(
+        (REPO_ROOT / "configs" / "setpiece_team_check_118578_club.yaml").read_text()
+    )
     del neither["team_review"]["kicks"]
     with pytest.raises(ValueError, match="either events"):
         TeamReviewConfig.from_dict("x", neither)
     # The SoccerTrack v2 review keeps its events and the dataset's calibration.
-    st = yaml.safe_load((REPO_ROOT / "configs" / "st2_review_118578.yaml").read_text())
-    old = TeamReviewConfig.from_dict("st2_review_118578", st)
+    st = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_team_check_118578.yaml").read_text())
+    old = TeamReviewConfig.from_dict("setpiece_team_check_118578", st)
     assert old.events is not None and old.marks is None and old.keypoints is not None
 
 
@@ -273,7 +279,7 @@ def test_tracks_take_the_team_of_the_checked_box_they_overlap_at_the_kick() -> N
 def test_the_curve_follows_the_box_over_the_seconds_after_the_kick() -> None:
     from bfcv.pilot_report import AfterKickConfig, after_kick, window_objects
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_report_118578_club.yaml").read_text())
     cfg = AfterKickConfig.from_dict(raw["pilot_report"]["after_kick"])
     assert cfg.snapshots_s == (1.0, 2.0, 4.0) and cfg.every == 2
     # Player 1 (A, attacking right) runs into the box; player 2 (B) stands in it.
@@ -418,7 +424,7 @@ def test_a_frame_with_a_side_untracked_gets_no_control_and_a_kick_without_one_fa
     from bfcv.pilot_report import AfterKickConfig, after_kick
     from bfcv.pitch_control import EmptyTeamError
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_report_118578_club.yaml").read_text())
     cfg = AfterKickConfig.from_dict(raw["pilot_report"]["after_kick"])
     frames = np.arange(1, 51, 2)
     tracks = pd.concat([
@@ -440,7 +446,7 @@ def test_a_frame_with_a_side_untracked_gets_no_control_and_a_kick_without_one_fa
 def test_the_after_kick_velocity_section_is_read_and_checked() -> None:
     from bfcv.pilot_report import AfterKickConfig
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_report_118578_club.yaml").read_text())
     ak = dict(raw["pilot_report"]["after_kick"])
     ak.pop("velocity", None)
     assert AfterKickConfig.from_dict(ak).velocity is None
@@ -486,8 +492,8 @@ def test_added_players_stay_out_of_the_after_kick_tracking() -> None:
 
     from bfcv.pilot.after_kick import follow_set_piece
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_118578_club.yaml").read_text())
-    cfg = PilotReportConfig.from_dict("pilot_118578_club", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_report_118578_club.yaml").read_text())
+    cfg = PilotReportConfig.from_dict("setpiece_report_118578_club", raw)
     ak = cfg.after_kick
     ak = dataclasses.replace(
         ak, association=dataclasses.replace(ak.association, appearance_weight=0.0),

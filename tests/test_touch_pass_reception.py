@@ -154,14 +154,14 @@ def test_the_configs_load() -> None:
         with open(REPO_ROOT / "configs" / f"{name}.yaml") as f:
             return yaml.safe_load(f)
 
-    gt = PassReceptionRunConfig.from_dict("gt", raw("app_pass_reception_gt"))
-    track = PassReceptionRunConfig.from_dict("track", raw("app_pass_reception_track"))
-    assert gt.input_touches == Path("outputs/b5_attr_gt/touches.parquet")
-    assert track.input_touches == Path("outputs/b5_attr_track/touches.parquet")
+    gt = PassReceptionRunConfig.from_dict("gt", raw("touch_app_pass_reception_gtball"))
+    track = PassReceptionRunConfig.from_dict("track", raw("touch_app_pass_reception_trackball"))
+    assert gt.input_touches == Path("outputs/touch_attr_gtball/touches.parquet")
+    assert track.input_touches == Path("outputs/touch_attr_trackball/touches.parquet")
     assert gt.pass_rule == PassRule(0.70, 0.55) and track.pass_rule == PassRule(0.50, 0.30)
     assert (gt.radius, gt.far_m) == (5, 5.0)
-    assert gt.output == Path("outputs/app_pass_reception_gt/passes.parquet")
-    carried = raw("app_pass_reception_gt")
+    assert gt.output == Path("outputs/touch_app_pass_reception_gtball/passes.parquet")
+    carried = raw("touch_app_pass_reception_gtball")
     carried["pass_reception"]["homography"] = "carried"
     with pytest.raises(ValueError, match="must be labels"):
         PassReceptionRunConfig.from_dict("x", carried)
@@ -170,7 +170,7 @@ def test_the_configs_load() -> None:
 @pytest.fixture
 def pass_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with one clip: a static camera, five players, five labelled touches."""
-    with open(REPO_ROOT / "configs" / "app_pass_reception_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_app_pass_reception_gtball.yaml") as f:
         config = yaml.safe_load(f)
     config["touch_labels"] = {"touches": "labels/touches.csv", "windows": "labels/windows.csv"}
     config["paths"]["input_touches"] = "out/touches.parquet"

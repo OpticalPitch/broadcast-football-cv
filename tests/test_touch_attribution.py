@@ -290,18 +290,18 @@ def test_attribution_lines() -> None:
 
 
 def _config(name: str) -> dict:
-    with open(REPO_ROOT / "configs" / f"b5_attr_{name}.yaml") as f:
+    with open(REPO_ROOT / "configs" / f"touch_attr_{name}.yaml") as f:
         return yaml.safe_load(f)
 
 
 def test_configs_load_and_differ_only_in_the_ball_and_the_inputs() -> None:
-    gt = AttributionRunConfig.from_dict("b5_attr_gt", _config("gt"))
-    track = AttributionRunConfig.from_dict("b5_attr_track", _config("track"))
+    gt = AttributionRunConfig.from_dict("touch_attr_gtball", _config("gtball"))
+    track = AttributionRunConfig.from_dict("touch_attr_trackball", _config("trackball"))
     assert gt.ball == "gt" and gt.ball_track is None and gt.kicks is None
     assert track.ball == "track" and track.ball_track is not None
-    assert track.kicks == Path("outputs/b5_touch_track_kick/kicks.parquet")
-    assert gt.input_touches == Path("outputs/b5_touch_gt/touches.parquet")
-    assert track.input_touches == Path("outputs/b5_touch_track_kick/touches.parquet")
+    assert track.kicks == Path("outputs/touch_classifier_trackball_kick/kicks.parquet")
+    assert gt.input_touches == Path("outputs/touch_classifier_gtball/touches.parquet")
+    assert track.input_touches == Path("outputs/touch_classifier_trackball_kick/touches.parquet")
     for field in ("contact", "proximity", "attribution", "touch_radii", "pass_rule"):
         assert repr(getattr(gt, field)) == repr(getattr(track, field)), field
     a = gt.attribution
@@ -312,15 +312,15 @@ def test_configs_load_and_differ_only_in_the_ball_and_the_inputs() -> None:
 
 @pytest.mark.parametrize("ball", ["gt", "track"])
 def test_step_2_configs_differ_from_step_1_only_in_the_pose_and_the_outputs(ball: str) -> None:
-    one, two = _config(ball), _config(f"{ball}_k5")
-    assert two["paths"].pop("pose") == f"outputs/b5_pose_{ball}_k5/pose.parquet"
+    one, two = _config(f"{ball}ball"), _config(f"{ball}ball_k5")
+    assert two["paths"].pop("pose") == f"outputs/touch_pose_{ball}ball_k5/pose.parquet"
     assert two.pop("outputs") == {
-        "touches": f"outputs/b5_attr_{ball}_k5/touches.parquet",
-        "candidates": f"outputs/b5_attr_{ball}_k5/candidates.parquet",
+        "touches": f"outputs/touch_attr_{ball}ball_k5/touches.parquet",
+        "candidates": f"outputs/touch_attr_{ball}ball_k5/candidates.parquet",
     }
     del one["paths"]["pose"], one["outputs"]
     assert two == one
-    AttributionRunConfig.from_dict(f"b5_attr_{ball}_k5", _config(f"{ball}_k5"))
+    AttributionRunConfig.from_dict(f"touch_attr_{ball}ball_k5", _config(f"{ball}ball_k5"))
 
 
 @pytest.mark.parametrize(
@@ -336,7 +336,7 @@ def test_step_2_configs_differ_from_step_1_only_in_the_pose_and_the_outputs(ball
     ],
 )
 def test_config_errors(section: str, key: str, value: object, message: str) -> None:
-    raw = _config("gt")
+    raw = _config("gtball")
     raw[section][key] = value
     with pytest.raises(ValueError, match=message):
         AttributionRunConfig.from_dict("x", raw)
@@ -344,7 +344,7 @@ def test_config_errors(section: str, key: str, value: object, message: str) -> N
 
 def test_feature_groups_default_to_all_and_keep_the_table_order() -> None:
     assert ATTRIBUTION_GROUP_NAMES == tuple(ATTRIBUTION_FEATURE_GROUPS)
-    raw = _config("gt")
+    raw = _config("gtball")
     assert AttributionRunConfig.from_dict("x", raw).attribution.feature_groups == (
         ATTRIBUTION_GROUP_NAMES
     )
@@ -395,7 +395,7 @@ def _labels(game_id: str) -> dict:
 def attribution_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with three clips from three matches, their touches found on the labelled
     frames and given to the nearest box, which is always the wrong player."""
-    config = _config("gt")
+    config = _config("gtball")
     config["touch_labels"] = {
         "windows": "labels/touch_windows.csv",
         "touches": "labels/touches.csv",

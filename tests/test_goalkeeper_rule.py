@@ -20,8 +20,8 @@ REPO = cli.WORKSPACE
 
 
 def _cfg() -> GoalkeeperRuleConfig:
-    raw = yaml.safe_load((REPO / "configs" / "st2_gk_rule.yaml").read_text())
-    return GoalkeeperRuleConfig.from_dict("st2_gk_rule", raw)
+    raw = yaml.safe_load((REPO / "configs" / "soccertrack_goalkeeper_rule.yaml").read_text())
+    return GoalkeeperRuleConfig.from_dict("soccertrack_goalkeeper_rule", raw)
 
 
 def _box(image: str, cls: str, x: float, score: float = 0.9) -> tuple:
@@ -46,8 +46,12 @@ def test_the_config_holds_the_values_set() -> None:
     assert (cfg.score, cfg.area_depth_m, cfg.area_width_m, cfg.behind_m) == (0.55, 16.5, 40.32, 2)
     assert cfg.judged == ("118578", "128057", "132831")
     assert (cfg.recall_min, cfg.precision_min) == (0.80, 0.90)
-    t2 = yaml.safe_load((REPO / "configs" / "st2_gk_t2.yaml").read_text())["soccertrack_seeds"]
-    r3 = yaml.safe_load((REPO / "configs" / "st2_r3.yaml").read_text())["panorama_round"]
+    t2 = yaml.safe_load((REPO / "configs" / "soccertrack_goalkeeper_t2.yaml").read_text())[
+        "soccertrack_seeds"
+    ]
+    r3 = yaml.safe_load((REPO / "configs" / "soccertrack_detector_round_r3.yaml").read_text())[
+        "panorama_round"
+    ]
     assert t2["weights"] == r3["systems"]["T2"]["weights"] and "matches" not in t2
     assert t2["class_names"] == r3["systems"]["T2"]["class_names"]
 
@@ -90,13 +94,13 @@ def test_scores_with_and_without_the_rule_and_the_bound() -> None:
 def test_run_refuses_and_eval_needs_the_detections(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["run", "st2_gk_rule"]) == 1
+    assert cli.main(["run", "soccertrack_goalkeeper_rule"]) == 1
     assert "scored only" in capsys.readouterr().err
     monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     (tmp_path / "configs").mkdir()
-    for name in ("st2_gk_rule", "st2_labels"):
+    for name in ("soccertrack_goalkeeper_rule", "soccertrack_labels"):
         (tmp_path / "configs" / f"{name}.yaml").write_text(
             (REPO / "configs" / f"{name}.yaml").read_text()
         )
-    assert cli.main(["eval", "st2_gk_rule"]) == 1
+    assert cli.main(["eval", "soccertrack_goalkeeper_rule"]) == 1
     assert "missing input" in capsys.readouterr().err

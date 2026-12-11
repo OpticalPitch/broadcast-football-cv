@@ -1,0 +1,107 @@
+# Roadmap B5 (2026-12-01): the product path end to end, on SoccerTrack v2 match 118578
+# (val) run as a club's match would be: no dataset events (the analyst's kick times,
+# data/kicks/118578_kicks.csv: half, time mm:ss, kind, attacks), no dataset calibration
+# (the owner's 19 clicked marks, the fit started from another match's camera, 117093),
+# no GSR. Pre-labels for the analyst's check (`bfcv teams setpiece_team_check_118578_club`), then
+# the report (setpiece_report_118578_club).
+#
+#   uv run --group rfdetr bfcv run setpiece_team_check_118578_club
+#
+# SoccerTrack v2 is CC BY 4.0 (docs/licensing.md). Nothing from the footage is committed.
+team_review:
+  match: "118578"
+  match_dir: soccertrack_v2/118578  # under VIDEO_LOCAL_DIR
+  halves:
+    - {name: 1st, video: 118578_panorama_1st_half.mp4}
+    - {name: 2nd, video: 118578_panorama_2nd_half.mp4}
+  kicks: data/kicks/118578_kicks.csv  # the analyst's kick times
+  kinds: [free_kick, corner]
+  labels: role  # A, B, GK, referee, other
+  # the side per half from the corner takers (the box within 3 m of a flag attacks that
+  # end); the goal-line vote over the other set pieces where a half has no corner
+  side_from_takers_m: 3
+  calibration:
+    marks:  # roadmap B1's fit, from the venue's clicked marks alone
+      clicks: data/clicks/soccertrack_118578_marks.csv
+      start_intrinsics: soccertrack_v2/117093/raw/117093_camera_intrinsics.npz  # another camera
+      start_homography: soccertrack_v2/117093/raw/117093_homography.npy
+      smoothing: 1000
+      refit:
+        loss: soft_l1
+        f_scale_px: 5
+        max_nfev: 5000
+        # W4: held toward the start camera. Without it the 16 parameters ran off on the
+        # 19 marks (fx 1591 -> 765): held-out marks 1.17 m median, 20.75 m worst. With
+        # it 1.16 m and 5.63 m (2026-12-02, val 118578; 0.5/50/0.05 was unstable).
+        prior: {focal_rel: 0.2, principal_px: 20, distortion: 0.02}
+      check: {median_m: 1.5, max_m: 8.0}  # W4: refuse a fit whose held-out marks land farther
+      drift:  # W4: did the camera move since the marks were clicked (frame 15000 of this video)
+        reference_video: 118578_panorama_2nd_half.mp4
+        max_m: 0.5  # 2026-12-02: 0.00 to 0.29 m at the 20 set pieces; a 6 px knock is 1.04 m
+    # Is each half's calibration on the painted lines of its kick frames (bfcv.line_check)?
+    # 2026-12-03 at the saved kick frames, worst line per half: 0.5 to 1.8 m on 118577,
+    # 118578, 128057, 132877 and the club marks; 8.7 m (1st) and 8.8 m (2nd) on 132831,
+    # its far touchline.
+    line_check: {max_m: 3.0}
+  # The player detector, inlined from configs/pipeline_rfdetr_t2.yaml (T2) on 2026-12-02 so a
+  # product run reads no research config (audit C3); tests/test_product_configs.py checks
+  # the values still equal T2's.
+  detector:
+    backend: rfdetr
+    weights:  # under RFDETR_WEIGHTS_DIR (.env), pinned
+      file: st2_train_rfdetr_medium.pth
+      sha256: 9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154
+    resolution: 1120
+    class_map: {0: 0, 1: 0, 2: 2, 3: 1}  # player, goalkeeper (merged), referee, ball
+    agnostic_nms_iou: 0.7
+    classes: [0, 2]  # players and referees
+    conf: 0.25
+    seed: 10
+    num_threads: 8
+    tracker:  # trackers 2.7.0 ByteTrack; frame_rate is set from by_track.frame_rate
+      lost_track_buffer: 30
+      frame_rate: 25.0
+      track_activation_threshold: 0.25
+      minimum_consecutive_frames: 1
+      minimum_iou_threshold: 0.1
+      high_conf_det_threshold: 0.6
+      prime_first_frame: true
+  tiles: {tile_px: 1080, overlap: 0.12, nms_iou: 0.7}
+  device: mps
+  player_class: 0  # goalkeepers merged into players
+  referee_class: 2
+  by_track: {half_window: 50, step: 5, frame_rate: 5}
+  team:  # torso band and KMeans of the HSV team stage, the thesis values with k = 2
+    crop: {x_lo: 0.25, x_hi: 0.75, y_lo: 0.15, y_hi: 0.45}
+    kmeans: {n_clusters: 2, n_init: 10, random_state: 42, init: k-means++, max_iter: 300,
+             tol: 1.0e-4, algorithm: lloyd}
+  goalkeepers:  # the learned feature, per box on the kick's frame
+    config: configs/soccertrack_team_feature_train_b.yaml
+    sha256: 43f079b5f28700cd3509ab2e38742d2aa6112b0ca3d715cf4f60fb040a769321
+    tau: 0.16
+    thirds_m: [35, 70]
+  pitch_margin_m: 2
+  display: {width_px: 1800, overlap_px: 64, margin_px: 40,
+             # a corner opens zoomed on the crowd: feet within 20 m of the goal line and
+             # 24 m of the long axis (the box is 16.5 m deep, 20.2 m each side)
+             corner_focus: {end_m: 20, half_width_m: 24}}
+  clicks: data/clicks/pilot_review_118578_club.json  # the analyst's checked labels
+  out_dir: outputs/setpiece_team_check_118578_club
+
+score:  # scoring needs GSR; a club's match has none (bfcv eval is for SoccerTrack only)
+  pitch_control:  # the model eval scores with, as T2's (pipeline_rfdetr_t2)
+    track: st2_t2
+    grid_nx: 60
+    grid_ny: 40
+    max_speed: 5.0
+    reaction_time: 0.7
+    sigma: 0.45
+    model: integrated  # W3: Spearman 2018, velocities and the ball's flight
+    attack_team: clip
+    attack_gate_m: 5.0
+    attack_fallback: farther_from_goal
+  max_match_m: 3
+  match: image
+  image_max_px: 25
+  results_dir: outputs/eval
+  pass_rule: {seconds_median_max: 20, purity_min: 0.98, pc_grid_above_gsr_max: 0.01}

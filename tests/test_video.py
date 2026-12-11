@@ -155,15 +155,15 @@ def test_video_run_config_checks_its_clips() -> None:
             VideoRunConfig.from_dict(_video_sections(clips), actions)
 
 
-def test_the_round_trip_config_is_a2_ball_fallback_on_video() -> None:
+def test_the_round_trip_config_is_pipeline_ball_click_fallback_on_video() -> None:
     def raw(name: str) -> dict:
         return yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
 
-    base, trip = raw("a2_ball_fallback"), raw("a5_roundtrip")
+    base, trip = raw("pipeline_ball_click_fallback"), raw("pipeline_video_roundtrip")
     changed = {k for k in base.keys() | trip.keys() if base.get(k) != trip.get(k)}
     assert changed == {"paths", "outputs", "eval", "videos", "calibration"}
     assert {k for k in base["eval"] if base["eval"][k] != trip["eval"][k]} == {"cohort"}
-    cfg = PipelineConfig.from_dict("a5_roundtrip", trip)
+    cfg = PipelineConfig.from_dict("pipeline_video_roundtrip", trip)
     video = VideoRunConfig.from_dict(trip, cfg.actions)
     assert len(video.clips) == 8
     assert sorted(c.action_class for c in video.clips) == ["Corner"] * 4 + ["Direct free-kick"] * 4
@@ -336,7 +336,7 @@ def test_a_clip_without_an_action_has_players_and_no_ball(tmp_path: Path) -> Non
 def test_run_video_refuses_to_write_under_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a5_roundtrip.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pipeline_video_roundtrip.yaml").read_text())
     raw["paths"]["homographies"] = "data/golden/homographies_tvcalib.parquet"
     monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     assert cli._run_video("x", raw) == 1
@@ -376,7 +376,7 @@ def test_a_video_config_without_the_new_keys_reads_as_before() -> None:
     cfg = VideoRunConfig.from_dict(_video_sections([{"clip_id": "a", "file": "a.mp4"}]), ["Corner"])
     assert cfg.shots is None
     assert cfg.clips[0].anchor_frame is None
-    for name in ("a5_pixabay", "a5_roundtrip"):
+    for name in ("pipeline_video_pixabay", "pipeline_video_roundtrip"):
         raw = yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
         video = VideoRunConfig.from_dict(raw, raw["cohort"]["actions"])
         assert video.shots is None and all(c.anchor_frame is None for c in video.clips)

@@ -43,14 +43,14 @@ engine_bench_detection:
       score_floor: 0.01
       resolution: 1120
       agnostic_nms_iou: null
-    S2:  # RF-DETR Medium fine-tuned by a6_train_rfdetr_medium_1120 (research-only)
+    S2:  # RF-DETR Medium fine-tuned by detector_train_s2 (research-only)
       backend: rfdetr
       weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
       sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
       class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
       score_floor: 0.01
       resolution: 1120
-      agnostic_nms_iou: 0.7  # as l1_rfdetr_medium_a6
+      agnostic_nms_iou: 0.7  # as pipeline_rfdetr_s2
     T2:  # RF-DETR Medium fine-tuned on SoccerTrack v2 panorama tiles (cross-domain)
       backend: rfdetr
       weights: $RFDETR_WEIGHTS_DIR/st2_train_rfdetr_medium.pth

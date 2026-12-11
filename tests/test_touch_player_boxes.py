@@ -135,14 +135,14 @@ def test_identity_counts_both_ways() -> None:
 
 
 def test_the_config_takes_the_player_tracker_of_the_pipeline() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "nb_player_boxes.yaml").read_text())
-    base = yaml.safe_load((REPO_ROOT / "configs" / "a2_attack_fallback.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "touch_soccana_player_boxes.yaml").read_text())
+    base = yaml.safe_load((REPO_ROOT / "configs" / "pipeline_attack_fallback.yaml").read_text())
     for key in ("seed", "device", "weights", "player_class", "player_tracker", "cohort"):
         assert raw[key] == base[key], key
-    cfg = PlayerBoxesRunConfig.from_dict("nb_player_boxes", raw)
+    cfg = PlayerBoxesRunConfig.from_dict("touch_soccana_player_boxes", raw)
     assert (cfg.min_iou, cfg.loose_iou, cfg.pad_frames) == (0.5, 0.3, 5)
     for path in (cfg.parts_dir, cfg.output, cfg.pairs):
-        assert path.parts[:2] == ("outputs", "nb_player_boxes")
+        assert path.parts[:2] == ("outputs", "touch_soccana_player_boxes")
 
 
 def test_run_resumes_and_eval_scores_the_boxes(
@@ -176,7 +176,7 @@ def test_run_resumes_and_eval_scores_the_boxes(
         columns=["split", "clip_id", "frame_idx", "track_id", "x_px", "y_px", "body_part"],
     ).to_csv(tmp_path / "labels" / "touches.csv", index=False)
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "nb_player_boxes.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "touch_soccana_player_boxes.yaml").read_text())
     raw["touch_labels"] = {"touches": "labels/touches.csv", "windows": "labels/windows.csv"}
     raw["cohort"] = {"splits": ["valid"], "actions": ["Corner"]}
     raw["player_boxes"]["pad_frames"] = 1
@@ -254,7 +254,9 @@ def test_a_touch_config_takes_boxes_and_label_players_from_the_pipeline(
         columns=["split", "clip_id", "frame_idx", "track_id", "x_px", "y_px", "body_part"],
     ).to_csv(tmp_path / "touches.csv", index=False)
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "nb_touch_gt.yaml").read_text())
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / "touch_soccana_classifier_gtball.yaml").read_text()
+    )
     raw["touch_labels"]["touches"] = "touches.csv"
     raw["pipeline_boxes"]["table"] = "outputs/boxes.parquet"
     on_pipeline = ClassifierRunConfig.from_dict("nb", raw)

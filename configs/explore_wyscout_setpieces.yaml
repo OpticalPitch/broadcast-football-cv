@@ -1,6 +1,6 @@
 # Exploration, not a measuring round and not in the plan's numbers: the unchanged
-# a2_team_colour pipeline on set pieces from the Wyscout event clips, as plain video
-# (A5 path, live TVCalib). Everything up to `outputs:` is a2_team_colour value for value,
+# pipeline_team_colour pipeline on set pieces from the Wyscout event clips, as plain video
+# (A5 path, live TVCalib). Everything up to `outputs:` is pipeline_team_colour value for value,
 # except the homography table, which is this config's own live calibration in place of
 # the SoccerNet cache, and the output paths. No `eval:` section: the clips have no labels.
 # Read by notebooks/explore_wyscout_setpieces.ipynb.
@@ -152,10 +152,10 @@ videos:
   work_dir: outputs/explore_wyscout_setpieces/tvcalib  # staged frames and TVCalib's output
   jpeg_quality: 95
   # Cut every file into shots so a clip ends at the end of its anchor's shot. Cut values
-  # as a6_shots (starting values, not yet chosen by the owner); no main-camera criterion
+  # as detector_shots_wyscout (starting values, not yet chosen by the owner); no main-camera criterion
   # is set, so "main camera" is only "long enough". The anchors were checked by eye.
   shots:
-    cache_dir: outputs/explore_wyscout_setpieces/shots  # own cache, not a6_shots'
+    cache_dir: outputs/explore_wyscout_setpieces/shots  # own cache, not detector_shots_wyscout'
     detector: null  # no box signal: no criterion uses it
     cut:
       width_px: 160
@@ -183,7 +183,7 @@ videos:
     - {clip_id: WY-C06, file: "wyscout/Sverre Nypan vs Kristiansund 01_12_2024/45 - Corner kick Passes Key involvement Opportunity Shots.mp4", anchor_frame: 1, action_class: Corner}  # box set, taker off screen
     - {clip_id: WY-C07, file: "wyscout/Sverre Nypan vs Sarpsborg 23_11_2024/45 - Corner kick.mp4", anchor_frame: 116, action_class: Corner}  # snow match, shot from ~112
 
-calibration:  # live TVCalib (checkout under TVCALIB_DIR), the settings of a5_pixabay
+calibration:  # live TVCalib (checkout under TVCALIB_DIR), the settings of pipeline_video_pixabay
   max_frame: 31  # frames 1..31, the pitch control window
   optim_steps: 2000
   batch_size_seg: 8

@@ -1,0 +1,77 @@
+# ND (Project 2), step B: `touch_soccana_window_teams` on the RF-DETR detector of ND step A, its boxes
+# (touch_rfdetr_player_boxes), ball track (touch_rfdetr_ball_track) and resting ball (pipeline_rfdetr_s2);
+# paths moved, nothing else changed (tests/test_nd_chain_configs.py). The S2 weights
+# behind them are research only; SoccerNet numbers describe the research pipeline, not
+# a product. Definitions: docs/archive/plans/project2-touch-detection-plan.md, ND.
+# The original's own comments follow.
+#
+# NC1 (Project 2), teams over the touch label windows: the team assigner of
+# pipeline_team_colour, value for value, fitted per clip on all tracks of the padded label
+# window of touch_rfdetr_player_boxes and nothing else. `bfcv run touch_rfdetr_window_teams` writes the box
+# table with the team cluster of each box and, for the eval and the level L1 of NC3, the
+# side of the ground-truth box it is paired with. `bfcv eval touch_rfdetr_window_teams` scores
+# purity and lift per clip (as H1) and the team of the touching player's box.
+#
+# Definitions and expectation: docs/archive/plans/project2-touch-detection-plan.md, NC. Fixed on
+# 2026-10-16 before the run.
+seed: 10  # random, numpy, torch; set before every clip
+
+paths:
+  # Written by `bfcv run touch_rfdetr_player_boxes` and `bfcv eval touch_rfdetr_player_boxes` (IoU 0.5).
+  player_boxes: outputs/touch_rfdetr_player_boxes/player_boxes.parquet
+  pairs: outputs/touch_rfdetr_player_boxes/pairs.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+window_teams:
+  team:  # the team section of pipeline_team_colour, unchanged
+    method: embedding_kmeans
+    model:  # Apache 2.0
+      repo_id: facebook/dinov2-small
+      revision: ed25f3a31f01632728cabb09d1542f84ab7b0056  # main @ 2023-09-06
+    crop:  # torso band, as the thesis HSV crop: fractions of box width (x) and height (y)
+      x_lo: 0.25
+      x_hi: 0.75
+      y_lo: 0.15
+      y_hi: 0.45
+    crops_per_track: 8  # evenly spaced over the track's rows
+    # H1g: a colour histogram of the same crops next to the embedding. Lab a by b, grass
+    # pixels left out (OpenCV HSV hue, saturation and value). It does not depend on the
+    # crop size; the embedding of a small crop does.
+    colour:
+      bins: 8
+      grass_hue_lo: 35
+      grass_hue_hi: 85
+      grass_min_sat: 40
+      grass_min_val: 40
+    batch_size: 32
+    umap:  # per clip, on the per-track mean embeddings
+      n_components: 3
+      n_neighbors: 15  # capped at the clip's track count minus one
+      random_state: 42
+      min_tracks: 6  # smaller clips go to KMeans directly
+    kmeans:
+      n_clusters: 2  # two teams; referees are a separate detector class
+      n_init: 10
+      random_state: 42
+      init: k-means++
+      max_iter: 300
+      tol: 1.0e-4
+      algorithm: lloyd
+
+
+score:
+  lift_low: 0.1  # clips with a lift under this are counted, as H1g
+  results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run
+
+outputs:
+  parts_dir: outputs/touch_rfdetr_window_teams/parts  # <clip_id>.parquet per finished clip
+  # The rows of touch_rfdetr_player_boxes with team (cluster 0 or 1 per clip, -1 without),
+  # gt_track_id and gt_side (the paired ground-truth box, -1 and empty without a pair).
+  player_teams: outputs/touch_rfdetr_window_teams/player_teams.parquet

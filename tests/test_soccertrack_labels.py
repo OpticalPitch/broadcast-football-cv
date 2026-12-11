@@ -79,14 +79,14 @@ def _to_pitch(px: np.ndarray) -> np.ndarray:
 
 
 def _raw() -> dict[str, Any]:
-    return yaml.safe_load((cli.WORKSPACE / "configs" / "st2_labels.yaml").read_text())
+    return yaml.safe_load((cli.WORKSPACE / "configs" / "soccertrack_labels.yaml").read_text())
 
 
 def test_the_config_reads_and_refuses_what_it_cannot_label() -> None:
-    cfg = SoccerTrackLabelsConfig.from_dict("st2_labels", _raw())
+    cfg = SoccerTrackLabelsConfig.from_dict("soccertrack_labels", _raw())
     assert [m.name for m in cfg.matches if m.split != "train"] == ["118578", "128057", "132831"]
     assert cfg.label_names == ("player", "goalkeeper", "referee", "ball", "ignore")
-    assert cfg.prelabels("valid") == Path("outputs/st2_labels/prelabels/valid.json")
+    assert cfg.prelabels("valid") == Path("outputs/soccertrack_labels/prelabels/valid.json")
 
     raw = _raw()
     raw["soccertrack_labels"]["roles"]["goalkeeper"] = "keeper"
@@ -249,7 +249,7 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
     s.pop("pilots")
     s.pop("detector_seeds")
     s |= {"matches": entries, "every": 5, "min_boxes": 4, "min_steps": 5}
-    s |= {"out_dir": "out/st2_labels", "results_dir": "out/eval"}
+    s |= {"out_dir": "out/soccertrack_labels", "results_dir": "out/eval"}
     monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "video_root", lambda env=None: tmp_path / "videos")
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
@@ -260,10 +260,10 @@ def test_run_writes_the_a6_layout_and_eval_its_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     raw = _synthetic(tmp_path, monkeypatch)
-    cfg = SoccerTrackLabelsConfig.from_dict("st2_labels", raw)
+    cfg = SoccerTrackLabelsConfig.from_dict("soccertrack_labels", raw)
     assert cli._eval_soccertrack_labels(cfg) == 1  # nothing written yet
     assert cli._run_soccertrack_labels(cfg) == 0
-    out = tmp_path / "out" / "st2_labels"
+    out = tmp_path / "out" / "soccertrack_labels"
     frames = pd.read_parquet(out / "frames.parquet")
     assert len(frames) == 3 * 8  # MOT frames 0, 5, ..., 35
     assert sorted(frames["frame_idx"].unique()) == [4, 9, 14, 19, 24, 29, 34, 39]
@@ -287,7 +287,7 @@ def test_run_writes_the_a6_layout_and_eval_its_checks(
     assert len(prelabels) == len(derived) and (prelabels["score"] == 1.0).all()
 
     assert cli._eval_soccertrack_labels(cfg) == 0
-    results = pd.read_parquet(tmp_path / "out" / "eval" / f"st2_labels__{'c' * 12}.parquet")
+    results = pd.read_parquet(tmp_path / "out" / "eval" / f"soccertrack_labels__{'c' * 12}.parquet")
     value = results.set_index(["variant", "metric"])["value"]
     assert value[("900001", "tied_share")] == 1.0 and value[("valid", "boxes_goalkeeper")] == 8
 
@@ -295,7 +295,10 @@ def test_run_writes_the_a6_layout_and_eval_its_checks(
     assert cli._run_soccertrack_labels(cfg) == 0
     assert "8 frames kept" in capsys.readouterr().out
     raw["soccertrack_labels"]["every"] = 10
-    assert cli._run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict("st2_labels", raw)) == 1
+    assert (
+        cli._run_soccertrack_labels(SoccerTrackLabelsConfig.from_dict("soccertrack_labels", raw))
+        == 1
+    )
     assert "frozen" in capsys.readouterr().err
 
 
@@ -309,12 +312,12 @@ def test_nothing_is_written_when_a_match_fails_its_ties(
         if a["track_id"] == 2 and int(a["image_id"][2:]) > 20:
             a["attributes"]["team"] = "left"
     gsr.write_text(json.dumps(labels))
-    cfg = SoccerTrackLabelsConfig.from_dict("st2_labels", raw)
+    cfg = SoccerTrackLabelsConfig.from_dict("soccertrack_labels", raw)
     assert cli._run_soccertrack_labels(cfg) == 1
     err = capsys.readouterr().err
     assert "900002: GSR tracks with more than one role or side: [2]" in err
     assert "no labels written" in err
-    assert not (tmp_path / "out" / "st2_labels").exists()
+    assert not (tmp_path / "out" / "soccertrack_labels").exists()
 
 
 def test_the_ball_file_moves_to_the_corner_origin(tmp_path: Path) -> None:
@@ -422,9 +425,9 @@ def test_the_pilot_with_ball_seeds_is_written_and_its_export_counted(
     s["ball"] = {"file": "ball/{match}_{half}_ball.npz", "size_ratio": 0.125, "nearest": 3,
                  "min_px": 4}  # fmt: skip
     s["pilot"] = {"match": "900001", "frames": 3, "seed": 0}
-    cfg = SoccerTrackLabelsConfig.from_dict("st2_labels", raw)
+    cfg = SoccerTrackLabelsConfig.from_dict("soccertrack_labels", raw)
     assert cli._run_soccertrack_labels(cfg) == 0
-    out = tmp_path / "out" / "st2_labels"
+    out = tmp_path / "out" / "soccertrack_labels"
     seeds = pd.read_parquet(out / "ball_seeds.parquet")
     assert len(seeds) == 3 * 8 and (seeds["class"] == "ball").all()
     checks = json.loads((out / "checks.json").read_text())["900001"]
@@ -448,7 +451,7 @@ def test_the_pilot_with_ball_seeds_is_written_and_its_export_counted(
     ]  # fmt: skip
     (out / "pilot" / "corrected.json").write_text(json.dumps(coco))
     assert cli._eval_soccertrack_labels(cfg) == 0
-    results = pd.read_parquet(tmp_path / "out" / "eval" / f"st2_labels__{'c' * 12}.parquet")
+    results = pd.read_parquet(tmp_path / "out" / "eval" / f"soccertrack_labels__{'c' * 12}.parquet")
     value = results[results["variant"] == "pilot"].set_index("metric")["value"]
     assert value["frames"] == 3 and value["player_kept"] == 9 and value["goalkeeper_kept"] == 3
     assert (value["ball_kept"], value["ball_removed"], value["referee_added"]) == (2, 1, 1)

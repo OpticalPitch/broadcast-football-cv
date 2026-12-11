@@ -1,118 +1,118 @@
 {
- "b5_touch_track_kick": [
-  "b5_touch_track_stacked_kick",
+ "touch_classifier_trackball_kick": [
+  "touch_classifier_trackball_stacked_kick",
   [
    [
-    "b5_touch_track_kick",
-    "b5_touch_track_stacked_kick"
+    "touch_classifier_trackball_kick",
+    "touch_classifier_trackball_stacked_kick"
    ],
    [
-    "outputs/b5_touch_track/",
-    "outputs/b5_touch_track_stacked/"
+    "outputs/touch_classifier_trackball/",
+    "outputs/touch_classifier_trackball_stacked/"
    ]
   ]
  ],
- "b5_attr_gt": [
-  "b5_attr_gt_stacked",
+ "touch_attr_gtball": [
+  "touch_attr_gtball_stacked",
   [
    [
-    "outputs/b5_touch_gt/",
-    "outputs/b5_touch_gt_stacked/"
+    "outputs/touch_classifier_gtball/",
+    "outputs/touch_classifier_gtball_stacked/"
    ],
    [
-    "outputs/b5_attr_gt/",
-    "outputs/b5_attr_gt_stacked/"
+    "outputs/touch_attr_gtball/",
+    "outputs/touch_attr_gtball_stacked/"
    ]
   ]
  ],
- "b5_attr_track": [
-  "b5_attr_track_stacked",
+ "touch_attr_trackball": [
+  "touch_attr_trackball_stacked",
   [
    [
-    "outputs/b5_touch_track_kick/",
-    "outputs/b5_touch_track_stacked_kick/"
+    "outputs/touch_classifier_trackball_kick/",
+    "outputs/touch_classifier_trackball_stacked_kick/"
    ],
    [
-    "outputs/b5_attr_track/",
-    "outputs/b5_attr_track_stacked/"
+    "outputs/touch_attr_trackball/",
+    "outputs/touch_attr_trackball_stacked/"
    ]
   ]
  ],
- "app_first_contact_gt": [
-  "app_first_contact_gt_stacked",
+ "touch_app_first_contact_gtball": [
+  "touch_app_first_contact_gtball_stacked",
   [
    [
-    "outputs/b5_attr_gt/",
-    "outputs/b5_attr_gt_stacked/"
+    "outputs/touch_attr_gtball/",
+    "outputs/touch_attr_gtball_stacked/"
    ],
    [
-    "outputs/app_first_contact_gt/",
-    "outputs/app_first_contact_gt_stacked/"
+    "outputs/touch_app_first_contact_gtball/",
+    "outputs/touch_app_first_contact_gtball_stacked/"
    ]
   ]
  ],
- "app_first_contact_track": [
-  "app_first_contact_track_stacked",
+ "touch_app_first_contact_trackball": [
+  "touch_app_first_contact_trackball_stacked",
   [
    [
-    "outputs/b5_attr_track/",
-    "outputs/b5_attr_track_stacked/"
+    "outputs/touch_attr_trackball/",
+    "outputs/touch_attr_trackball_stacked/"
    ],
    [
-    "outputs/app_first_contact_track/",
-    "outputs/app_first_contact_track_stacked/"
+    "outputs/touch_app_first_contact_trackball/",
+    "outputs/touch_app_first_contact_trackball_stacked/"
    ]
   ]
  ],
- "app_pass_reception_gt": [
-  "app_pass_reception_gt_stacked",
+ "touch_app_pass_reception_gtball": [
+  "touch_app_pass_reception_gtball_stacked",
   [
    [
-    "outputs/b5_attr_gt/",
-    "outputs/b5_attr_gt_stacked/"
+    "outputs/touch_attr_gtball/",
+    "outputs/touch_attr_gtball_stacked/"
    ],
    [
-    "outputs/app_pass_reception_gt/",
-    "outputs/app_pass_reception_gt_stacked/"
+    "outputs/touch_app_pass_reception_gtball/",
+    "outputs/touch_app_pass_reception_gtball_stacked/"
    ]
   ]
  ],
- "app_pass_reception_track": [
-  "app_pass_reception_track_stacked",
+ "touch_app_pass_reception_trackball": [
+  "touch_app_pass_reception_trackball_stacked",
   [
    [
-    "outputs/b5_attr_track/",
-    "outputs/b5_attr_track_stacked/"
+    "outputs/touch_attr_trackball/",
+    "outputs/touch_attr_trackball_stacked/"
    ],
    [
-    "outputs/app_pass_reception_track/",
-    "outputs/app_pass_reception_track_stacked/"
+    "outputs/touch_app_pass_reception_trackball/",
+    "outputs/touch_app_pass_reception_trackball_stacked/"
    ]
   ]
  ],
- "app_pressure_gt": [
-  "app_pressure_gt_stacked",
+ "touch_app_pressure_gtball": [
+  "touch_app_pressure_gtball_stacked",
   [
    [
-    "outputs/app_pass_reception_gt/",
-    "outputs/app_pass_reception_gt_stacked/"
+    "outputs/touch_app_pass_reception_gtball/",
+    "outputs/touch_app_pass_reception_gtball_stacked/"
    ],
    [
-    "outputs/app_pressure_gt/",
-    "outputs/app_pressure_gt_stacked/"
+    "outputs/touch_app_pressure_gtball/",
+    "outputs/touch_app_pressure_gtball_stacked/"
    ]
   ]
  ],
- "app_pressure_track": [
-  "app_pressure_track_stacked",
+ "touch_app_pressure_trackball": [
+  "touch_app_pressure_trackball_stacked",
   [
    [
-    "outputs/app_pass_reception_track/",
-    "outputs/app_pass_reception_track_stacked/"
+    "outputs/touch_app_pass_reception_trackball/",
+    "outputs/touch_app_pass_reception_trackball_stacked/"
    ],
    [
-    "outputs/app_pressure_track/",
-    "outputs/app_pressure_track_stacked/"
+    "outputs/touch_app_pressure_trackball/",
+    "outputs/touch_app_pressure_trackball_stacked/"
    ]
   ]
  ]

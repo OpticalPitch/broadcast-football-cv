@@ -320,10 +320,10 @@ def _synthetic_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[st
     monkeypatch.setattr(cli, "set_num_threads", lambda n: None)
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "l1_rfdetr_medium_a6.yaml").write_text(
-        (REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text()
+    (tmp_path / "configs" / "pipeline_rfdetr_s2.yaml").write_text(
+        (REPO_ROOT / "configs" / "pipeline_rfdetr_s2.yaml").read_text()
     )
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_positions.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_positions.yaml").read_text())
     p = raw["panorama_positions"]
     p["halves"] = [
         {"name": "1st", "video": "a.avi", "gsr": "a.json"},
@@ -381,7 +381,7 @@ def test_steps_2b_and_3_fit_the_arm_and_score_teams_and_pitch_control(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     raw = _synthetic_match(tmp_path, monkeypatch)
-    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_pitch_control.yaml").read_text())
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_pitch_control.yaml").read_text())
     p = raw["panorama_positions"]
     p["calibration"]["gsr_fit"] = shipped["panorama_positions"]["calibration"]["gsr_fit"] | {
         "mot": "mot.txt",
@@ -476,7 +476,10 @@ def test_the_lab_stage_clusters_boxes_by_their_torso_colour() -> None:
 
 @pytest.mark.parametrize(
     ("name", "kind"),
-    [("st2_teams_hsv", "HsvKMeansTeamAssigner"), ("st2_teams_lab", "LabKMeansTeams")],
+    [
+        ("soccertrack_teams_hsv", "HsvKMeansTeamAssigner"),
+        ("soccertrack_teams_lab", "LabKMeansTeams"),
+    ],
 )
 def test_the_step_3b_configs_build_their_team_stage(
     name: str, kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -560,7 +563,7 @@ def test_step_3c_takes_the_team_of_each_boxs_track(
     (tmp_path / "configs" / "thesis_baseline.yaml").write_text(
         (REPO_ROOT / "configs" / "thesis_baseline.yaml").read_text()
     )
-    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_track.yaml").read_text())
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_track.yaml").read_text())
     teams = shipped["panorama_positions"]["teams"]
     assert teams["by_track"] == {"half_window": 50, "step": 5, "frame_rate": 5}
     raw["panorama_positions"]["teams"] = teams | {
@@ -597,8 +600,8 @@ def test_a_goalkeeper_takes_the_cluster_defending_its_end() -> None:
 
 
 def test_the_step_3d_config_keeps_the_goalkeepers_apart() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
-    cfg = PanoramaPositionsConfig.from_dict("st2_teams_gk", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_goalkeepers.yaml").read_text())
+    cfg = PanoramaPositionsConfig.from_dict("soccertrack_teams_goalkeepers", raw)
     assert cfg.teams is not None and cfg.teams.by_track is not None
     assert (cfg.teams.n_clusters, cfg.teams.goalkeeper_model_class) == (2, 1)
     from bfcv.soccertrack_positions import TeamStage
@@ -618,7 +621,9 @@ def test_step_3d_writes_goalkeepers_as_players_with_their_flag(
     (tmp_path / "configs" / "thesis_baseline.yaml").write_text(
         (REPO_ROOT / "configs" / "thesis_baseline.yaml").read_text()
     )
-    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    shipped = yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_teams_goalkeepers.yaml").read_text()
+    )
     raw["panorama_positions"]["teams"] = shipped["panorama_positions"]["teams"] | {
         "by_track": {"half_window": 4, "step": 2, "frame_rate": 5}
     }
@@ -709,12 +714,14 @@ def test_the_keeper_rule_is_scored_against_the_gsr_roles() -> None:
 
 
 def test_the_step_3e_config_is_step_3d_with_the_position_rule() -> None:
-    gk = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
-    pos = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gkpos.yaml").read_text())
+    gk = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_goalkeepers.yaml").read_text())
+    pos = yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_teams_goalkeeper_position.yaml").read_text()
+    )
     area = pos["panorama_positions"]["teams"]["goalkeepers"].pop("by_position")
     assert pos == gk  # the same run and the same tables
-    cfg = PanoramaPositionsConfig.from_dict("st2_teams_gkpos", yaml.safe_load(
-        (REPO_ROOT / "configs" / "st2_teams_gkpos.yaml").read_text()
+    cfg = PanoramaPositionsConfig.from_dict("soccertrack_teams_goalkeeper_position", yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_teams_goalkeeper_position.yaml").read_text()
     ))  # fmt: skip
     assert cfg.teams is not None and cfg.teams.keeper_area is not None
     assert (cfg.teams.keeper_area.depth_m, cfg.teams.keeper_area.width_m) == (16.5, 40.32)
@@ -751,13 +758,13 @@ def test_the_gsr_teams_config_is_scored_only_on_step_3ds_tables(
 ) -> None:
     from bfcv.soccertrack_positions import TeamStage
 
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
-    gk = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_gsr.yaml").read_text())
+    gk = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_goalkeepers.yaml").read_text())
     assert raw["panorama_positions"].pop("teams") == {"stage": "gsr"}
     gk["panorama_positions"].pop("teams")
     assert raw == gk  # the same frames, boxes and tables
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gsr.yaml").read_text())
-    cfg = PanoramaPositionsConfig.from_dict("st2_teams_gsr", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_gsr.yaml").read_text())
+    cfg = PanoramaPositionsConfig.from_dict("soccertrack_teams_gsr", raw)
     assert cfg.teams is not None and cfg.teams.stage == "gsr"
     # A gsr config runs only into an empty out_dir: on step 3d's tables it is scored only.
     monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
@@ -777,16 +784,22 @@ def test_the_chain_arms_differ_only_by_the_detector() -> None:
     """Step 6a: per test match, the T2 and S2 configs are the same but for the pipeline
     config and the out_dir; the T2 pipeline is S2's but for its weights and paths."""
     for match in ("128057", "132831"):
-        t2 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_chain_t2_{match}.yaml").read_text())
-        s2 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_chain_s2_{match}.yaml").read_text())
-        assert t2["panorama_positions"].pop("pipeline_config") == "configs/st2_pipeline_t2.yaml"
-        assert s2["panorama_positions"].pop("pipeline_config") == "configs/l1_rfdetr_medium_a6.yaml"
+        t2 = yaml.safe_load(
+            (REPO_ROOT / "configs" / f"soccertrack_chain_t2_{match}.yaml").read_text()
+        )
+        s2 = yaml.safe_load(
+            (REPO_ROOT / "configs" / f"soccertrack_chain_s2_{match}.yaml").read_text()
+        )
+        assert t2["panorama_positions"].pop("pipeline_config") == "configs/pipeline_rfdetr_t2.yaml"
+        assert s2["panorama_positions"].pop("pipeline_config") == "configs/pipeline_rfdetr_s2.yaml"
         assert t2["panorama_positions"].pop("out_dir") != s2["panorama_positions"].pop("out_dir")
         assert t2 == s2
         assert "gsr_fit" not in t2["panorama_positions"]["calibration"]
-    new = yaml.safe_load((REPO_ROOT / "configs" / "st2_pipeline_t2.yaml").read_text())
-    old = yaml.safe_load((REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text())
-    r3 = yaml.safe_load((REPO_ROOT / "configs" / "st2_r3.yaml").read_text())["panorama_round"]
+    new = yaml.safe_load((REPO_ROOT / "configs" / "pipeline_rfdetr_t2.yaml").read_text())
+    old = yaml.safe_load((REPO_ROOT / "configs" / "pipeline_rfdetr_s2.yaml").read_text())
+    r3 = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_detector_round_r3.yaml").read_text())[
+        "panorama_round"
+    ]
     assert new["detector"].pop("weights") == r3["systems"]["T2"]["weights"]
     old["detector"].pop("weights")
     for cfg in (new, old):
@@ -876,18 +889,18 @@ def test_step_7_defender_check_and_pass_rule() -> None:
 def test_the_step_7_configs_differ_only_by_match() -> None:
     from bfcv.soccertrack_positions import TeamStage
 
-    t2 = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_t2_128057.yaml").read_text())
-    cfg = PanoramaPositionsConfig.from_dict("st2_teams_t2_128057", t2)
+    t2 = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_t2_128057.yaml").read_text())
+    cfg = PanoramaPositionsConfig.from_dict("soccertrack_teams_t2_128057", t2)
     assert cfg.teams is not None and cfg.teams.keeper_kit == _kit()
     assert cfg.teams.n_clusters == 2 and cfg.teams.goalkeeper_model_class is None
-    assert cfg.pipeline_config == Path("configs/st2_pipeline_t2.yaml")
+    assert cfg.pipeline_config == Path("configs/pipeline_rfdetr_t2.yaml")
     assert cfg.pass_rule == {
         "arm": "keypoints",
         "purity_player_min": 0.9,
         "purity_goalkeeper_min": 0.85,
         "pc_grid_above_gsr_max": 0.05,
     }
-    chain = yaml.safe_load((REPO_ROOT / "configs" / "st2_chain_t2_128057.yaml").read_text())
+    chain = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_chain_t2_128057.yaml").read_text())
     for key in (
         "halves",
         "frames",
@@ -899,12 +912,14 @@ def test_the_step_7_configs_differ_only_by_match() -> None:
         "match_dir",
     ):
         assert t2["panorama_positions"][key] == chain["panorama_positions"][key], key
-    gk = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_gk.yaml").read_text())
+    gk = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_teams_goalkeepers.yaml").read_text())
     ours, theirs = t2["panorama_positions"]["teams"], gk["panorama_positions"]["teams"]
     assert {k: v for k, v in ours.items() if k != "goalkeepers"} == {
         k: v for k, v in theirs.items() if k != "goalkeepers"}  # fmt: skip
     for match in ("117093", "118578", "132831"):
-        other = yaml.safe_load((REPO_ROOT / "configs" / f"st2_teams_t2_{match}.yaml").read_text())
+        other = yaml.safe_load(
+            (REPO_ROOT / "configs" / f"soccertrack_teams_t2_{match}.yaml").read_text()
+        )
         assert other["panorama_positions"]["teams"] == ours
         assert other["score"] == t2["score"]
     with pytest.raises(ValueError, match="no model_class"):
@@ -921,7 +936,9 @@ def test_step_7_writes_teams_and_its_card(tmp_path: Path, monkeypatch: pytest.Mo
     (tmp_path / "configs" / "thesis_baseline.yaml").write_text(
         (REPO_ROOT / "configs" / "thesis_baseline.yaml").read_text()
     )
-    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_t2_128057.yaml").read_text())
+    shipped = yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_teams_t2_128057.yaml").read_text()
+    )
     raw["panorama_positions"]["teams"] = shipped["panorama_positions"]["teams"] | {
         "by_track": {"half_window": 4, "step": 2, "frame_rate": 5}
     }
@@ -945,20 +962,24 @@ def test_step_8c_configs_differ_from_step_7_only_in_the_goalkeeper_rule() -> Non
     card = json.loads((REPO_ROOT / "weights/teams/st2_team_feature_b.json").read_text()) if (
         REPO_ROOT / "weights/teams/st2_team_feature_b.json").is_file() else None  # fmt: skip
     for match in ("117093", "118578", "128057", "132831"):
-        ours = yaml.safe_load((REPO_ROOT / "configs" / f"st2_teams_feat_{match}.yaml").read_text())
-        step7 = yaml.safe_load((REPO_ROOT / "configs" / f"st2_teams_t2_{match}.yaml").read_text())
+        ours = yaml.safe_load(
+            (REPO_ROOT / "configs" / f"soccertrack_teams_feature_{match}.yaml").read_text()
+        )
+        step7 = yaml.safe_load(
+            (REPO_ROOT / "configs" / f"soccertrack_teams_t2_{match}.yaml").read_text()
+        )
         a, b = ours["panorama_positions"], step7["panorama_positions"]
-        assert a["out_dir"] == f"outputs/st2_teams_feat_{match}"
+        assert a["out_dir"] == f"outputs/soccertrack_teams_feature_{match}"
         assert {k: v for k, v in a.items() if k not in ("teams", "out_dir")} == {
             k: v for k, v in b.items() if k not in ("teams", "out_dir")}  # fmt: skip
         assert {k: v for k, v in a["teams"].items() if k != "goalkeepers"} == {
             k: v for k, v in b["teams"].items() if k != "goalkeepers"}  # fmt: skip
         assert ours["score"] == step7["score"]
-        cfg = PanoramaPositionsConfig.from_dict(f"st2_teams_feat_{match}", ours)
+        cfg = PanoramaPositionsConfig.from_dict(f"soccertrack_teams_feature_{match}", ours)
         assert cfg.teams is not None and cfg.teams.keeper_kit is None
         feature = cfg.teams.keeper_feature
         assert isinstance(feature, KeeperFeature)
-        assert feature.config == Path("configs/st2_team_feature_b.yaml")
+        assert feature.config == Path("configs/soccertrack_team_feature_train_b.yaml")
         assert feature.tau == 0.16 and feature.thirds_m == (35.0, 70.0) and feature.refit
         if card is not None:
             assert feature.sha256 == card["sha256"] and feature.tau == card["tau"]
@@ -974,17 +995,21 @@ def test_step_8c_writes_teams_with_the_learned_goalkeeper(
     from bfcv.tracking import ByteTrackTracker
 
     raw = _synthetic_match(tmp_path, monkeypatch)
-    for name in ("thesis_baseline.yaml", "st2_team_feature_b.yaml"):
+    for name in ("thesis_baseline.yaml", "soccertrack_team_feature_train_b.yaml"):
         (tmp_path / "configs" / name).write_text((REPO_ROOT / "configs" / name).read_text())
-    tf_raw = yaml.safe_load((tmp_path / "configs" / "st2_team_feature_b.yaml").read_text())
-    tf_cfg = tf.TeamFeatureConfig.from_dict("st2_team_feature_b", tf_raw)
+    tf_raw = yaml.safe_load(
+        (tmp_path / "configs" / "soccertrack_team_feature_train_b.yaml").read_text()
+    )
+    tf_cfg = tf.TeamFeatureConfig.from_dict("soccertrack_team_feature_train_b", tf_raw)
     weights = tmp_path / tf_cfg.weights
     weights.parent.mkdir(parents=True)
     torch.manual_seed(0)
     torch.save(tf.TeamFeatureNet(tf_cfg.channels, tf_cfg.dim).state_dict(), weights)
     sha = tf.sha256_file(weights)
     (tmp_path / tf_cfg.card).write_text(json.dumps({"sha256": sha, "tau": 0.16}))
-    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_teams_feat_128057.yaml").read_text())
+    shipped = yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_teams_feature_128057.yaml").read_text()
+    )
     teams = shipped["panorama_positions"]["teams"]
     teams["goalkeepers"]["by_feature"]["sha256"] = sha
     raw["panorama_positions"]["teams"] = teams | {
@@ -1015,10 +1040,11 @@ def test_step_8c_refuses_a_model_other_than_the_pinned_one(
     from bfcv.soccertrack_positions import KeeperFeature
 
     (tmp_path / "configs").mkdir()
-    name = "st2_team_feature_b.yaml"
+    name = "soccertrack_team_feature_train_b.yaml"
     (tmp_path / "configs" / name).write_text((REPO_ROOT / "configs" / name).read_text())
     tf_cfg = tf.TeamFeatureConfig.from_dict(
-        "st2_team_feature_b", yaml.safe_load((tmp_path / "configs" / name).read_text())
+        "soccertrack_team_feature_train_b",
+        yaml.safe_load((tmp_path / "configs" / name).read_text()),
     )
     weights = tmp_path / tf_cfg.weights
     weights.parent.mkdir(parents=True)
@@ -1026,7 +1052,7 @@ def test_step_8c_refuses_a_model_other_than_the_pinned_one(
     sha = tf.sha256_file(weights)
     (tmp_path / tf_cfg.card).write_text(json.dumps({"sha256": sha, "tau": 0.16}))
     good = KeeperFeature(Path("configs") / name, sha, 0.16, (35.0, 70.0), True)
-    assert keeper_feature_model(good, "cpu", tmp_path)[0].name == "st2_team_feature_b"
+    assert keeper_feature_model(good, "cpu", tmp_path)[0].name == "soccertrack_team_feature_train_b"
     with pytest.raises(ValueError, match="sha256"):
         keeper_feature_model(replace(good, sha256="0" * 64), "cpu", tmp_path)
     with pytest.raises(ValueError, match="tau"):

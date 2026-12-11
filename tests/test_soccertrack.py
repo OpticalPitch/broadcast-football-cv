@@ -141,7 +141,7 @@ def test_run_arms_runs_every_arm_on_every_frame() -> None:
 
 
 def _config(tmp_path: Path) -> dict[str, Any]:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_detection.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_detection.yaml").read_text())
     p = raw["panorama_detection"]
     p["halves"] = [
         {"name": "1st", "video": "a.avi", "gsr": "a.json"},
@@ -177,8 +177,8 @@ def test_run_and_eval_on_a_synthetic_match(
     monkeypatch.setattr(cli, "set_num_threads", lambda n: None)
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "l1_rfdetr_medium_a6.yaml").write_text(
-        (REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text()
+    (tmp_path / "configs" / "pipeline_rfdetr_s2.yaml").write_text(
+        (REPO_ROOT / "configs" / "pipeline_rfdetr_s2.yaml").read_text()
     )
     raw = _config(tmp_path)
     raw["panorama_detection"]["tiles"] = {"tile_px": 32, "overlap": 0.12, "nms_iou": 0.7}
@@ -258,12 +258,12 @@ def test_step_1b_corrects_the_offset_before_the_scored_frames_run(
     monkeypatch.setattr(soccertrack, "read_frames", reading)
     monkeypatch.setattr(soccertrack, "timing_slope", lambda pairs, gap, speed: 2.4)
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "l1_rfdetr_medium_a6.yaml").write_text(
-        (REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text()
+    (tmp_path / "configs" / "pipeline_rfdetr_s2.yaml").write_text(
+        (REPO_ROOT / "configs" / "pipeline_rfdetr_s2.yaml").read_text()
     )
     raw = _config(tmp_path)
     raw["panorama_detection"]["tiles"] = {"tile_px": 32, "overlap": 0.12, "nms_iou": 0.7}
-    shipped = yaml.safe_load((REPO_ROOT / "configs" / "st2_detection_1b.yaml").read_text())
+    shipped = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_detection_1b.yaml").read_text())
     by_detections = shipped["panorama_detection"]["alignment"]["by_detections"]
     raw["panorama_detection"]["alignment"]["by_detections"] = by_detections | {
         "frames": {"first": 5, "last": 15, "every": 10},

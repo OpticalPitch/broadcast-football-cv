@@ -25,15 +25,15 @@ from typing import Any
 import numpy as np
 import yaml
 
-REVIEW = "configs/pilot_review_118578_club.yaml"
-REPORT = "configs/pilot_118578_club.yaml"
+REVIEW = "configs/setpiece_team_check_118578_club.yaml"
+REPORT = "configs/setpiece_report_118578_club.yaml"
 
 
 def _review(workspace: Path) -> Any:
     from bfcv.team_review import TeamReviewConfig
 
     return TeamReviewConfig.from_dict(
-        "pilot_review_118578_club", yaml.safe_load((workspace / REVIEW).read_text())
+        "setpiece_team_check_118578_club", yaml.safe_load((workspace / REVIEW).read_text())
     )
 
 
@@ -91,7 +91,7 @@ def verify_reads(workspace: Path) -> dict[str, Any]:
     from bfcv.frame_reader import mp4_timing, seek_frames
     from bfcv.soccertrack import iter_frames
 
-    cards = json.loads((workspace / "outputs/pilot_review_118578_club/run.json").read_text())
+    cards = json.loads((workspace / "outputs/setpiece_team_check_118578_club/run.json").read_text())
     out: dict[str, Any] = {}
     for half in ("1st", "2nd"):
         video = _video(workspace, half)
@@ -127,7 +127,7 @@ def verify_calls(workspace: Path, report_run: Path) -> dict[str, Any]:
     from bfcv.frame_reader import seek_frames
     from bfcv.soccertrack import iter_frames
 
-    cards = json.loads((workspace / "outputs/pilot_review_118578_club/run.json").read_text())
+    cards = json.loads((workspace / "outputs/setpiece_team_check_118578_club/run.json").read_text())
     table = pd.read_csv(report_run / "set_pieces.csv")
     report = yaml.safe_load((workspace / REPORT).read_text())["pilot_report"]
     kinds = set(report["after_kick"]["kinds"])

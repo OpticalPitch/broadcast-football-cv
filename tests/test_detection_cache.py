@@ -108,63 +108,65 @@ def test_the_ball_class_goes_into_the_b3_cache_format(tmp_path: Path) -> None:
     np.testing.assert_array_equal(frames, FRAMES)
 
 
-def test_the_nd_configs_take_the_detector_and_tracker_of_l1_rfdetr_medium_a6() -> None:
-    a6 = _yaml("l1_rfdetr_medium_a6")
-    cache = DetectionCacheRunConfig.from_dict("nd_detections", _yaml("nd_detections"))
-    assert cache.pipeline_config == Path("configs/l1_rfdetr_medium_a6.yaml")
+def test_the_nd_configs_take_the_detector_and_tracker_of_pipeline_rfdetr_s2() -> None:
+    a6 = _yaml("pipeline_rfdetr_s2")
+    cache = DetectionCacheRunConfig.from_dict(
+        "touch_rfdetr_detections", _yaml("touch_rfdetr_detections")
+    )
+    assert cache.pipeline_config == Path("configs/pipeline_rfdetr_s2.yaml")
     assert (cache.pad_frames, cache.conf_floor, cache.device, cache.clips) == (5, 0.01, "cpu", None)
     assert (cache.ball_variant, cache.ball_class, cache.ball_floor) == ("rfdetr1120", 1, 0.05)
-    assert cache.ball_dir.parts[:2] == cache.out_dir.parts == ("outputs", "nd_detections")
+    assert cache.ball_dir.parts[:2] == cache.out_dir.parts == ("outputs", "touch_rfdetr_detections")
     assert a6["detector"]["class_map"][3] == cache.ball_class
 
-    raw = _yaml("nd_player_boxes")
-    players = PlayerBoxesRunConfig.from_dict("nd_player_boxes", raw)
+    raw = _yaml("touch_rfdetr_player_boxes")
+    players = PlayerBoxesRunConfig.from_dict("touch_rfdetr_player_boxes", raw)
     assert players.weights is None and players.tracker is None and players.cached is not None
     assert players.cached.parts_dir == cache.parts_dir
     assert raw["player_tracker"]["bytetrack"] == a6["detector"]["tracker"]
     assert players.cached.detector.agnostic_nms_iou == a6["detector"]["agnostic_nms_iou"]
     assert players.cached.detector.classes == tuple(a6["player_tracker"]["classes"])
-    nb = _yaml("nb_player_boxes")
+    nb = _yaml("touch_soccana_player_boxes")
     for key in ("seed", "cohort", "touch_labels", "player_class", "referee_class", "score"):
         assert raw[key] == nb[key], key
     assert raw["player_boxes"]["pad_frames"] == nb["player_boxes"]["pad_frames"]
     for path in (players.parts_dir, players.output, players.pairs):
-        assert path.parts[:2] == ("outputs", "nd_player_boxes")
+        assert path.parts[:2] == ("outputs", "touch_rfdetr_player_boxes")
 
     for dev in ("cpu", "mps"):
-        timing = _yaml(f"nd_detections_timing_{dev}")
-        base = _yaml("nd_detections")
+        timing = _yaml(f"touch_rfdetr_detections_timing_{dev}")
+        base = _yaml("touch_rfdetr_detections")
         section, base_section = timing.pop("detection_cache"), base.pop("detection_cache")
         assert timing == base
         assert (section.pop("device"), section.pop("clips")) == (dev, ["SNGS-066"])
         for key in ("device", "clips"):
             base_section.pop(key)
-        assert json.dumps(section).replace(f"nd_detections_timing_{dev}", "nd_detections") == (
-            json.dumps(base_section)
-        )
+        assert json.dumps(section).replace(
+            f"touch_rfdetr_detections_timing_{dev}", "touch_rfdetr_detections"
+        ) == (json.dumps(base_section))
 
 
-def test_nd_ball_track_is_b3_ball_track_stab_but_for_the_boxes() -> None:
-    nd, b3 = _yaml("nd_ball_track"), _yaml("b3_ball_track_stab")
+def test_touch_rfdetr_ball_track_is_touch_ball_track_stab_but_for_the_boxes() -> None:
+    nd, b3 = _yaml("touch_rfdetr_ball_track"), _yaml("touch_ball_track_stab")
     assert nd["ball_boxes"] == {
-        "dir": "outputs/nd_detections/ball_boxes",
+        "dir": "outputs/touch_rfdetr_detections/ball_boxes",
         "variant": "rfdetr1120",
         "class_id": b3["ball_boxes"]["class_id"],
     }
-    assert nd["outputs"] == {"ball_track": "outputs/nd_ball_track/ball_track.parquet"}
+    assert nd["outputs"] == {"ball_track": "outputs/touch_rfdetr_ball_track/ball_track.parquet"}
     for key in set(nd) | set(b3):
         if key not in ("ball_boxes", "outputs"):
             assert nd[key] == b3[key], key
-    cfg = BallTrackRunConfig.from_dict("nd_ball_track", _yaml("nd_ball_track"))
-    assert cfg.boxes_dir == Path("outputs/nd_detections/ball_boxes")
+    cfg = BallTrackRunConfig.from_dict("touch_rfdetr_ball_track", _yaml("touch_rfdetr_ball_track"))
+    assert cfg.boxes_dir == Path("outputs/touch_rfdetr_detections/ball_boxes")
 
 
 def test_the_detection_cache_config_refuses_bad_floors() -> None:
-    raw = _yaml("nd_detections")
+    raw = _yaml("touch_rfdetr_detections")
     raw["detection_cache"]["ball_boxes"]["conf_floor"] = 0.001
     with pytest.raises(ValueError, match="under the cache's floor"):
         DetectionCacheRunConfig.from_dict("x", raw)
-    raw = _yaml("nd_player_boxes")
+    raw = _yaml("touch_rfdetr_player_boxes")
     raw["weights"] = {"repo_id": "a", "filename": "b", "revision": "c"}
     with pytest.raises(ValueError, match="runs no weights"):
         PlayerBoxesRunConfig.from_dict("x", raw)
@@ -202,10 +204,10 @@ def test_run_writes_the_cache_and_the_ball_boxes_and_resumes(
     monkeypatch.setattr(cli, "set_num_threads", lambda n: None)
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "l1_rfdetr_medium_a6.yaml").write_text(
-        (REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text()
+    (tmp_path / "configs" / "pipeline_rfdetr_s2.yaml").write_text(
+        (REPO_ROOT / "configs" / "pipeline_rfdetr_s2.yaml").read_text()
     )
-    raw = _yaml("nd_detections_timing_mps")
+    raw = _yaml("touch_rfdetr_detections_timing_mps")
     raw["touch_labels"] = {"windows": "labels/windows.csv"}
     raw["cohort"] = {"splits": ["valid"], "actions": ["Corner"]}
     raw["detection_cache"]["clips"] = [clip.clip_id]
@@ -222,7 +224,7 @@ def test_run_writes_the_cache_and_the_ball_boxes_and_resumes(
     assert len(ball) == int(((arrays["det_class"] == 1) & (arrays["det_score"] >= 0.05)).sum())
     card = json.loads((tmp_path / cfg.out_dir / "card.json").read_text())
     assert (card["frames"], card["devices"], card["clips"]) == (5, ["mps"], 1)
-    assert card["weights_sha256"] == _yaml("l1_rfdetr_medium_a6")["detector"]["weights"]["sha256"]
+    assert card["weights_sha256"] == _yaml("pipeline_rfdetr_s2")["detector"]["weights"]["sha256"]
 
     assert cli._run_detection_cache(cfg) == 0  # the part is kept, the model not loaded again
     assert len(loaded) == 1
@@ -240,7 +242,7 @@ def test_run_writes_the_cache_and_the_ball_boxes_and_resumes(
 
 
 def test_eval_refuses_a_detection_cache(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli._eval("nd_detections") == 1
+    assert cli._eval("touch_rfdetr_detections") == 1
     assert "nothing to score" in capsys.readouterr().err
 
 
@@ -258,11 +260,13 @@ def test_player_boxes_read_the_cache_through_bytetrack(
         range(2, 8),
         lambda f: IMAGE if f < 7 else None,
     )
-    save_cache(tmp_path / "outputs" / "nd_detections" / "parts" / f"{clip.clip_id}.npz", arrays)
+    save_cache(
+        tmp_path / "outputs" / "touch_rfdetr_detections" / "parts" / f"{clip.clip_id}.npz", arrays
+    )
     made: list[CachedDetector] = []
 
     def stubbed(detector: CachedDetector, config: Any) -> ByteTrackTracker:
-        expected = PlayerBoxesRunConfig.from_dict("x", _yaml("nd_player_boxes")).cached
+        expected = PlayerBoxesRunConfig.from_dict("x", _yaml("touch_rfdetr_player_boxes")).cached
         assert expected is not None and config == expected.tracker
         made.append(detector)
         return ByteTrackTracker(detector, BYTETRACK, new_tracker=_InnerStub, new_detections=_Boxes)
@@ -270,7 +274,7 @@ def test_player_boxes_read_the_cache_through_bytetrack(
     monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
     monkeypatch.setattr(cli, "gsr_root", lambda env=None: root)
     monkeypatch.setattr(cli, "ByteTrackTracker", stubbed)
-    raw = _yaml("nd_player_boxes")
+    raw = _yaml("touch_rfdetr_player_boxes")
     raw["touch_labels"] = {"touches": "labels/touches.csv", "windows": "labels/windows.csv"}
     raw["cohort"] = {"splits": ["valid"], "actions": ["Corner"]}
     raw["player_boxes"]["pad_frames"] = 1
@@ -286,5 +290,5 @@ def test_player_boxes_read_the_cache_through_bytetrack(
     (tmp_path / cfg.output).unlink()
     for part in (tmp_path / cfg.parts_dir).glob("*.parquet"):
         part.unlink()
-    (tmp_path / "outputs" / "nd_detections" / "parts" / f"{clip.clip_id}.npz").unlink()
+    (tmp_path / "outputs" / "touch_rfdetr_detections" / "parts" / f"{clip.clip_id}.npz").unlink()
     assert cli._run_player_boxes(cfg) == 1  # no cache file: refused, nothing tracked

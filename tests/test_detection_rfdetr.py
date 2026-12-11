@@ -157,7 +157,7 @@ def test_the_real_model_loads_and_detects_without_the_network(
     import yaml
 
     repo = Path(__file__).resolve().parents[1]
-    raw = yaml.safe_load((repo / "configs" / "l1_rfdetr_medium.yaml").read_text())
+    raw = yaml.safe_load((repo / "configs" / "pipeline_rfdetr_coco.yaml").read_text())
     weights = RFDetrWeights(**raw["detector"]["weights"])
     try:
         path = resolve_weights(weights, weights_root(repo / ".env"))

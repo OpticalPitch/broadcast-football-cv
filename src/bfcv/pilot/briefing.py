@@ -49,7 +49,7 @@ LABELS = ("A", "B")
 MAX_MATCHES = 3
 MAX_CLIPS = 5
 TAKER_WITHIN_M = 3.0  # as pilot_report.kick_spot's default
-PATTERN_MIN = 2  # a pattern: 2 corners from the side in each of 2 matches (ACTIVE.md)
+PATTERN_MIN = 2  # a pattern: 2 corners from the side in each of 2 matches (archived plan)
 CSV_COLUMNS = [
     "key", "match", "match_label", "half", "set_piece", "frame", "time", "taking",
     "by_opponent", "side", "side_source", "derived_side", "status", "status_note", "usable",

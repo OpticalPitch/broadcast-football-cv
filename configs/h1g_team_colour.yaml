@@ -159,7 +159,7 @@ heldout:
   clips: outputs/h1g_team_colour/clips.parquet  # per-clip numbers, written by `eval`
   # The thesis GT table of 32 cohort clips. The built table has to reproduce it
   # exactly on the clips both have, or eval stops.
-  reference_gt: data/reference/detections_gt_full.parquet
+  reference_gt: data/references/detections_gt_full.parquet
   reference_run:  # the standard clips on the cached homographies, scored the same way
     detections: outputs/a2_attack_fallback/detections.parquet
     homographies: data/golden/homographies_tvcalib.parquet

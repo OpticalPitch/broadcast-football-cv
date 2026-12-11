@@ -1,0 +1,380 @@
+"""Data contracts v1: the tables engine stages exchange (``docs/plans/ACTIVE.md``).
+
+A stage writes and reads only these tables, through ``write_table`` and ``read_table``,
+which validate every column. A breaking change bumps ``SCHEMA_VERSION``; a file written
+under another version is refused, never silently reinterpreted.
+
+Conventions:
+
+- ``frame`` is the 1-based index of the processed (resampled) frame; ``source_frame`` the
+  0-based index in the video file; ``t_s`` the source video time in seconds.
+- Image coordinates are pixels of the source frame. Pitch coordinates are metres with
+  the origin at a corner: ``x`` along the touchline (0 to 105), ``y`` across (0 to 68).
+  Raw coordinates are stored; an "attacking left to right" view is derived, never stored.
+- Unknown is a value. A frame without a valid calibration has null pitch coordinates; a
+  missing ball has null image coordinates; a track id is never a player identity.
+- Columns ending in ``_raw`` are uncalibrated model scores, not probabilities.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+SCHEMA_VERSION = 1
+SUFFIX = ".parquet"
+_META_TABLE = b"bfcv.table"
+_META_VERSION = b"bfcv.schema_version"
+
+KINDS = ("int", "float", "str", "bool")
+_ARROW = {"int": pa.int64(), "float": pa.float64(), "str": pa.string(), "bool": pa.bool_()}
+
+
+class SchemaError(ValueError):
+    """A table does not match its contract."""
+
+
+@dataclass(frozen=True)
+class Column:
+    """One column of a contract table.
+
+    Attributes:
+        name: column name.
+        kind: ``int``, ``float``, ``str`` or ``bool``.
+        nullable: whether a value may be missing.
+        choices: the allowed values of a ``str`` column; None for any string.
+        min_value: the smallest allowed value of a number column; None for no bound.
+    """
+
+    name: str
+    kind: str
+    nullable: bool = False
+    choices: tuple[str, ...] | None = None
+    min_value: float | None = None
+
+
+@dataclass(frozen=True)
+class Table:
+    """A contract table: its columns, the columns that identify a row, and the column
+    pairs that are both null or both set."""
+
+    name: str
+    columns: tuple[Column, ...]
+    key: tuple[str, ...]
+    pairs: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def names(self) -> list[str]:
+        return [c.name for c in self.columns]
+
+    def arrow_schema(self) -> pa.Schema:
+        fields = [pa.field(c.name, _ARROW[c.kind], nullable=c.nullable) for c in self.columns]
+        meta = {_META_TABLE: self.name.encode(), _META_VERSION: str(SCHEMA_VERSION).encode()}
+        return pa.schema(fields, metadata=meta)
+
+
+SHOT_TYPES = ("main_wide", "close", "other", "unknown")
+DETECTION_CLASSES = ("player", "goalkeeper", "referee", "ball", "other")
+ROLES = ("player", "goalkeeper", "referee", "unknown")
+TEAMS = ("A", "B", "referee", "unknown")
+POS_SOURCES = ("observed", "interpolated")
+BALL_STATES = ("observed", "bridged", "missing")
+CALIBRATION_SOURCES = ("keyframe", "propagated", "none")
+BALL_CONTROL = ("player", "contested", "loose", "in_flight", "out_of_play", "unknown")
+TEAM_POSSESSION = ("A", "B", "contested", "unattributed", "dead", "unknown")
+DIST_UNITS = ("m", "px_norm", "none")
+# The image-to-pitch homography, row-major.
+H_COLUMNS = tuple(f"h{r}{c}" for r in range(3) for c in range(3))
+
+
+def _frame_columns() -> tuple[Column, ...]:
+    return (
+        Column("run_id", "str"),
+        Column("frame", "int", min_value=1),
+        Column("source_frame", "int", min_value=0),
+        Column("t_s", "float", min_value=0.0),
+        Column("shot_id", "int", min_value=0),
+    )
+
+
+def _box_columns() -> tuple[Column, ...]:
+    return tuple(Column(n, "float") for n in ("x1_px", "y1_px", "x2_px", "y2_px"))
+
+
+def _pitch_columns() -> tuple[Column, ...]:
+    return (
+        Column("pitch_x_m", "float", nullable=True),
+        Column("pitch_y_m", "float", nullable=True),
+    )
+
+
+SHOTS = Table(
+    "shots",
+    (
+        Column("run_id", "str"),
+        Column("shot_id", "int", min_value=0),
+        Column("first_frame", "int", min_value=1),
+        Column("last_frame", "int", min_value=1),
+        Column("shot_type", "str", choices=SHOT_TYPES),
+        Column("live_candidate", "bool"),
+        Column("score_raw", "float", nullable=True),
+    ),
+    key=("shot_id",),
+)
+
+DETECTIONS = Table(
+    "detections",
+    (
+        *_frame_columns(),
+        Column("det_id", "int", min_value=0),
+        Column("cls", "str", choices=DETECTION_CLASSES),
+        *_box_columns(),
+        Column("score_raw", "float"),
+        Column("detector_sha", "str"),
+    ),
+    key=("frame", "det_id"),
+)
+
+TRACKS = Table(
+    "tracks",
+    (
+        *_frame_columns(),
+        Column("track_id", "int", min_value=0),
+        # Links shot-local tracks across cuts when there is evidence; never an identity.
+        Column("match_track_id", "int", nullable=True, min_value=0),
+        Column("role", "str", choices=ROLES),
+        *_box_columns(),
+        Column("foot_x_px", "float"),
+        Column("foot_y_px", "float"),
+        *_pitch_columns(),
+        Column("pos_source", "str", choices=POS_SOURCES),
+        Column("team", "str", choices=TEAMS),
+        Column("team_conf_raw", "float", nullable=True),
+        Column("calib_valid", "bool"),
+    ),
+    key=("frame", "track_id"),
+    pairs=(("pitch_x_m", "pitch_y_m"),),
+)
+
+BALL = Table(
+    "ball",
+    (
+        *_frame_columns(),
+        Column("x_px", "float", nullable=True),
+        Column("y_px", "float", nullable=True),
+        Column("ball_state", "str", choices=BALL_STATES),
+        Column("score_raw", "float", nullable=True),
+        *_pitch_columns(),
+        # Pitch position projects the ball onto the ground; wrong for an airborne ball.
+        Column("ground_assumed", "bool"),
+        Column("speed_mps", "float", nullable=True, min_value=0.0),
+        Column("projection_reliable", "bool"),
+    ),
+    key=("frame",),
+    pairs=(("x_px", "y_px"), ("pitch_x_m", "pitch_y_m")),
+)
+
+CALIBRATION = Table(
+    "calibration",
+    (
+        *_frame_columns(),
+        *(Column(n, "float", nullable=True) for n in H_COLUMNS),
+        Column("source", "str", choices=CALIBRATION_SOURCES),
+        Column("valid", "bool"),
+        Column("reason", "str"),
+        Column("loss", "float", nullable=True),
+        Column("jump_m", "float", nullable=True, min_value=0.0),
+    ),
+    key=("frame",),
+)
+
+POSSESSION = Table(
+    "possession",
+    (
+        *_frame_columns(),
+        Column("ball_control", "str", choices=BALL_CONTROL),
+        Column("controller_track_id", "int", nullable=True, min_value=0),
+        Column("team_possession", "str", choices=TEAM_POSSESSION),
+        Column("dist", "float", nullable=True, min_value=0.0),
+        Column("dist_unit", "str", choices=DIST_UNITS),
+        Column("rel_speed", "float", nullable=True, min_value=0.0),
+        Column("conf_raw", "float", nullable=True),
+    ),
+    key=("frame",),
+)
+
+TABLES: dict[str, Table] = {
+    t.name: t for t in (SHOTS, DETECTIONS, TRACKS, BALL, CALIBRATION, POSSESSION)
+}
+
+
+def table_spec(name: str) -> Table:
+    """The contract of table ``name``.
+
+    Raises:
+        SchemaError: if there is no such table.
+    """
+    if name not in TABLES:
+        raise SchemaError(f"unknown table {name!r}; known: {sorted(TABLES)}")
+    return TABLES[name]
+
+
+def _check_kind(table: str, col: Column, series: pd.Series) -> None:
+    dtype = series.dtype
+    if series.isna().all():
+        # No values to type (an empty table, or a column that is unknown throughout):
+        # pandas holds it as object; the Arrow cast on write gives it its kind.
+        return
+    if col.kind == "int":
+        ok = pd.api.types.is_integer_dtype(dtype)
+    elif col.kind == "float":
+        ok = pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype)
+    elif col.kind == "bool":
+        ok = pd.api.types.is_bool_dtype(dtype)
+    else:
+        ok = all(isinstance(v, str) for v in series.dropna())
+    if not ok:
+        raise SchemaError(f"{table}.{col.name}: expected {col.kind}, got {dtype}")
+
+
+def validate(name: str, df: pd.DataFrame) -> None:
+    """Check ``df`` against the contract of table ``name``: exactly its columns, their
+    kinds, nulls, allowed values and lower bounds, a unique row key, paired columns that
+    are null together, and the rules that keep unknown a value.
+
+    Raises:
+        SchemaError: on the first violation found.
+    """
+    spec = table_spec(name)
+    missing = [c for c in spec.names if c not in df.columns]
+    unknown = [c for c in df.columns if c not in spec.names]
+    if missing or unknown:
+        raise SchemaError(f"{name}: missing columns {missing}, unknown columns {unknown}")
+    for col in spec.columns:
+        series = df[col.name]
+        _check_kind(name, col, series)
+        nulls = series.isna()
+        if not col.nullable and nulls.any():
+            raise SchemaError(f"{name}.{col.name}: {int(nulls.sum())} null values")
+        values = series[~nulls]
+        if col.choices is not None:
+            bad = sorted(set(values) - set(col.choices))
+            if bad:
+                raise SchemaError(f"{name}.{col.name}: {bad} not in {list(col.choices)}")
+        if col.min_value is not None and len(values) and (values < col.min_value).any():
+            raise SchemaError(f"{name}.{col.name}: values below {col.min_value}")
+    if df.duplicated(list(spec.key)).any():
+        raise SchemaError(f"{name}: duplicate rows for key {list(spec.key)}")
+    for a, b in spec.pairs:
+        if (df[a].isna() != df[b].isna()).any():
+            raise SchemaError(f"{name}: {a} and {b} must be null together")
+    _check_rules(name, df)
+
+
+def _check_rules(name: str, df: pd.DataFrame) -> None:
+    """Cross-column rules: never a pitch position without a valid calibration, never an
+    image position for a missing ball, never player control without a controller."""
+    if name == "shots" and (df["last_frame"] < df["first_frame"]).any():
+        raise SchemaError("shots: last_frame before first_frame")
+    if name == "tracks" and (df["pitch_x_m"].notna() & ~df["calib_valid"]).any():
+        raise SchemaError("tracks: pitch position on a frame without a valid calibration")
+    if name == "ball":
+        missing = df["ball_state"] == "missing"
+        if (missing != df["x_px"].isna()).any():
+            raise SchemaError("ball: image position must be null exactly when the ball is missing")
+        if (df["pitch_x_m"].notna() & missing).any():
+            raise SchemaError("ball: pitch position for a missing ball")
+    if name == "calibration":
+        h = df[list(H_COLUMNS)]
+        partial = h.isna().any(axis=1) & h.notna().any(axis=1)
+        if partial.any():
+            raise SchemaError("calibration: homography partly null")
+        if (df["valid"] & h.isna().any(axis=1)).any():
+            raise SchemaError("calibration: valid frame without a homography")
+        if ((df["source"] == "none") & df["valid"]).any():
+            raise SchemaError("calibration: source 'none' marked valid")
+    if name == "possession":
+        player = df["ball_control"] == "player"
+        if (player & df["controller_track_id"].isna()).any():
+            raise SchemaError("possession: player control without a controller_track_id")
+        if (df["dist"].isna() != (df["dist_unit"] == "none")).any():
+            raise SchemaError("possession: dist_unit must be 'none' exactly when dist is null")
+
+
+def to_arrow(name: str, df: pd.DataFrame) -> pa.Table:
+    """``df`` validated and cast to the contract's Arrow schema, columns in contract order."""
+    validate(name, df)
+    spec = table_spec(name)
+    return pa.Table.from_pandas(
+        df[spec.names], schema=spec.arrow_schema(), preserve_index=False, safe=True
+    )
+
+
+def from_arrow(name: str, table: pa.Table) -> pd.DataFrame:
+    """A contract table as pandas: nullable integer columns as ``Int64``, then validated.
+
+    Raises:
+        SchemaError: if the table was written for another table or schema version.
+    """
+    meta = table.schema.metadata or {}
+    got_name = meta.get(_META_TABLE, b"").decode()
+    got_version = meta.get(_META_VERSION, b"").decode()
+    if got_name != name:
+        raise SchemaError(f"expected table {name!r}, the file holds {got_name or 'no table'!r}")
+    if got_version != str(SCHEMA_VERSION):
+        raise SchemaError(
+            f"{name}: written with schema_version {got_version or 'none'}; "
+            f"this code reads {SCHEMA_VERSION}"
+        )
+    df = table.to_pandas()
+    for col in table_spec(name).columns:
+        if col.kind == "int" and col.nullable:
+            df[col.name] = df[col.name].astype("Int64")
+    validate(name, df)
+    return df
+
+
+def table_path(directory: Path, name: str) -> Path:
+    return directory / f"{name}{SUFFIX}"
+
+
+def write_table(df: pd.DataFrame, name: str, directory: Path) -> Path:
+    """Validate ``df`` and write it as ``<directory>/<name>.parquet``.
+
+    Raises:
+        SchemaError: if ``df`` does not match the contract; nothing is written then.
+    """
+    table = to_arrow(name, df)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = table_path(directory, name)
+    pq.write_table(table, path)
+    return path
+
+
+def read_table(name: str, directory: Path) -> pd.DataFrame:
+    """Read and validate ``<directory>/<name>.parquet``.
+
+    Raises:
+        FileNotFoundError: if the file does not exist.
+        SchemaError: if it does not match the contract or its version.
+    """
+    path = table_path(directory, name)
+    if not path.is_file():
+        raise FileNotFoundError(f"no {name} table at {path}")
+    return from_arrow(name, pq.read_table(path))
+
+
+def empty_table(name: str) -> pd.DataFrame:
+    """A table with no rows and the contract's columns and dtypes."""
+    return from_arrow(name, table_spec(name).arrow_schema().empty_table())
+
+
+def check_tables(names: Sequence[str]) -> None:
+    """Raises ``SchemaError`` if a name is not a contract table."""
+    for name in names:
+        table_spec(name)

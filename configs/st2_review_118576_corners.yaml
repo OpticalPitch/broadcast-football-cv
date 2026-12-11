@@ -1,5 +1,5 @@
 # 2026-12-04: the team check at the corners of SoccerTrack v2 match 118576, for the Tsukuba B
-# corner briefing over 118578 and 118576 (docs/plans/ACTIVE.md section 1). The event feed
+# corner briefing over 118578 and 118576 (docs/archive/plans/setpiece-active-2026-12-05.md, section 1). The event feed
 # (raw/118576_player_nodes.csv, cornerKick rows) lists Tsukuba B corners in the regular
 # halves; the run's corner list is reconciled with it after the run. A copy of
 # st2_review_118578_corners: 118576 has no 8-class file either, so its corners come from

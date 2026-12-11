@@ -1,4 +1,4 @@
-"""Check data/golden, data/reference and data/labels against tests/golden/MANIFEST.sha256.
+"""Check data/golden, data/references and data/labels against tests/golden/MANIFEST.sha256.
 
 The manifest uses ``sha256sum`` / ``shasum -a 256`` output format, one
 ``<hex>  <path>`` line per file, paths relative to the repo root.
@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = REPO_ROOT / "tests" / "golden" / "MANIFEST.sha256"
 ALLOWED_ROOTS = (
     PurePosixPath("data/golden"),
-    PurePosixPath("data/reference"),
+    PurePosixPath("data/references"),
     PurePosixPath("data/labels"),
 )
 _LINE = re.compile(r"^(?P<digest>[0-9a-f]{64}) [ *](?P<path>.+)$")
@@ -77,10 +77,10 @@ def test_file_matches_manifest(path: str, expected: str) -> None:
 def test_parse_manifest_accepts_text_and_binary_mode() -> None:
     digest = "a" * 64
     entries, errors = parse_manifest(
-        f"{digest}  data/golden/a.parquet\n\n# comment\n{digest} *./data/reference/b.parquet\n"
+        f"{digest}  data/golden/a.parquet\n\n# comment\n{digest} *./data/references/b.parquet\n"
     )
     assert errors == []
-    assert entries == {"data/golden/a.parquet": digest, "data/reference/b.parquet": digest}
+    assert entries == {"data/golden/a.parquet": digest, "data/references/b.parquet": digest}
 
 
 @pytest.mark.parametrize(

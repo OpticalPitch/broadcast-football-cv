@@ -1,5 +1,5 @@
 # 2026-12-04: the team check at the corners of SoccerTrack v2 match 117092 (Tsukuba B), the
-# first check with the label keys (docs/plans/ACTIVE.md section 1, step 2). A copy of
+# first check with the label keys (docs/archive/plans/setpiece-active-2026-12-05.md, section 1, step 2). A copy of
 # st2_review_118576_corners: 117092 has no 8-class file either, so its corners come from
 # the 12-class file and the dataset's ball (corners.from_ball). The event feed
 # (raw/117092_player_nodes.csv, cornerKick rows) is reconciled with the run's corner list

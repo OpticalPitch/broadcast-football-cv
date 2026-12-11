@@ -1,9 +1,44 @@
 # Licensing
 
-Current state of the product's third-party licences. The previous document is archived at
-`docs/archive/licensing.md` (historical). This is an engineering record, not legal advice.
+Third-party licences and the rules for using code, models, data and footage. The previous
+document is archived at `docs/archive/licensing.md` (historical; its tables of model
+weights, datasets and footage are still the detailed record). This is an engineering
+record, not legal advice.
 
-## Distribution model
+## Operating model: research first (owner decision 2026-12-11)
+
+OpticalPitch is developed as research (`docs/decisions.md`, D1). Commercial use,
+distribution and packaging are deferred.
+
+- **Research may use** copyleft or non-commercial code and models (Ultralytics, TVCalib's
+  segmenter, SoccerNet-trained weights) and research datasets (SoccerNet under its NDA),
+  each within its own terms. Research status does not authorise anything on its own.
+- **Three tiers.** Core dependencies: permissive, always installed, checked in CI (below).
+  Optional groups: `rfdetr`, `embedding`, `train`, `research` (Ultralytics, rtmlib,
+  onnxruntime), `mediapipe`, and the external TVCalib environment. Data and weights:
+  each carries its own permission row in the registry.
+- **Adapters own restricted packages.** A restricted package is imported lazily and only
+  in a listed adapter module, so shared algorithms stay usable without it
+  (`tests/test_import_firewall.py`, D2).
+- **Registry gate.** Every video source and weight file a run uses has a row in the local
+  registry (`bfcv.registry`, D3) with its analysis, training and redistribution
+  permission and the evidence for it. Unknown training permission blocks training. Each
+  `run.json` lists the rows it used and a `commercial_status`.
+- **No clearance claims.** Nothing built on research-only inputs is described as
+  commercially cleared. Reassess when the capabilities are validated.
+- **Unchanged.** Weights are local and pinned by SHA-256, nothing is downloaded at run
+  time, nothing restricted is committed, footage is never fetched by repo code.
+
+### Public repository
+
+The repository is public and has no licence file, so it grants no reuse rights. As the
+research line integrates more AGPL and NDA-bound tooling, publishing that integration code
+raises questions under the AGPL's reading of combined works, and the docs record footage
+decisions and legal readings. Recommendation (2026-12-11): make the repository private for
+the research phase, or add an explicit licence decision and notice if it stays public. The
+owner decides; visibility is not changed automatically.
+
+## Set-piece application: distribution model
 
 **Owner decision, 2026-12-05: OpticalPitch runs `bfcv` itself.** Clubs receive the outputs
 (reports, briefings, PDFs, clips), not the software. Nothing below is cleared for handing

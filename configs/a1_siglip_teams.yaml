@@ -81,12 +81,12 @@ eval:
   # discovered set-piece clips. GT detections cover only 32 (SNGS-125 has no GT in
   # frames 1 to 31), and setpieces.parquet is the StatsBomb Euro 2024 context table.
   cohort: data/golden/homographies_tvcalib.parquet
-  gt_pitch_control: data/reference/pitch_control_gt_full.parquet
-  gt_ball: data/reference/gt_ball_positions.parquet  # per frame, pitch metres
-  gt_detections: data/reference/detections_gt_full.parquet  # per frame GT players, side labels
+  gt_pitch_control: data/references/pitch_control_gt_full.parquet
+  gt_ball: data/references/gt_ball_positions.parquet  # per frame, pitch metres
+  gt_detections: data/references/detections_gt_full.parquet  # per frame GT players, side labels
   # Per-frame GT homographies fitted from the label boxes; built from the labels
   # under SOCCERNET_LOCAL_DIR on the first eval run, read from here afterwards.
-  gt_homographies: data/reference/gt_homographies_labels.parquet
+  gt_homographies: data/references/gt_homographies_labels.parquet
   # Hungarian pairs of pipeline and GT players count up to this distance. Measured on
   # the goldens without a gate: p50 0.80 m, p90 1.96 m, p95 3.07 m; beyond ~5 m the
   # pair density falls to the flat tail of random pairs.

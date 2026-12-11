@@ -28,6 +28,44 @@ RESEARCH_MODULES = (
 # Third-party packages of the `research` group (pyproject.toml); `ultralytics` and `thop`
 # (ultralytics-thop) are AGPL-3.0.
 RESEARCH_PACKAGES = ("ultralytics", "thop", "lap", "rtmlib", "onnxruntime", "mediapipe")
+# Firewall by dependency (docs/decisions.md, D2). A restricted package (copyleft, or
+# terms that limit use) may be imported only by one of these adapter modules, so shared
+# algorithms stay usable without it. Add an adapter here only with its licence row in
+# docs/licensing.md.
+RESTRICTED_ADAPTERS = {
+    "ultralytics": ("bfcv.detection",),
+    "rtmlib": ("bfcv.touch.pose",),
+    "mediapipe": ("bfcv.touch.pose_mediapipe",),
+    "onnxruntime": (),
+    "lap": (),
+    "thop": (),
+}
+# Every package outside the core dependencies (pyproject.toml groups). The engine's core
+# modules must import with core dependencies only.
+OPTIONAL_PACKAGES = (
+    *RESTRICTED_ADAPTERS,
+    "rfdetr",
+    "trackers",
+    "supervision",
+    "transformers",
+    "umap",
+    "torchvision",
+    "PIL",
+    "matplotlib",
+    "streamlit",
+    "roboflow",
+)
+# The research engine's core: contracts, the stage runner, the registry. Stage adapters
+# (detection, tracking, calibration) may import optional packages lazily; these may not
+# reach one at import time.
+ENGINE_CORE = (
+    "bfcv.registry",
+    "bfcv.engine",
+    "bfcv.engine.schema",
+    "bfcv.engine.run",
+    "bfcv.engine.__main__",
+)
+
 # The product: entry point, runs and the module families CLAUDE.md names. Their own
 # source must not import a research module anywhere, lazily included.
 PRODUCT_ROOTS = (
@@ -207,3 +245,14 @@ def is_research_test(path: Path) -> bool:
     """True if collecting or running the test module ``path`` reaches research code: its
     own imports (lazy ones too) and the module-level imports they lead to."""
     return bool(research_reached(closure([path.stem], lazy_roots=True)))
+
+
+def all_modules() -> list[str]:
+    """Every ``bfcv`` module in the source tree."""
+    out = []
+    for path in sorted(SRC.rglob("*.py")):
+        parts = list(path.relative_to(SRC).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        out.append(".".join(parts))
+    return out

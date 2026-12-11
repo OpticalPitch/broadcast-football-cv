@@ -61,6 +61,7 @@ STAGE_MODULES: dict[str, str] = {
     "ingest": "bfcv.engine.ingest:INGEST",
     "shots": "bfcv.engine.shots:SHOTS",
     "detect": "bfcv.engine.detect:DETECT",
+    "track": "bfcv.engine.track:TRACK",
 }
 
 

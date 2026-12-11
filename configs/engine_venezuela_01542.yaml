@@ -1,0 +1,59 @@
+# Step 1.4 (docs/plans/ACTIVE.md, section 5.2): a stream window with camera cuts, to check on
+# real footage that tracking restarts at each cut. Venezuela window 01542 (60 fps, constant
+# rate; research-only, owner decision 4): three main-camera shots, cuts at decoded frames
+# 126 and 270 (detector_shots_streams). Same stages and parameters as engine_npl_vic_03469.
+# (North Macedonia window 02333, the first choice, has a variable frame rate: refused.)
+engine_run:
+  video: streams/venezuela__SKFKw65sr-k/venezuela__SKFKw65sr-k__01542.mp4
+  fps: 25
+  device: mps  # the detector behind the shots' box signal
+  stages:
+    ingest: {}
+    shots:
+      # The owner's settings of 2026-11-21 (configs/detector_shots_streams.yaml), unchanged.
+      cut:
+        width_px: 160
+        bins: [16, 4, 4]
+        threshold: 0.3
+        ratio: 3.0
+        window: 12
+        min_shot_frames: 12  # decoded frames: 0.2 s at 60 fps
+      main_camera:
+        sample_frames: 5
+        green_lo: [35, 40, 40]
+        green_hi: [85, 255, 255]
+        green_share_min: null  # does not separate main camera on floodlit pitches
+        box_height_lo: 0.04
+        box_height_hi: 0.20
+        min_boxes: 6
+      detector:  # Soccana (research-only, Ultralytics AGPL); never downloaded by the code
+        weights: ~/.cache/huggingface/hub/models--Adit-jain--soccana/snapshots/305936007fe7d19ea528d73d08ccd7e70d088adf/Model/weights/best.pt
+        sha256: dd5f0bec29931dfe22f6dc691dde75d5cf3d3b48ec4cfe5ac2d115538cfd1123
+        classes: [0]
+        conf: 0.25
+        imgsz: 1280
+        augment: false
+        agnostic_nms: true
+    detect:
+      # Step 1.3: S2, the candidate with the best prior evidence (held-out GSR player
+      # recall 0.962), until step 1.8 picks the arm from bench_detection. Every box from
+      # the floor up; the operating threshold is applied downstream.
+      arm:
+        backend: rfdetr
+        weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+        sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+        class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+        score_floor: 0.01
+        resolution: 1120
+        agnostic_nms_iou: 0.7
+    track:
+      # Step 1.4: ByteTrack at the bench's starting values (configs/bench_tracking.yaml,
+      # first grid point) until step 1.8 picks the tracker arm from bench_tracking.
+      tracker: bytetrack
+      score_floor: 0.1
+      buffer_s: 1.0
+      minimum_consecutive_frames: 1
+      minimum_iou_threshold: 0.1
+      high_conf_det_threshold: 0.6
+      track_activation_threshold: 0.25
+      backfill: true

@@ -1,4 +1,4 @@
-# Steps 1.2 and 1.3 (docs/plans/ACTIVE.md): ingest, shots and detection on one NPL Victoria
+# Steps 1.2 to 1.4 (docs/plans/ACTIVE.md): ingest, shots, detection and tracking on one NPL Victoria
 # stream window, a development window under owner decision 4 (research-only). The video and
 # its registry row stay local; everything written goes under the workspace's outputs/.
 engine_run:
@@ -44,3 +44,14 @@ engine_run:
         score_floor: 0.01
         resolution: 1120
         agnostic_nms_iou: 0.7
+    track:
+      # Step 1.4: ByteTrack at the bench's starting values (configs/bench_tracking.yaml,
+      # first grid point) until step 1.8 picks the tracker arm from bench_tracking.
+      tracker: bytetrack
+      score_floor: 0.1
+      buffer_s: 1.0
+      minimum_consecutive_frames: 1
+      minimum_iou_threshold: 0.1
+      high_conf_det_threshold: 0.6
+      track_activation_threshold: 0.25
+      backfill: true

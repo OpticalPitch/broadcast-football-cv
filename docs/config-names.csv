@@ -62,10 +62,12 @@ b5_touch_track_stacked,touch_classifier_trackball_stacked,"B5, learned touch cla
 b5_touch_track_stacked_kick,touch_classifier_trackball_stacked_kick,"B5, learned touch classifier (Project 2 plan)"
 b5_touch_track_temporal,touch_classifier_trackball_temporal,"B5, learned touch classifier (Project 2 plan)"
 bench_detection,bench_detection,research engine benchmark (ACTIVE.md)
+bench_tracking,bench_tracking,research engine benchmark (ACTIVE.md)
 demo,touch_demo,Project 2 Streamlit demo
 e1_fit_attr,touch_fit_attr_final,"E1, full-match plan"
 e1_fit_touch,touch_fit_classifier_final,"E1, full-match plan"
 engine_npl_vic_03469,engine_npl_vic_03469,research engine (ACTIVE.md)
+engine_venezuela_01542,engine_venezuela_01542,research engine (ACTIVE.md)
 explore_wyscout_setpieces,explore_wyscout_setpieces,exploration
 h1_heldout,heldout_gsr,"H1, held-out test on labelled GSR clips (Project 1 plan)"
 h1c_loss_guard,heldout_gsr_loss_guard,"H1c, calibration loss guard (Project 1 plan)"

@@ -32,6 +32,7 @@ def footage_row(**over: str) -> dict[str, str]:
     row = dict.fromkeys(footage_columns(), "")
     row.update(
         source_id="streams_all",
+        root="VIDEO_LOCAL_DIR",
         local_path="streams",
         camera_type="broadcast",
         analysis="owner-research-decision",
@@ -203,6 +204,25 @@ def test_a_missing_file_fails(tmp_path: Path) -> None:
 
 
 def test_dataclass_columns_match_the_documented_order() -> None:
-    assert footage_columns()[:3] == ["source_id", "local_path", "source_url"]
+    assert footage_columns()[:4] == ["source_id", "root", "local_path", "source_url"]
     assert weights_columns()[:2] == ["weights_id", "sha256"]
     assert WeightsEntry.__dataclass_fields__.keys() == set(weights_columns())
+
+
+def test_a_row_under_another_root_never_covers_a_video(tmp_path: Path) -> None:
+    rows = [
+        footage_row(),
+        footage_row(source_id="gsr_valid", root="SOCCERNET_LOCAL_DIR", local_path="streams/x"),
+    ]
+    write(tmp_path / "footage.csv", rows, footage_columns())
+    write(tmp_path / "weights.csv", [weights_row()], weights_columns())
+    reg = load_registry(tmp_path)
+    root = tmp_path / "videos"
+    assert footage_for(root / "streams" / "x" / "w.mp4", root, reg).source_id == "streams_all"
+
+
+def test_an_unknown_root_is_refused(tmp_path: Path) -> None:
+    write(tmp_path / "footage.csv", [footage_row(root="DATA_DIR")], footage_columns())
+    write(tmp_path / "weights.csv", [weights_row()], weights_columns())
+    with pytest.raises(RegistryError, match="root 'DATA_DIR'"):
+        load_registry(tmp_path)

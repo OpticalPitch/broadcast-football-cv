@@ -5,8 +5,9 @@ source. Two CSV files live in the workspace, never in git (they name sources and
 permissions):
 
 - ``footage.csv``: one row per video source. ``local_path`` is a file or a folder relative
-  to ``VIDEO_LOCAL_DIR``; a video belongs to the row whose ``local_path`` is its longest
-  matching prefix.
+  to the directory its ``root`` names (``VIDEO_LOCAL_DIR`` for videos, ``SOCCERNET_LOCAL_DIR``
+  for SoccerNet frame sequences); a video belongs to the ``VIDEO_LOCAL_DIR`` row whose
+  ``local_path`` is its longest matching prefix.
 - ``weights.csv``: one row per weight file, keyed by its SHA-256.
 
 Permission values (``analysis``, ``training``, ``redistribution``):
@@ -41,6 +42,9 @@ WEIGHTS_FILE = "weights.csv"
 
 PERMISSIONS = ("yes-written", "owner-research-decision", "unknown", "no")
 TRAINING_OK = ("yes-written", "owner-research-decision")
+# The environment variables a footage row's ``local_path`` may be relative to.
+VIDEO_ROOT = "VIDEO_LOCAL_DIR"
+ROOTS = (VIDEO_ROOT, "SOCCERNET_LOCAL_DIR")
 CAMERA_TYPES = ("broadcast", "tactical", "fixed", "panoramic", "mixed", "unknown")
 # What the weights' provenance allows: research only, or nothing known against a
 # commercial use (still not a clearance).
@@ -59,7 +63,8 @@ class FootageSource:
 
     Attributes:
         source_id: unique id, e.g. ``streams_npl_vic_HbeU2pQQuas``.
-        local_path: file or folder relative to ``VIDEO_LOCAL_DIR``, POSIX separators.
+        root: the environment variable ``local_path`` is relative to (``ROOTS``).
+        local_path: file or folder relative to ``root``, POSIX separators.
         source_url: where it came from (may be empty for own footage).
         rights_holder: who holds the rights, as far as known.
         competition: competition or dataset name.
@@ -80,6 +85,7 @@ class FootageSource:
     """
 
     source_id: str
+    root: str
     local_path: str
     source_url: str
     rights_holder: str
@@ -141,6 +147,7 @@ class Registry:
 
 _FOOTAGE_REQUIRED = (
     "source_id",
+    "root",
     "local_path",
     "camera_type",
     "analysis",
@@ -185,6 +192,7 @@ def parse_footage(rows: Iterable[dict[str, str]], where: str = "footage") -> lis
         for name in ("analysis", "training", "redistribution"):
             _check_choice(at, name, row[name], PERMISSIONS)
         _check_choice(at, "camera_type", row["camera_type"], CAMERA_TYPES)
+        _check_choice(at, "root", row["root"], ROOTS)
         local = PurePosixPath(row["local_path"])
         if local.is_absolute() or ".." in local.parts:
             raise RegistryError(f"{at}: local_path must be relative without '..': {local}")
@@ -239,8 +247,8 @@ def load_registry(directory: Path) -> Registry:
 
 
 def footage_for(video: Path, video_root: Path, registry: Registry) -> FootageSource:
-    """The registry row of ``video``: the longest ``local_path`` that is the video's path
-    relative to ``video_root`` or one of its parents.
+    """The registry row of ``video``: of the ``VIDEO_LOCAL_DIR`` rows, the longest
+    ``local_path`` that is the video's path relative to ``video_root`` or one of its parents.
 
     Raises:
         RegistryError: if the video is outside ``video_root`` or no row covers it.
@@ -251,6 +259,8 @@ def footage_for(video: Path, video_root: Path, registry: Registry) -> FootageSou
         raise RegistryError(f"{video} is not under VIDEO_LOCAL_DIR {video_root}") from err
     best: FootageSource | None = None
     for source in registry.footage:
+        if source.root != VIDEO_ROOT:
+            continue
         local = PurePosixPath(source.local_path)
         if (rel == local or local in rel.parents) and (
             best is None or len(local.parts) > len(PurePosixPath(best.local_path).parts)

@@ -16,6 +16,12 @@ Conventions:
   Raw coordinates are stored; an "attacking left to right" view is derived, never stored.
 - Unknown is a value. A frame without a valid calibration has null pitch coordinates; a
   missing ball has null image coordinates; a track id is never a player identity.
+- Identity is built in two steps. ``tracklets`` (the tracking stage) holds what a tracker
+  followed inside one shot: every row is one detection (``det_id``), a ``track_id``
+  never spans two shots and is never reused within a run. ``tracks`` (the assembly
+  stage, with calibration and teams) links tracklets into tracks and fills short gaps;
+  an observed row keeps the ``tracklet_id`` and ``det_id`` it came from, an
+  interpolated row has neither.
 - Columns ending in ``_raw`` are uncalibrated model scores, not probabilities.
 """
 
@@ -162,6 +168,27 @@ DETECTIONS = Table(
     key=("frame", "det_id"),
 )
 
+TRACKLETS = Table(
+    "tracklets",
+    (
+        *_frame_columns(),
+        # Unique within a run; one shot only.
+        Column("track_id", "int", min_value=0),
+        # The ``detections`` row (same frame) this box is.
+        Column("det_id", "int", min_value=0),
+        # One role per tracklet: the score-weighted vote of its boxes' classes.
+        Column("role", "str", choices=ROLES),
+        *_box_columns(),
+        Column("foot_x_px", "float"),
+        Column("foot_y_px", "float"),
+        Column("score_raw", "float"),
+        # Given to the tracklet after the tracker ran: a box from the frames before the
+        # tracker confirmed the track (``bfcv.engine.track``). Still an observed box.
+        Column("backfilled", "bool"),
+    ),
+    key=("frame", "track_id"),
+)
+
 TRACKS = Table(
     "tracks",
     (
@@ -169,6 +196,9 @@ TRACKS = Table(
         Column("track_id", "int", min_value=0),
         # Links shot-local tracks across cuts when there is evidence; never an identity.
         Column("match_track_id", "int", nullable=True, min_value=0),
+        # Where an observed row came from; null on an interpolated row.
+        Column("tracklet_id", "int", nullable=True, min_value=0),
+        Column("det_id", "int", nullable=True, min_value=0),
         Column("role", "str", choices=ROLES),
         *_box_columns(),
         Column("foot_x_px", "float"),
@@ -180,7 +210,7 @@ TRACKS = Table(
         Column("calib_valid", "bool"),
     ),
     key=("frame", "track_id"),
-    pairs=(("pitch_x_m", "pitch_y_m"),),
+    pairs=(("pitch_x_m", "pitch_y_m"), ("tracklet_id", "det_id")),
 )
 
 BALL = Table(
@@ -231,7 +261,7 @@ POSSESSION = Table(
 )
 
 TABLES: dict[str, Table] = {
-    t.name: t for t in (FRAMES, SHOTS, DETECTIONS, TRACKS, BALL, CALIBRATION, POSSESSION)
+    t.name: t for t in (FRAMES, SHOTS, DETECTIONS, TRACKLETS, TRACKS, BALL, CALIBRATION, POSSESSION)
 }
 
 
@@ -306,8 +336,19 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
             raise SchemaError("shots: last_frame before first_frame")
         if (df["last_source_frame"] < df["first_source_frame"]).any():
             raise SchemaError("shots: last_source_frame before first_source_frame")
-    if name == "tracks" and (df["pitch_x_m"].notna() & ~df["calib_valid"]).any():
-        raise SchemaError("tracks: pitch position on a frame without a valid calibration")
+    if name == "tracklets":
+        if df.duplicated(["frame", "det_id"]).any():
+            raise SchemaError("tracklets: a detection in two tracklets")
+        if (df.groupby("track_id")["shot_id"].nunique() > 1).any():
+            raise SchemaError("tracklets: a track_id in two shots")
+        if (df.groupby("track_id")["role"].nunique() > 1).any():
+            raise SchemaError("tracklets: a track_id with two roles")
+    if name == "tracks":
+        if (df["pitch_x_m"].notna() & ~df["calib_valid"]).any():
+            raise SchemaError("tracks: pitch position on a frame without a valid calibration")
+        observed = df["pos_source"] == "observed"
+        if (observed == df["tracklet_id"].isna()).any():
+            raise SchemaError("tracks: tracklet_id must be set exactly on observed rows")
     if name == "ball":
         missing = df["ball_state"] == "missing"
         if (missing != df["x_px"].isna()).any():

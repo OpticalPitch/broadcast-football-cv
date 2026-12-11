@@ -7,7 +7,10 @@ under another version is refused, never silently reinterpreted.
 Conventions:
 
 - ``frame`` is the 1-based index of the processed (resampled) frame; ``source_frame`` the
-  0-based index in the video file; ``t_s`` the source video time in seconds.
+  0-based index among the frames the decoder gives (after the container's edit list, so
+  it can differ from the container's own frame count); ``t_s`` the source video time in
+  seconds, the decoded presentation time. ``frames`` (written by ingest) maps one to the
+  others; a frame's ``shot_id`` is the shot whose ``first_frame..last_frame`` holds it.
 - Image coordinates are pixels of the source frame. Pitch coordinates are metres with
   the origin at a corner: ``x`` along the touchline (0 to 105), ``y`` across (0 to 68).
   Raw coordinates are stored; an "attacking left to right" view is derived, never stored.
@@ -113,6 +116,18 @@ def _pitch_columns() -> tuple[Column, ...]:
     )
 
 
+# The time base, written by ingest before shots exist: the one table without shot_id.
+FRAMES = Table(
+    "frames",
+    (
+        Column("run_id", "str"),
+        Column("frame", "int", min_value=1),
+        Column("source_frame", "int", min_value=0),
+        Column("t_s", "float", min_value=0.0),
+    ),
+    key=("frame",),
+)
+
 SHOTS = Table(
     "shots",
     (
@@ -120,9 +135,16 @@ SHOTS = Table(
         Column("shot_id", "int", min_value=0),
         Column("first_frame", "int", min_value=1),
         Column("last_frame", "int", min_value=1),
+        Column("first_source_frame", "int", min_value=0),
+        Column("last_source_frame", "int", min_value=0),
         Column("shot_type", "str", choices=SHOT_TYPES),
         Column("live_candidate", "bool"),
-        Column("score_raw", "float", nullable=True),
+        # The main-camera signals (``bfcv.shots``), medians over the sampled frames:
+        # share of pitch-coloured pixels, median player box height as a share of the
+        # frame height, and player boxes per frame. Null when not measured.
+        Column("green_share", "float", min_value=0.0),
+        Column("box_height_share", "float", nullable=True, min_value=0.0),
+        Column("n_boxes", "float", nullable=True, min_value=0.0),
     ),
     key=("shot_id",),
 )
@@ -209,7 +231,7 @@ POSSESSION = Table(
 )
 
 TABLES: dict[str, Table] = {
-    t.name: t for t in (SHOTS, DETECTIONS, TRACKS, BALL, CALIBRATION, POSSESSION)
+    t.name: t for t in (FRAMES, SHOTS, DETECTIONS, TRACKS, BALL, CALIBRATION, POSSESSION)
 }
 
 
@@ -279,8 +301,11 @@ def validate(name: str, df: pd.DataFrame) -> None:
 def _check_rules(name: str, df: pd.DataFrame) -> None:
     """Cross-column rules: never a pitch position without a valid calibration, never an
     image position for a missing ball, never player control without a controller."""
-    if name == "shots" and (df["last_frame"] < df["first_frame"]).any():
-        raise SchemaError("shots: last_frame before first_frame")
+    if name == "shots":
+        if (df["last_frame"] < df["first_frame"]).any():
+            raise SchemaError("shots: last_frame before first_frame")
+        if (df["last_source_frame"] < df["first_source_frame"]).any():
+            raise SchemaError("shots: last_source_frame before first_source_frame")
     if name == "tracks" and (df["pitch_x_m"].notna() & ~df["calib_valid"]).any():
         raise SchemaError("tracks: pitch position on a frame without a valid calibration")
     if name == "ball":

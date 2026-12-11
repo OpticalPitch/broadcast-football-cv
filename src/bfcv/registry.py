@@ -30,6 +30,7 @@ error, so a typo cannot hide a permission.
 from __future__ import annotations
 
 import csv
+import hashlib
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path, PurePosixPath
@@ -273,6 +274,28 @@ def weights_for(sha256: str, registry: Registry) -> WeightsEntry:
         if entry.sha256 == sha256.lower():
             return entry
     raise RegistryError(f"weights {sha256[:12]}... have no row in the weights registry")
+
+
+def file_sha256(path: Path) -> str:
+    """The SHA-256 of a file, lower-case hex."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def pinned_weights(path: Path, sha256: str) -> Path:
+    """``path`` if the file there has the pinned SHA-256. Never downloads anything.
+
+    Raises:
+        RegistryError: if the file is missing or has another hash.
+    """
+    if not path.is_file():
+        raise RegistryError(f"weights not found at {path}; place the file by hand")
+    if (got := file_sha256(path)) != sha256.lower():
+        raise RegistryError(f"{path}: SHA-256 {got[:12]}..., pinned {sha256[:12]}...")
+    return path
 
 
 def require_analysis(source: FootageSource) -> None:

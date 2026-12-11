@@ -1,0 +1,34 @@
+# Step 1.2 (docs/plans/ACTIVE.md): the ingest and shots stages on one NPL Victoria stream
+# window, a development window under owner decision 4 (research-only). The video and its
+# registry row stay local; everything written goes under the workspace's outputs/.
+engine_run:
+  video: streams/npl_vic__HbeU2pQQuas/npl_vic__HbeU2pQQuas__03469.mp4
+  fps: 25
+  device: mps  # the detector behind the shots' box signal
+  stages:
+    ingest: {}
+    shots:
+      # The owner's settings of 2026-11-21 (configs/a6_shots_streams.yaml), unchanged.
+      cut:
+        width_px: 160
+        bins: [16, 4, 4]
+        threshold: 0.3
+        ratio: 3.0
+        window: 12
+        min_shot_frames: 12  # decoded frames: 0.2 s at 60 fps
+      main_camera:
+        sample_frames: 5
+        green_lo: [35, 40, 40]
+        green_hi: [85, 255, 255]
+        green_share_min: null  # does not separate main camera on floodlit pitches
+        box_height_lo: 0.04
+        box_height_hi: 0.20
+        min_boxes: 6
+      detector:  # Soccana (research-only, Ultralytics AGPL); never downloaded by the code
+        weights: ~/.cache/huggingface/hub/models--Adit-jain--soccana/snapshots/305936007fe7d19ea528d73d08ccd7e70d088adf/Model/weights/best.pt
+        sha256: dd5f0bec29931dfe22f6dc691dde75d5cf3d3b48ec4cfe5ac2d115538cfd1123
+        classes: [0]
+        conf: 0.25
+        imgsz: 1280
+        augment: false
+        agnostic_nms: true

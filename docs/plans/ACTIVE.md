@@ -88,8 +88,9 @@ CSV and JSON for analyst exports.
 | File | Content |
 |---|---|
 | `run.json` | commit and dirty flag, config and hash, registry rows, weight hashes, device, per-stage seconds and cache hits, peak RSS, `commercial_status` |
-| `source.json` | video path relative to `VIDEO_LOCAL_DIR`, fingerprint, native and processed fps, resolution, duration, camera type, team kits, attack direction per half with its source, pitch size assumed |
-| `shots.parquet` | shot range, shot type, live candidate, scores |
+| `source.json` | video path relative to `VIDEO_LOCAL_DIR`, fingerprint, native and processed fps, resolution, the container's frame count and duration (not the decoded ones), camera type, team kits, attack direction per half with its source, pitch size assumed |
+| `frames.parquet` | the time base, written by ingest: processed `frame`, decoded `source_frame`, presentation time `t_s`; the one table without `shot_id` |
+| `shots.parquet` | shot range in processed and decoded frames, shot type, live candidate, the main-camera signals (green share, box height share, boxes per frame) |
 | `detections.parquet` | class, box in pixels, raw score, detector hash |
 | `tracks.parquet` | shot-local `track_id`, nullable `match_track_id` (never a player identity), box, foot point, nullable pitch metres, observed or interpolated, team, raw team score, calibration valid |
 | `ball.parquet` | pixels, observed, bridged or missing, nullable pitch metres on the ground-plane assumption, speed, projection reliable |
@@ -171,7 +172,7 @@ component is scored on GSR.
 | Step | Change | Reuses | Validation | Status |
 |---|---|---|---|---|
 | 1.1 | `engine/schema.py`, `engine/run.py`, `engine/__main__.py` | `video.video_fingerprint`, `eval.results`, `workspace` | synthetic video: resume, cache hit and miss, schema rejection | Done 2026-12-11: 82 tests (contracts, cache, resume, registry gate, entry point); smoke run on one stream window writes `source.json` and `run.json` |
-| 1.2 | Ingest and shots stages | `frame_reader`, `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Planned (S) |
+| 1.2 | Ingest and shots stages | `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Done 2026-12-11: 27 new tests (engine 109); NPL Victoria window `03469` (real footage): 3,600 decoded frames (header 3,804), 1,500 processed, one main-camera shot, confirmed on a contact sheet, highest cut score 0.145 against the 0.3 threshold; cold 13 s, warm 0.3 s, 845 MiB peak. Cut precision and recall not measured: this window has no cut |
 | 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Planned (M) |
 | 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Planned (M) |
 | 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Planned (M) |

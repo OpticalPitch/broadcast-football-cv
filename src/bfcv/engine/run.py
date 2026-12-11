@@ -57,7 +57,10 @@ ATTACK_DIRECTIONS = ("left_to_right", "right_to_left", "unknown")
 
 # Stages by name, as ``module:attribute``, imported only when a config names them so the
 # engine core never imports an adapter's optional package. Filled from step 1.2 on.
-STAGE_MODULES: dict[str, str] = {}
+STAGE_MODULES: dict[str, str] = {
+    "ingest": "bfcv.engine.ingest:INGEST",
+    "shots": "bfcv.engine.shots:SHOTS",
+}
 
 
 class EngineError(ValueError):
@@ -66,6 +69,10 @@ class EngineError(ValueError):
 
 def _no_weights(params: Mapping[str, Any]) -> tuple[str, ...]:
     return ()
+
+
+def _no_check(params: Mapping[str, Any]) -> None:
+    return None
 
 
 @dataclass(frozen=True)
@@ -80,6 +87,8 @@ class Stage:
         needs: stages whose tables it reads; they must run before it.
         keys: the parameters it takes; any other key is an error.
         weights: the SHA-256 of each weight file its parameters select.
+        check: raises ``EngineError`` on bad parameters; called before any stage runs,
+            so a typo fails the run at once, not after hours of earlier stages.
     """
 
     name: str
@@ -89,6 +98,7 @@ class Stage:
     needs: tuple[str, ...] = ()
     keys: frozenset[str] = frozenset()
     weights: Callable[[Mapping[str, Any]], tuple[str, ...]] = _no_weights
+    check: Callable[[Mapping[str, Any]], None] = _no_check
 
 
 @dataclass(frozen=True)
@@ -179,7 +189,13 @@ class EngineConfig:
 
 @dataclass(frozen=True)
 class SourceInfo:
-    """``source.json``: the video a run analysed and what the run assumed about it."""
+    """``source.json``: the video a run analysed and what the run assumed about it.
+
+    ``container_n_frames`` and ``container_duration_s`` are what the container header
+    says; an edit list can make the decoder give fewer frames (an NPL Victoria stream
+    window: 3,804 in the header, 3,600 decoded). The frames a run uses are the ingest
+    stage's ``frames`` table.
+    """
 
     source_id: str
     path: str
@@ -188,8 +204,8 @@ class SourceInfo:
     width_px: int
     height_px: int
     native_fps: float
-    n_frames: int
-    duration_s: float
+    container_n_frames: int
+    container_duration_s: float
     processed_fps: float
     pitch_length_m: float
     pitch_width_m: float
@@ -306,6 +322,10 @@ def plan_stages(
         stage = available[name]
         if unknown := sorted(set(params) - stage.keys):
             raise EngineError(f"{cfg.name}: stage {name}: unknown parameters {unknown}")
+        try:
+            stage.check(params)
+        except (KeyError, TypeError, ValueError) as err:
+            raise EngineError(f"{cfg.name}: stage {name}: {err}") from err
         if missing := [n for n in stage.needs if n not in seen]:
             raise EngineError(f"{cfg.name}: stage {name} needs {missing} to run before it")
         try:
@@ -334,8 +354,8 @@ def _source_info(cfg: EngineConfig, video: Path, row: registry.FootageSource) ->
         width_px=info.width_px,
         height_px=info.height_px,
         native_fps=info.fps,
-        n_frames=info.n_frames,
-        duration_s=info.n_frames / info.fps,
+        container_n_frames=info.n_frames,
+        container_duration_s=info.n_frames / info.fps,
         processed_fps=cfg.fps,
         pitch_length_m=PITCH_LENGTH_M,
         pitch_width_m=PITCH_WIDTH_M,

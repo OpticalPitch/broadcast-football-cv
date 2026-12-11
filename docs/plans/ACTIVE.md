@@ -170,7 +170,7 @@ component is scored on GSR.
 
 | Step | Change | Reuses | Validation | Status |
 |---|---|---|---|---|
-| 1.1 | `engine/schema.py`, `engine/run.py`, `engine/__main__.py` | `video.video_fingerprint`, `eval.results`, `workspace` | synthetic video: resume, cache hit and miss, schema rejection | Planned (M) |
+| 1.1 | `engine/schema.py`, `engine/run.py`, `engine/__main__.py` | `video.video_fingerprint`, `eval.results`, `workspace` | synthetic video: resume, cache hit and miss, schema rejection | Done 2026-12-11: 82 tests (contracts, cache, resume, registry gate, entry point); smoke run on one stream window writes `source.json` and `run.json` |
 | 1.2 | Ingest and shots stages | `frame_reader`, `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Planned (S) |
 | 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Planned (M) |
 | 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Planned (M) |

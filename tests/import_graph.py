@@ -58,7 +58,13 @@ OPTIONAL_PACKAGES = (
 # The research engine's core: contracts, the stage runner, the registry. Stage adapters
 # (detection, tracking, calibration) may import optional packages lazily; these may not
 # reach one at import time.
-ENGINE_CORE = ("bfcv.registry",)
+ENGINE_CORE = (
+    "bfcv.registry",
+    "bfcv.engine",
+    "bfcv.engine.schema",
+    "bfcv.engine.run",
+    "bfcv.engine.__main__",
+)
 
 # The product: entry point, runs and the module families CLAUDE.md names. Their own
 # source must not import a research module anywhere, lazily included.

@@ -246,20 +246,24 @@ def load_registry(directory: Path) -> Registry:
     return Registry(tuple(footage), tuple(weights))
 
 
-def footage_for(video: Path, video_root: Path, registry: Registry) -> FootageSource:
-    """The registry row of ``video``: of the ``VIDEO_LOCAL_DIR`` rows, the longest
-    ``local_path`` that is the video's path relative to ``video_root`` or one of its parents.
+def footage_for(
+    path: Path, root_dir: Path, registry: Registry, root: str = VIDEO_ROOT
+) -> FootageSource:
+    """The registry row of ``path``: of the rows under ``root`` (an environment variable
+    of ``ROOTS``, whose directory is ``root_dir``), the longest ``local_path`` that is the
+    path relative to ``root_dir`` or one of its parents.
 
     Raises:
-        RegistryError: if the video is outside ``video_root`` or no row covers it.
+        RegistryError: if the path is outside ``root_dir`` or no row covers it.
     """
+    _check_choice("footage_for", "root", root, ROOTS)
     try:
-        rel = PurePosixPath(video.resolve().relative_to(video_root.resolve()).as_posix())
+        rel = PurePosixPath(path.resolve().relative_to(root_dir.resolve()).as_posix())
     except ValueError as err:
-        raise RegistryError(f"{video} is not under VIDEO_LOCAL_DIR {video_root}") from err
+        raise RegistryError(f"{path} is not under {root} {root_dir}") from err
     best: FootageSource | None = None
     for source in registry.footage:
-        if source.root != VIDEO_ROOT:
+        if source.root != root:
             continue
         local = PurePosixPath(source.local_path)
         if (rel == local or local in rel.parents) and (

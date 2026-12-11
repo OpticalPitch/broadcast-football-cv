@@ -1,6 +1,6 @@
-# Step 1.2 (docs/plans/ACTIVE.md): the ingest and shots stages on one NPL Victoria stream
-# window, a development window under owner decision 4 (research-only). The video and its
-# registry row stay local; everything written goes under the workspace's outputs/.
+# Steps 1.2 and 1.3 (docs/plans/ACTIVE.md): ingest, shots and detection on one NPL Victoria
+# stream window, a development window under owner decision 4 (research-only). The video and
+# its registry row stay local; everything written goes under the workspace's outputs/.
 engine_run:
   video: streams/npl_vic__HbeU2pQQuas/npl_vic__HbeU2pQQuas__03469.mp4
   fps: 25
@@ -32,3 +32,15 @@ engine_run:
         imgsz: 1280
         augment: false
         agnostic_nms: true
+    detect:
+      # Step 1.3: S2, the candidate with the best prior evidence (held-out GSR player
+      # recall 0.962), until step 1.8 picks the arm from bench_detection. Every box from
+      # the floor up; the operating threshold is applied downstream.
+      arm:
+        backend: rfdetr
+        weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+        sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+        class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+        score_floor: 0.01
+        resolution: 1120
+        agnostic_nms_iou: 0.7

@@ -66,6 +66,8 @@ ENGINE_CORE = (
     "bfcv.engine.__main__",
     "bfcv.engine.ingest",
     "bfcv.engine.shots",
+    "bfcv.engine.detect",
+    "bfcv.engine.bench_detection",
 )
 
 # The product: entry point, runs and the module families CLAUDE.md names. Their own

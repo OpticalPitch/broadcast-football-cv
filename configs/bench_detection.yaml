@@ -1,0 +1,61 @@
+# Step 1.3 (docs/plans/ACTIVE.md, section 5): the detection arms on SoccerNet GSR valid,
+# by the detection stage's own code. Protocol in bfcv.engine.bench_detection: GSR `other`
+# boxes are ignore regions; people at IoU 0.5, the ball within one diameter (round R2's
+# rules); operating thresholds leave one game out (valid has three games); AP pooled.
+#
+#   uv run python -m bfcv.engine bench bench_detection --arm S0   # one arm per process
+#   ...                                                           # S1, S2, T2
+#   uv run python -m bfcv.engine bench bench_detection            # scores once all exist
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_valid). Leakage: Soccana
+# (S0) trained on SoccerNet, and S2's train labels are Soccana's, so GSR favours both.
+# The test split is not read here; it is scored once, at step 1.8.
+engine_bench_detection:
+  dataset: gamestate-2024/valid  # under SOCCERNET_LOCAL_DIR
+  frame_step: 25  # one frame per second of each 30 s clip: about 1,740 frames
+  registry_dir: data/registry
+  out_dir: outputs/bench_detection
+  results_dir: outputs/eval
+  device: mps
+  match_iou: 0.5
+  ignore_min_share: 0.5
+  ball:
+    radius_diameters: 1.0
+    size_bins_px: [8, 12, 20]  # longer side of the GSR box: <8, 8-11, 12-19, >=20
+  person_height_bins_px: [50, 100]  # GSR box height: <50, 50-99, >=100 (median 94 px)
+  grid: {lo: 0.05, hi: 0.95, step: 0.01}
+  arms:
+    S0:  # Soccana (Ultralytics, AGPL; research-only), two passes as the thesis chain
+      backend: ultralytics
+      weights: ~/.cache/huggingface/hub/models--Adit-jain--soccana/snapshots/305936007fe7d19ea528d73d08ccd7e70d088adf/Model/weights/best.pt
+      sha256: dd5f0bec29931dfe22f6dc691dde75d5cf3d3b48ec4cfe5ac2d115538cfd1123
+      class_names: {0: player, 1: ball, 2: referee}  # no goalkeeper class
+      score_floor: 0.01
+      imgsz: 1280
+      passes:
+        - {classes: [0, 2], augment: true, agnostic_nms: true}  # people
+        - {classes: [1], augment: false, agnostic_nms: false}  # ball
+    S1:  # RF-DETR Medium, COCO weights, at S2's input size (as round R2)
+      backend: rfdetr
+      weights: $RFDETR_WEIGHTS_DIR/rf-detr-medium.pth
+      sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
+      class_names: {1: player, 37: ball}  # COCO person, sports ball
+      score_floor: 0.01
+      resolution: 1120
+      agnostic_nms_iou: null
+    S2:  # RF-DETR Medium fine-tuned by a6_train_rfdetr_medium_1120 (research-only)
+      backend: rfdetr
+      weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+      sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+      score_floor: 0.01
+      resolution: 1120
+      agnostic_nms_iou: 0.7  # as l1_rfdetr_medium_a6
+    T2:  # RF-DETR Medium fine-tuned on SoccerTrack v2 panorama tiles (cross-domain)
+      backend: rfdetr
+      weights: $RFDETR_WEIGHTS_DIR/st2_train_rfdetr_medium.pth
+      sha256: 9f6bd180d2effe5f1ffaf7f7079f0b48696b4dfd16fa177e3d3fd607b2a44154
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+      score_floor: 0.01
+      resolution: 1120
+      agnostic_nms_iou: 0.7

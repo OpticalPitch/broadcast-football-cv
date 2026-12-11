@@ -79,9 +79,13 @@ engine_bench_tracking:
     grid:
       max_gap_s: [2.0, 5.0, 10.0]  # GSR re-entry gaps: median 4.1 s, p90 11.3 s
       radius_m: [1.5, 3.0]
+  # Step 1.5 (section 5.3): K0c reads the motion the ball benchmark chose, from its cache.
+  camera_motion: {config: bench_ball, arm: C1}
   arms:
     K0: {tracker: bytetrack, linking: none}
     K0b: {tracker: ocsort, linking: none}
     K1: {tracker: bytetrack, linking: image}  # image fallback (px_norm), flagged
     K2: {tracker: bytetrack, linking: pitch}  # oracle: GSR pitch positions
     K3: {tracker: bytetrack, linking: pitch_teams}  # oracle: GSR positions and teams
+    # Step 1.5: K0 on boxes with the camera's motion removed (the same tracker and grid).
+    K0c: {tracker: bytetrack, linking: none, motion: stabilised}

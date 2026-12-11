@@ -1,0 +1,102 @@
+# Step 1.5 (docs/plans/ACTIVE.md, section 5.3): camera motion and ball arms on SoccerNet GSR
+# valid, by the motion and ball stages' own code, on every frame of the 58 clips (43,500
+# frames). Protocol and metric definitions in bfcv.engine.bench_ball. Arms, grids and the
+# selection rule were fixed here before any motion or ball result was seen (2026-12-11).
+#
+#   uv run python -m bfcv.engine bench bench_ball
+#
+# No detector runs: the S2 and S0 boxes are the tracking benchmark's cache (step 1.4, the
+# same detector parameters, so the same cache keys). GSR is research-only under the NDA
+# (registry row soccernet_gsr_valid). Leakage: S0 trained on SoccerNet and S2's labels are
+# S0's; Project 2 chose the chain's design after seeing 33 GSR set-piece windows, 10 of
+# them valid clips. The test split is not read here; it is scored once, at step 1.8.
+engine_bench_ball:
+  dataset: gamestate-2024/valid  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  detections_dir: outputs/bench_tracking/detections
+  out_dir: outputs/bench_ball
+  results_dir: outputs/eval
+  device: mps
+  fps: 25.0  # GSR's frame rate
+  workers: 12  # processes that estimate motion and run the chain, one clip each
+  detectors:  # the step 1.3 and 1.4 arms, unchanged (configs/bench_tracking.yaml)
+    S2:  # research-only weights
+      backend: rfdetr
+      weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+      sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+      score_floor: 0.01
+      resolution: 1120
+      agnostic_nms_iou: 0.7
+    S0:  # Soccana (Ultralytics, AGPL; research-only)
+      backend: ultralytics
+      weights: ~/.cache/huggingface/hub/models--Adit-jain--soccana/snapshots/305936007fe7d19ea528d73d08ccd7e70d088adf/Model/weights/best.pt
+      sha256: dd5f0bec29931dfe22f6dc691dde75d5cf3d3b48ec4cfe5ac2d115538cfd1123
+      class_names: {0: player, 1: ball, 2: referee}
+      score_floor: 0.01
+      imgsz: 1280
+      passes:
+        - {classes: [0, 2], augment: true, agnostic_nms: true}
+        - {classes: [1], augment: false, agnostic_nms: false}
+  motion:
+    mask_input: S2  # masks take S2's people and ball boxes
+    arms:
+      C0:  # Project 2's settings (configs/touch_camera_motion.yaml), no mask
+        scale: 0.5
+        max_corners: 800
+        quality: 0.01
+        min_distance_px: 8
+        window_px: 21
+        levels: 3
+        ransac_px: 2.0
+        min_inliers: 20
+        mask: null
+      C1:  # C0 with people and ball boxes masked
+        scale: 0.5
+        max_corners: 800
+        quality: 0.01
+        min_distance_px: 8
+        window_px: 21
+        levels: 3
+        ransac_px: 2.0
+        min_inliers: 20
+        # Boxes from 0.3 (about S2's person F1-best threshold at step 1.3), grown by a
+        # tenth of their height: a player's corners and the grass right at his feet.
+        mask: {score_floor: 0.3, margin: 0.1}
+  ball:
+    # Project 2's chain (configs/touch_rfdetr_ball_track.yaml, set from physics for a
+    # 16 px ball at 25 fps), in ball diameters and seconds: 4 px is 0.25 diameters,
+    # 3.0e+4 px/s^3 is 1875 diameters/s^3, 800 px/s is 50, 5000 px/s^2 is 312.5,
+    # 6.4 diameters per frame is 160 per second, 5 frames 0.2 s.
+    base:
+      meas_std_diam: 0.25
+      jerk_std_diamps3: 1875.0
+      acc_tau_s: 0.1
+      init_vel_std_diamps: 50.0
+      init_acc_std_diamps2: 312.5
+      gate_chi2: 9.21
+      max_gap_s: 0.2
+      min_tracklet_len: 2
+      max_speed_diamps: 160.0
+      switch_penalty: 0.25
+      break_penalty: 2.0
+      static_extent_diam: 3.0
+      static_weight: 0.2
+    # The first point is Project 2's: floor 0.05, start 0.25, bridges up to 10 frames.
+    grid:
+      min_score: [0.05, 0.01]  # S2 has some box on the ball in 81.5% of frames from 0.01
+      start_score: [0.25, 0.1]
+      max_bridge_s: [0.4, 0.8]
+    arms:
+      B1: none  # Project 2's step A
+      B2: static  # Project 2's round 3: the static test with the camera's motion removed
+      B3: full  # the chain itself with the camera's motion removed
+  # B0, the top box per frame: thresholds tried (LOGO best F1).
+  top_box_thresholds: [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7]
+  max_off: 0.20  # section 8's bound on positions off the ball
+  size_bins_px: [8, 12, 20]  # the ball's diameter
+  camera_speed_bins_px: [2, 10]  # image centre shift per frame: still, slow, fast
+  lost_run_s: 0.5  # section 6's max_gap: possession turns unknown after this
+  oracle_min_people: 8
+  carry_frames: [1, 25, 125]  # 1 frame, 1 s (step 1.7's key frame interval), 5 s
+  carry_stride: 5

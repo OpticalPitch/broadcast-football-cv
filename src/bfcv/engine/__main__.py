@@ -5,7 +5,8 @@ A config is ``<config dir>/<name>.yaml`` or a path to a YAML file, with exactly 
 top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``),
 ``engine_bench_detection`` (``bfcv.engine.bench_detection.BenchConfig``) or
 ``engine_bench_tracking`` (``bfcv.engine.bench_tracking.BenchConfig``; ``--arm`` names
-the detectors whose boxes to predict, the expensive part). A video is
+the detectors whose boxes to predict, the expensive part) or ``engine_bench_ball``
+(``bfcv.engine.bench_ball.BenchConfig``; reads the tracking benchmark's cached boxes). A video is
 resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -23,7 +24,7 @@ import pandas as pd
 import yaml
 from dotenv import load_dotenv
 
-from bfcv.engine import bench_detection, bench_tracking
+from bfcv.engine import bench_ball, bench_detection, bench_tracking
 from bfcv.engine.run import (
     EngineConfig,
     EngineError,
@@ -74,7 +75,8 @@ def _load(config: str, workspace: Path, kind: str | Sequence[str]) -> tuple[str,
 
 def bench_kind(config: str, workspace: Path) -> str:
     """The top-level key of a benchmark config."""
-    _, raw = _load(config, workspace, (bench_detection.KIND, bench_tracking.KIND))
+    kinds = (bench_detection.KIND, bench_tracking.KIND, bench_ball.KIND)
+    _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
 
 
@@ -108,6 +110,16 @@ def load_tracking_bench_config(config: str, workspace: Path) -> bench_tracking.B
     return bench_tracking.BenchConfig.from_dict(name, raw[bench_tracking.KIND])
 
 
+def load_ball_bench_config(config: str, workspace: Path) -> bench_ball.BenchConfig:
+    """The ``engine_bench_ball`` config named by ``config``.
+
+    Raises:
+        EngineError: if the file is missing or not such a config.
+    """
+    name, raw = _load(config, workspace, bench_ball.KIND)
+    return bench_ball.BenchConfig.from_dict(name, raw[bench_ball.KIND])
+
+
 def gsr_dir(env_file: Path) -> Path:
     """The directory ``SOCCERNET_LOCAL_DIR`` names (``.env`` loaded first).
 
@@ -135,9 +147,23 @@ def _bench_tracking(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_ball(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_ball runs no detector: --arm does not apply")
+    cfg = load_ball_bench_config(args.config, workspace)
+    result = bench_ball.run_bench(cfg, workspace, gsr_dir(workspace / ".env"), code_revision())
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(bench_ball.summary_table(result.rows).round(3))
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
-    if bench_kind(args.config, workspace) == bench_tracking.KIND:
+    kind = bench_kind(args.config, workspace)
+    if kind == bench_tracking.KIND:
         return _bench_tracking(args, workspace)
+    if kind == bench_ball.KIND:
+        return _bench_ball(args, workspace)
     cfg = load_bench_config(args.config, workspace)
     result = bench_detection.run_bench(
         cfg, workspace, gsr_dir(workspace / ".env"), code_revision(), args.arm

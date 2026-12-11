@@ -45,6 +45,9 @@ def test_the_committed_config_parses_with_its_grids_first_point_the_start() -> N
     assert (first.buffer_s, first.track_activation_threshold) == (1.0, 0.25)
     assert len(c.link_points) == 6 and c.link_points[0].max_gap_s == 2.0
     assert {a.name for a in c.arms.values() if a.oracle} == {"K2", "K3"}
+    assert [a.name for a in c.arms.values() if a.stabilised] == ["K0c"]
+    assert c.arms["K0c"].variant == "bytetrack+stabilised"
+    assert c.camera_motion == {"config": "bench_ball", "arm": "C1"}
 
 
 @pytest.mark.parametrize(
@@ -56,6 +59,18 @@ def test_the_committed_config_parses_with_its_grids_first_point_the_start() -> N
         ({"detectors": {"GSR": {}}}, "GSR's own boxes"),
         ({"detectors": {}, "gsr_boxes": False}, "no input"),
         ({"linking": {"base": {"max_gap_s": 2.0}, "grid": {"max_gap_s": [1.0]}}}, "both base"),
+        (
+            {"arms": {"K": {"tracker": "bytetrack", "linking": "image", "motion": "stabilised"}}},
+            "no linking",
+        ),
+        ({"arms": {"K": {"tracker": "bytetrack", "linking": "none", "motion": "x"}}}, "motion"),
+        (
+            {
+                "camera_motion": None,
+                "arms": {"K": {"tracker": "bytetrack", "linking": "none", "motion": "stabilised"}},
+            },
+            "camera_motion",
+        ),
     ],
 )
 def test_bad_configs_are_refused(change: dict[str, Any], message: str) -> None:
@@ -309,8 +324,35 @@ def gsr(tmp_path: Path) -> dict[str, Any]:
     return {"workspace": workspace, "gsr": gsr_dir}
 
 
+def image_arms() -> dict[str, Any]:
+    return {k: v for k, v in raw_config()["arms"].items() if "motion" not in v}
+
+
+def test_stabilised_boxes_undo_the_pan() -> None:
+    motion_rows = pd.DataFrame(
+        {
+            "clip": ["a"] * 3,
+            "frame": [1, 2, 3],
+            **{
+                f"m{r}{c}": [np.nan, float(r == c), float(r == c)]
+                for r in range(3)
+                for c in range(3)
+            },
+            "valid": [False, True, True],
+        }
+    )
+    motion_rows.loc[1:, "m02"] = -5.0  # the camera pans 5 px right each frame
+    boxes = pd.DataFrame(
+        {"clip": ["a", "a"], "frame": [1, 3], "x1_px": [100.0, 90.0], "y1_px": [0.0, 0.0]}
+    ).assign(x2_px=lambda d: d["x1_px"] + 10, y2_px=20.0)
+    out = bench.stabilised_boxes(boxes, motion_rows)
+    assert out["x1_px"].tolist() == [100.0, 100.0] and out["x2_px"].tolist() == [110.0, 110.0]
+    with pytest.raises(EngineError, match="without camera motion"):
+        bench.stabilised_boxes(boxes.assign(frame=[1, 4]), motion_rows)
+
+
 def test_the_bench_tracks_gsr_boxes_and_scores_every_arm(gsr: dict[str, Any]) -> None:
-    c = cfg(detectors={}, workers=1)
+    c = cfg(detectors={}, workers=1, arms=image_arms())
     result = bench.run_bench(c, gsr["workspace"], gsr["gsr"], REVISION, log=lambda _: None)
     assert result.results is not None and result.missing == ()
     table = pd.read_parquet(result.results)
@@ -342,6 +384,6 @@ def test_the_bench_tracks_gsr_boxes_and_scores_every_arm(gsr: dict[str, Any]) ->
 
 
 def test_the_gate_refuses_a_detector_without_a_weights_row(gsr: dict[str, Any]) -> None:
-    c = cfg(detectors={"S0": raw_config()["detectors"]["S0"]}, workers=1)
+    c = cfg(detectors={"S0": raw_config()["detectors"]["S0"]}, workers=1, arms=image_arms())
     with pytest.raises(registry.RegistryError, match="no row in the weights registry"):
         bench.run_bench(c, gsr["workspace"], gsr["gsr"], REVISION, [], log=lambda _: None)

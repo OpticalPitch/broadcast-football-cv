@@ -400,6 +400,157 @@ there. Nothing is selected on the test split; it was not read.
 4. No new detector configuration now. Steps 1.5 and 1.8 consider separate detectors for
    players and ball (S0 for players, S2 for the ball), judged end to end.
 
+### 5.3 Step 1.5 proposal: camera motion and ball (for owner review, 2026-12-11)
+
+Status: proposed, no code yet. Points marked **Decision** change this plan and need the
+owner's answer.
+
+**What GSR valid asks of a ball stage.** Measured on the labels, the S2 and S0 boxes
+cached at step 1.4 (every frame, from score 0.01) and the images, 2026-12-11:
+
+- 40,439 of 43,500 frames (93.0%) have a labelled ball (games 2, 3, 5: 90.2%, 94.8%,
+  93.5%); 461 frames label two balls. Diameter (longer side) p10, p50, p90: 9, 14 and
+  21 px; 4.1% are under 8 px. 123 gaps without a ball label, median 0.2 s, p90 2.5 s;
+  the 34 gaps over 0.5 s hold 2,745 frames.
+- The ball's speed in the image, camera motion included: p50, p95, p99 of 4.0, 28.3 and
+  51.1 px per frame (0.30, 1.63 and 2.62 diameters per frame).
+- The camera: frame-to-frame motion from the images (`touch.camera_motion`, the touch
+  settings) on 3 clips of 250 frames took 8 ms per frame with the JPEG decode, never
+  failed, median 760 to 790 inliers. The image centre moves up to 33.5 px per frame (p95
+  1.7 to 28.6 px by clip), as fast as the ball's own p95. Without compensation a pan
+  looks like ball motion and moves every static object.
+- S2's ball boxes: the top box at score 0.25 is on the ball in 59.7% of labelled frames
+  and elsewhere in 7.6%. Some box from the 0.01 floor is on the ball in 81.5%, at 18.4
+  boxes per frame (1.1 from 0.1). S0: 48.8%, 7.3% and 62.3%.
+- Ceiling of a chain on these boxes (oracle: a box on the ball picked whenever there is
+  one, then straight bridges of up to 10 frames): S2 0.890, S0 0.697, S2 and S0 pooled
+  0.892. Bridged frames are on the ball in 77% of cases. The ball's open-play problem
+  is choosing among boxes, not finding more: S2 has headroom of 29 points over its top
+  box, and S0 adds nothing to S2.
+
+**Design.**
+
+1. Stage `motion` (`engine/motion.py`), after `ingest`, `shots` and `detect`: the
+   frame-to-frame homography of every processed frame from the previous one,
+   `touch.camera_motion.LkCameraMotion` reused. Frames stream from the video. The first
+   frame of every shot is invalid, so nothing is carried across a cut. **Masked**:
+   corners are taken only outside the people and ball boxes of `detections` (above the
+   operating threshold, boxes grown by a margin), so players running with the camera
+   cannot pull the fit. Reused later by calibration propagation (step 1.7,
+   `carry_homography`) and possibly by tracking (question 2).
+2. Stage `ball` (`engine/ball.py`), after `motion`: one chain per shot from
+   `detections` of class ball, `touch.ball_track.ChainBallTracker` reused (Kalman
+   tracklets, a dynamic program over them, RTS smoothing, straight bridges). A fresh
+   chain per shot; no bridge across a cut. Every row keeps the `det_id` of the box it
+   observed.
+3. **Decision (contract).** The `ball` table carries pitch metres, a ground assumption,
+   a speed in m/s and projection reliability, which exist only after calibration (step
+   1.7), and the runner refuses a table written by two stages. Proposed, as at step 1.4:
+   `ball` stage writes a new table `ball_image` (frame columns, `x_px`, `y_px`,
+   `diameter_px`, image velocity, `ball_state` observed, bridged or missing, `det_id`
+   set exactly on observed rows, `score_raw`); the assembly stage (step 1.7) writes
+   `ball` from it and the calibration, with no model. And a new table `camera_motion`
+   (frame columns, `h00` to `h22` from the previous processed frame, `valid`,
+   `n_inliers`). Rules: image position null exactly when the ball is missing; a shot's
+   first frame has invalid motion. Contract v1 amended without a version bump: no
+   `ball` table has been written.
+4. **Decision (units).** CLAUDE.md asks for thresholds in pitch metres and seconds. The
+   ball stage runs before calibration and has to follow a ball in flight, where a
+   ground-plane projection is wrong. Proposed: times in seconds (the Project 2 frame
+   counts converted at the run's frame rate), distances in ball diameters (0.22 m, the
+   one physical scale in the image, as Project 2 did), metres from the assembly stage
+   on. The same exception as section 6's image fallback.
+5. Benchmark: `engine/bench_ball.py`, `configs/bench_ball.yaml`; the stages' own
+   functions on every GSR valid frame, on the cached detections. Ball scored by
+   `touch.ball_track_eval.count_clip` (a whole clip is its window; no touches). Camera
+   motion scored against per-frame homographies fitted to GSR's pitch positions of the
+   people (the oracle of K2), frames with at least 8 people; the fit's own residual is
+   reported as the noise floor.
+
+**Arms.** All on the cached detections; no detector runs (B4 aside).
+
+| Arm | What | Role |
+|---|---|---|
+| C0 | frame-to-frame motion, the touch settings, no mask | candidate |
+| C1 | C0 with people and ball boxes masked | candidate |
+| B0 | top ball box per frame from a threshold (LOGO best F1), no tracking | baseline: what possession gets without a ball stage |
+| B1 | chain, static test in image pixels (Project 2's step A) | candidate |
+| B2 | chain, static test on stabilised positions (Project 2's round 3) | candidate |
+| B3 | B2 with tracklets, chain and smoothing run on stabilised positions (the pixels of the shot's first frame; diameters scaled by the local zoom), mapped back to each frame | candidate: compensation in the motion model, not only in the static test |
+| B4 | the best of B1 to B3 plus S2 run again on a crop around the predicted ball on frames without an observed box | conditional (below) |
+
+Ball inputs: S2 and S0 ball boxes, both cached. B2 and B3 use the better of C0 and C1.
+B4 runs only if the best of B1 to B3 stays under section 8's hit target (0.65) on valid,
+pooled under LOGO: about 1 h of S2 on MPS for roughly a quarter of the frames. Not
+done otherwise, because the ceiling above says the boxes are mostly there.
+
+**Metrics.** Pooled and per game.
+
+- Ball: hit (position within one diameter of a labelled ball, of labelled frames), off
+  the ball (a position elsewhere), no position; each split into observed and bridged;
+  median error in pixels; hit by ball size (under 8, 8 to 12, 12 to 20, over 20 px)
+  and by camera speed (GSR's oracle motion, terciles), the line compensation should
+  move; frames in runs without a position longer than 0.5 s (section 6's `max_gap`,
+  where possession turns unknown); steps faster than the top ball speed; positions on
+  frames GSR did not label (a diagnostic: GSR may leave a visible ball unlabelled);
+  seconds per frame.
+- Motion: a GSR frame's oracle homography carried forward by the estimated motion over
+  1 frame, 1 s and 5 s, scored on the people's GSR pitch positions there: median and
+  p90 error in metres, next to no motion (identity) and the oracle's residual. The 1 s
+  line is what step 1.7 needs between key frames. Valid share, seconds per frame.
+
+**Protocol.** The chain's parameters are Project 2's, set from physics, converted to
+seconds. A small grid fixed in the config before any result, LOGO over the 3 games:
+score floor 0.05 and 0.01, start score 0.25 and 0.1, bridge up to 0.4 s and 0.8 s.
+Selection: the highest hit with off the ball at most 0.20 (section 8's bound) on the
+other two games; if no point meets it, the lowest off-ball share. Motion has no grid:
+C0 and C1 at the touch settings. Section 5's rule decides between arms; the simpler arm
+when gains are small or inconsistent. The test split is not read.
+
+Leakage: Project 2 chose the chain's design (step A, the stabilised static test, the
+bridge bound) after seeing its numbers on 33 GSR set-piece windows, 10 of them valid
+clips and 11 test clips. GSR test is therefore not clean for the ball: step 1.8 reports
+it with and without those 11 clips. S0 and S2 are favoured on GSR as before.
+
+**Real footage.**
+
+- NPL Victoria `03469` (one shot, S2 detections cached): motion valid share; ball
+  observed, bridged and missing shares; contact sheets with the ball at 1 s steps and
+  a frame strip over the fast pan (frames 395 to 430), checked by eye.
+- Venezuela `01542` (three shots): motion invalid exactly at the two cuts; no ball run
+  spans a cut; the same sheets.
+
+**Cost.** Motion about 8 ms per frame: about 6 min per arm on GSR valid, under 1 min a
+window. The chain takes minutes on cached boxes. No detector run unless B4. Effort M.
+
+**Tests.** Motion recovers a known homography on a synthetic pan and zoom; masked
+corners never fall inside a box; a shot's first frame is invalid; a chain resets at a
+cut; the same track at 25 and 50 fps once frame counts are seconds; `ball_image` and
+`camera_motion` schema rules; stabilised and back-mapped positions round-trip; oracle
+homography fit on fixtures; unknown config keys fail; the Project 2 tests, set-piece
+goldens and the firewall stay green (`touch.ball_track` and `touch.camera_motion` are
+reused without change in behaviour).
+
+**Not in step 1.5.** Ball height or flight detection (the assembly stage's
+`projection_reliable`), pitch metres for the ball, a mask for broadcast overlays (the
+RANSAC fit keeps the majority motion; revisit if C1 fails on frames with little
+texture), tiles over the whole frame (Project 2: 1.4 s per frame), a trained ball
+model, a ball across cuts, player-to-ball rules (Phase 2).
+
+**Questions for the owner.**
+
+1. The contract change in design point 3 and the units in design point 4.
+2. Arm K0c: the step 1.4 ByteTrack on people boxes mapped into the shot's stabilised
+   pixels by the chosen motion, scored on GSR valid with section 5.2's metrics. It is
+   K0 with camera-compensated input, not another tracker, and targets the pan that
+   broke the ids on NPL `03469`. Costs minutes. Recommended: yes, measured here,
+   decided at step 1.8 with K0 and K0b.
+3. Separate detectors (decision 4 of section 5.2). The evidence now runs against S0 for
+   people with S2 for the ball: S2 is better on people (step 1.3; half S0's in-view
+   switches at step 1.4) and on the ball (ceiling 0.89 against 0.70), and the split
+   costs S2's full pass plus S0's, so it is slower than S2 alone. Recommended: drop the
+   split from step 1.8; step 1.8 still weighs S2 against S0 for runtime.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -458,7 +609,7 @@ component is scored on GSR.
 | 1.2 | Ingest and shots stages | `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Done 2026-12-11: 27 new tests (engine 109); NPL Victoria window `03469` (real footage): 3,600 decoded frames (header 3,804), 1,500 processed, one main-camera shot, confirmed on a contact sheet, highest cut score 0.145 against the 0.3 threshold; cold 13 s, warm 0.3 s, 845 MiB peak. Cut precision and recall not measured: this window has no cut. Deviations accepted by the owner 2026-12-11: contract v1 amended without a version bump (new `frames`; `shots` signals replace `score_raw`); `source.json` frame count and duration renamed `container_*`. Registry rows gain `root` (`VIDEO_LOCAL_DIR` or `SOCCERNET_LOCAL_DIR`) so SoccerNet GSR can be registered; only `VIDEO_LOCAL_DIR` rows cover engine videos |
 | 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Done 2026-12-11: `engine/detect.py` (one arm per run, every box from a score floor up, weights gated by the registry) and `engine/bench_detection.py` (same detector code on GSR); 35 new tests (engine 164). GSR valid in section 5.1: S2 best (person AP50 0.921, player recall 0.922, ball recall 0.591), 0.27 s per frame on RF-DETR, 0.06 on Soccana. NPL Victoria window `03469` with S2 (real footage): 1,500 frames in 403 s (0.27 s per frame), median 8 players per frame at score 0.5, contact sheet checked (a spectator behind the boards taken as a player, the keeper as a player). Deviations: T2 benchmarked too; ball on tiles moved to step 1.5 (it needs a ball position); thresholds leave one game out (valid has three games); registry rows take their root (`footage_for` for GSR) |
 | 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Done 2026-12-11: `engine/track.py` writes `tracklets` (a fresh tracker per shot, ids unique within a run, elapsed time fed on every frame, backfill of births), `tracks` gains `tracklet_id` and `det_id`; `engine/bench_tracking.py` on GSR valid with arms K0, K0b, K1 and oracles K2, K3 on S2, S0 and GSR boxes (section 5.2). Provisional: K0 ByteTrack at its starting values, no linking in the stage; S2 IDF1 0.671, 5.96 in-view switches and 2.85 cross-team transfers per person-minute, coverage 0.946. Real footage: NPL Victoria `03469` (ids hold, a fast pan breaks them) and Venezuela `01542` (three shots, ids reset at both cuts). Deviations in section 5.2 |
-| 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Planned (M). Consider a separate ball detector (S2's ball recall) next to the people detector (owner, 2026-12-11), judged end to end |
+| 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Proposed 2026-12-11 (section 5.3), awaiting owner review (M). Consider a separate ball detector (S2's ball recall) next to the people detector (owner, 2026-12-11), judged end to end |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Planned (M) |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration | Planned (M) |
 | 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: separate player and ball detectors (S0 for people, S2 for the ball) against S2 alone, end to end; K0 against K0b on possession's lines (section 5.2) |

@@ -77,6 +77,10 @@ source-exclude = [
     "src/bfcv/eval/substitution.py",
     # the Streamlit demo runs from a file path (`streamlit run src/bfcv/demo/app.py`)
     "src/bfcv/demo",
+    # the research engine (docs/decisions.md, D2): runs from the source tree until
+    # packaging is reconsidered; the wheel stays the set-piece application
+    "src/bfcv/engine",
+    "src/bfcv/registry.py",
 ]
 
 [tool.uv]

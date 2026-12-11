@@ -159,9 +159,9 @@ Effort: S under a day, M one to three days, L about a week.
 | Step | Change | Status |
 |---|---|---|
 | 0.1 | Repoint `data/reference/` to `data/references/` (2 tests, manifest, 19 configs) | Done 2026-12-11: 55 fast golden tests pass, hashes unchanged |
-| 0.2 | Governance: CLAUDE.md, README, this roadmap, licensing operating model, pyproject description, `docs/decisions.md` | In progress |
-| 0.3 | Firewall by dependency: core engine modules import no optional package; restricted packages only in listed adapters; wheel exclude glob for the engine | Planned (S) |
-| 0.4 | `registry.py`: footage and weights registry with a permission gate | Planned (S) |
+| 0.2 | Governance: CLAUDE.md, README, this roadmap, licensing operating model, pyproject description, `docs/decisions.md` | Done 2026-12-11 |
+| 0.3 | Firewall by dependency: core engine modules import no optional package; restricted packages only in listed adapters; wheel exclude glob for the engine | Done 2026-12-11: `tests/import_graph.py` lists the adapters and `ENGINE_CORE`; wheel excludes `src/bfcv/engine` and `registry.py` |
+| 0.4 | `registry.py`: footage and weights registry with a permission gate | Done 2026-12-11: 18 unit tests. Deviation: the training-data check in `training.py` is deferred to the first training proposal (no training in Phases 1 and 2) |
 
 ### Phase 1: unified broadcast clip processing
 

@@ -75,6 +75,8 @@ def tracks() -> pd.DataFrame:
             **frame_cols(2),
             "track_id": [3, 3],
             "match_track_id": pd.array([None, 7], dtype="Int64"),
+            "tracklet_id": pd.array([3, None], dtype="Int64"),
+            "det_id": pd.array([0, None], dtype="Int64"),
             "role": ["player", "player"],
             "x1_px": [10.0, 11.0],
             "y1_px": [20.0, 20.0],
@@ -84,10 +86,29 @@ def tracks() -> pd.DataFrame:
             "foot_y_px": [80.0, 80.0],
             "pitch_x_m": [None, 40.0],
             "pitch_y_m": [None, 30.0],
-            "pos_source": ["observed", "observed"],
+            "pos_source": ["observed", "interpolated"],
             "team": ["A", "unknown"],
             "team_conf_raw": [0.7, None],
             "calib_valid": [False, True],
+        }
+    )
+
+
+def tracklets() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            **frame_cols(2),
+            "track_id": [3, 3],
+            "det_id": [0, 1],
+            "role": ["player", "player"],
+            "x1_px": [10.0, 11.0],
+            "y1_px": [20.0, 20.0],
+            "x2_px": [30.0, 31.0],
+            "y2_px": [80.0, 80.0],
+            "foot_x_px": [20.0, 21.0],
+            "foot_y_px": [80.0, 80.0],
+            "score_raw": [0.4, 0.9],
+            "backfilled": [True, False],
         }
     )
 
@@ -144,6 +165,7 @@ BUILDERS = {
     "frames": frames,
     "shots": shots,
     "detections": detections,
+    "tracklets": tracklets,
     "tracks": tracks,
     "ball": ball,
     "calibration": calibration,
@@ -326,3 +348,30 @@ def test_plain_parquet_without_metadata_is_refused(tmp_path: Path) -> None:
 def test_missing_file_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         schema.read_table("ball", tmp_path)
+
+
+def test_tracklet_id_never_spans_two_shots() -> None:
+    df = tracklets().assign(shot_id=[0, 1])
+    with pytest.raises(SchemaError, match="two shots"):
+        schema.validate("tracklets", df)
+
+
+def test_detection_in_one_tracklet_only() -> None:
+    df = tracklets().assign(frame=[1, 1], track_id=[3, 4], det_id=[0, 0])
+    with pytest.raises(SchemaError, match="two tracklets"):
+        schema.validate("tracklets", df)
+
+
+def test_tracklet_has_one_role() -> None:
+    df = tracklets().assign(role=["player", "referee"])
+    with pytest.raises(SchemaError, match="two roles"):
+        schema.validate("tracklets", df)
+
+
+def test_observed_track_row_keeps_its_tracklet() -> None:
+    df = tracks().assign(pos_source=["observed", "observed"])
+    with pytest.raises(SchemaError, match="tracklet_id"):
+        schema.validate("tracks", df)
+    df = tracks().assign(det_id=pd.array([None, None], dtype="Int64"))
+    with pytest.raises(SchemaError, match="null together"):
+        schema.validate("tracks", df)

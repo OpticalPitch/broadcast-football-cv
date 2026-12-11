@@ -504,21 +504,28 @@ def cache_paths(out_dir: Path, name: str, key: str) -> tuple[Path, Path]:
     return out_dir / f"{stem}.parquet", out_dir / f"{stem}.json"
 
 
-def run_arm(
-    cfg: BenchConfig,
+def cached_predictions(
     name: str,
+    params: Mapping[str, Any],
+    device: str,
     truth: Truth,
     out_dir: Path,
     log: Callable[[str], None] = print,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """One arm's predictions and card, from the cache when its key matches."""
-    params = cfg.arm_params[name]
-    pred_path, card_path = cache_paths(out_dir, name, arm_key(params, frames_sha256(truth)))
+    """One detector's predictions on ``truth``'s frames and its card, from the cache in
+    ``out_dir`` when the key (``arm_key``) matches; else run and cached there.
+
+    Args:
+        name: the arm's name, for the file names and the log.
+        params: the arm's parameters as written (``detect.Arm.from_dict``).
+        device: the torch device.
+    """
+    key = arm_key(params, frames_sha256(truth))
+    pred_path, card_path = cache_paths(out_dir, name, key)
     if pred_path.is_file() and card_path.is_file():
         return pd.read_parquet(pred_path), json.loads(card_path.read_text())
-    key = arm_key(params, frames_sha256(truth))
-    arm = cfg.arms[name]
-    detector = detect.build_detector(arm, cfg.device)
+    arm = detect.Arm.from_dict(params)
+    detector = detect.build_detector(arm, device)
     total = len(truth.frames)
 
     def progress(n: int) -> None:
@@ -533,12 +540,23 @@ def run_arm(
         "n_frames": total,
         "seconds": round(seconds, 3),
         "peak_rss_mib": round(peak_rss_mib(), 1),
-        "device": detect.torch_device(cfg.device),
+        "device": detect.torch_device(device),
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     pred.to_parquet(pred_path, index=False)
     card_path.write_text(json.dumps(card, indent=2) + "\n")
     return pred, card
+
+
+def run_arm(
+    cfg: BenchConfig,
+    name: str,
+    truth: Truth,
+    out_dir: Path,
+    log: Callable[[str], None] = print,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """One arm's predictions and card, from the cache when its key matches."""
+    return cached_predictions(name, cfg.arm_params[name], cfg.device, truth, out_dir, log)
 
 
 @dataclass(frozen=True)

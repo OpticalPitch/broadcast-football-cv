@@ -93,7 +93,8 @@ CSV and JSON for analyst exports.
 | `frames.parquet` | the time base, written by ingest: processed `frame`, decoded `source_frame`, presentation time `t_s`; the one table without `shot_id` |
 | `shots.parquet` | shot range in processed and decoded frames, shot type, live candidate, the main-camera signals (green share, box height share, boxes per frame) |
 | `detections.parquet` | class, box in pixels, raw score, detector hash |
-| `tracks.parquet` | shot-local `track_id`, nullable `match_track_id` (never a player identity), box, foot point, nullable pitch metres, observed or interpolated, team, raw team score, calibration valid |
+| `tracklets.parquet` | written by tracking (step 1.4): `track_id` unique within the run and inside one shot, `det_id` of the detection, role (one per tracklet), box, foot point, raw score, `backfilled` |
+| `tracks.parquet` | written by the assembly stage (step 1.7, no model): `track_id`, nullable `match_track_id` (never a player identity), nullable `tracklet_id` and `det_id` (set exactly on observed rows), box, foot point, nullable pitch metres, observed or interpolated, team, raw team score, calibration valid |
 | `ball.parquet` | pixels, observed, bridged or missing, nullable pitch metres on the ground-plane assumption, speed, projection reliable |
 | `calibration.parquet` | image-to-pitch homography, key frame or propagated, valid, reason, loss, jump |
 | `possession.parquet` | ball control state, controller, team possession state, evidence (distance and its unit), raw confidence |
@@ -158,6 +159,247 @@ threshold of the other two); AP needs none. Results:
 - Leakage: GSR is Soccana's home ground and S2's train labels are Soccana's, so S0 and S2
   are favoured. The test split was not read.
 
+### 5.2 Tracking on GSR valid (step 1.4, 2026-12-11)
+
+Status: done 2026-12-11 on `phase1/tracking`, benchmark run. Plan approved by the owner 2026-12-11
+(decisions at the end of this section).
+
+**What GSR valid asks of a tracker.** 58 clips of 30 s at 25 fps (43,500 frames, 3
+games), 1,349 person tracks (players, keepers, referees), about 16 people per frame. No
+clip has a camera cut at the shots stage's settings (highest cut score 0.15 against
+0.3), so GSR does not exercise the reset per shot; unit tests and a stream window with
+cuts do. GSR keeps a person's id when they leave the picture and come back: 710 of the
+1,349 tracks (53%) do, after a median 4.1 s out of view (p90 11.3 s).
+
+**As built.**
+
+1. Stage `track` (`engine/track.py`), after `ingest`, `shots` and `detect`, writes
+   `tracklets`. People only (player, goalkeeper, referee) from a score floor up. A fresh
+   tracker per shot, so no tracklet spans a cut; ids are unique within a run and never
+   carried across shots. Every processed frame of a shot is fed in order with its time
+   in seconds, empty frames too, so the Kalman step and the lost-track buffer follow
+   elapsed time through detection gaps and after the frame-rate conversion of `ingest`.
+   The buffer is set in seconds. A new track's first frames, which the tracker reports
+   without an id, are given back to it (backfill), so no followed box is lost. Role per
+   tracklet by a score-weighted vote of its boxes' classes. ByteTrack and OC-SORT come
+   from the pinned `trackers` 2.7.0 (Apache 2.0), imported lazily inside the stage.
+2. Contract: `tracklets` (frame columns, `track_id`, `det_id`, `role`, box, foot point,
+   `score_raw`, `backfilled`), with rules: a detection in one tracklet only, a tracklet
+   in one shot only, one role per tracklet. `tracks` keeps its columns and gains
+   `tracklet_id` and `det_id`, set on observed rows and null on interpolated ones, so
+   every track row traces back to its tracklet and detection. The assembly stage (with
+   step 1.7) writes `tracks` from tables already written; it runs no detector or model.
+   Contract v1 amended without a version bump: no `tracks` table had been written.
+3. Linking: `tracklets.associate` takes the distance as a function; its default is the
+   pitch distance the set-piece app used, so the app and its goldens are unchanged.
+4. Benchmark: `engine/bench_tracking.py`, `configs/bench_tracking.yaml`; the stage's own
+   `track_shot` on every GSR valid frame, on cached detections (S2, S0; the same cache
+   keys as step 1.3) and on GSR's own boxes. Scored with `trackers.eval`. Metric
+   definitions and denominators are in the module docstring; the main ones below.
+
+**Metrics** (pooled and per game; person-minutes are labelled GSR person boxes over 25
+over 60):
+
+- HOTA, DetA, AssA, IDF1, IDSW and Frag (fragmentation) from `trackers.eval`.
+- A switch is a GSR person matched to another own id than at its previous match. In
+  view: the person was labelled on every frame in between. Re-entry: there was a label
+  gap. Both per person-minute.
+- A transfer is an own id matched to another GSR person than at its previous match;
+  cross-team when the two persons' GSR teams differ (left, right, referee). Per
+  person-minute. This is the line possession depends on.
+- Re-entry recovery: of the label gaps with a match just before and just after, the
+  share with the same own id on both sides.
+- IDF1 by segment: IDF1 against GSR ids split at every label gap. For an arm without
+  linking, its difference to IDF1 is what re-entry costs. Not comparable across linking
+  arms (their correct links count against them).
+- Coverage: matched GSR person boxes over all labelled ones. Detection recall: the same
+  for the input boxes above the score floor before tracking, the ceiling of coverage.
+- Linking arms: link precision, correct links over links whose two tracklets both have
+  a majority GSR person; cross-team links among them.
+- Own ids per GSR person; tracking and linking seconds per frame; peak RSS.
+
+**Arms and grids**, fixed in the config before any result (`d82bddb`); the first grid
+point is the starting value:
+
+| Arm | What | Grid (LOGO) |
+|---|---|---|
+| K0 | ByteTrack per shot; floor 0.1, high 0.6, IoU 0.1, 1 frame to confirm | buffer 1, 2, 4 s × activation 0.25, 0.5 |
+| K0b | OC-SORT per shot; floor 0.1, IoU 0.3, 3 frames to confirm, direction weight 0.2 | buffer 1, 2, 4 s × high 0.6, 0.4 |
+| K1 | K0, then linking in image space: foot-point distance over box height times 1.8 m, unit `px_norm`, camera motion not compensated | gap 2, 5, 10 s × radius 1.5, 3 |
+| K2 | K0, then linking in metres on a homography fitted per frame to GSR's pitch positions (oracle) | as K1 |
+| K3 | K2 with GSR's teams kept apart (oracle) | as K1 |
+
+Linking speed limit 7 m/s, tracklets of 3 frames up. LOGO: each game gets the grid point
+with the best IDF1 on the other two; a linking arm links the tracklets its tracker chose
+for that game. Oracle arms are reference only: they read GSR inside the benchmark and
+never reach the stage. The ByteTrack activation axis turned out inert: a track is born
+only from a box above `high_conf_det_threshold` (0.6), so an activation threshold below
+it changes nothing.
+
+**Results.** M5 Pro, MPS, `configs/bench_tracking.yaml` at `db66e2c`, results
+`outputs/eval/bench_tracking__db66e2c1961d.parquet`. Pooled over 3 games:
+
+Switches, transfers per person-minute (471.6 person-minutes); Frag a count; IDF1 by
+segment in brackets where not comparable (linking arms); cross-team links of links made.
+
+| Input | Arm | HOTA | AssA | IDF1 | IDF1 by segment | Coverage | In-view switches | Re-entry switches | Cross-team transfers | Re-entry recovery | Own ids per person | Frag | Link precision | Cross-team links |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S2 | K0 | 0.555 | 0.453 | 0.671 | 0.805 | 0.946 | 5.96 | 1.84 | 2.85 | 0.01 | 2.95 | 10,698 | | |
+| S2 | K0b | 0.551 | 0.450 | 0.674 | 0.746 | 0.908 | 4.91 | 1.38 | 2.48 | 0.25 | 2.94 | 11,679 | | |
+| S2 | K1 | 0.558 | 0.458 | 0.711 | (0.683) | 0.946 | 5.93 | 1.15 | 3.96 | 0.39 | 2.60 | 10,698 | 0.29 | 525 of 1,366 |
+| S2 | K2 oracle | 0.565 | 0.470 | 0.717 | (0.699) | 0.946 | 5.92 | 1.10 | 3.70 | 0.41 | 2.54 | 10,698 | 0.37 | 428 of 1,244 |
+| S2 | K3 oracle | 0.582 | 0.499 | 0.742 | (0.704) | 0.946 | 5.93 | 0.95 | 3.17 | 0.49 | 2.49 | 10,698 | 0.56 | 0 of 1,161 |
+| S0 | K0 | 0.498 | 0.391 | 0.589 | 0.713 | 0.937 | 12.13 | 1.82 | 3.77 | 0.01 | 4.13 | 12,011 | | |
+| S0 | K0b | 0.497 | 0.383 | 0.601 | 0.679 | 0.893 | 8.30 | 1.40 | 2.56 | 0.23 | 3.79 | 12,555 | | |
+| S0 | K1 | 0.494 | 0.385 | 0.627 | (0.616) | 0.937 | 12.07 | 1.18 | 5.82 | 0.36 | 3.55 | 12,011 | 0.22 | 894 of 2,673 |
+| S0 | K2 oracle | 0.503 | 0.400 | 0.634 | (0.634) | 0.937 | 12.05 | 1.18 | 5.44 | 0.36 | 3.45 | 12,011 | 0.31 | 729 of 2,476 |
+| S0 | K3 oracle | 0.520 | 0.426 | 0.654 | (0.646) | 0.937 | 12.05 | 1.05 | 4.29 | 0.43 | 3.43 | 12,011 | 0.44 | 0 of 2,249 |
+| GSR boxes | K0 | 0.872 | 0.763 | 0.817 | 0.973 | 0.998 | 2.71 | 1.83 | 0.88 | 0.03 | 2.48 | 1,108 | | |
+| GSR boxes | K0b | 0.819 | 0.683 | 0.762 | 0.874 | 0.983 | 3.33 | 1.60 | 0.79 | 0.14 | 2.64 | 2,237 | | |
+| GSR boxes | K1 | 0.882 | 0.780 | 0.861 | (0.835) | 0.998 | 2.41 | 1.23 | 1.71 | 0.34 | 2.07 | 1,108 | 0.39 | 422 of 1,084 |
+| GSR boxes | K2 oracle | 0.901 | 0.816 | 0.884 | (0.836) | 0.998 | 2.38 | 1.07 | 1.57 | 0.43 | 1.96 | 1,108 | 0.52 | 354 of 1,057 |
+| GSR boxes | K3 oracle | 0.932 | 0.871 | 0.916 | (0.841) | 0.998 | 2.42 | 0.90 | 1.07 | 0.52 | 1.90 | 1,108 | 0.72 | 0 of 1,000 |
+
+DetA: S2 0.68, S0 0.64, GSR boxes 1.00 (K0b 0.98). Detection recall from the 0.1 floor
+before tracking: S2 0.956, S0 0.947. LOGO choices (the same for every game unless
+listed): ByteTrack buffer 2 s for game 2 and 1 s for games 3 and 5 on S2, 1 s on S0, 4 s
+(2 s for game 5) on GSR boxes; OC-SORT buffer 4 s at high 0.6 on every input; linking
+gap 10 s (the grid's edge) for every arm, input and game, radius 1.5 or 3 m.
+
+Per game (IDF1; in-view switches, cross-team transfers per person-minute; coverage):
+
+| Arm (S2) | IDF1 g2 / g3 / g5 | In-view switches | Cross-team transfers | Coverage |
+|---|---|---|---|---|
+| K0 | 0.638 / 0.713 / 0.647 | 8.01 / 4.89 / 5.49 | 3.13 / 2.55 / 2.98 | 0.937 / 0.955 / 0.941 |
+| K0b | 0.629 / 0.719 / 0.658 | 6.43 / 3.78 / 4.97 | 2.38 / 2.26 / 2.81 | 0.895 / 0.915 / 0.911 |
+| K1 | 0.664 / 0.751 / 0.701 | 7.97 / 4.85 / 5.49 | 4.53 / 3.30 / 4.27 | as K0 |
+| K2 oracle | 0.669 / 0.753 / 0.716 | 7.96 / 4.84 / 5.47 | 4.03 / 3.17 / 4.04 | as K0 |
+| K3 oracle | 0.692 / 0.772 / 0.748 | 7.97 / 4.85 / 5.47 | 3.44 / 2.80 / 3.38 | as K0 |
+
+Games 2, 3 and 5 differ more from each other than most arms do: game 2 has 1.6 to 1.7
+times game 3's in-view switches on every arm.
+
+**Findings.**
+
+1. Detection drives identity. With GSR's boxes ByteTrack makes 2.7 in-view switches per
+   person-minute; on S2 5.96, on S0 12.1. S2's better boxes halve S0's switches and
+   gain 8.2 IDF1 points with the same tracker. The detector choice at step 1.8 has to
+   be judged on tracking too, not on detection lines alone; this weighs against S0 for
+   people, which step 1.3 favoured on cost.
+2. Re-entry, measured (IDF1 by segment minus IDF1, K0): 15.6 of the 18.3 IDF1 points
+   lost on GSR boxes, but 13.4 of 32.9 on S2 and 12.4 of 41.1 on S0. Re-entry dominates
+   only with perfect boxes; on detector input, detection errors and in-view switches
+   cost more.
+3. In-view switches on S2 (ByteTrack, 1 s): 3.4 per person-minute come between two
+   consecutive labelled frames where the person was matched on both (2.6 of them while
+   the old id is still on the picture: a swap or a second box on one person), 2.5 after
+   one or more missed frames. OC-SORT cuts the first kind to 0.9 and raises the second
+   to 4.0 (diagnostic script, not in the results file).
+4. OC-SORT against ByteTrack: on S2, IDF1 +0.3 points pooled, by game -0.9, +0.6, +1.1
+   (inconsistent); in-view switches -18% and cross-team transfers -13%, lower in every
+   game and on S0 too (S0: -32%, -32%); coverage -3.8 points, lower in every game (S0
+   -4.4). On GSR boxes it is worse on HOTA, IDF1, coverage and in-view switches. With
+   its high threshold at 0.4, coverage comes back to 0.927 but in-view switches rise
+   to 7.0.
+5. ByteTrack's grid is flat: IDF1 0.670 to 0.671 at every point on S2 (the buffer
+   changes in-view switches by about 1%); the activation axis is inert (above).
+6. Linking raises IDF1 and re-entry recovery but makes possession's line worse. K1 on S2:
+   IDF1 +4.0 points (+2.6, +3.8, +5.4 by game), re-entry recovery 0.01 to 0.39, but
+   cross-team transfers +39% (higher in every game) and 38% of links join persons of two
+   teams. Ideal metres (K2) only lift link precision from 0.29 to 0.37. Ideal teams (K3)
+   remove cross-team links yet still leave cross-team transfers above K0 (3.17 against
+   2.85), most likely because linked tracklets are not pure: a link that continues a
+   tracklet which ended on another team's player adds a transfer. Linking is therefore
+   left to the assembly stage under the team constraint, judged on cross-team transfers,
+   and measured again with real teams and calibration (steps 1.6, 1.7).
+7. Real footage shows the same weak point: a fast pan breaks most ids at once
+   (NPL `03469`, below), which GSR's metrics average away.
+
+**Provisional recommendation.** K0, ByteTrack per shot, at the starting values:
+score floor 0.1, buffer 1 s, high threshold 0.6, IoU 0.1, one frame to confirm, with
+backfill (the `track` block of the engine configs, unchanged). No linking in the
+stage. OC-SORT's gains on in-view switches and cross-team transfers are consistent,
+but it costs about 4 points of coverage in every game and its IDF1 gain is not
+consistent, so by the rule above the simpler arm stays. K0b is kept as a candidate
+for step 1.8, where the choice is made end to end (possession needs both coverage and
+few cross-team transfers); a ByteTrack point with three frames to confirm, which may
+give part of OC-SORT's gain at less coverage cost, needs a grid fixed before results
+there. Nothing is selected on the test split; it was not read.
+
+**Real footage.**
+
+- NPL Victoria window `03469` (one shot, 1,500 frames at 25 fps from 60, S2 detections
+  of step 1.3, K0 at its starting values): stage 0.9 s; 134 tracklets (122 player, 12
+  referee), span median 2.2 s, p90 10.9 s, longest 23 s. Contact sheets at 1 s steps:
+  ids hold through normal play; a fast, motion-blurred pan at 16 to 17 s (frames 401 to
+  424, not a cut) breaks most ids at once, the case camera-motion compensation (step
+  1.5) is for.
+- Venezuela window `01542` (cuts, 60 fps constant rate, 25 fps processed; engine run
+  from `ingest`): ingest 1.5 s, shots 12.4 s, detect (S2) 436 s, track 0.9 s, peak RSS
+  1.4 GB. Three shots (frames 1 to 52, 53 to 112, 113 to 1,500), cuts confirmed on frame
+  strips. 111 tracklets; ids 0 to 20, 21 to 38 and 39 to 110 by shot, none in two
+  shots. Shot 1 is a camera behind the goal that the shots stage labelled `main_wide`, a
+  limit of the main-camera rule (step 1.7 or the shots stage, not tracking).
+
+**Runtime and memory.** On the M5 Pro:
+
+- Tracking: ByteTrack and OC-SORT under 1 ms per frame (0.5 ms on S2); linking under
+  0.5 ms per frame. The `track` stage takes 0.9 s for a 1,500-frame window.
+- Detections for the benchmark, once per content key: S0 2,701 s for 43,500 frames
+  (0.062 s per frame), peak RSS 6.0 GB; S2 13,865 s of measured time (0.32 s per frame),
+  peak RSS 3.2 GB. The S2 run overlapped periods when the Mac slept, so step 1.3's 0.277
+  s per frame stands as its rate.
+- Benchmark with cached detections (tracking the S2 grids, scoring all three inputs, 12
+  worker processes): 516 s wall, main process peak RSS 2.7 GB (workers not counted).
+- Venezuela engine run from the video: about 451 s, of which detection 436 s; peak RSS
+  1.4 GB.
+
+**Limitations.**
+
+- Three games. Per-game spread is reported, no interval: the frame count is no measure
+  of confidence.
+- Leakage: GSR is S0's home ground and S2's labels came from S0; both are favoured.
+- GSR has no cut: the reset per shot is checked by unit tests and one stream window, not
+  scored.
+- K1's distances are not metres: perspective, pose and cropping change a box's height,
+  and a pan or zoom during the gap moves a foot point without the player moving.
+- K2 and K3 use ideal calibration and teams; real ones will do worse. They bound what the
+  assembly stage can gain, not what it will.
+- IDF1 by segment is not comparable across linking arms.
+- In-view switches count a change of id across missed frames too (finding 3 splits
+  them); the split is a diagnostic, not a stored metric.
+- Linking's LOGO choice sits at the grid's edge (gap 10 s); a longer gap was not tried.
+
+**Deviations from the plan.**
+
+- The stage wraps `trackers` directly, not `tracking.ByteTrackTracker`: it needs
+  timestamps, detection ids and OC-SORT. A test checks it gives the same ids as
+  `ByteTrackTracker` on the same boxes.
+- Backfill of a new track's first frames (not in the plan): without it, every
+  tracklet's first frame is lost.
+- Cut window: Venezuela `01542`, not North Macedonia `02333`, which `ingest` refused for
+  a variable frame rate (as most 30 fps stream windows are).
+- `bench_detection.run_arm` split so the tracking benchmark reuses its cached
+  predictions under the same keys; its results are unchanged.
+- New engine config `engine_venezuela_01542`; `engine_npl_vic_03469` gains the `track`
+  stage.
+- Re-entry recovery, IDF1 by segment, transfers and link precision added to the metrics
+  (owner review 2026-12-11).
+
+**Owner decisions (2026-12-11).**
+
+1. Contract: `tracklets` table and a later assembly stage; v1 amended without a version
+   bump while existing artefacts stay compatible; traceability from tracks to tracklets
+   and detections; no inference in assembly.
+2. OC-SORT is arm K0b, from the locked `trackers`, on the same cached detections. Kept
+   after step 1.8 only if better by a meaningful and consistent margin. No other tracker,
+   no re-identification.
+3. K2 and K3 are oracle arms; ground truth never enters the inference path. Report
+   per game and pooled; LOGO selection on grids fixed before results; the simpler arm
+   when gains are small, inconsistent or cost coverage. No test split before step 1.8.
+4. No new detector configuration now. Steps 1.5 and 1.8 consider separate detectors for
+   players and ball (S0 for players, S2 for the ball), judged end to end.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -177,6 +419,16 @@ Thresholds are in metres and seconds and are set on development data only.
   0.5 s), after a cut until re-established, or no distance available.
 - **Image fallback:** distance in units of the nearer player's box height times 1.8 m,
   flagged, with lower confidence.
+
+**Clarification for step 2.1 (owner, 2026-12-11).** The two bullets above conflict: a
+non-live shot is called out of play, while the absence of a live main-camera shot is
+called unknown. A replay, close-up or off-camera interval is not evidence that the ball
+is out of play. Step 2.1 separates four states before any possession metric is built:
+observed out of play (ball beyond the lines on a valid calibration, or a restart seen),
+replay footage (match time shown again; never counted twice), unobserved live play (the
+match goes on off camera) and unknown match state. It fixes the possession denominator
+under those states and how replayed match time is kept out of it. This does not widen
+step 1.4.
 
 Statistics: team A share = A / (A + B) over observed live play, always reported with
 contested, unattributed, dead and unknown seconds, coverage (A + B over segment length)
@@ -205,11 +457,11 @@ component is scored on GSR.
 | 1.1 | `engine/schema.py`, `engine/run.py`, `engine/__main__.py` | `video.video_fingerprint`, `eval.results`, `workspace` | synthetic video: resume, cache hit and miss, schema rejection | Done 2026-12-11: 82 tests (contracts, cache, resume, registry gate, entry point); smoke run on one stream window writes `source.json` and `run.json` |
 | 1.2 | Ingest and shots stages | `video.resample_indices`, `shots.detect_shots` | one NPL Victoria window; cut precision and recall once labels exist | Done 2026-12-11: 27 new tests (engine 109); NPL Victoria window `03469` (real footage): 3,600 decoded frames (header 3,804), 1,500 processed, one main-camera shot, confirmed on a contact sheet, highest cut score 0.145 against the 0.3 threshold; cold 13 s, warm 0.3 s, 845 MiB peak. Cut precision and recall not measured: this window has no cut. Deviations accepted by the owner 2026-12-11: contract v1 amended without a version bump (new `frames`; `shots` signals replace `score_raw`); `source.json` frame count and duration renamed `container_*`. Registry rows gain `root` (`VIDEO_LOCAL_DIR` or `SOCCERNET_LOCAL_DIR`) so SoccerNet GSR can be registered; only `VIDEO_LOCAL_DIR` rows cover engine videos |
 | 1.3 | Detection stage (arms S1, S2, S0) | `detection_rfdetr`, `tiling`, `detection` | GSR valid | Done 2026-12-11: `engine/detect.py` (one arm per run, every box from a score floor up, weights gated by the registry) and `engine/bench_detection.py` (same detector code on GSR); 35 new tests (engine 164). GSR valid in section 5.1: S2 best (person AP50 0.921, player recall 0.922, ball recall 0.591), 0.27 s per frame on RF-DETR, 0.06 on Soccana. NPL Victoria window `03469` with S2 (real footage): 1,500 frames in 403 s (0.27 s per frame), median 8 players per frame at score 0.5, contact sheet checked (a spectator behind the boards taken as a player, the keeper as a player). Deviations: T2 benchmarked too; ball on tiles moved to step 1.5 (it needs a ball position); thresholds leave one game out (valid has three games); registry rows take their root (`footage_for` for GSR) |
-| 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Planned (M) |
-| 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Planned (M) |
+| 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Done 2026-12-11: `engine/track.py` writes `tracklets` (a fresh tracker per shot, ids unique within a run, elapsed time fed on every frame, backfill of births), `tracks` gains `tracklet_id` and `det_id`; `engine/bench_tracking.py` on GSR valid with arms K0, K0b, K1 and oracles K2, K3 on S2, S0 and GSR boxes (section 5.2). Provisional: K0 ByteTrack at its starting values, no linking in the stage; S2 IDF1 0.671, 5.96 in-view switches and 2.85 cross-team transfers per person-minute, coverage 0.946. Real footage: NPL Victoria `03469` (ids hold, a fast pan breaks them) and Venezuela `01542` (three shots, ids reset at both cuts). Deviations in section 5.2 |
+| 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Planned (M). Consider a separate ball detector (S2's ball recall) next to the people detector (owner, 2026-12-11), judged end to end |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Planned (M) |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration | Planned (M) |
-| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S) |
+| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: separate player and ball detectors (S0 for people, S2 for the ball) against S2 alone, end to end; K0 against K0b on possession's lines (section 5.2) |
 
 ### Phase 2: possession engine and visualisation (v0.2)
 

@@ -1,4 +1,13 @@
-# Licensing audit
+# Licence register
+
+The detailed record of third-party licences: models and weights (Table 1), code
+dependencies (Table 2), data and footage (Table 3), pose training data and candidates
+(Tables 4 and 5), and what was trained or tuned on SoccerNet. The footage and weights
+registry (`bfcv.registry`) cites these tables as permission evidence. Written as the
+licensing audit of 2026-11-03 and kept up during the set-piece product; moved here from
+`docs/archive/licensing.md` on 2026-12-11. The operating model since the research-first
+decision is `docs/licensing.md`, which takes precedence where the two differ. Its verdicts
+on the product path describe that time.
 
 Audit date: 2026-11-03. Read-only: nothing was installed, downloaded or changed to produce it. Not legal advice; a lawyer reads the final picture before the first contract (see L1 in `docs/archive/plans/project1-pitch-control-plan.md`, which also holds the options per blocker).
 

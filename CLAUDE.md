@@ -7,7 +7,8 @@ OpticalPitch (package `bfcv`) is a research-first football computer vision and m
 - **Current work:** `docs/plans/ACTIVE.md`, the one active roadmap. Read it first.
 - **Evidence at the scope change:** `audits/opticalpitch-research-first-audit-2026-12-11.md`. The older audit (`audits/opticalpitch-bfcv-audit-2026-12-02.md`, commit `d1ce5cd`) is historical. Read only the sections a task needs. Current HEAD and `ACTIVE.md` take precedence.
 - **Decisions:** `docs/decisions.md` (one entry per architectural decision, with its reason).
-- **Legacy docs:** anything under `docs/archive/` is historical. Never treat archived plans as active requirements.
+- **Legacy docs:** anything under `docs/archive/` is historical (index: `docs/archive/README.md`). Never treat archived plans as active requirements.
+- **One plan:** a step's proposal and plan are a section of `ACTIVE.md`. Do not commit separate plan or spec files (for instance a skill's `docs/superpowers/`); keep such drafts outside the repo.
 - **Baseline:** tag `v0.1.0-setpiece-baseline` preserves the set-piece product as it was.
 
 ## Licences, data and weights (research-first)

@@ -4,7 +4,7 @@
 #
 # The files lie under VIDEO_LOCAL_DIR/streams/<match>/. Training data for the detector by
 # the second owner decision of 2026-11-16 (Project 1 plan, L1); licence state UNVERIFIED
-# (docs/licensing.md, Table 3). Everything written here stays under outputs/.
+# (docs/licensing-register.md, Table 3). Everything written here stays under outputs/.
 device: mps  # the detector behind the box signal; nothing here is a golden
 
 weights:  # the current detector, for the player boxes of the sampled frames

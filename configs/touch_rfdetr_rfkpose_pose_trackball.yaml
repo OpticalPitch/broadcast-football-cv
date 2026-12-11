@@ -24,7 +24,7 @@ touch_labels:
 
 pose:
   # L1 pose round 2: RF-DETR Keypoint Preview of rfdetr 1.12.1, Apache 2.0, COCO Keypoints
-  # (docs/licensing.md, Table 5). Group `rfdetr`. Under RFDETR_WEIGHTS_DIR, downloaded once
+  # (docs/licensing-register.md, Table 5). Group `rfdetr`. Under RFDETR_WEIGHTS_DIR, downloaded once
   # by hand from https://repo.roboflow.com/rfdetr/rf-detr-keypoint-preview-xlarge.pth
   # (2026-11-24; md5 6de511943ee85a547d4c5cb527daf0eb as rfdetr lists it). COCO 17 points
   # to Halpe26 by bfcv.touch.skeleton (head the nose, heel and toe the ankle).

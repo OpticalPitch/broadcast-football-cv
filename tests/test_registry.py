@@ -50,7 +50,7 @@ def weights_row(**over: str) -> dict[str, str]:
         weights_id="rfdetr_m_coco",
         sha256=SHA_A,
         status="unverified",
-        permission_evidence="docs/archive/licensing.md",
+        permission_evidence="docs/licensing-register.md",
     )
     row.update(over)
     return row

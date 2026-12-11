@@ -6,7 +6,7 @@
 #
 # Training and evaluation data for the detector by the two owner decisions of 2026-11-16
 # (Project 1 plan, L1): the Wyscout clips for training and evaluation, the streams for
-# training. Licence state UNVERIFIED for both (docs/licensing.md, Table 3). Everything
+# training. Licence state UNVERIFIED for both (docs/licensing-register.md, Table 3). Everything
 # is written under outputs/, nothing is committed, nothing is shown.
 device: cpu  # the detectors of the pre-labels; mps is fine, nothing here is a golden
 

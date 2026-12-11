@@ -1,6 +1,6 @@
 # CVAT: install, start and stop
 
-CVAT is where boxes are corrected by hand, for A6 (closed, [../archive/a6-detector-dataset.md](../archive/a6-detector-dataset.md)) and for the SoccerTrack v2 labelling ([soccertrack-labelling.md](soccertrack-labelling.md)). CVAT Community, self-hosted in Docker, MIT (row in [../licensing.md](../licensing.md)). It runs from its own checkout outside this repo (`~/Dev/cvat` here); no code here imports it. Moved here from the A6 runbook on 2026-11-28, unchanged.
+CVAT is where boxes are corrected by hand, for A6 (closed, [a6-detector-dataset.md](a6-detector-dataset.md)) and for the SoccerTrack v2 labelling ([soccertrack-labelling.md](soccertrack-labelling.md)). CVAT Community, self-hosted in Docker, MIT (row in [../licensing-register.md](../licensing-register.md)). It runs from its own checkout outside this repo (`~/Dev/cvat` here); no code here imports it. Moved here from the A6 runbook on 2026-11-28, unchanged.
 
 ## Install (once)
 

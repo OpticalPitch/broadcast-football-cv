@@ -1,8 +1,8 @@
 # Licensing
 
-Third-party licences and the rules for using code, models, data and footage. The previous
-document is archived at `docs/archive/licensing.md` (historical; its tables of model
-weights, datasets and footage are still the detailed record). This is an engineering
+Third-party licences and the rules for using code, models, data and footage. The detailed
+tables of model weights, code, datasets and footage are in `docs/licensing-register.md`
+(the registry cites them). This is an engineering
 record, not legal advice.
 
 ## Operating model: research first (owner decision 2026-12-11)

@@ -41,7 +41,7 @@ line_train:
   render_checksum: 885969e626b500946fd8f730d681c97559457b2cb2ec212724276548878fbd86  # settings and renderer source
   train_seeds: [0, 500]
   val_seeds: [1000000, 1000100]
-  backbone:  # torchvision IMAGENET1K_V1, UNVERIFIED (docs/licensing.md, Table 1); owner
+  backbone:  # torchvision IMAGENET1K_V1, UNVERIFIED (docs/licensing-register.md, Table 1); owner
     path: weights/torchvision/resnet101-63fe2227.pth  # copied by hand from the torch hub cache
     sha256: 63fe2227b86e8f1f2063f43a75c84d195911b6a0eace650907dd3dc62dd49a0a
   batch_size: 8

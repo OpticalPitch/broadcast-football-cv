@@ -89,7 +89,11 @@ def tracks() -> pd.DataFrame:
             "pos_source": ["observed", "interpolated"],
             "team": ["A", "unknown"],
             "team_conf_raw": [0.7, None],
+            "team_reason": ["kit", "low_margin"],
             "calib_valid": [False, True],
+            "vx_mps": [None, 1.0],
+            "vy_mps": [None, 0.0],
+            "speed_mps": [None, 1.0],
         }
     )
 
@@ -119,12 +123,18 @@ def ball() -> pd.DataFrame:
             **frame_cols(3),
             "x_px": [100.0, None, 104.0],
             "y_px": [50.0, None, 52.0],
+            "diameter_px": [10.0, None, 10.0],
             "ball_state": ["observed", "missing", "bridged"],
+            "det_id": pd.array([4, None, None], dtype="Int64"),
             "score_raw": [0.6, None, None],
+            "calib_valid": [True, True, False],
             "pitch_x_m": [52.0, None, None],
             "pitch_y_m": [34.0, None, None],
             "ground_assumed": [True, True, True],
+            "vx_mps": [3.0, None, None],
+            "vy_mps": [0.0, None, None],
             "speed_mps": [3.0, None, None],
+            "size_ratio": [1.1, None, None],
             "projection_reliable": [True, False, False],
         }
     )
@@ -493,3 +503,34 @@ def test_ball_image_rules() -> None:
     df = ball_image().assign(score_raw=[None, None, None])
     with pytest.raises(SchemaError, match="null together"):
         schema.validate("ball_image", df)
+
+
+def test_track_rows_follow_the_assembly_rules() -> None:
+    schema.validate("tracks", tracks())
+    with pytest.raises(SchemaError, match="velocity without a pitch position"):
+        schema.validate("tracks", tracks().assign(vx_mps=[1.0, 1.0], vy_mps=[0.0, 0.0],
+                                                  speed_mps=[1.0, 1.0]))  # fmt: skip
+    with pytest.raises(SchemaError, match="null together"):
+        schema.validate("tracks", tracks().assign(speed_mps=[None, None]))
+    with pytest.raises(SchemaError, match="team unknown exactly"):
+        schema.validate("tracks", tracks().assign(team_reason=["kit", "linked"]))
+    with pytest.raises(SchemaError, match="team referee exactly"):
+        schema.validate("tracks", tracks().assign(team=["referee", "unknown"]))
+    df = tracks().assign(pitch_x_m=[None, None], pitch_y_m=[None, None])
+    df = df.assign(vx_mps=[None, None], vy_mps=[None, None], speed_mps=[None, None])
+    with pytest.raises(SchemaError, match="interpolated row without a pitch position"):
+        schema.validate("tracks", df)
+
+
+def test_ball_rows_follow_the_assembly_rules() -> None:
+    schema.validate("ball", ball())
+    with pytest.raises(SchemaError, match="det_id must be set exactly"):
+        schema.validate("ball", ball().assign(det_id=pd.array([None, None, None], dtype="Int64")))
+    with pytest.raises(SchemaError, match="without a valid calibration"):
+        schema.validate("ball", ball().assign(calib_valid=[False, True, False]))
+    with pytest.raises(SchemaError, match="projection_reliable without"):
+        schema.validate("ball", ball().assign(projection_reliable=[True, False, True]))
+    with pytest.raises(SchemaError, match="diameter_px must be null"):
+        schema.validate("ball", ball().assign(diameter_px=[10.0, 3.0, 10.0]))
+    with pytest.raises(SchemaError, match="size ratio without"):
+        schema.validate("ball", ball().assign(size_ratio=[1.0, None, 1.0]))

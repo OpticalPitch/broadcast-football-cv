@@ -19,8 +19,8 @@ Conventions:
 - Identity is built in two steps. ``tracklets`` (the tracking stage) holds what a tracker
   followed inside one shot: every row is one detection (``det_id``), a ``track_id``
   never spans two shots and is never reused within a run. ``tracks`` (the assembly
-  stage, with calibration and teams) links tracklets into tracks and fills short gaps;
-  an observed row keeps the ``tracklet_id`` and ``det_id`` it came from, an
+  stage, step 1.7a, with calibration and teams) links tracklets into tracks and fills
+  short gaps; an observed row keeps the ``tracklet_id`` and ``det_id`` it came from, an
   interpolated row has neither.
 - Columns ending in ``_raw`` are uncalibrated model scores, not probabilities.
 """
@@ -114,6 +114,9 @@ TEAM_REASONS = (
     "no_fit",
 )
 TEAM_UNKNOWN_REASONS = ("few_crops", "low_margin", "outlier", "no_fit")
+# Why a ``tracks`` row has its team: its tracklet's reason, or ``linked`` when an unknown
+# tracklet took the one team of the tracklets it was linked with (step 1.7a).
+TRACK_TEAM_REASONS = (*TEAM_REASONS, "linked")
 # The image-to-pitch homography, row-major.
 H_COLUMNS = tuple(f"h{r}{c}" for r in range(3) for c in range(3))
 # The camera motion: the homography from the previous processed frame's pixels to this
@@ -249,10 +252,21 @@ TRACKS = Table(
         Column("pos_source", "str", choices=POS_SOURCES),
         Column("team", "str", choices=TEAMS),
         Column("team_conf_raw", "float", nullable=True),
+        Column("team_reason", "str", choices=TRACK_TEAM_REASONS),
         Column("calib_valid", "bool"),
+        # Pitch velocity, a least-squares line over the track's positions (step 1.7a);
+        # null without enough positions in the window or over the speed limit.
+        Column("vx_mps", "float", nullable=True),
+        Column("vy_mps", "float", nullable=True),
+        Column("speed_mps", "float", nullable=True, min_value=0.0),
     ),
     key=("frame", "track_id"),
-    pairs=(("pitch_x_m", "pitch_y_m"), ("tracklet_id", "det_id")),
+    pairs=(
+        ("pitch_x_m", "pitch_y_m"),
+        ("tracklet_id", "det_id"),
+        ("vx_mps", "vy_mps"),
+        ("vx_mps", "speed_mps"),
+    ),
 )
 
 # Written by the motion stage (step 1.5): how the picture moved since the previous
@@ -288,22 +302,36 @@ BALL_IMAGE = Table(
     pairs=(("x_px", "y_px"), ("det_id", "score_raw")),
 )
 
+# Written by the assembly stage (step 1.7a) from ``ball_image`` and ``calibration``.
+# The pitch position is the image box's ground contact point projected onto the ground:
+# wrong for a ball in the air. ``size_ratio`` is the observed diameter over the diameter
+# a ball would have on the ground at that point, a signal of height (over 1 when raised).
 BALL = Table(
     "ball",
     (
         *_frame_columns(),
         Column("x_px", "float", nullable=True),
         Column("y_px", "float", nullable=True),
+        Column("diameter_px", "float", nullable=True, min_value=0.0),
         Column("ball_state", "str", choices=BALL_STATES),
+        Column("det_id", "int", nullable=True, min_value=0),
         Column("score_raw", "float", nullable=True),
+        Column("calib_valid", "bool"),
         *_pitch_columns(),
-        # Pitch position projects the ball onto the ground; wrong for an airborne ball.
         Column("ground_assumed", "bool"),
+        Column("vx_mps", "float", nullable=True),
+        Column("vy_mps", "float", nullable=True),
         Column("speed_mps", "float", nullable=True, min_value=0.0),
+        Column("size_ratio", "float", nullable=True, min_value=0.0),
         Column("projection_reliable", "bool"),
     ),
     key=("frame",),
-    pairs=(("x_px", "y_px"), ("pitch_x_m", "pitch_y_m")),
+    pairs=(
+        ("x_px", "y_px"),
+        ("pitch_x_m", "pitch_y_m"),
+        ("vx_mps", "vy_mps"),
+        ("vx_mps", "speed_mps"),
+    ),
 )
 
 # Written by the calibration stage (step 1.7): image pixels to pitch metres (corner
@@ -457,6 +485,14 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
         observed = df["pos_source"] == "observed"
         if (observed == df["tracklet_id"].isna()).any():
             raise SchemaError("tracks: tracklet_id must be set exactly on observed rows")
+        if (~observed & df["pitch_x_m"].isna()).any():
+            raise SchemaError("tracks: an interpolated row without a pitch position")
+        if (df["vx_mps"].notna() & df["pitch_x_m"].isna()).any():
+            raise SchemaError("tracks: a velocity without a pitch position")
+        if ((df["team"] == "referee") != (df["role"] == "referee")).any():
+            raise SchemaError("tracks: team referee exactly when role referee")
+        if ((df["team"] == "unknown") != df["team_reason"].isin(TEAM_UNKNOWN_REASONS)).any():
+            raise SchemaError("tracks: team unknown exactly when the reason says why")
     if name == "camera_motion":
         m = df[list(M_COLUMNS)]
         if (m.isna().any(axis=1) & m.notna().any(axis=1)).any():
@@ -481,6 +517,18 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
             raise SchemaError("ball: image position must be null exactly when the ball is missing")
         if (df["pitch_x_m"].notna() & missing).any():
             raise SchemaError("ball: pitch position for a missing ball")
+        if (missing != df["diameter_px"].isna()).any():
+            raise SchemaError("ball: diameter_px must be null exactly when the ball is missing")
+        if ((df["ball_state"] == "observed") == df["det_id"].isna()).any():
+            raise SchemaError("ball: det_id must be set exactly on observed rows")
+        if (df["pitch_x_m"].notna() & ~df["calib_valid"]).any():
+            raise SchemaError("ball: pitch position on a frame without a valid calibration")
+        if (df["vx_mps"].notna() & df["pitch_x_m"].isna()).any():
+            raise SchemaError("ball: a velocity without a pitch position")
+        if (df["size_ratio"].notna() & df["pitch_x_m"].isna()).any():
+            raise SchemaError("ball: a size ratio without a pitch position")
+        if (df["projection_reliable"] & df["pitch_x_m"].isna()).any():
+            raise SchemaError("ball: projection_reliable without a pitch position")
     if name == "calibration":
         h = df[list(H_COLUMNS)]
         partial = h.isna().any(axis=1) & h.notna().any(axis=1)

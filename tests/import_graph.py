@@ -78,6 +78,8 @@ ENGINE_CORE = (
     "bfcv.engine.bench_teams",
     "bfcv.engine.calibrate",
     "bfcv.engine.bench_calibration",
+    "bfcv.engine.assemble",
+    "bfcv.engine.bench_assembly",
 )
 
 # The product: entry point, runs and the module families CLAUDE.md names. Their own

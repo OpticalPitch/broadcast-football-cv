@@ -8,7 +8,9 @@ top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``),
 the detectors whose boxes to predict, the expensive part), ``engine_bench_ball``
 (``bfcv.engine.bench_ball.BenchConfig``; reads the tracking benchmark's cached boxes) or
 ``engine_bench_ball_gaps`` (``bfcv.engine.bench_ball_gaps.BenchConfig``; the same boxes) or
-``engine_bench_teams`` (``bfcv.engine.bench_teams.BenchConfig``; the same boxes). A
+``engine_bench_teams`` (``bfcv.engine.bench_teams.BenchConfig``; the same boxes) or
+``engine_bench_calibration`` (``bfcv.engine.bench_calibration.BenchConfig``; ``--arm
+tvcalib`` runs only the TVCalib fits). A
 video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -26,7 +28,14 @@ import pandas as pd
 import yaml
 from dotenv import load_dotenv
 
-from bfcv.engine import bench_ball, bench_ball_gaps, bench_detection, bench_teams, bench_tracking
+from bfcv.engine import (
+    bench_ball,
+    bench_ball_gaps,
+    bench_calibration,
+    bench_detection,
+    bench_teams,
+    bench_tracking,
+)
 from bfcv.engine.run import (
     EngineConfig,
     EngineError,
@@ -83,6 +92,7 @@ def bench_kind(config: str, workspace: Path) -> str:
         bench_ball.KIND,
         bench_ball_gaps.KIND,
         bench_teams.KIND,
+        bench_calibration.KIND,
     )
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
@@ -210,8 +220,26 @@ def _bench_teams(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_calibration(args: argparse.Namespace, workspace: Path) -> int:
+    name, raw = _load(args.config, workspace, bench_calibration.KIND)
+    cfg = bench_calibration.BenchConfig.from_dict(name, raw[bench_calibration.KIND])
+    result = bench_calibration.run_bench(
+        cfg, workspace, gsr_dir(workspace / ".env"), code_revision(), args.arm
+    )
+    if result.results is None:
+        print("TVCalib fits done")
+        return 0
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(bench_calibration.summary_table(result.rows).round(3))
+    print(f"recommended: {result.recommended}")
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
     kind = bench_kind(args.config, workspace)
+    if kind == bench_calibration.KIND:
+        return _bench_calibration(args, workspace)
     if kind == bench_teams.KIND:
         return _bench_teams(args, workspace)
     if kind == bench_ball_gaps.KIND:

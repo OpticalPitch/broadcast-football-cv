@@ -1,0 +1,123 @@
+# Step 1.6 (docs/plans/ACTIVE.md, section 5.5): the teams stage on SoccerNet GSR valid, one
+# pseudo-run per game (its clips as shots, in match time order). Arms, grids and the
+# selection rule were fixed in section 5.5 before any team result (2026-12-12); approved by
+# the owner the same day.
+#
+#   uv run python -m bfcv.engine bench bench_teams
+#
+# No detector runs: boxes and tracklets come from the tracking benchmark's caches (same
+# detector parameters, same keys). DINOv2-small is read from the local Hugging Face cache,
+# hash-checked (registry row dinov2_small), never downloaded. GSR is research-only under
+# the NDA (registry row soccernet_gsr_valid). Leakage: H1g chose T3 (T2 the runner-up) on
+# GSR clips that include valid ones; S2's labels are Soccana's. The test split is not read.
+engine_bench_teams:
+  dataset: gamestate-2024/valid  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  detections_dir: outputs/bench_tracking/detections
+  tracklets_dir: outputs/bench_tracking/tracklets
+  out_dir: outputs/bench_teams
+  results_dir: outputs/eval
+  fps: 25.0  # GSR's frame rate
+  match_iou: 0.5
+  ignore_min_share: 0.5  # GSR `other` boxes are ignore regions, as at steps 1.3 and 1.4
+  workers: 12
+  detectors:  # the step 1.3 arms, unchanged (configs/bench_tracking.yaml)
+    S2:
+      backend: rfdetr
+      weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+      sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+      score_floor: 0.01
+      resolution: 1120
+      agnostic_nms_iou: 0.7
+    S0:
+      backend: ultralytics
+      weights: ~/.cache/huggingface/hub/models--Adit-jain--soccana/snapshots/305936007fe7d19ea528d73d08ccd7e70d088adf/Model/weights/best.pt
+      sha256: dd5f0bec29931dfe22f6dc691dde75d5cf3d3b48ec4cfe5ac2d115538cfd1123
+      class_names: {0: player, 1: ball, 2: referee}
+      score_floor: 0.01
+      imgsz: 1280
+      passes:
+        - {classes: [0, 2], augment: true, agnostic_nms: true}
+        - {classes: [1], augment: false, agnostic_nms: false}
+  primary: S2  # selection is made here
+  confirm: [S0]  # the selected configuration only, for step 1.8
+  gsr_boxes: true  # reference: GSR's boxes and referee role, keepers as players
+  tracker:  # K0 at the starting values: the engine configs' `track` block, unchanged
+    tracker: bytetrack
+    score_floor: 0.1
+    minimum_consecutive_frames: 1
+    minimum_iou_threshold: 0.1
+    high_conf_det_threshold: 0.6
+    backfill: true
+    buffer_s: 1.0
+    track_activation_threshold: 0.25
+  identity:
+    frames_per_clip: 5
+    # Clips where the kit orientation and the half rule disagree, each decided by eye on
+    # a frame before any arm was scored (section 5.5). Filled before the run.
+    checked: {SNGS-092: kit}  # its frames: the blue kit is left in SNGS-091, right here
+  base:  # the teams stage's shared parameters; H1g's team section where it has one
+    crop: {x_lo: 0.25, x_hi: 0.75, y_lo: 0.15, y_hi: 0.45}  # torso band
+    candidates: 16
+    crops: 8  # H1g: crops_per_track
+    min_box_h_px: 24
+    occlusion_share: 0.3
+    fit_min_crops: 3
+    fit_min_s: 1.0
+    fit_shot_types: [main_wide]
+    shot_min_fit: 6
+    side_min_players: 3
+    side_min_share: 0.7
+    colour: {bins: 8, grass_hue_lo: 35, grass_hue_hi: 85, grass_min_sat: 40, grass_min_val: 40}
+    umap: {n_components: 3, n_neighbors: 15, random_state: 42, min_tracks: 6}
+    kmeans:
+      n_clusters: 2
+      n_init: 10
+      random_state: 42
+      init: k-means++
+      max_iter: 300
+      tol: 1.0e-4
+      algorithm: lloyd
+    model:  # facebook/dinov2-small @ ed25f3a3 (Apache 2.0), local cache only
+      dir: ~/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056
+      sha256: ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1
+    batch_size: 32
+  features:
+    T0: {feature: hsv, umap: null}  # thesis torso HSV mean, KMeans k=2 (step 3d)
+    T1: {feature: dinov2}  # A1
+    T2: {feature: colour}  # H1g variant 2, no model
+    T3: {feature: dinov2_colour}  # H1g, the incumbent
+  # 16 points, leave one game out; the first is H1g as built.
+  grid:
+    n_min: [1, 3]
+    margin_min: [0.0, 0.05, 0.10, 0.20]
+    occlusion_filter: [false, true]
+  incumbent: T3
+  simpler: [T0, T2]  # no model
+  outlier_quantile: [0.95, 0.99]  # G1, G2, G2p, by LOGO
+  selection:  # section 5.5, shares (0.02 is 2 points)
+    coverage_min: 0.80
+    wrong_weight: 2.0  # U = correct - 2 wrong, as section 5.4
+    better_points: 0.02
+    tie_points: 0.01
+    worst_game_points: 0.02
+    scope_points: 0.01
+    referee_leak_cut: 0.5
+    false_referee_max: 0.005
+    keeper_wrong_cut: 0.10
+    keeper_u_cost: 0.005
+    outlier_precision_min: 0.8
+    keeper_accuracy_min: 0.9
+    runtime_factor: 2.0  # section 5: twice the runtime for under 2 points goes to the cheaper
+    runtime_points: 0.02
+  min_shot_rows: 100
+  # K1t (reference): step 1.4's K1 linking grid (configs/bench_tracking.yaml), LOGO on IDF1.
+  linking:
+    base:
+      max_speed_mps: 7.0
+      min_frames: 3
+    grid:
+      max_gap_s: [2.0, 5.0, 10.0]
+      radius_m: [1.5, 3.0]
+  nominal_height_m: 1.8

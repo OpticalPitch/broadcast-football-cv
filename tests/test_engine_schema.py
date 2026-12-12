@@ -183,11 +183,30 @@ def possession() -> pd.DataFrame:
     )
 
 
+def tracklet_teams() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "run_id": ["r"] * 4,
+            "shot_id": [0, 0, 0, 1],
+            "track_id": [0, 1, 2, 3],
+            "first_frame": [1, 1, 5, 40],
+            "last_frame": [30, 20, 9, 60],
+            "team": ["A", "referee", "unknown", "B"],
+            "role": ["player", "referee", "player", "goalkeeper"],
+            "team_conf_raw": [0.7, None, None, 0.1],
+            "reason": ["kit", "referee_class", "few_crops", "keeper_side"],
+            "n_crops": [8, 8, 0, 6],
+            "fitted": [True, False, False, False],
+        }
+    )
+
+
 BUILDERS = {
     "frames": frames,
     "shots": shots,
     "detections": detections,
     "tracklets": tracklets,
+    "tracklet_teams": tracklet_teams,
     "tracks": tracks,
     "camera_motion": camera_motion,
     "ball_image": ball_image,

@@ -7,7 +7,8 @@ top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``),
 ``engine_bench_tracking`` (``bfcv.engine.bench_tracking.BenchConfig``; ``--arm`` names
 the detectors whose boxes to predict, the expensive part), ``engine_bench_ball``
 (``bfcv.engine.bench_ball.BenchConfig``; reads the tracking benchmark's cached boxes) or
-``engine_bench_ball_gaps`` (``bfcv.engine.bench_ball_gaps.BenchConfig``; the same boxes). A
+``engine_bench_ball_gaps`` (``bfcv.engine.bench_ball_gaps.BenchConfig``; the same boxes) or
+``engine_bench_teams`` (``bfcv.engine.bench_teams.BenchConfig``; the same boxes). A
 video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -25,7 +26,7 @@ import pandas as pd
 import yaml
 from dotenv import load_dotenv
 
-from bfcv.engine import bench_ball, bench_ball_gaps, bench_detection, bench_tracking
+from bfcv.engine import bench_ball, bench_ball_gaps, bench_detection, bench_teams, bench_tracking
 from bfcv.engine.run import (
     EngineConfig,
     EngineError,
@@ -76,7 +77,13 @@ def _load(config: str, workspace: Path, kind: str | Sequence[str]) -> tuple[str,
 
 def bench_kind(config: str, workspace: Path) -> str:
     """The top-level key of a benchmark config."""
-    kinds = (bench_detection.KIND, bench_tracking.KIND, bench_ball.KIND, bench_ball_gaps.KIND)
+    kinds = (
+        bench_detection.KIND,
+        bench_tracking.KIND,
+        bench_ball.KIND,
+        bench_ball_gaps.KIND,
+        bench_teams.KIND,
+    )
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
 
@@ -181,8 +188,32 @@ def _bench_ball_gaps(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def load_teams_bench_config(config: str, workspace: Path) -> bench_teams.BenchConfig:
+    """The ``engine_bench_teams`` config named by ``config``.
+
+    Raises:
+        EngineError: if it is missing or invalid.
+    """
+    name, raw = _load(config, workspace, bench_teams.KIND)
+    return bench_teams.BenchConfig.from_dict(name, raw[bench_teams.KIND])
+
+
+def _bench_teams(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_teams runs no detector: --arm does not apply")
+    cfg = load_teams_bench_config(args.config, workspace)
+    result = bench_teams.run_bench(cfg, workspace, gsr_dir(workspace / ".env"), code_revision())
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(bench_teams.summary_table(result.rows).round(3))
+    print(f"recommended: {result.recommended}")
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
     kind = bench_kind(args.config, workspace)
+    if kind == bench_teams.KIND:
+        return _bench_teams(args, workspace)
     if kind == bench_ball_gaps.KIND:
         return _bench_ball_gaps(args, workspace)
     if kind == bench_tracking.KIND:

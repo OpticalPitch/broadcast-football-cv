@@ -76,6 +76,8 @@ ENGINE_CORE = (
     "bfcv.engine.bench_ball_gaps",
     "bfcv.engine.teams",
     "bfcv.engine.bench_teams",
+    "bfcv.engine.calibrate",
+    "bfcv.engine.bench_calibration",
 )
 
 # The product: entry point, runs and the module families CLAUDE.md names. Their own

@@ -138,12 +138,14 @@ engine_run:
       # two neighbouring accepted key frames through the C1 motion (P2), at the grid point
       # chosen on all of GSR valid by section 5.6's rule (held-out U_cal 0.873, coverage
       # 1.0, position error median 0.61 m, p90 1.52 m; jump p99 0.10 m against 0.62 m for
-      # forward carry). Until step 1.8.
+      # forward carry). Until step 1.8. Owner decisions on the open findings (2026-12-12):
+      # keep the consistency guard; carry up to 2 s, not the grid's 5 s, so frames past
+      # 2 s from an accepted key frame are invalid (carry_limit) rather than drifting.
       key_every_s: 1.0
       propagation: blend
       max_loss: 0.024  # H1b's loss guard
       max_disagree_m: 2.0
-      max_carry_s: 5.0
+      max_carry_s: 2.0
       shot_types: [main_wide]
       tvcalib:  # H1's settings; TVCalib is an external checkout under TVCALIB_DIR
         optim_steps: 2000

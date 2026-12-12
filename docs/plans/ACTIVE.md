@@ -1844,8 +1844,8 @@ each; no new fits):
 ### 5.7 Assembly on GSR valid (step 1.7a, proposal 2026-12-12)
 
 Status: proposal on `phase1/assembly` (off `refactor/match-intelligence` at `682bb23`),
-written before any assembly arm was built or scored. Awaiting the owner (five decisions
-at the end).
+written before any assembly arm was built or scored (`105b3ef`), approved by the owner the
+same day (all five decisions at the end).
 
 **State checked before writing (2026-12-12).** PR 224 (step 1.7 re-landed after the
 revert in PR 223, carry 2 s, consistency guard kept) is merged (`682bb23`). The fast suite
@@ -2043,6 +2043,14 @@ stage depends on).
 5. Benchmark: GSR valid, per-game pseudo-runs, from caches only; U_pos with the 2 m line
    and weight 2; the velocity reference at fixed windows as a convention.
 
+**Owner decisions (2026-12-12).** All five approved as written: the contract amendment
+(stage `assemble`; `tracks` gains velocity and `team_reason`, `ball` gains `det_id`,
+`diameter_px`, velocity, `size_ratio` and `calib_valid`; no version bump); no linking as
+the incumbent, linking judged on field-row team U and cross-team transfers, not IDF1; G3
+against G0 at section 5.5's bar; ball height stored as signals with thresholds set in
+step 2.3, plus the by-eye diagnostic (100 GSR ball moments, the owner checks 20); the
+benchmark from caches with U_pos and the fixed-window velocity reference.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -2105,7 +2113,7 @@ component is scored on GSR.
 | 1.5a | Ball tracking reliability: bridged positions, frames without a GSR ball | `engine/ball.py`, `engine/bench_ball.py` | GSR ball | Done 2026-12-11: stage `ball` v2 with gap rules (`gap_fill_max_s`, `gap_check_diam`); `engine/bench_ball_gaps.py` (section 5.4). Bridges between pieces are on the ball in 13% of cases. Provisional: B1a, no position without a box: hit 0.675, off 0.121 (B1 0.715, 0.193), off lower in every game (game 3: 0.264 to 0.151; its hit 0.612). Frames without a GSR ball: about 61% of positions there are wrong objects (56-frame sample by Claude, owner to check 10). Real footage: NPL Victoria `03469` and Venezuela `01542` rerun with B1a |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Done 2026-12-12: `engine/teams.py` writes `tracklet_teams` (one row per tracklet: team A, B, referee or unknown, stage role, margin, reason), one fit per run over main-camera shots; `engine/bench_teams.py` on GSR valid, one pseudo-run per game (section 5.5); 33 new tests. Provisional: T3 (DINOv2-small and colour), `m_min` 0.2, referees from the detector, no keeper rule: S2 U 0.783, accuracy 0.948, coverage 0.927, purity median 0.952, 0 flips across 58 shots; keepers 14% wrong (game 3: 38%). K1t (team-gated linking) IDF1 0.733 against K1 0.711 and K3 0.742, for step 1.7. Real footage: Venezuela `01542` (same kits A and B on both sides of both cuts) and NPL Victoria `03469`. No deviations in arms or rule |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Done 2026-12-12: `engine/calibrate.py` writes `calibration` (TVCalib key frames per main-camera shot, loss and consistency guards, propagation by C1 motion, fits cached per key frame) and `engine/bench_calibration.py` scores the grid on GSR valid from cached TVCalib fits (section 5.6); 50 new tests. Provisional: P2 blend, 1 s key frames, loss 0.024, consistency 2 m, carry up to 5 s by the rule, 2 s in the engine configs by owner decision (in sample U_cal 0.872, coverage 0.997): held-out U_cal 0.873, coverage 1.0, error median 0.61 m, p90 1.52 m, `jump_m` p99 0.10 m (forward 0.62 m); TVCalib every frame (F) is worse (U_cal 0.829) and jitters. Real footage: Venezuela `01542` (shot behind the goal rejected; last 2.5 s wrong after the consistency guard rejected two correct fits on a motion failure) and NPL Victoria `03469` (48% valid at 5 s carry, 43% at 2 s: close midfield views fail TVCalib). Owner decisions on the open findings: keep the consistency guard, carry 2 s. Assembly moved to step 1.7a. Deviations: D-tvcalib seeds within the loss guard; the consistency guard needs two neighbours |
-| 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | GSR valid: positions (U_pos), team U and cross-team transfers, keepers, velocity, ball metres (section 5.7) | Proposal 2026-12-12 (section 5.7), awaiting the owner |
+| 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | GSR valid: positions (U_pos), team U and cross-team transfers, keepers, velocity, ball metres (section 5.7) | Approved 2026-12-12 (section 5.7), in progress |
 | 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
 
 ### Phase 2: possession engine and visualisation (v0.2)

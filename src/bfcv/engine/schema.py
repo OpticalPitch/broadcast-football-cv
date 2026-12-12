@@ -94,6 +94,10 @@ TEAMS = ("A", "B", "referee", "unknown")
 POS_SOURCES = ("observed", "interpolated")
 BALL_STATES = ("observed", "bridged", "missing")
 CALIBRATION_SOURCES = ("keyframe", "propagated", "none")
+# Why a frame has its calibration or none (``calibration``, step 1.7).
+CALIBRATION_REASONS = ("ok", "not_main_camera", "no_key_frame", "motion_break", "carry_limit")
+# What became of a key frame's own TVCalib fit.
+KEY_STATUSES = ("accepted", "failed", "loss_guard", "consistency_guard")
 BALL_CONTROL = ("player", "contested", "loose", "in_flight", "out_of_play", "unknown")
 TEAM_POSSESSION = ("A", "B", "contested", "unattributed", "dead", "unknown")
 DIST_UNITS = ("m", "px_norm", "none")
@@ -302,6 +306,12 @@ BALL = Table(
     pairs=(("x_px", "y_px"), ("pitch_x_m", "pitch_y_m")),
 )
 
+# Written by the calibration stage (step 1.7): image pixels to pitch metres (corner
+# origin) per processed frame. TVCalib fits key frames; every other frame, and a rejected
+# key frame, takes an accepted key frame's fit carried by the camera motion, never across
+# a cut. ``key_frame`` and ``carry_s`` name the fit a homography comes from and how far it
+# was carried; ``jump_m`` is the step a static pitch point makes from the previous frame
+# beyond what the camera motion explains.
 CALIBRATION = Table(
     "calibration",
     (
@@ -309,11 +319,15 @@ CALIBRATION = Table(
         *(Column(n, "float", nullable=True) for n in H_COLUMNS),
         Column("source", "str", choices=CALIBRATION_SOURCES),
         Column("valid", "bool"),
-        Column("reason", "str"),
+        Column("reason", "str", choices=CALIBRATION_REASONS),
+        Column("key_frame", "int", nullable=True, min_value=1),
+        Column("carry_s", "float", nullable=True, min_value=0.0),
+        Column("key_status", "str", nullable=True, choices=KEY_STATUSES),
         Column("loss", "float", nullable=True),
         Column("jump_m", "float", nullable=True, min_value=0.0),
     ),
     key=("frame",),
+    pairs=(("key_frame", "carry_s"),),
 )
 
 POSSESSION = Table(
@@ -474,8 +488,27 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
             raise SchemaError("calibration: homography partly null")
         if (df["valid"] & h.isna().any(axis=1)).any():
             raise SchemaError("calibration: valid frame without a homography")
-        if ((df["source"] == "none") & df["valid"]).any():
-            raise SchemaError("calibration: source 'none' marked valid")
+        if ((df["source"] == "none") == df["valid"]).any():
+            raise SchemaError("calibration: source 'none' exactly when not valid")
+        if (df["valid"] != h.notna().all(axis=1)).any():
+            raise SchemaError("calibration: homography set exactly when valid")
+        if (df["valid"] != (df["reason"] == "ok")).any():
+            raise SchemaError("calibration: reason 'ok' exactly when valid")
+        if (df["valid"] != df["key_frame"].notna()).any():
+            raise SchemaError("calibration: key_frame set exactly when valid")
+        own = df["valid"] & (df["key_frame"] == df["frame"]) & (df["carry_s"] == 0)
+        if ((df["source"] == "keyframe") != own).any():
+            raise SchemaError("calibration: source 'keyframe' exactly on an accepted key frame")
+        if df["loss"].notna().gt(df["key_status"].notna()).any():
+            raise SchemaError("calibration: a TVCalib loss on a row that is not a key frame")
+        if ((df["source"] == "keyframe") & (df["key_status"] != "accepted")).any():
+            raise SchemaError("calibration: a keyframe row whose key frame was not accepted")
+        if len(df) and df["valid"].any():
+            shot_of = dict(zip(df["frame"], df["shot_id"], strict=True))
+            v = df[df["valid"]]
+            pairs = zip(v["key_frame"], v["shot_id"], strict=True)
+            if any(shot_of.get(int(k)) != s for k, s in pairs):
+                raise SchemaError("calibration: a key_frame outside the row's shot")
     if name == "possession":
         player = df["ball_control"] == "player"
         if (player & df["controller_track_id"].isna()).any():

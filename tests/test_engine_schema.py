@@ -161,7 +161,10 @@ def calibration() -> pd.DataFrame:
             **cols,
             "source": ["keyframe", "none"],
             "valid": [True, False],
-            "reason": ["", "cut"],
+            "reason": ["ok", "carry_limit"],
+            "key_frame": pd.array([1, None], dtype="Int64"),
+            "carry_s": [0.0, np.nan],
+            "key_status": ["accepted", None],
             "loss": [0.01, None],
             "jump_m": [np.nan, np.nan],
         }
@@ -325,7 +328,40 @@ def test_missing_ball_has_no_image_position() -> None:
 
 def test_calibration_none_is_never_valid() -> None:
     df = calibration().assign(source=["none", "none"])
-    with pytest.raises(SchemaError, match="'none' marked valid"):
+    with pytest.raises(SchemaError, match="'none' exactly when not valid"):
+        schema.validate("calibration", df)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"reason": ["carry_limit", "carry_limit"]}, "reason 'ok' exactly when valid"),
+        (
+            {"key_frame": pd.array([None, None], dtype="Int64"), "carry_s": [np.nan, np.nan]},
+            "key_frame set exactly when valid",
+        ),
+        ({"carry_s": [0.4, np.nan]}, "'keyframe' exactly on an accepted key frame"),
+        ({"key_status": ["loss_guard", None]}, "not accepted"),
+        ({"key_status": [None, None]}, "loss on a row that is not a key frame"),
+        ({"key_frame": pd.array([1, 1], dtype="Int64")}, "key_frame and carry_s"),
+        ({"reason": ["ok", "cut"]}, "not in"),
+    ],
+)
+def test_calibration_rules(change: dict, message: str) -> None:
+    with pytest.raises(SchemaError, match=message):
+        schema.validate("calibration", calibration().assign(**change))
+
+
+def test_calibration_key_frame_stays_in_its_shot() -> None:
+    df = calibration().assign(
+        shot_id=[0, 1],
+        source=["propagated", "none"],
+        key_frame=pd.array([2, None], "Int64"),
+        carry_s=[0.04, np.nan],
+        key_status=[None, None],
+        loss=[np.nan, np.nan],
+    )
+    with pytest.raises(SchemaError, match="outside the row's shot"):
         schema.validate("calibration", df)
 
 

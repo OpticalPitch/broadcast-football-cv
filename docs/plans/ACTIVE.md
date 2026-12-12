@@ -1032,7 +1032,8 @@ numbers are identical.
 ### 5.5 Teams on GSR valid (step 1.6, 2026-12-12)
 
 Status: proposal on `phase1/teams` (off `refactor/match-intelligence` at `1014e5b`), written
-before any team arm was run. Owner decisions requested at the end of this section.
+before any team arm was run (`80a4c74`). Approved by the owner 2026-12-12, all five
+decisions at the end of this section; implementation and benchmark follow.
 
 **State checked before writing (2026-12-12).** PRs 218, 219 and 220 are merged into
 `refactor/match-intelligence` (`1014e5b`), PRs 213 to 217 before them. CI runs on `main`
@@ -1250,6 +1251,10 @@ package at import time).
 4. Keepers: with no keeper class, keepers stay unknown unless the image rule G2 clears the
    bar; a calibrated keeper rule moves to assembly, with G2p as its bound now.
 5. K1t, team-gated linking, measured here as a reference for step 1.7.
+
+**Owner decisions (2026-12-12).** All five approved as written: the `tracklet_teams`
+contract; one fit per run; the per-game pseudo-runs with kit identity and U; keepers
+unknown unless G2 clears its bar; K1t as a reference for step 1.7.
 
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 

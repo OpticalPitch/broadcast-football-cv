@@ -97,6 +97,19 @@ CALIBRATION_SOURCES = ("keyframe", "propagated", "none")
 BALL_CONTROL = ("player", "contested", "loose", "in_flight", "out_of_play", "unknown")
 TEAM_POSSESSION = ("A", "B", "contested", "unattributed", "dead", "unknown")
 DIST_UNITS = ("m", "px_norm", "none")
+# Why a tracklet has its team (``tracklet_teams``): by kit, as a referee (detector class or
+# referee kit), as a keeper by the side vote; or why it has none.
+TEAM_REASONS = (
+    "kit",
+    "referee_class",
+    "referee_kit",
+    "keeper_side",
+    "few_crops",
+    "low_margin",
+    "outlier",
+    "no_fit",
+)
+TEAM_UNKNOWN_REASONS = ("few_crops", "low_margin", "outlier", "no_fit")
 # The image-to-pitch homography, row-major.
 H_COLUMNS = tuple(f"h{r}{c}" for r in range(3) for c in range(3))
 # The camera motion: the homography from the previous processed frame's pixels to this
@@ -190,6 +203,28 @@ TRACKLETS = Table(
         Column("backfilled", "bool"),
     ),
     key=("frame", "track_id"),
+)
+
+# Written by the teams stage (step 1.6, section 5.5): one row per tracklet, like ``shots``
+# a table of entities with frame ranges. ``role`` is the stage's (a keeper found by the
+# keeper rule); ``tracklets.role`` keeps the detector's vote. A and B hold within a run.
+TRACKLET_TEAMS = Table(
+    "tracklet_teams",
+    (
+        Column("run_id", "str"),
+        Column("shot_id", "int", min_value=0),
+        Column("track_id", "int", min_value=0),
+        Column("first_frame", "int", min_value=1),
+        Column("last_frame", "int", min_value=1),
+        Column("team", "str", choices=TEAMS),
+        Column("role", "str", choices=ROLES),
+        # The margin between the two team prototypes, in [0, 1]; null without a feature.
+        Column("team_conf_raw", "float", nullable=True, min_value=0.0),
+        Column("reason", "str", choices=TEAM_REASONS),
+        Column("n_crops", "int", min_value=0),
+        Column("fitted", "bool"),
+    ),
+    key=("track_id",),
 )
 
 TRACKS = Table(
@@ -303,6 +338,7 @@ TABLES: dict[str, Table] = {
         SHOTS,
         DETECTIONS,
         TRACKLETS,
+        TRACKLET_TEAMS,
         TRACKS,
         CAMERA_MOTION,
         BALL_IMAGE,
@@ -391,6 +427,16 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
             raise SchemaError("tracklets: a track_id in two shots")
         if (df.groupby("track_id")["role"].nunique() > 1).any():
             raise SchemaError("tracklets: a track_id with two roles")
+    if name == "tracklet_teams":
+        if (df["last_frame"] < df["first_frame"]).any():
+            raise SchemaError("tracklet_teams: last_frame before first_frame")
+        if ((df["team"] == "referee") != (df["role"] == "referee")).any():
+            raise SchemaError("tracklet_teams: team referee exactly when role referee")
+        unknown_reason = df["reason"].isin(TEAM_UNKNOWN_REASONS)
+        if ((df["team"] == "unknown") != unknown_reason).any():
+            raise SchemaError("tracklet_teams: team unknown exactly when the reason says why")
+        if (df["team_conf_raw"] > 1.0).any():
+            raise SchemaError("tracklet_teams: team_conf_raw over 1")
     if name == "tracks":
         if (df["pitch_x_m"].notna() & ~df["calib_valid"]).any():
             raise SchemaError("tracks: pitch position on a frame without a valid calibration")

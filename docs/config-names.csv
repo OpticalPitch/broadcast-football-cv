@@ -64,6 +64,7 @@ b5_touch_track_temporal,touch_classifier_trackball_temporal,"B5, learned touch c
 bench_ball,bench_ball,research engine benchmark (ACTIVE.md)
 bench_ball_gaps,bench_ball_gaps,research engine benchmark (ACTIVE.md)
 bench_detection,bench_detection,research engine benchmark (ACTIVE.md)
+bench_teams,bench_teams,research engine benchmark (ACTIVE.md)
 bench_tracking,bench_tracking,research engine benchmark (ACTIVE.md)
 demo,touch_demo,Project 2 Streamlit demo
 e1_fit_attr,touch_fit_attr_final,"E1, full-match plan"

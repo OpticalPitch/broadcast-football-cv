@@ -64,6 +64,7 @@ STAGE_MODULES: dict[str, str] = {
     "track": "bfcv.engine.track:TRACK",
     "motion": "bfcv.engine.motion:MOTION",
     "ball": "bfcv.engine.ball:BALL",
+    "teams": "bfcv.engine.teams:TEAMS",
 }
 
 

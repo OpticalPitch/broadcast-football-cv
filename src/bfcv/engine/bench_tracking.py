@@ -598,7 +598,8 @@ def link_rows(
         rows: the clip's ``track_all`` rows.
         linking: ``image``, ``pitch`` or ``pitch_teams``.
         homographies: per frame (``pitch`` arms): the oracle homography.
-        teams: per track id (``pitch_teams``): the oracle team code.
+        teams: per track id: the oracle team code (``pitch_teams``), or teams to keep
+            apart in ``image`` linking (step 1.6's K1t).
     """
     r = rows.assign(
         foot_x_px=(rows["x1_px"] + rows["x2_px"]) / 2,
@@ -606,7 +607,7 @@ def link_rows(
         h_px=rows["y2_px"] - rows["y1_px"],
     )
     if linking == "image":
-        mapping = associate(r, fps, assoc, distance=image_distance(nominal_height_m))
+        mapping = associate(r, fps, assoc, teams=teams, distance=image_distance(nominal_height_m))
     else:
         h = homographies or {}
         has = r["frame"].isin(list(h))
@@ -929,6 +930,8 @@ class ClipTask:
     match_iou: float
     ignore_min_share: float
     cfg: BenchConfig
+    # Teams to keep apart in ``image`` linking (step 1.6's K1t); None for none.
+    teams: Mapping[int, int] | None = None
 
 
 def _score_task(task: ClipTask) -> dict[str, Any]:
@@ -943,6 +946,9 @@ def _score_task(task: ClipTask) -> dict[str, Any]:
         majority = majority_person(base_matches)
         if task.linking in ORACLE_LINKINGS:
             homographies = oracle_homographies(task.labels.people)
+        if task.linking == "image" and task.teams is not None:
+            own = set(task.pred["track_id"].astype(int))
+            teams = {t: v for t, v in task.teams.items() if t in own}
         if task.linking == "pitch_teams":
             teams = {
                 t: TEAM_CODES[base.gt_team[g]]
@@ -1032,8 +1038,10 @@ def score_variant(
     linking: str,
     assoc: Association | None,
     pool: ProcessPoolExecutor | None,
+    teams: Mapping[int, int] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Per clip, its score of one tracker output and linking."""
+    """Per clip, its score of one tracker output and linking (``teams`` kept apart in
+    ``image`` linking when given)."""
     clips = sorted(labels.frames["clip"].unique())
     by_clip = {c: g for c, g in rows.groupby("clip", sort=False)}
     tasks = [
@@ -1047,6 +1055,7 @@ def score_variant(
             cfg.match_iou,
             cfg.ignore_min_share,
             cfg,
+            teams,
         )
         for c in clips
     ]

@@ -118,6 +118,21 @@ def test_the_chain_follows_the_ball_keeps_det_ids_and_bridges_a_short_gap() -> N
     assert np.allclose(obs["x_px"], 100 + 16 * (obs["frame"] - 1), atol=1.0)
 
 
+def test_observed_rows_carry_their_own_box_size_and_score() -> None:
+    # det_id is unique only within a frame: each observed row must report the size and
+    # score of the box it took on that frame, not another frame's box with the same id.
+    frames = np.arange(1, 21)
+    parts = []
+    for f in frames:
+        d = 12.0 + f  # the ball grows by a pixel a frame
+        parts.append(boxes([(int(f), 100 + 16.0 * (f - 1), 300.0, 0.5 + 0.02 * f)], d=d))
+    out = ball.ball_shot(frames, pd.concat(parts, ignore_index=True), params(), 25.0)
+    obs = out[out["ball_state"] == "observed"]
+    assert len(obs) == len(frames)
+    assert np.allclose(obs["diameter_px"], 12.0 + obs["frame"])
+    assert np.allclose(obs["score_raw"], 0.5 + 0.02 * obs["frame"])
+
+
 def test_a_gap_longer_than_the_bridge_is_missing() -> None:
     frames = np.arange(1, 41)
     rows = straight(range(1, 10)) + straight(range(25, 41))  # 15 frames: 0.6 s

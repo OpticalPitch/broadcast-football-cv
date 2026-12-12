@@ -1408,6 +1408,229 @@ the final configuration's grid (16 points, LOGO) rather than a single point, as 
 boxes. The in-sample choice of `n_min` (rule 1 on all of valid) is the same as section
 5.4's practice; the plan did not state it for step 1.6.
 
+### 5.6 Calibration on GSR valid (step 1.7, 2026-12-12)
+
+Status: proposal on `phase1/calibration` (off `refactor/match-intelligence` at `3969f84`),
+written before any calibration arm was run or scored. Owner decisions requested at the end
+of this section.
+
+**State checked before writing (2026-12-12).** PR 221 is merged into
+`refactor/match-intelligence` (`3969f84`). The fast suite at `3969f84`: 2,030 passed, 24 skipped
+(run without `BFCV_WORKSPACE`). One timing run, not scored: TVCalib at H1's settings on CPU
+over 250 frames of SNGS-021 (every third frame) took 176 s, 0.70 s per frame
+(segmentation about 150 s, the optimiser 26 s for the one batch); its homographies were
+deleted unread. The optimiser's cost is per batch of up to 256 frames, so NC2's 2.9 s per
+frame (batches of about 22) overstates the cost of long runs by four.
+
+**What exists, and what it showed.** All on GSR clips with the TVCalib segmenter
+`train_59.pt` (registry row `tvcalib_segmenter_train59`, research-only).
+
+| Evidence | Method | Data | Result |
+|---|---|---|---|
+| H1 (2026-10) | live TVCalib on every frame, 2,000 optimiser steps, CPU | 131 held-out GSR clips, frames 1 to 31 | calibration error median 0.68 m, p90 1.93 m; 8 clips with a median over 2 m; position error 0.83 m, 2.07 m (section 8's basis) |
+| H1b, H1d | the TVCalib loss and three scene signals against frames over 2 m and 5 m | H1's frames | the loss finds collapsed fits (77 of 96 frames over 5 m at 1% of good frames lost); the jump between neighbouring frames finds the same 75 without dropping a correct clip; nothing finds a fit that converged to the wrong place (SNGS-089, 10 m off, smooth and plausibly zoomed) |
+| H1c | loss guard at 0.024 in the pipeline | H1's clips | not adopted: a dropped frame had nothing in its place, and the guard removed a correct clip (SNGS-074) |
+| NC2 | TVCalib key frames every 25 frames, carried forward by Project 2's unmasked motion | 33 GSR set-piece windows, about 21 s each | median 0.72 m, p90 1.73 m, 1.0% of boxes over 5 m; key frame 0.57 m, 1 to 12 frames carried 0.64 m, 13 to 24 frames 0.83 m; carried from one frame without refresh, 8 m off beyond 300 frames |
+| Section 5.3 | GSR's oracle homography carried by C0 and C1 | GSR valid | C1 median 0.34 m after 1 s and 0.87 m after 5 s (p90 3.31 m); the oracle's residual, the floor, 0.08 m |
+| `lines/` | own line segmenter trained on synthetic renders | | failed (+4.33 m, audit 2026-12-11); not an arm |
+
+Reused: `calibration` (`image_to_pitch`, `parse_tvcalib`, the TVCalib command and run
+settings), `touch.camera_motion.carry_homography` and the C1 `camera_motion` table,
+`touch.window_calib.key_frames`, H1d's nine-point jump, and `bench_ball`'s GSR loading,
+foot points and motion cache. `calibration.py` is shared with the frozen set-piece app: it
+gains a function to stage decoded frames; `calibrate` and the goldens do not change.
+
+**What step 1.7 has to solve that the evidence did not.**
+
+1. A whole run. NC2 covered 21 s windows that start at a set piece; a run is 5 to 10 min of
+   open play and many shots. Nothing is carried across a cut.
+2. A rejected key frame must cost little. In H1c a dropped frame left a hole; with motion,
+   the neighbouring key frames can stand in, so a guard can be strict and its false
+   rejections cost coverage only where the neighbours are missing too.
+3. Drift as it accumulates, from a real seed and from motion alone, against the time
+   carried; not the 1 s figure of section 5.3 (owner review, 2026-12-11).
+4. Spurious motion at a switch. Under forward carry the homography steps at every key
+   frame: a step of 0.5 m in 1/25 s moves every player and the ball by 12.5 m/s on the
+   pitch, and possession reads relative speed (`v_rel` 3 m/s, section 6).
+5. Valid must mean something. TVCalib returns a finite matrix on every frame (H1), so a
+   valid share alone says nothing; it is reported next to the share of valid frames over
+   5 m.
+
+**Design (stage `calibrate`, `engine/calibrate.py`, after `motion`).** No new dependency,
+model or training.
+
+1. Key frames, per `main_wide` shot: its first frame and every `key_every_s` after it.
+   Frames of other shot types get no homography (`source` none, reason
+   `not_main_camera`).
+2. TVCalib on the key frames: `bfcv.calibration`'s live run at H1's settings (2,000 steps,
+   CPU, seed 10), one subprocess per run, batches of 256. Key frames are decoded from the
+   video and staged as JPEG (quality 95) in a temporary directory deleted after the run:
+   the one exception to "no JPEG frame dumps", because TVCalib reads files. Each fit
+   (centred world to image) becomes image pixels to corner-origin pitch metres
+   (`image_to_pitch`). Fits are cached per key frame by content key (video fingerprint,
+   source frame, TVCalib settings, segmenter SHA-256), so a new interval or guard does not
+   refit a frame already done. The segmenter is gated by its registry row and its hash is
+   checked before the run; the TVCalib checkout comes from `TVCALIB_DIR` and nothing is
+   downloaded.
+3. Guards on key frames. A rejected key frame keeps its row, with `key_status` saying why,
+   and takes a carried homography like any other frame.
+   - `failed`: no matrix, or a non-finite or singular one.
+   - `loss_guard`: `loss_ndc_total` over `max_loss` (H1b's 0.024).
+   - `consistency_guard`: the key frame's fit against each neighbouring key frame's fit
+     carried to it by the motion, as the median distance over H1d's nine image points (25,
+     50 and 75% of the width at 60, 75 and 90% of the height) in metres. Rejected when it
+     disagrees by more than `max_disagree_m` with every neighbour it can be compared with
+     (a neighbour that passed the loss guard, reachable by valid motion). A key frame with
+     no such neighbour is not checked.
+4. Propagation inside a shot, from accepted key frames, through C1's `camera_motion`:
+   - **P0, forward:** the previous accepted key frame carried forward (NC2).
+   - **P1, nearest:** the nearer accepted key frame in time, carried forward or backward
+     (the inverse motion).
+   - **P2, blend:** both neighbours carried to the frame; the nine points' pitch positions
+     interpolated linearly in time between them and the homography fitted to the nine
+     (least squares); one side only where only one reaches.
+   A carry stops where the motion is invalid inside the shot or more than `max_carry_s`
+   from its key frame. A frame no carry reaches is invalid (reason `motion_break` or
+   `carry_limit`; `no_key_frame` if the shot has no accepted key frame).
+5. Pitch: TVCalib's model is a 105 by 68 m pitch; on a pitch of another size the metres are
+   scaled to it. `source.json` records the assumption; not corrected in v0.2.
+
+**Contract: `calibration`**, one row per processed frame (section 4's columns, amended):
+
+| Column | Content |
+|---|---|
+| frame columns | as every table |
+| `h00` to `h22` | image pixels to pitch metres, corner origin; null when invalid |
+| `source` | keyframe (an accepted key frame's own fit), propagated, none |
+| `valid`, `reason` | reason ok, not_main_camera, no_key_frame, motion_break, carry_limit |
+| `key_frame`, `carry_s` | new: the accepted key frame the homography comes from (the nearer one under P2) and the seconds from it |
+| `key_status` | new: on key frame rows accepted, failed, loss_guard, consistency_guard; null elsewhere |
+| `loss` | TVCalib's `loss_ndc_total` on key frame rows |
+| `jump_m` | the median distance over the nine points between this frame's homography and the previous frame's carried to it by the motion; null on a shot's first frame and next to an invalid frame. Zero under P0 and P1 except at a switch: the spurious step possession would read as speed |
+
+Rules: the homography is set exactly when valid; reason ok exactly when valid; `key_frame`
+and `carry_s` set exactly when valid, the key frame in the row's shot; source keyframe
+exactly when `carry_s` is 0 and `key_frame` is the row's frame; `key_status` set exactly
+on key frame rows. Contract v1 amended without a version bump: no `calibration` table has
+been written.
+
+**Benchmark** (`engine/bench_calibration.py`, `configs/bench_calibration.yaml`). GSR valid:
+58 clips, 3 games, 43,500 frames; each clip is one main-camera shot (GSR valid has no cuts,
+section 5.2).
+
+- TVCalib once, cached: every fifth frame of every clip (frames 1, 6, 11 and so on; 8,700
+  frames, about 1.7 h on CPU), which holds the key frames of every interval in the grid;
+  and every frame of six clips, the earliest of each half of each game by match time
+  (SNGS-021, 029, 039, 049, 078, 086; 4,500 frames, about 0.9 h), for arm F below. GSR's
+  JPEG frames are staged as they are.
+- Motion: C1 on GSR valid from the step 1.5 cache (`outputs/bench_ball/motion`), the
+  engine stage's code and settings.
+- The stage's own functions (key frames, guards, propagation) run on these; no TVCalib
+  call inside the grid.
+
+Error. For each GSR person (player, goalkeeper, referee) with a pitch position: the bottom
+middle of its image box projected by the frame's homography, against its `bbox_pitch`
+bottom middle at the corner origin, in metres. Frame error: the median over its people. A
+frame is judged with at least 4 such people (42,675 of the 43,500 frames). A valid judged
+frame is good up to 2 m (H1b's line), wrong from 2 to 5 m, failed over 5 m. GSR's pitch
+positions come from GSR's own calibration of each frame, so the error is agreement with
+GSR's annotation, as in every earlier number; the oracle's residual (0.08 m) is the floor.
+
+**Arms**, fixed here before any result:
+
+| Arm | Key frames | Propagation | Role |
+|---|---|---|---|
+| P0 | every `key_every_s` | forward (NC2) | incumbent |
+| P1 | same | nearest, forward or backward | candidate |
+| P2 | same | blend of both neighbours | candidate |
+| F | every frame, six clips | none; the consistency guard against the previous and next frame | reference: what motion adds over fitting every frame |
+| D-oracle | GSR's oracle homography as seed, every 5 s | forward and backward without refresh, to the clip's ends | reference: drift from motion alone |
+| D-tvcalib | an accepted TVCalib fit as seed, every 5 s | same | reference: drift from a real seed |
+
+Grid per propagation arm, LOGO over the three games: `key_every_s` 0.2, 0.4, 1, 2 times
+`max_loss` off, 0.024 times `max_disagree_m` off, 1, 2, 4 times `max_carry_s` 1, 2, 5 (96
+points). The first point is NC2 as built: 1 s, no guard, carry up to 1 s.
+
+**Metrics**, pooled and per game.
+
+- Position error over all GSR people on valid frames: median, p90, p99; shares over 2 m
+  and 5 m.
+- Frames: valid coverage of all frames and of judged frames; good, wrong and failed shares
+  of judged frames; failed among valid judged frames (section 8: at most 2%);
+  U_cal = good - 2 (wrong + failed), over judged frames (as sections 5.4 and 5.5: a wrong
+  position misleads possession, a missing one leaves it unknown).
+- Guards: key frames by status; the share of wrong and failed key frames rejected; the
+  share of rejected key frames whose own fit is good (the cost).
+- Drift (D arms, and the selected arm by its own `carry_s`): error by time carried, 0, up to
+  0.2, 0.2 to 0.5, 0.5 to 1, 1 to 2, 2 to 5, 5 to 10 and 10 to 30 s: median, p90, p99,
+  share over 2 m.
+- Smoothness: `jump_m` median, p95 and p99, and the share of frames over 0.2 m (5 m/s at
+  25 fps).
+- Per clip: median frame error, clips over 2 m by name, clips under 85% coverage.
+- Cost: TVCalib seconds per key frame and minutes per 10 min of video at each interval;
+  propagation ms per frame.
+
+**Selection rule**, fixed here:
+
+1. Within an arm and interval, per game: the grid point with the highest U_cal on the other
+   two games pooled; ties go to the earlier point.
+2. Interval, per propagation arm: the highest pooled U_cal, unless it costs more than twice
+   the TVCalib time of a longer interval that is less than 2 points lower (section 5's
+   runtime rule); then the cheaper.
+3. Propagation: P0 stays unless P1 or P2 has pooled U_cal at least 1 point higher and
+   higher in 2 of 3 games. Then, if the selected arm is not P2, P2 replaces it when its
+   pooled U_cal is at most 0.5 points lower and its `jump_m` p99 lower: it has no step at
+   a switch, which speed needs.
+4. Section 8's calibration targets are reported for the selected configuration as an
+   indication on valid, not as a gate.
+5. F is a reference only: TVCalib on every frame costs about 17.5 min per minute of video,
+   outside section 8's runtime budget.
+
+**Real footage.** Venezuela `01542` (three shots: no carry across either cut; shot 1 is the
+camera behind the goal, where TVCalib's fit should be rejected or wrong, and which one is
+reported) and NPL Victoria `03469` (one shot, 60 fps AV1, the fast pan at frames 395 to
+430). Contact sheets at 1 s steps with the pitch lines drawn by each frame's homography, and
+a strip over the fast pan; valid share, key frames by status, `jump_m`. First pass by
+Claude, the sheets to the owner. No ground truth exists there, so no error is claimed.
+
+**Leakage and the test split.** TVCalib's segmenter was trained on SoccerNet-Calibration,
+whose images come from SoccerNet games that may include GSR valid's: optimistic. The loss
+threshold 0.024 was set on H1's frames 1 to 31 of GSR clips of every split, valid
+included: mildly favoured. C1 was chosen on GSR valid (section 5.3). The test split is not
+read in this step; step 1.8 reads GSR test once. Three games: per-game spread, no interval.
+
+**Cost.** TVCalib for the benchmark about 2.6 h on CPU, once (under `caffeinate`); the grid
+minutes. In the engine, 1 s key frames on 10 min of video are 600 fits, about 7 min.
+Effort M.
+
+**Tests.** Key frames per `main_wide` shot, never across a cut; forward and backward carry
+recover a known homography on a synthetic pan and zoom; P2 equals the key frame's fit at
+its key frame and moves without a step between key frames; each guard on constructed fits;
+carry limit and motion break; the `calibration` contract rules; the TVCalib adapter with a
+fake `run` (staging, batches, parsing, the work directory removed); key frame cache hit and
+miss; the registry gate for the segmenter; the import firewall (TVCalib only as a
+subprocess); the GSR error on a fixture. Set-piece goldens and the touch tests stay green.
+
+**Not in step 1.7.** The assembly stage (decision 1 below); new calibration models or a
+trained segmenter (section 10); lens distortion; pitch sizes other than 105 by 68; finding
+a fit that converged to the wrong place (H1d: not found from the clip alone); ball height.
+
+**Owner decisions requested.**
+
+1. Scope: step 1.7 is the calibration stage and its benchmark only. The assembly stage
+   (`tracks` and `ball`: pitch positions, speed, ground assumption, K1t linking within a
+   team, a keeper rule from calibrated positions) becomes step 1.7a, proposed after 1.7's
+   results because it reads the calibration chosen here. Section 4 now names assembly as
+   step 1.7. Recommended: split.
+2. Contract: `calibration` gains `key_frame`, `carry_s` and `key_status`, with the reason
+   list above; shots other than `main_wide` get no homography. v1 amended without a version
+   bump.
+3. Benchmark: TVCalib on every fifth GSR valid frame plus every frame of six clips (about
+   2.6 h); error against GSR's pitch positions; U_cal with the 2 m line and weight 2, LOGO.
+   The loss and consistency guards are grid options here, not ruled out by H1c, because a
+   rejected key frame is now replaced by a carry.
+4. Smoothness: P2 preferred at up to 0.5 points lower U_cal when its `jump_m` p99 is lower.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -1469,7 +1692,7 @@ component is scored on GSR.
 | 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Done 2026-12-11: `engine/motion.py` writes `camera_motion`, `engine/ball.py` writes `ball_image`; `engine/bench_ball.py` on GSR valid (section 5.3); 43 new test functions (engine 254 tests). Provisional: C1 masked motion (0.34 m median after 1 s against 0.67 unmasked) and B1, Project 2's chain on S2 in image pixels: hit 0.718, off 0.199 (game 3: 0.28), against 0.605 and 0.080 for the top box. Compensation does not help the ball (B2 +0.2 points, inconsistent; B3 -2.4) nor people (K0c: S2 in-view switches 5.96 to 7.68). Real footage: NPL Victoria `03469` (ball held through the fast pan) and Venezuela `01542` (motion invalid exactly at the cuts). Deviations in section 5.3. The separate ball detector is dropped (owner, 2026-12-11) |
 | 1.5a | Ball tracking reliability: bridged positions, frames without a GSR ball | `engine/ball.py`, `engine/bench_ball.py` | GSR ball | Done 2026-12-11: stage `ball` v2 with gap rules (`gap_fill_max_s`, `gap_check_diam`); `engine/bench_ball_gaps.py` (section 5.4). Bridges between pieces are on the ball in 13% of cases. Provisional: B1a, no position without a box: hit 0.675, off 0.121 (B1 0.715, 0.193), off lower in every game (game 3: 0.264 to 0.151; its hit 0.612). Frames without a GSR ball: about 61% of positions there are wrong objects (56-frame sample by Claude, owner to check 10). Real footage: NPL Victoria `03469` and Venezuela `01542` rerun with B1a |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Done 2026-12-12: `engine/teams.py` writes `tracklet_teams` (one row per tracklet: team A, B, referee or unknown, stage role, margin, reason), one fit per run over main-camera shots; `engine/bench_teams.py` on GSR valid, one pseudo-run per game (section 5.5); 33 new tests. Provisional: T3 (DINOv2-small and colour), `m_min` 0.2, referees from the detector, no keeper rule: S2 U 0.783, accuracy 0.948, coverage 0.927, purity median 0.952, 0 flips across 58 shots; keepers 14% wrong (game 3: 38%). K1t (team-gated linking) IDF1 0.733 against K1 0.711 and K3 0.742, for step 1.7. Real footage: Venezuela `01542` (same kits A and B on both sides of both cuts) and NPL Victoria `03469`. No deviations in arms or rule |
-| 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Planned (M) |
+| 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Proposal 2026-12-12 in section 5.6 (`phase1/calibration`), awaiting the owner's decisions; local fast suite green before any change (2,030 passed) |
 | 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
 
 ### Phase 2: possession engine and visualisation (v0.2)

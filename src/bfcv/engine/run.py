@@ -65,7 +65,6 @@ STAGE_MODULES: dict[str, str] = {
     "motion": "bfcv.engine.motion:MOTION",
     "ball": "bfcv.engine.ball:BALL",
     "teams": "bfcv.engine.teams:TEAMS",
-    "calibrate": "bfcv.engine.calibrate:CALIBRATE",
 }
 
 
@@ -223,12 +222,7 @@ class SourceInfo:
 
 @dataclass(frozen=True)
 class StageContext:
-    """What a stage gets: the video, its parameters and the tables of earlier stages.
-
-    ``run_dir`` is the run's folder: a stage may keep a content-addressed cache of its own
-    under ``<run_dir>/.cache/<stage>/`` (the calibration stage keeps its key frame fits
-    there, so a new interval or guard does not refit a frame already done).
-    """
+    """What a stage gets: the video, its parameters and the tables of earlier stages."""
 
     run_id: str
     video: Path
@@ -236,7 +230,6 @@ class StageContext:
     params: Mapping[str, Any]
     device: str
     inputs: Mapping[str, Path] = field(default_factory=dict)
-    run_dir: Path | None = None
 
     def table(self, name: str) -> pd.DataFrame:
         """An earlier stage's table, validated.
@@ -488,7 +481,7 @@ def run_engine(
             stage_weights[stage.name],
             {need: keys[need] for need in stage.needs},
         )
-        ctx = StageContext(cfg.name, video, source, params, cfg.device, inputs, run_dir)
+        ctx = StageContext(cfg.name, video, source, params, cfg.device, inputs)
         records.append(_run_stage(stage, params, key, run_dir, ctx, stage_weights[stage.name]))
         keys[stage.name] = key
         for table in stage.outputs:

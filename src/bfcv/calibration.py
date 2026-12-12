@@ -15,7 +15,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -237,7 +237,6 @@ def tvcalib_command(
     out_dir: Path,
     size_px: tuple[int, int],
     cfg: TVCalibRunConfig,
-    checkpoint: Path | None = None,
 ) -> list[str]:
     """The inference call of the thesis batch run, with the image size of the clip.
 
@@ -247,10 +246,8 @@ def tvcalib_command(
         out_dir: where TVCalib writes ``calib.json``.
         size_px: (width, height) of the frames.
         cfg: run settings.
-        checkpoint: the segmenter's weights, passed explicitly (engine step 1.7, after
-            their hash was checked); None leaves TVCalib's default, as the thesis run.
     """
-    command = [
+    return [
         str(root / _TVCALIB_PYTHON),
         str(root / _TVCALIB_SCRIPT),
         "--images_path",
@@ -270,9 +267,6 @@ def tvcalib_command(
         "--device",
         cfg.device,
     ]
-    if checkpoint is not None:
-        command += ["--checkpoint", str(checkpoint)]
-    return command
 
 
 def _staged_name(clip: ClipInfo, frame_idx: int) -> str:
@@ -314,7 +308,6 @@ def calibrate(
     cfg: TVCalibRunConfig,
     run: Callable[..., Any] = subprocess.run,
     frames: Sequence[int] | None = None,
-    checkpoint: Path | None = None,
 ) -> pd.DataFrame:
     """Run TVCalib on the first frames of one clip, or on the frames given.
 
@@ -327,7 +320,6 @@ def calibrate(
         run: ``subprocess.run``; replaced in tests.
         frames: the frames to calibrate in place of ``1..cfg.max_frame`` (NC2, key
             frames of a window); those that exist on disk are staged.
-        checkpoint: the segmenter's weights (``tvcalib_command``).
 
     Returns:
         Cache rows (``CACHE_COLUMNS``), one per frame TVCalib returned a matrix for.
@@ -347,72 +339,11 @@ def calibrate(
             n_staged += 1
     if n_staged == 0:
         raise RuntimeError(f"{clip.clip_id}: no frame to calibrate in {clip.clip_path}")
-    run(tvcalib_command(root, images_dir, out_dir, size_px, cfg, checkpoint), cwd=root, check=True)
+    run(tvcalib_command(root, images_dir, out_dir, size_px, cfg), cwd=root, check=True)
     results = out_dir / _TVCALIB_RESULTS
     if not results.is_file():
         raise RuntimeError(f"{clip.clip_id}: TVCalib wrote no {_TVCALIB_RESULTS}")
     return parse_tvcalib(json.loads(results.read_text()))
-
-
-def calibrate_images(
-    images: Iterable[tuple[str, int, NDArray[np.uint8]]],
-    size_px: tuple[int, int],
-    root: Path,
-    work_dir: Path,
-    cfg: TVCalibRunConfig,
-    run: Callable[..., Any] = subprocess.run,
-    checkpoint: Path | None = None,
-    jpeg_quality: int = 95,
-) -> pd.DataFrame:
-    """Run TVCalib on decoded images (engine step 1.7: key frames of a video).
-
-    TVCalib reads image files, so each image is staged as a JPEG in ``work_dir``, which is
-    removed when the call returns, whatever happens.
-
-    Args:
-        images: ``(name, frame, image)``: a name without ``__`` (the split column of the
-            rows), the frame number (the frame column) and the (H, W, 3) uint8 BGR image.
-        size_px: (width, height) of the images.
-        root: the TVCalib checkout (``tvcalib_root``).
-        work_dir: scratch directory; emptied first, removed after.
-        cfg: run settings (``max_frame`` is not read).
-        run: ``subprocess.run``; replaced in tests.
-        checkpoint: the segmenter's weights (``tvcalib_command``).
-        jpeg_quality: quality of the staged JPEGs.
-
-    Returns:
-        Cache rows (``CACHE_COLUMNS``; ``split`` is the name, ``clip_id`` ``frames``), one
-        per image TVCalib returned a matrix for.
-
-    Raises:
-        RuntimeError: if there is no image or TVCalib wrote no result.
-        ValueError: if a name holds ``__``.
-    """
-    import cv2
-
-    images_dir, out_dir = work_dir / "in", work_dir / "out"
-    shutil.rmtree(work_dir, ignore_errors=True)
-    try:
-        images_dir.mkdir(parents=True)
-        out_dir.mkdir(parents=True)
-        n_staged = 0
-        for name, frame, image in images:
-            if "__" in name:
-                raise ValueError(f"image name may not hold '__': {name!r}")
-            path = images_dir / f"{name}__frames__{int(frame):06d}.jpg"
-            if not cv2.imwrite(str(path), image, [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)]):
-                raise RuntimeError(f"cannot write {path}")
-            n_staged += 1
-        if n_staged == 0:
-            raise RuntimeError("no image to calibrate")
-        command = tvcalib_command(root, images_dir, out_dir, size_px, cfg, checkpoint)
-        run(command, cwd=root, check=True)
-        results = out_dir / _TVCALIB_RESULTS
-        if not results.is_file():
-            raise RuntimeError(f"TVCalib wrote no {_TVCALIB_RESULTS}")
-        return parse_tvcalib(json.loads(results.read_text()))
-    finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 OPTIM_SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "tvcalib_optim.py"

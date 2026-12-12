@@ -95,3 +95,41 @@ engine_run:
       static_weight: 0.2
       gap_fill_max_s: 0.0  # bridged positions are wrong more often than right (5.4)
       gap_check_diam: null
+    teams:
+      # Step 1.6: T3 (DINOv2-small and grass-masked colour, H1g's recipe), one fit per run
+      # over main-camera shots, at the grid point chosen on all of GSR valid by section
+      # 5.5's rule (S2 tracklets: U 0.783, coverage 0.927, in sample). No referee kit rule
+      # (R1) and no keeper rule (G1, G2): neither cleared its bar. Until step 1.8.
+      feature: dinov2_colour
+      scope: run
+      crop: {x_lo: 0.25, x_hi: 0.75, y_lo: 0.15, y_hi: 0.45}  # torso band
+      candidates: 16
+      crops: 8
+      min_box_h_px: 24
+      occlusion_share: 0.3
+      occlusion_filter: false
+      n_min: 1
+      margin_min: 0.2  # under it the team is unknown
+      fit_min_crops: 3
+      fit_min_s: 1.0
+      fit_shot_types: [main_wide]
+      shot_min_fit: 6
+      referee_kit: false
+      outlier_quantile: null
+      keeper: none
+      side_min_players: 3
+      side_min_share: 0.7
+      colour: {bins: 8, grass_hue_lo: 35, grass_hue_hi: 85, grass_min_sat: 40, grass_min_val: 40}
+      umap: {n_components: 3, n_neighbors: 15, random_state: 42, min_tracks: 6}
+      kmeans:
+        n_clusters: 2
+        n_init: 10
+        random_state: 42
+        init: k-means++
+        max_iter: 300
+        tol: 1.0e-4
+        algorithm: lloyd
+      model:  # facebook/dinov2-small @ ed25f3a3 (Apache 2.0), local cache only, never downloaded
+        dir: ~/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056
+        sha256: ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1
+      batch_size: 32

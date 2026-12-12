@@ -1031,9 +1031,10 @@ numbers are identical.
 
 ### 5.5 Teams on GSR valid (step 1.6, 2026-12-12)
 
-Status: proposal on `phase1/teams` (off `refactor/match-intelligence` at `1014e5b`), written
-before any team arm was run (`80a4c74`). Approved by the owner 2026-12-12, all five
-decisions at the end of this section; implementation and benchmark follow.
+Status: done 2026-12-12 on `phase1/teams` (off `refactor/match-intelligence` at `1014e5b`).
+The proposal was written before any team arm was run (`80a4c74`) and approved by the owner
+the same day (all five decisions at the end of the proposal); results, selection and real
+footage follow the decisions.
 
 **State checked before writing (2026-12-12).** PRs 218, 219 and 220 are merged into
 `refactor/match-intelligence` (`1014e5b`), PRs 213 to 217 before them. CI runs on `main`
@@ -1256,6 +1257,157 @@ package at import time).
 contract; one fit per run; the per-game pseudo-runs with kit identity and U; keepers
 unknown unless G2 clears its bar; K1t as a reference for step 1.7.
 
+**Results.** M5 Pro, CPU for DINOv2, `configs/bench_teams.yaml` at `57cff6c` (clean),
+results `outputs/eval/bench_teams__57cff6c5199d.parquet`, card
+`outputs/bench_teams/bench.json`.
+Wall time 17 min, with S2's and GSR boxes' crop features read from the cache written by a
+first attempt (19 min; it stopped on a read-only array bug after writing them, fixed in
+`57cff6c`). The feature pass is the cost: on S2, 94 s decoding and 520 s DINOv2 for 2,934
+tracklets. Peak RSS 3.2 GiB. Team identity: 57 of 58
+clips agree between kit and half rule; SNGS-092 decided by kit, as checked by eye before
+scoring. Held-out (leave one game out) results, pooled over the three games; field rows are
+own rows matched to a GSR field player:
+
+| Input | Arm | U | Accuracy | Coverage | Purity median | Purity worst tenth | Shots under 0.8 | Flips | Changes per person-min | Keeper wrong | Referee leak | s per tracklet |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S2 | T0 HSV | 0.604 | 0.890 | 0.903 | 0.890 | 0.781 | 15.5% | 0 | 2.56 | 0.352 | 0.042 | 0.032 |
+| S2 | T1 DINOv2 | 0.766 | 0.930 | 0.969 | 0.936 | 0.863 | 1.7% | 0 | 2.62 | 0.141 | 0.054 | 0.209 |
+| S2 | T2 colour | 0.735 | 0.916 | 0.983 | 0.914 | 0.817 | 8.6% | 0 | 2.54 | 0.449 | 0.054 | 0.033 |
+| S2 | **T3** DINOv2 and colour | **0.783** | 0.948 | 0.927 | 0.952 | 0.894 | 1.7% | 0 | 2.23 | 0.137 | 0.041 | 0.210 |
+| S2 | T3s per-shot fit | 0.754 | 0.924 | 0.978 | 0.911 | 0.845 | 6.9% | 0 | 2.88 | 0.515 | 0.054 | |
+| S2 | R1 referee kit | 0.775 | 0.956 | 0.892 | 0.956 | 0.907 | 0% | 0 | 1.98 | 0.114 | 0.021 | |
+| S2 | G1 outliers unknown | 0.783 | 0.948 | 0.927 | 0.952 | 0.894 | 1.7% | 0 | 2.23 | 0.137 | 0.041 | |
+| S2 | G2 side vote | 0.783 | 0.948 | 0.927 | 0.952 | 0.895 | 1.7% | 0 | 2.25 | 0.144 | 0.041 | |
+| S2 | G2p oracle side | 0.783 | 0.948 | 0.927 | 0.952 | 0.894 | 1.7% | 0 | 2.25 | 0.152 | 0.041 | |
+| GSR boxes | T0 | 0.820 | 0.949 | 0.967 | 0.958 | 0.821 | 8.6% | 0 | 0.92 | 0.376 | 0.001 | 0.026 |
+| GSR boxes | T1 | 0.971 | 0.991 | 0.999 | 0.990 | 0.946 | 0% | 0 | 1.05 | 0.237 | 0.001 | 0.176 |
+| GSR boxes | T2 | 0.970 | 0.990 | 0.999 | 0.987 | 0.946 | 0% | 0 | 1.12 | 0.243 | 0.001 | 0.027 |
+| GSR boxes | T3 (= final) | 0.972 | 0.991 | 0.999 | 0.981 | 0.945 | 0% | 0 | 1.09 | 0.411 | 0.001 | 0.177 |
+| S0 | final | 0.779 | 0.930 | 0.986 | 0.934 | 0.866 | 0% | 0 | 4.59 | 0.148 | 0.082 | 0.184 |
+
+Selected configuration (S2, final) per game, games 2, 3 and 5:
+
+| Metric | Game 2 | Game 3 | Game 5 | Pooled |
+|---|---|---|---|---|
+| U | 0.781 | 0.771 | 0.800 | 0.783 |
+| Accuracy on assigned rows | 0.950 | 0.950 | 0.945 | 0.948 |
+| Coverage | 0.919 | 0.907 | 0.957 | 0.927 |
+| Purity worst tenth | 0.907 | 0.882 | 0.912 | 0.894 |
+| Keeper rows: correct, wrong, unknown | 0.03, 0.00, 0.98 | 0.03, 0.38, 0.59 | 0.43, 0.04, 0.54 | 0.15, 0.14, 0.71 |
+| Referee leak | 0.042 | 0.022 | 0.062 | 0.041 |
+
+Other measures of the selected configuration on S2: referee recall 0.946, false referee
+0.3% of field rows, unknown 7.0% of field rows (reason low margin 7.0%, few crops 0.01%),
+A or B rows matched to no GSR person 5.6%, team changes within a tracklet 0 (by
+construction, checked), tracklet impurity ceiling 7.0% of field rows (GSR boxes 0.8%, S0
+6.4%). Tracklets: 2,421 kit, 237 referee class, 224 low margin, 52 few crops.
+
+**Selection, by the rule fixed above.**
+
+1. Within each arm, LOGO picks `m_min` 0.2 with the occlusion filter off in every game
+   (`n_min` 1 in game 2, 3 in games 3 and 5; the two give the same U to the third
+   decimal). On all of valid (the 5.4 rule applied in sample) points 6 and 14 tie at
+   U 0.7832, coverage 0.927; the earlier point, `n_min` 1, goes into the engine configs.
+2. Feature: **T3 stays**. No arm beats it by 2 points (T1 is 1.7 lower; T2 4.8 lower,
+   T0 17.9 lower); neither simpler arm is within 1 point; the runtime rule finds no arm
+   at half T3's cost within 2 points (T2 costs 0.16 times as much but is 4.8 points lower).
+3. Scope: **one fit per run**. T3s is 2.9 points lower and lower in all three games.
+4. R1: **not adopted**. It lowers the referee leak from 0.041 to 0.021 (a 47% cut against
+   50%), labels 6.4% of field rows referee (14.4% in game 3) against the 0.5% bar, and
+   takes 59% of keeper rows to referee.
+5. Keepers: **G0** (outliers keep their nearest team). G1 does not lower the keepers'
+   wrong share (0.137 to 0.137) because the outlier test misses the keepers that go
+   wrong: at `q` 0.95 its precision is 0.57. G2 is not reached (it needs G1); measured
+   anyway, its outliers at `q` 0.99 are keepers 96% of the time but cover only a quarter
+   of the 24,646 matched keeper rows, and keeper accuracy on all assigned keeper rows is
+   0.70 against 0.9.
+6. Section 8's targets on S2 (indication, not a gate): purity median 0.952 (target 0.92),
+   shots under 0.8: 1 of 58 (1.7%, target at most 10%).
+
+**K1t, the reference for step 1.7** (S2, pooled, same linking grid as section 5.2):
+
+| Arm | HOTA | AssA | IDF1 | Re-entry switches per min | Cross-team transfers | Re-entry recovery | Own ids per person | Link precision | Cross-team links |
+|---|---|---|---|---|---|---|---|---|---|
+| K0 | 0.556 | 0.454 | 0.671 | 1.84 | 1,338 | 0.01 | 2.95 | | |
+| K1 | 0.558 | 0.459 | 0.711 | 1.15 | 1,863 | 0.38 | 2.59 | 0.29 | 527 of 1,370 |
+| K1t (predicted teams) | 0.575 | 0.486 | 0.733 | 1.01 | 1,573 | 0.46 | 2.51 | 0.43 | 141 of 1,278 |
+| K3 oracle (section 5.2) | 0.582 | 0.499 | 0.742 | 0.95 | | 0.49 | 2.49 | 0.56 | 0 of 1,161 |
+
+K1t is higher than K0 and K1 in HOTA, AssA and IDF1 in every game, and recovers about 70%
+of K3's gain over K1 in HOTA and IDF1. Its 141 cross-team links come from wrong or unknown
+team labels (unknown may link to either).
+
+**Findings.**
+
+1. The feature matters much less than the tracklets. On GSR boxes T1, T2 and T3 are within
+   0.2 points (U about 0.97); on S2 they spread over 4.8 points and lose 19 points of U
+   against GSR boxes. S2 tracklets mix teams (impurity ceiling 7.0%, against 0.8% on GSR
+   boxes) and S2 boxes are smaller and cut off. This is above the 2-point line the plan
+   fixed, so it is recorded for step 1.8's tracker choice (K0b) and not solved here.
+2. One fit per run holds A and B across cuts: no shot in any arm takes the other mapping
+   (0 flips of 58), including the cut between halves. Per-shot fits are worse, mainly on
+   keepers (wrong share 0.515).
+3. The margin rule is the lever: U rises from 0.761 at `m_min` 0 to 0.783 at 0.2 in every
+   game, coverage falling from 0.997 to 0.927. 0.2 is the edge of the fixed grid: a higher
+   value may be better and was not tried (no tuning after the results).
+4. Keepers cannot be handled from kit alone. In game 3 both keepers wear kits nearer the
+   other team's in feature space (0.38 to 0.41 of keeper rows wrong under every feature,
+   on GSR boxes too; their kits, red and pale grey, are on a crop sheet of game 3 by
+   Claude). In games 2 and 5 keepers mostly fall under the margin and stay unknown. As
+   decided, keepers wait for calibrated positions in assembly; G2p shows that a side vote
+   alone does not reach 0.9 because the keepers the outlier test misses keep their kit
+   label, so the assembly rule needs its own keeper test, not this outlier rule.
+5. The detector's referee vote is the referee rule (recall 0.946, false referee 0.3%).
+   The 4.1% leak is S2's referee class missing referees; a kit rule trades it for false
+   referees and keepers labelled referee.
+6. S0 confirms the configuration (U 0.779) with more switches inside its tracklets (4.59
+   team changes per person-minute) and a weaker referee class (leak 0.082).
+
+**Real footage** (checked by eye by Claude; the sheets are for the owner, at 1 s steps,
+A red, B blue, referee yellow, unknown grey, in `outputs/bench_teams/sheets/`, with
+the GSR keeper crops of finding 4). Teams stage 28.8 s on Venezuela `01542`
+(111 tracklets) and 30.6 s on NPL Victoria `03469` (134 tracklets), CPU, upstream stages
+cached.
+
+- Venezuela `01542`: yellow kits are A and orange kits B in all three shots, including the
+  camera behind the goal (shot 1) after the first cut and the wide shot after the second;
+  the green keeper in shot 1 is B, the orange side's keeper, so correct. 16% of rows are
+  unknown (9 low-margin tracklets, mostly small players far from the camera in shot 2);
+  the black-kit referee is a referee when S2 calls him one.
+- NPL Victoria `03469`: blue kits A, red kits B throughout the fast pan; the referee
+  (fluorescent kit) is a referee; no unknown tracklet.
+- No stream spot labels exist, so no number is claimed on real footage.
+
+**Recommendation** (provisional, until step 1.8). T3, one fit per run over main-camera
+shots, `m_min` 0.2, `n_min` 1, occlusion filter off, referees from the detector only,
+no keeper rule in this stage (keepers labelled by kit or unknown). The engine configs
+carry it. For step 1.7: link tracklets only within a team or with unknown (K1t), give
+keepers a team from calibrated positions with a keeper test of its own, and keep
+`team_conf_raw` next to the team so possession can refuse low-margin rows.
+
+**Limitations.**
+
+- All on GSR valid, three games: a development result, not a validation. H1g's recipe was
+  chosen on GSR clips that include valid ones, which favours T3 and T2 mildly. Step 1.8's
+  test pass is the first independent one for this pipeline; GSR test is not a first
+  reading for teams (H1 and H1g read it in 2026-10).
+- One label per tracklet: with S2 K0 tracklets, 7.0% of field rows cannot be right.
+- Keepers: 14% of keeper rows get the wrong team (38% in game 3) and none gets role
+  goalkeeper. Possession must treat a keeper's team as unreliable until assembly.
+- A and B are named per run, not after clubs; a run with no main-camera shot (or under 6
+  fit tracklets) gets every team unknown (`no_fit`), not tested on real footage.
+- The utility weight (2) is a stated preference, as in section 5.4.
+- DINOv2's pretraining image terms are unverified (registry): research use only.
+- sklearn prints matmul overflow warnings during KMeans on this machine; they also appear
+  on clean random data with finite results (numpy 2 with Apple's Accelerate), so they do
+  not affect the numbers.
+
+**Deviations from the plan.** None in arms, grid or rule. G2 and G2p were run and reported
+even though G1 was not adopted, as the plan's table listed them. The S0 confirmation ran
+the final configuration's grid (16 points, LOGO) rather than a single point, as for GSR
+boxes. The in-sample choice of `n_min` (rule 1 on all of valid) is the same as section
+5.4's practice; the plan did not state it for step 1.6.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -1316,9 +1468,9 @@ component is scored on GSR.
 | 1.4 | Tracking stage (reset per shot, linking) | `tracking`, `tracklets` | IDF1 and switches on GSR valid | Done 2026-12-11: `engine/track.py` writes `tracklets` (a fresh tracker per shot, ids unique within a run, elapsed time fed on every frame, backfill of births), `tracks` gains `tracklet_id` and `det_id`; `engine/bench_tracking.py` on GSR valid with arms K0, K0b, K1 and oracles K2, K3 on S2, S0 and GSR boxes (section 5.2). Provisional: K0 ByteTrack at its starting values, no linking in the stage; S2 IDF1 0.671, 5.96 in-view switches and 2.85 cross-team transfers per person-minute, coverage 0.946. Real footage: NPL Victoria `03469` (ids hold, a fast pan breaks them) and Venezuela `01542` (three shots, ids reset at both cuts). Deviations in section 5.2 |
 | 1.5 | Ball stage with masked camera motion | `touch.ball_track`, `touch.camera_motion`, `touch.ball_track_eval` | GSR ball | Done 2026-12-11: `engine/motion.py` writes `camera_motion`, `engine/ball.py` writes `ball_image`; `engine/bench_ball.py` on GSR valid (section 5.3); 43 new test functions (engine 254 tests). Provisional: C1 masked motion (0.34 m median after 1 s against 0.67 unmasked) and B1, Project 2's chain on S2 in image pixels: hit 0.718, off 0.199 (game 3: 0.28), against 0.605 and 0.080 for the top box. Compensation does not help the ball (B2 +0.2 points, inconsistent; B3 -2.4) nor people (K0c: S2 in-view switches 5.96 to 7.68). Real footage: NPL Victoria `03469` (ball held through the fast pan) and Venezuela `01542` (motion invalid exactly at the cuts). Deviations in section 5.3. The separate ball detector is dropped (owner, 2026-12-11) |
 | 1.5a | Ball tracking reliability: bridged positions, frames without a GSR ball | `engine/ball.py`, `engine/bench_ball.py` | GSR ball | Done 2026-12-11: stage `ball` v2 with gap rules (`gap_fill_max_s`, `gap_check_diam`); `engine/bench_ball_gaps.py` (section 5.4). Bridges between pieces are on the ball in 13% of cases. Provisional: B1a, no position without a box: hit 0.675, off 0.121 (B1 0.715, 0.193), off lower in every game (game 3: 0.264 to 0.151; its hit 0.612). Frames without a GSR ball: about 61% of positions there are wrong objects (56-frame sample by Claude, owner to check 10). Real footage: NPL Victoria `03469` and Venezuela `01542` rerun with B1a |
-| 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Proposal 2026-12-12 in section 5.5 (`phase1/teams`), awaiting the owner's decisions; local fast suite green before any change (1,994 passed) |
+| 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Done 2026-12-12: `engine/teams.py` writes `tracklet_teams` (one row per tracklet: team A, B, referee or unknown, stage role, margin, reason), one fit per run over main-camera shots; `engine/bench_teams.py` on GSR valid, one pseudo-run per game (section 5.5); 33 new tests. Provisional: T3 (DINOv2-small and colour), `m_min` 0.2, referees from the detector, no keeper rule: S2 U 0.783, accuracy 0.948, coverage 0.927, purity median 0.952, 0 flips across 58 shots; keepers 14% wrong (game 3: 38%). K1t (team-gated linking) IDF1 0.733 against K1 0.711 and K3 0.742, for step 1.7. Real footage: Venezuela `01542` (same kits A and B on both sides of both cuts) and NPL Victoria `03469`. No deviations in arms or rule |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Planned (M) |
-| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3) |
+| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
 
 ### Phase 2: possession engine and visualisation (v0.2)
 

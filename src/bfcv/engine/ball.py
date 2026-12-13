@@ -402,14 +402,19 @@ def ball_shot(
             parts.append(part)
         rows = pd.concat(parts, ignore_index=True)
 
-    det_of = dict(zip(det_ids.tolist(), range(len(det_ids)), strict=True))
+    # det_id is unique only within a frame (the detections key is frame and det_id).
+    det_of = {
+        (int(f), int(d)): i
+        for i, (f, d) in enumerate(zip(det_frames.tolist(), det_ids.tolist(), strict=True))
+    }
     observed = rows["observed"].to_numpy()
     lost = rows["lost"].to_numpy()
     diameter = np.full(len(rows), np.nan)
     det_col = rows["det_id"].to_numpy()
+    frame_col = rows["frame"].to_numpy()
     score_col = np.full(len(rows), np.nan)
     for k in np.flatnonzero(observed):
-        i = det_of[int(det_col[k])]
+        i = det_of[(int(frame_col[k]), int(det_col[k]))]
         diameter[k], score_col[k] = diam[i], score[i]
     # Bridged rows: the diameter interpolated in time between observed ones.
     have = ~lost
@@ -498,7 +503,7 @@ def run(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
 
 BALL = Stage(
     name="ball",
-    version="2",
+    version="3",
     outputs=("ball_image",),
     run=run,
     needs=("ingest", "shots", "detect", "motion"),

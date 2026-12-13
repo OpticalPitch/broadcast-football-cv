@@ -94,10 +94,10 @@ CSV and JSON for analyst exports.
 | `shots.parquet` | shot range in processed and decoded frames, shot type, live candidate, the main-camera signals (green share, box height share, boxes per frame) |
 | `detections.parquet` | class, box in pixels, raw score, detector hash |
 | `tracklets.parquet` | written by tracking (step 1.4): `track_id` unique within the run and inside one shot, `det_id` of the detection, role (one per tracklet), box, foot point, raw score, `backfilled` |
-| `tracks.parquet` | written by the assembly stage (step 1.7, no model): `track_id`, nullable `match_track_id` (never a player identity), nullable `tracklet_id` and `det_id` (set exactly on observed rows), box, foot point, nullable pitch metres, observed or interpolated, team, raw team score, calibration valid |
+| `tracks.parquet` | written by the assembly stage (step 1.7a, no model): `track_id`, nullable `match_track_id` (never a player identity), nullable `tracklet_id` and `det_id` (set exactly on observed rows), box, foot point, nullable pitch metres, observed or interpolated, team, raw team score, `team_reason`, calibration valid, nullable velocity `vx_mps`, `vy_mps`, `speed_mps` (only with metres) |
 | `camera_motion.parquet` | written by the motion stage (step 1.5): homography `m00` to `m22` from the previous processed frame, `valid`, `n_inliers`; a shot's first frame is never valid |
 | `ball_image.parquet` | written by the ball stage (step 1.5): `x_px`, `y_px`, `diameter_px`, `ball_state` observed, bridged or missing, `det_id` and `score_raw` set exactly on observed rows; position null exactly when missing |
-| `ball.parquet` | written by the assembly stage (step 1.7, no model) from `ball_image` and the calibration: pixels, observed, bridged or missing, nullable pitch metres on the ground-plane assumption, speed, projection reliable |
+| `ball.parquet` | written by the assembly stage (step 1.7a, no model) from `ball_image` and the calibration: pixels, `diameter_px`, observed, bridged or missing, `det_id` (exactly on observed rows), calibration valid, nullable pitch metres on the ground-plane assumption (only where valid), velocity, `size_ratio`, projection reliable (false without metres) |
 | `calibration.parquet` | image-to-pitch homography, key frame or propagated, valid, reason, loss, jump |
 | `possession.parquet` | ball control state, controller, team possession state, evidence (distance and its unit), raw confidence |
 | `possession_spans.csv`, `match_stats.json`, `quality_report.json` | analyst exports |
@@ -1841,6 +1841,317 @@ each; no new fits):
   valid and wrong: the carry limit does not fix a motion failure, and the guard is kept,
   so that failure remains open for step 1.8.
 
+### 5.7 Assembly on GSR valid (step 1.7a, 2026-12-12)
+
+Status: proposal on `phase1/assembly` (off `refactor/match-intelligence` at `682bb23`),
+written before any assembly arm was built or scored (`105b3ef`), approved by the owner the
+same day (all five decisions at the end), implemented and benchmarked 2026-12-13
+(results and open findings at the end).
+
+**State checked before writing (2026-12-12).** PR 224 (step 1.7 re-landed after the
+revert in PR 223, carry 2 s, consistency guard kept) is merged (`682bb23`). The fast suite
+at `682bb23`: 2,080 passed, 24 skipped (run without `BFCV_WORKSPACE`). The caches the
+benchmark below reads are on disk: S2 detections and K0 tracklets on every GSR valid
+frame (`outputs/bench_tracking`), the teams stage's crop features
+(`outputs/bench_teams/features`), TVCalib fits on every fifth frame
+(`outputs/bench_calibration/fits`) and C1 motion (`outputs/bench_ball/motion`). GSR valid
+labels a pitch position for people and the ball (the bottom middle of the box through
+GSR's own calibration, so the ball's is a ground projection too), the roles player,
+goalkeeper, referee and ball, and the side, left or right. It has no ball height.
+
+**What the earlier steps hand over.**
+
+| From | Table | Known weakness |
+|---|---|---|
+| 1.4 | `tracklets`: K0 ByteTrack per shot, ids reset at cuts | S2: 5.96 in-view switches and 2.85 cross-team transfers per person-minute; a fast pan breaks most ids at once |
+| 1.5a | `ball_image`: B1a in pixels, no position without a box | 12.1% of positions off the ball on GSR; about 61% of positions on frames without a GSR ball are wrong objects |
+| 1.6 | `tracklet_teams`: T3, one fit per run, `m_min` 0.2, G0 keepers | 7% of field rows sit in tracklets whose majority is the other team; keepers 14% wrong (game 3: 38%), none with role goalkeeper |
+| 1.7 | `calibration`: P2 blend, 1 s key frames, loss 0.024, consistency 2 m, carry 2 s | error median 0.61 m, p90 1.52 m on GSR; Venezuela frames 1439 to 1488 wrong through a motion failure (step 1.8) |
+| 5.5 | K1t, team-gated image linking (reference) | IDF1 0.733 against K0's 0.671, but cross-team transfers 1,573 against K0's 1,338 (+18%) |
+
+**What step 1.7a has to solve.**
+
+1. Pitch metres for every person and the ball where the calibration is valid, null
+   elsewhere (section 4).
+2. Velocity as a vector, not only a speed: possession compares the ball's motion with the
+   player's (`v_rel`, section 6), so both tables need `vx` and `vy`.
+3. Short gaps: a player hidden behind another for 0.3 s should not lose control of the
+   ball for want of a row.
+4. Keepers: S2 has no keeper class and kit fails in game 3 (section 5.5, finding 4).
+5. The ground assumption: a ball in the air projects beyond its true position, and
+   nothing in our data measures ball height.
+6. Whether to link at all. Possession in v0.2 reads each row's team and one controller
+   per frame; no v0.2 output reads identity across tracklets, which is what IDF1 scores.
+   Linking can give possession a team for an unknown tracklet; it costs cross-team
+   transfers, and K1t raised them by 18% over no linking. Section 5.5 recommended
+   linking within a team (K1t) before that cost was set against what v0.2 consumes. Here
+   linking is an arm that has to earn its place on possession's lines, not on IDF1
+   (decision 2).
+
+**Design (stage `assemble`, `engine/assemble.py`, after `calibrate`).** It reads
+`frames`, `shots`, `tracklets`, `tracklet_teams`, `ball_image`, `camera_motion` and
+`calibration`, and runs no model (section 5.2, owner decision 1). No new dependency.
+Nothing is carried across a cut; `match_track_id` stays null in v0.2. `tracklets` and
+`velocity` are shared with the frozen set-piece app and are used unchanged.
+
+1. People. Each observed row's foot point (box bottom middle, as GSR) through its frame's
+   homography; metres null and `calib_valid` false where the calibration is invalid.
+2. Linking (arms below), within a shot only, by `tracklets.associate`: one assignment,
+   tracklets of known, different teams never linked, a chain that would join two teams
+   through unknown tracklets cut at its dearest link. A track takes the `track_id` of its
+   first tracklet. A row's team is its own tracklet's; with `inherit` on, an unknown
+   tracklet whose linked tracklets all have one team takes that team (`team_reason`
+   linked). Linking never changes a known label.
+3. Gap fill. Inside a track, between two observed rows at most `gap_fill_max_s` apart and
+   both with metres: rows on the straight line in pitch metres, only on frames with a
+   valid calibration. The box keeps the interpolated size, placed at the foot point the
+   inverse homography gives. `pos_source` interpolated, `tracklet_id` and `det_id` null.
+4. Velocity. `bfcv.velocity` (a least-squares line over `window_s` around the row, the
+   estimator the set-piece app uses) per track on pitch metres; null with fewer than
+   `min_samples` rows in the window or a speed over `max_speed_mps` (12 m/s for people,
+   as the set-piece configs).
+5. Keepers, per tracklet (arms below). G3, a position test of its own: a tracklet of role
+   player or unknown in a `main_wide` shot, with metres on at least half its rows, is a
+   keeper when on at least `keeper_share` of those rows it is the non-referee person of
+   the frame nearest one goal line and inside that penalty area. Its team comes from
+   section 5.5's side vote on pitch x: in each frame with at least 3 field players of each
+   team, the team whose field players' median x is nearer that goal gets the vote; the
+   majority team if it holds at least 70% of the votes, else unknown. Role goalkeeper,
+   `team_reason` keeper_side.
+6. Ball. The ground contact point of the image box (`x_px`, `y_px + diameter_px / 2`,
+   GSR's bottom middle) through the homography, on observed and bridged rows with a valid
+   calibration; `ground_assumed` true on every row with metres. Velocity by the same
+   estimator over `ball_window_s`, null over 40 m/s. The projection check (decision 4):
+   `size_ratio` is the observed diameter over the diameter a 0.22 m ball would have at its
+   projected ground point (the homography's local scale there). A ball above the ground
+   projects farther from the camera than it is, where a ball would look smaller, so the
+   ratio rises above 1. `projection_reliable` is false where there are no metres, where
+   `size_ratio` is over `air_ratio` (start 1.5; GSR's ball boxes are about 9 px, so one
+   pixel is 10% of the ratio) or the speed over `v_flight` (start 25 m/s). Both are
+   starting values, not tuned here.
+
+**Contract amendments**, v1 without a version bump (no `tracks` or `ball` table has been
+written):
+
+| Table | Change |
+|---|---|
+| `tracks` | gains `vx_mps`, `vy_mps`, `speed_mps` (null exactly where the velocity is), `team_reason` (section 5.5's reasons plus linked) |
+| `ball` | gains `det_id` (set exactly on observed rows, as `tracks`), `diameter_px`, `vx_mps`, `vy_mps`, `size_ratio`, `calib_valid` |
+
+Rules added: velocity only on rows with metres; metres only where `calib_valid`;
+`projection_reliable` false on rows without metres; on `tracks`, team referee exactly
+when role referee and team unknown exactly when `team_reason` is an unknown reason, as in
+`tracklet_teams`.
+
+**Benchmark** (`engine/bench_assembly.py`, `configs/bench_assembly.yaml`). GSR valid, one
+pseudo-run per game with each clip a shot (as section 5.5): S2 detections, K0 tracklets,
+T3 teams at the engine configuration, the calibration at the engine configuration (P2,
+1 s, loss 0.024, consistency 2 m, carry 2 s) from the cached fits, C1 motion, B1a ball.
+No detector, TVCalib or DINOv2 call is expected; a teams feature cache miss is recomputed
+by the stage's code on CPU. Own person rows are matched to GSR people per frame by
+`bench_tracking.clear_matches` at IoU 0.5 (sections 5.2 and 5.5); interpolated rows carry
+a box and are matched the same way. The own ball is compared with GSR's ball on the same
+frame.
+
+**Metrics**, pooled and per game.
+
+- Positions, over GSR person rows on frames with a valid calibration: matched own rows
+  with metres (coverage); their error to GSR's position (median, p90, share over 2 m), by
+  `pos_source`; U_pos = good (at most 2 m) - 2 wrong (over 2 m) over those GSR rows, so
+  a missing row counts zero (the 2 m line and weight 2 as section 5.6).
+- Teams on `tracks` rows: section 5.5's U, accuracy on assigned rows and coverage on field
+  rows; cross-team transfers per person-minute (section 5.2); IDF1 for reference only.
+- Keepers: GSR keeper rows with role goalkeeper; their team correct, wrong, unknown; field
+  rows labelled goalkeeper (false keepers); G2p (section 5.5) as the bound.
+- Velocity: a reference velocity from GSR's positions per GSR person with the same
+  estimator at a fixed 1.0 s window (people) and 0.2 s (ball), a convention since GSR has
+  no velocity; own error on matched rows (speed median and p90, vector error median); own
+  rows over 10 m/s (people) and 40 m/s (ball), the spurious speed possession would read.
+- Ball, on frames with a GSR ball: own ball with metres; error to GSR's ball point (median,
+  p90, within 1 m and 2 m) for observed and bridged rows apart; `size_ratio` on GSR ball
+  rows and the share flagged unreliable (diagnostic: GSR has no height to check it
+  against).
+- Runtime: stage seconds per 10 min of video; peak RSS.
+
+**Arms and grids**, fixed here before any result:
+
+| Component | Arms | Grid (LOGO, first point the incumbent) |
+|---|---|---|
+| Linking | L0 none (incumbent); L1 K1t, image distance (`px_norm`); L2 pitch metres on the stage's calibration, no link where either end lacks metres | L1, L2: gap 2, 5, 10 s × radius 1.5, 3 m (section 5.2) × `inherit` off, on |
+| Gap fill, on the selected linking arm | `gap_fill_max_s` | 0, 0.5, 1 s |
+| Velocity | `window_s` people; `ball_window_s` | 0.4, 0.6, 1.0 s; 0.12, 0.2, 0.4 s |
+| Keepers | G0 kit (incumbent); G3 position test; G2p oracle (reference) | G3: `keeper_share` 0.6, 0.8 |
+
+**Selection rule**, fixed here:
+
+1. Within an arm, per game: the grid point with the highest value of the component's
+   measure on the other two games pooled; ties go to the earlier point.
+2. Linking: L0 stays unless L1 or L2 raises field-row team U by at least 1 point pooled
+   and in 2 of 3 games, with cross-team transfers per person-minute at most 5% above L0.
+   IDF1 is reported, not selected on.
+3. Gap fill: the highest U_pos.
+4. Velocity: the lowest p90 speed error, people and ball apart; ties go to the shorter
+   window.
+5. Keepers: G3 replaces G0 when keeper team accuracy on assigned keeper rows is at least
+   0.9, false keepers at most 0.5% of field rows and field-row U falls by at most 0.5
+   points (section 5.5's bar for G2). Otherwise G0 stays and possession treats a keeper's
+   team as unreliable.
+6. The ball's projection check is reported, not selected (no truth).
+
+**Real footage.** Venezuela `01542` and NPL Victoria `03469`: top-view strips at 1 s steps
+(players by team, keepers marked, ball, frames without metres marked) next to the frame,
+first pass by Claude, the sheets to the owner; spurious speed shares; Venezuela frames
+1439 to 1488 are expected wrong (the step 1.7 failure) and are reported as such, NPL
+Victoria frames after 651 have no metres. No ground truth there, so no error is claimed.
+
+**Leakage and the test split.** Every input was chosen on GSR valid (detector, tracker,
+teams, calibration, motion, ball), so assembly's numbers there are favoured by all of
+them. GSR's positions come from GSR's own calibration: errors are agreement with GSR.
+The velocity reference is a convention. The test split is not read; step 1.8 reads it.
+
+**Cost.** The benchmark reads caches only: minutes. The stage on a 1,500-frame window: a
+few seconds. Effort M.
+
+**Tests.** Metres null exactly where the calibration is invalid; the foot point round
+trip through the homography and its inverse; linking never crosses a shot and never joins
+known different teams, and `inherit` only fills unknown; gap fill within the limit and
+only on valid frames; velocity on synthetic constant motion and its null rules; G3 on
+constructed frames (nearest the goal line, the side vote, unknown under 70%); the ball's
+contact point and `size_ratio` on a synthetic homography (1 on the ground, above 1 for a
+raised ball); the contract rules; the stage cache key; the import firewall.
+
+**Not in step 1.7a.** A ball height estimate or a trained airborne classifier; identity
+across cuts (`match_track_id`); jersey numbers; the motion check behind Venezuela's
+failure (step 1.8); possession itself (Phase 2); SoccerTrack (section 5's table lists it
+for ball metres; its fixed panorama camera does not test the broadcast calibration this
+stage depends on).
+
+**Owner decisions requested.**
+
+1. Contract: stage `assemble` writes `tracks` and `ball`; `tracks` gains velocity and
+   `team_reason`, `ball` gains `det_id`, `diameter_px`, velocity, `size_ratio` and
+   `calib_valid`; v1 amended without a version bump.
+2. Linking: no linking is the incumbent, and linking is adopted only on possession's lines
+   (field-row team U, cross-team transfers), not on IDF1. This revises section 5.5's
+   recommendation to link within a team. Recommended.
+3. Keepers: G3, a position test of its own with a side vote, against G0 and the G2p
+   bound, at section 5.5's bar.
+4. Ball height: there is no ground truth for it in our data. The stage stores
+   `size_ratio` and speed and sets `projection_reliable` at starting values; the
+   thresholds are set in step 2.3 against the owner's possession labels. Optional
+   diagnostic: Claude labels 100 GSR ball moments as ground or air by eye on short
+   strips, the owner checks 20. Recommended: the diagnostic, no selection from it.
+5. Benchmark: GSR valid, per-game pseudo-runs, from caches only; U_pos with the 2 m line
+   and weight 2; the velocity reference at fixed windows as a convention.
+
+**Owner decisions (2026-12-12).** All five approved as written: the contract amendment
+(stage `assemble`; `tracks` gains velocity and `team_reason`, `ball` gains `det_id`,
+`diameter_px`, velocity, `size_ratio` and `calib_valid`; no version bump); no linking as
+the incumbent, linking judged on field-row team U and cross-team transfers, not IDF1; G3
+against G0 at section 5.5's bar; ball height stored as signals with thresholds set in
+step 2.3, plus the by-eye diagnostic (100 GSR ball moments, the owner checks 20); the
+benchmark from caches with U_pos and the fixed-window velocity reference.
+
+**Results** (2026-12-13). M5 Pro, CPU, `configs/bench_assembly.yaml` at `9d1ac90` (clean),
+results `outputs/eval/bench_assembly__9d1ac9014f66.parquet`, card
+`outputs/bench_assembly/bench.json`. Every input came from the earlier caches; no detector,
+TVCalib or DINOv2 call. The benchmark took about 20 minutes; the stage itself runs in
+about 1 s per 10 min of video (peak RSS of the benchmark 3.8 GB, the crop features).
+Held-out numbers below are LOGO over the three games, pooled.
+
+*A bug found on the way (ball stage, step 1.5).* `ball_image.diameter_px` and `score_raw`
+on observed rows were another frame's box: the stage looked boxes up by `det_id` alone,
+which is unique only within a frame. Positions, `det_id` and the chain's gap rules were
+right (they index boxes directly). Found because `diameter_px` correlated 0.02 with GSR's
+ball box size; fixed in stage version 3 (`9d1ac90`, with a test), after which it is
+0.873. Affected before: step 1.5's `fast_steps` diagnostic (speed in diameters) and the
+circle sizes on step 1.5a's sheets; the hit and off-ball figures of sections 5.3 and 5.4
+do not read these columns. The results here are after the fix (a first run before it
+gave the same selection).
+
+| Arm (held out, pooled) | team U | accuracy | coverage | IDF1 | cross-team transfers /min |
+|---|---|---|---|---|---|
+| L0 no linking | 0.783 | 0.948 | 0.927 | 0.671 | 2.84 |
+| L1 image, selected point (`inherit` off in every game) | 0.783 | 0.948 | 0.927 | 0.691 | 2.97 (+4.8%) |
+| L2 pitch, selected point (`inherit` off in every game) | 0.783 | 0.948 | 0.927 | 0.694 | 2.92 (+2.8%) |
+| L1, 10 s, 3 m, `inherit` on (in sample) | 0.765 | 0.931 | 0.966 | 0.733 | 3.34 |
+| L2, 10 s, 3 m, `inherit` on (in sample) | 0.766 | 0.931 | 0.965 | 0.744 | 3.30 |
+
+1. Linking: L0 stays. Without `inherit` a link cannot change a team, so U is unchanged
+   and only IDF1 and the transfers move; with it, coverage rises to 0.97 but U falls in
+   every point: the teams given through a link are right less than two times in three.
+   Decision 2's reading holds: what linking buys is identity, which v0.2 does not read.
+2. Positions (final configuration): U_pos 0.715, coverage 0.949 of GSR rows on valid
+   frames (99.9% of GSR rows), error median 0.78 m, p90 1.84 m, 8.2% over 2 m. By game:
+   game 2 0.555 (median 0.91 m, p90 2.32 m), game 3 0.803, game 5 0.742. About 0.17 m
+   above the calibration's own median (0.61 m, section 5.6): the foot point and box.
+3. Gap fill: U_pos 0.7148 (0 s), 0.7153 (0.5 s), 0.7153 (1 s); LOGO picks 1 s in games
+   2 and 5, 0.5 s in game 3; 1 s on all three pooled. Filled rows are 1.1% of rows and
+   less accurate (median 1.06 m, p90 2.88 m). U_pos does not penalise an extra row, and
+   on Venezuela 37% of filled rows overlap an observed box at IoU 0.5 or more (a second
+   row on a person tracked under another id, or on a neighbour): see finding 3.
+4. Velocity (people, against GSR's 1 s reference): 0.6 s gives speed error median
+   0.37 m/s, p90 1.39 m/s; 1.0 s gives 0.30 and 1.17 m/s, vector error median 0.54 m/s,
+   0.16% of rows over 10 m/s; selected in every game. Ball: 0.12 s and 0.2 s round to the
+   same two frames each side at 25 fps, so they tie and the rule takes 0.12 s; 0.4 s is
+   worse. Ball speed error median 0.63 m/s, p90 7.33 m/s; 6.9% of ball speeds over
+   40 m/s (spurious; the speed cap nulls them in the table).
+5. Ball metres: on GSR's ball frames the own ball is on GSR's ball in 67.4% (with metres
+   66.7%); error to GSR's point median 1.08 m, p90 3.57 m, 46% within 1 m, 79% within
+   2 m (no bridged rows under B1a).
+6. Keepers: G0 gives no row role goalkeeper; keeper teams 15.2% correct, 13.7% wrong,
+   71.0% unknown (game 3: 6.7% correct, 38.0% wrong). G3 (`keeper_share` 0.6 in every
+   game): role goalkeeper on 78.3% of keeper rows, team 60.4% correct, 10.1% wrong, 29.5%
+   unknown, accuracy 0.856 (games 0.975, 0.735, 0.867); false keepers 0.11% of field rows;
+   field-row U 0.14 points lower. It misses only the accuracy bar (0.9), in game 3, so G0
+   stays and possession treats a keeper's team as unreliable (decision 3).
+7. Ball height (decision 4; no selection). After the fix, the own diameter is 1.34 times
+   GSR's box (median 20.4 against 15 px; the proposal's "about 9 px" was wrong), so
+   `size_ratio` sits at median 1.61 on GSR balls and 72% are over the starting 1.5. The
+   same ratio from GSR's boxes has median 1.14: the geometry holds, the box convention
+   does not. By eye (Claude, 100 moments stratified on the pre-fix flag, labelled blind:
+   `outputs/bench_assembly/ball_height/`): 22 air, 62 ground, 16 unsure. On the 84 sure
+   ones, AUC for air: `size_ratio` 0.733, the ratio from GSR's boxes 0.859, speed 0.663.
+   Over 1.5 catches 19 of 22 air balls and flags 41 of 62 ground balls; over 2.0, 8 of 22
+   and 2 of 62. The owner's 20 are listed in `owner_check.csv` there (8 air, 8 ground,
+   4 unsure, seed 0).
+
+*Real footage* (engine runs with the stage at the selection; first pass by Claude on
+top-view strips at 1 s, `outputs/bench_assembly/sheets/`). Venezuela `01542`: metres on
+95.6% of person rows, team unknown 16.3%, 0.6% of speeds over 10 m/s, 0.3% of rows more
+than 5 m off the pitch; kits map to the same team throughout; positions agree with the
+markings in the frame by eye; frames 1439 to 1488 wrong as expected (step 1.7's motion
+failure; at 1476 people leave the pitch); a resting ball reads `size_ratio` 1.61, median
+1.79 over the window, so only 39 of 1,279 ball rows with metres are reliable. NPL Victoria
+`03469`: metres on 37% of person rows (calibration 43% valid), 0.35% of speeds over
+10 m/s; 220 of 616 ball rows with metres reliable; gap-filled boxes at frame 426 stand
+where nobody is (87% of its filled rows overlap no observed box).
+
+**Selected (engine configs, until step 1.8):** no linking, gap fill 1 s, velocity 1.0 s,
+ball velocity 0.12 s, G0 keepers, ball height signals at the starting values.
+
+**Deviations.** D-match: own rows are matched to GSR per frame by most overlap (Hungarian
+at IoU 0.5), not by `clear_matches`' continuity, since positions are scored per frame.
+D-gain: rule 2's "at least 1 point pooled and in 2 of 3 games" read as 1 point in each.
+D-keeper-measure: rule 1's measure for the keeper grid is keeper U (correct - 2 wrong over
+keeper rows). The velocity grid is scored per point but only the selection is written to
+the results table. The ball stage fix is outside the step.
+
+**Open findings for the owner.**
+
+1. The velocity selection is circular: the reference is a 1.0 s fit to GSR's positions,
+   and the 1.0 s window wins against it. The rule was applied (1.0 s); the set-piece app
+   uses 0.6 s. Step 2.3 can judge the window on possession labels. Keep 1.0 s until then,
+   or 0.6 s?
+2. `projection_reliable` at `air_ratio` 1.5 is false on most ground balls (S2's boxes are
+   1.34 times GSR's). Decision 4 leaves the threshold to step 2.3. Keep 1.5 until then
+   (the flag is close to useless), or an interim 2.0 (on the 84 sure moments: 8 of 22 air
+   balls caught, 2 of 62 ground balls flagged)?
+3. Gap fill gains 0.0006 U_pos and adds rows on people already tracked under another id.
+   Recommended: 0 s (no fill) for v0.2, against the rule's 1 s.
+4. Keepers: G3 finds keepers (role 0.78) but its side vote gives game 3 the wrong team on
+   21% of keeper rows. A per-half side check is a step 2.x candidate; not tuned here.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -1903,7 +2214,7 @@ component is scored on GSR.
 | 1.5a | Ball tracking reliability: bridged positions, frames without a GSR ball | `engine/ball.py`, `engine/bench_ball.py` | GSR ball | Done 2026-12-11: stage `ball` v2 with gap rules (`gap_fill_max_s`, `gap_check_diam`); `engine/bench_ball_gaps.py` (section 5.4). Bridges between pieces are on the ball in 13% of cases. Provisional: B1a, no position without a box: hit 0.675, off 0.121 (B1 0.715, 0.193), off lower in every game (game 3: 0.264 to 0.151; its hit 0.612). Frames without a GSR ball: about 61% of positions there are wrong objects (56-frame sample by Claude, owner to check 10). Real footage: NPL Victoria `03469` and Venezuela `01542` rerun with B1a |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Done 2026-12-12: `engine/teams.py` writes `tracklet_teams` (one row per tracklet: team A, B, referee or unknown, stage role, margin, reason), one fit per run over main-camera shots; `engine/bench_teams.py` on GSR valid, one pseudo-run per game (section 5.5); 33 new tests. Provisional: T3 (DINOv2-small and colour), `m_min` 0.2, referees from the detector, no keeper rule: S2 U 0.783, accuracy 0.948, coverage 0.927, purity median 0.952, 0 flips across 58 shots; keepers 14% wrong (game 3: 38%). K1t (team-gated linking) IDF1 0.733 against K1 0.711 and K3 0.742, for step 1.7. Real footage: Venezuela `01542` (same kits A and B on both sides of both cuts) and NPL Victoria `03469`. No deviations in arms or rule |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Done 2026-12-12: `engine/calibrate.py` writes `calibration` (TVCalib key frames per main-camera shot, loss and consistency guards, propagation by C1 motion, fits cached per key frame) and `engine/bench_calibration.py` scores the grid on GSR valid from cached TVCalib fits (section 5.6); 50 new tests. Provisional: P2 blend, 1 s key frames, loss 0.024, consistency 2 m, carry up to 5 s by the rule, 2 s in the engine configs by owner decision (in sample U_cal 0.872, coverage 0.997): held-out U_cal 0.873, coverage 1.0, error median 0.61 m, p90 1.52 m, `jump_m` p99 0.10 m (forward 0.62 m); TVCalib every frame (F) is worse (U_cal 0.829) and jitters. Real footage: Venezuela `01542` (shot behind the goal rejected; last 2.5 s wrong after the consistency guard rejected two correct fits on a motion failure) and NPL Victoria `03469` (48% valid at 5 s carry, 43% at 2 s: close midfield views fail TVCalib). Owner decisions on the open findings: keep the consistency guard, carry 2 s. Assembly moved to step 1.7a. Deviations: D-tvcalib seeds within the loss guard; the consistency guard needs two neighbours |
-| 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | proposed after step 1.7's results (owner decision 1, section 5.6) | Planned |
+| 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | GSR valid: positions (U_pos), team U and cross-team transfers, keepers, velocity, ball metres (section 5.7) | Done 2026-12-13: `engine/assemble.py` writes `tracks` and `ball` (pitch metres where the calibration is valid, gap fill, velocity, keeper rule G3 as an arm, ball `size_ratio`); `engine/bench_assembly.py` on GSR valid from caches (section 5.7). Provisional: no linking (L1 and L2 raise IDF1, not team U, and add cross-team transfers), gap fill 1 s, velocity 1.0 s (circular, open), G0 keepers (G3 accuracy 0.856 under 0.9): U_pos 0.715, error median 0.78 m, p90 1.84 m; ball within 2 m of GSR's 79%. Ball stage fix (v3): `diameter_px` and `score_raw` were another frame's box. Real footage: Venezuela `01542`, NPL Victoria `03469`. Four open findings for the owner |
 | 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
 
 ### Phase 2: possession engine and visualisation (v0.2)

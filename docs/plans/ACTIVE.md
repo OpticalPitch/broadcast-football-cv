@@ -1,6 +1,6 @@
 # OpticalPitch: active roadmap
 
-Last updated: 2026-12-12. Approved by the owner on 2026-12-11. Baseline: tag
+Last updated: 2026-12-13. Approved by the owner on 2026-12-11. Baseline: tag
 `v0.1.0-setpiece-baseline` (`6225afc`). Working branch: `refactor/match-intelligence`.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
@@ -2170,6 +2170,182 @@ rows with metres 37% to 36.3%, ball rows reliable 220 to 531 of 616 (median 1.55
 over 2.0). The GSR figures above are unchanged: gap fill 0 s is the grid point with U_pos
 0.7148, and `air_ratio` is not scored. Not checked by eye after the change.
 
+### 5.8 Benchmark report and selection (step 1.8, 2026-12-13)
+
+Status: proposal on `phase1/benchmark` (off `refactor/match-intelligence` at `b5df74d`),
+written before any step 1.8 arm was built, run or scored. Awaiting the owner.
+
+**State checked before writing (2026-12-13).** PR 226 is merged (`b5df74d`): the engine
+configs run velocity 1.0 s, `air_ratio` 2.0, gap fill 0 s and G0 keepers. The fast suite
+on the same tree: 2,099 passed, 24 skipped (run without `BFCV_WORKSPACE`). On disk: S2
+and S0 detections on every GSR valid frame (`outputs/bench_tracking/detections`), the
+teams stage's crop features (`outputs/bench_teams/features`), C0 and C1 motion
+(`outputs/bench_ball/motion`) and the TVCalib fits on every fifth valid frame
+(`outputs/bench_calibration/fits`). GSR test is on disk with labels: 49 clips of three
+games (7, 8 and 11; 16, 19 and 14 clips), 36,750 frames. No step of this plan has read it.
+
+**What step 1.8 has to settle.** From section 7's row and the open items of sections 5.2
+to 5.7:
+
+1. Tracker. K0 against K0b (OC-SORT) end to end, on what possession reads, not on IDF1
+   (section 5.2, owner decision 2: kept only if better by a meaningful and consistent
+   margin). Section 5.5 finding 1 adds a reason: S2's K0 tracklets mix teams (impurity
+   ceiling 7%). Section 5.2 also left a ByteTrack point with more frames to confirm for a
+   grid fixed here.
+2. Detector. S2 against S0 under section 5's runtime rule, end to end. S2 costs 4.8 times
+   S0's time; step 1.3 compared them on detection lines only, and steps 1.4 to 1.6 showed
+   S2 ahead on tracking, ball and teams one stage at a time.
+3. The motion check behind Venezuela's failure (section 5.6, owner decision 1 on the open
+   findings). The consistency guard rejected two correct key frames because the motion
+   between them was wrong while flagged valid; frames 1439 to 1488 stay valid and wrong.
+4. The first independent reading. GSR test once, at a frozen configuration, on section
+   8's GSR rows; the ball with and without Project 2's 11 test clips (section 5.3).
+5. Runtime and memory for 10 min of video, cold and warm (section 8).
+6. Section 8's GSR targets, final before the test is read (section 2, decision 8). The
+   IDF1 row reads "set after step 1.8".
+
+**Design.** Three parts in order, with an owner checkpoint between A and B, so the test
+split is read once, at a configuration nobody changes afterwards.
+
+*Part A: development, on GSR valid.* New `engine/bench_pipeline.py` and
+`configs/bench_pipeline.yaml`. One pseudo-run per game, each clip a shot (as sections 5.5
+and 5.7), runs every stage's own code from detections to `tracks` and `ball` at the
+engine configuration, once per arm. No detector or TVCalib call: both detectors' boxes
+and the fits are cached. Computed once on CPU and cached: C1 motion with S0's boxes as
+the mask, and teams crop features for tracklets not seen at step 1.6.
+
+| Component | Arms | Grid (LOGO; first point the incumbent) |
+|---|---|---|
+| Tracker | K0 ByteTrack (incumbent); K0b OC-SORT; K0d ByteTrack with more frames to confirm | K0b: section 5.2's grid; K0d: `minimum_consecutive_frames` 2, 3 (backfill on, as K0) |
+| Detector | S2 (incumbent); S0 | each with every tracker arm |
+| Motion check | M0 (incumbent, section 5.6's guard); M1 below | none |
+
+M1, in stage `calibrate` (version 2, key `motion_check`; off reproduces version 1). A
+loss-passing key frame that disagrees with every compared neighbour is rejected, as now,
+only when the motion around it is corroborated: its nearest candidate on each side,
+compared with each other through the motion, agree within `max_disagree_m` (at a shot's
+end, the two nearest candidates on its one side). Otherwise the motion is suspect, not the
+fit: the key frame is accepted, and every frame strictly between two accepted key frames
+that disagree through the motion is invalid, with a new reason `motion_suspect`. No
+carry, forward, backward or blended, crosses such a pair. On Venezuela this should accept
+key frames 1463 and 1488 and turn the frames between them and 1438 invalid. The risk: two
+neighbouring collapsed fits that disagree with each other would now pass, which section
+5.6 saw the guard catch on NPL Victoria. Rule 4 checks it.
+
+**Measures**, pooled and per game, on GSR player rows (role player; referees and keepers
+apart) on frames where the own calibration is valid:
+
+- U_pt, the row possession reads: where a player is and for which team. A GSR row is
+  good when its matched own row (per frame, Hungarian at IoU 0.5, as section 5.7's
+  D-match) is within 2 m of GSR's position and has the right team (A and B mapped to GSR's
+  sides as in section 5.5); wrong when the matched row is over 2 m away or has the other
+  team or referee; zero when unmatched or team unknown. U_pt = (good - 2 wrong) over GSR
+  rows: the 2 m line and weight 2 of sections 5.6 and 5.7.
+- Ball U = hit - 2 off (section 5.4) on GSR ball frames, with hit and off apart.
+- For reference: cross-team transfers per person-minute (section 5.2), team U, accuracy
+  and coverage, the impurity ceiling (section 5.5), U_pos (section 5.7), IDF1 and in-view
+  switches.
+- Calibration (motion check): U_cal, coverage, error median and p90 (section 5.6), and
+  the share of frames `motion_suspect`.
+- Seconds per frame by stage, peak RSS.
+
+**Selection rule**, fixed here:
+
+1. K0b's and K0d's grid points: LOGO on U_pt, as section 5.7's rule 1.
+2. Tracker, per detector: K0b or K0d replaces K0 when U_pt rises by at least 1 point pooled
+   and in every game, with cross-team transfers at most 5% above K0's. If both qualify,
+   the higher pooled U_pt; on a tie, K0d (the incumbent's tracker).
+3. Detector, each at its selected tracker: section 5's rule. S0 is 4.8 times faster, so
+   S2 stays only if it gains at least 2 points pooled on U_pt or on ball U; otherwise S0.
+4. Motion check: M1 replaces M0 when, on GSR valid, pooled U_cal falls by at most 0.5
+   points and coverage by at most 1 point (GSR shows no failure of this kind, so this bar
+   only guards against harm), and on real footage frames 1439 to 1488 of Venezuela
+   `01542` become invalid or right by eye, and no NPL Victoria `03469` key frame that
+   section 5.6's guard rejected as a collapsed fit is accepted. Otherwise M0 stays and
+   the failure stays a recorded limitation.
+
+Real footage for Part A: Venezuela `01542` and NPL Victoria `03469` rerun at the selected
+arms, top-view strips as in section 5.7. First pass by Claude; the sheets go to the owner.
+
+*Checkpoint (owner).* Part A's report goes to the owner with the configuration to freeze
+(engine configs at one commit) and proposed final targets for section 8's GSR rows, each
+next to valid's number at that configuration. The test split is read only after the owner
+approves both.
+
+*Part B: GSR test, once.* `bench_pipeline` at the frozen commit, one pseudo-run per game
+(7, 8, 11). Section 8's GSR rows:
+
+- player recall and precision at IoU 0.5, at the operating threshold chosen on all of
+  valid, on every 25th frame (as section 5.1);
+- ball hit within one diameter and wrong-object share (the selected ball arm), on all of
+  test and without SNGS-116, 122, 125, 131, 135, 140, 145, 187, 193, 198 and 199 (Project
+  2's test clips, `data/labels/touch_windows.csv`);
+- IDF1 and in-view switches;
+- team purity median and share of shots under 0.8 (each clip a shot);
+- calibration error median and p90, valid coverage, share over 5 m among valid frames.
+
+Also U_pt, U_pos, ball metres and velocity against section 5.7's reference convention,
+with valid's numbers at the same configuration next to every line. Nothing changes after
+the reading. A missed target is reported as missed.
+
+*Part C: runtime and memory.* No 10 min broadcast video is on disk: every stream window
+is about 60 s, and the final segment is not placed. Ten windows stand in for 10 min: the
+earliest window of each of the eight matches whose windows are 60 fps constant rate
+(Azerbaijan, Belarus, Estonia, Kazakhstan, Lithuania, NPL Victoria, Serbia 2, Venezuela)
+and the second earliest of Azerbaijan and Belarus. A window that ingest refuses is
+reported and replaced by its match's next one. Each runs the full engine at the frozen
+configuration into a fresh output root (cold), then again (warm). Reported: seconds by
+stage summed over the ten, the largest peak RSS, against section 8 (3 h cold, 10 min
+warm, 16 GB). Ten short runs load the models ten times and cannot show memory growth over
+one long run, so the figure is labelled "ten 60 s windows, summed". Per window also: the
+main-camera share and the calibration valid share, a first look at coverage beyond the
+two development windows. No error is claimed there.
+
+**Contract.** If M1 is adopted, `calibration.reason` gains `motion_suspect` (v1 amended
+without a version bump, as before). Nothing else changes.
+
+**Leakage and the test split.** Every choice is made on GSR valid. GSR test is a first
+reading for the pipeline as a whole, for tracking and for positions, but not for every
+part. Ball: Project 2 designed the chain on 11 test clips (reported without them).
+Teams: H1 and H1g read GSR test in 2026-10. Calibration: the loss guard (0.024) was set
+on H1's frames of every split, test included, and TVCalib's segmenter was trained on
+SoccerNet-Calibration, whose images may include test games. Detection: GSR is S0's home
+ground and S2's labels came from S0. Those parts read optimistic on test. The final
+segment (step 2.6) stays the unseen check. Three test games: per-game spread, no interval.
+
+**Cost.** Part A: about an hour of compute (S0 motion masks, crop features for new
+tracklets, the grid on cached inputs). Part B: S2 detection on 36,750 frames about 2.8 h
+on MPS (S0 about 40 min), TVCalib on 1 s key frames about 1,500 fits, about 18 min on
+CPU, the rest minutes; under `caffeinate`. Part C: about 8 min per window cold (detection
+about 400 s), about 80 min in all. Effort M (two to three days with the checkpoint).
+
+**Tests.** K0d through the stage (frames to confirm with backfill); M1 on constructed key
+frames (a bad fit between corroborating neighbours rejected; correct fits across wrong
+motion accepted, the frames between invalid `motion_suspect`; off equals version 1); U_pt
+on constructed matches; a `bench_pipeline` pseudo-run equals the engine stages' output on
+a fixture; the contract rule for the new reason; the import firewall.
+
+**Not in step 1.8.** K0c (section 5.3 finding 5 is unresolved, so by section 7's row it
+is not run); separate detectors for players and ball (dropped 2026-12-11); linking
+(step 1.7a); a keeper rule (owner, 2026-12-13: later); the velocity window, ball height
+thresholds and the static-object ball lever (step 2.3, on possession labels); cut
+precision (needs the owner's cut labels); SoccerTrack; any training.
+
+**Owner decisions requested.**
+
+1. Scope and order: Parts A, B and C in one step, the test split read only after a
+   checkpoint where the owner approves the frozen configuration and the targets.
+   Alternative: the motion check as its own step 1.7b before 1.8. Recommended: one step.
+2. Selection: U_pt as the end-to-end measure for tracker and detector, the K0d grid (2
+   and 3 frames to confirm) and rules 1 to 3 as written.
+3. The motion check M1 as designed, rule 4, and `motion_suspect` in the contract.
+4. Targets: final targets for section 8's GSR rows proposed at the checkpoint. For IDF1,
+   recommended: reported, not a target, since v0.2 reads no identity across tracklets
+   (section 5.7, decision 2); cross-team transfers per person-minute as the target
+   instead.
+5. Runtime from ten 60 s windows, summed, until a 10 min video exists; the final
+   segment's run at step 2.6 is the real check.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -2233,7 +2409,7 @@ component is scored on GSR.
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Done 2026-12-12: `engine/teams.py` writes `tracklet_teams` (one row per tracklet: team A, B, referee or unknown, stage role, margin, reason), one fit per run over main-camera shots; `engine/bench_teams.py` on GSR valid, one pseudo-run per game (section 5.5); 33 new tests. Provisional: T3 (DINOv2-small and colour), `m_min` 0.2, referees from the detector, no keeper rule: S2 U 0.783, accuracy 0.948, coverage 0.927, purity median 0.952, 0 flips across 58 shots; keepers 14% wrong (game 3: 38%). K1t (team-gated linking) IDF1 0.733 against K1 0.711 and K3 0.742, for step 1.7. Real footage: Venezuela `01542` (same kits A and B on both sides of both cuts) and NPL Victoria `03469`. No deviations in arms or rule |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Done 2026-12-12: `engine/calibrate.py` writes `calibration` (TVCalib key frames per main-camera shot, loss and consistency guards, propagation by C1 motion, fits cached per key frame) and `engine/bench_calibration.py` scores the grid on GSR valid from cached TVCalib fits (section 5.6); 50 new tests. Provisional: P2 blend, 1 s key frames, loss 0.024, consistency 2 m, carry up to 5 s by the rule, 2 s in the engine configs by owner decision (in sample U_cal 0.872, coverage 0.997): held-out U_cal 0.873, coverage 1.0, error median 0.61 m, p90 1.52 m, `jump_m` p99 0.10 m (forward 0.62 m); TVCalib every frame (F) is worse (U_cal 0.829) and jitters. Real footage: Venezuela `01542` (shot behind the goal rejected; last 2.5 s wrong after the consistency guard rejected two correct fits on a motion failure) and NPL Victoria `03469` (48% valid at 5 s carry, 43% at 2 s: close midfield views fail TVCalib). Owner decisions on the open findings: keep the consistency guard, carry 2 s. Assembly moved to step 1.7a. Deviations: D-tvcalib seeds within the loss guard; the consistency guard needs two neighbours |
 | 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | GSR valid: positions (U_pos), team U and cross-team transfers, keepers, velocity, ball metres (section 5.7) | Done 2026-12-13: `engine/assemble.py` writes `tracks` and `ball` (pitch metres where the calibration is valid, gap fill, velocity, keeper rule G3 as an arm, ball `size_ratio`); `engine/bench_assembly.py` on GSR valid from caches (section 5.7). Provisional: no linking (L1 and L2 raise IDF1, not team U, and add cross-team transfers), gap fill 1 s, velocity 1.0 s (circular, open), G0 keepers (G3 accuracy 0.856 under 0.9): U_pos 0.715, error median 0.78 m, p90 1.84 m; ball within 2 m of GSR's 79%. Ball stage fix (v3): `diameter_px` and `score_raw` were another frame's box. Real footage: Venezuela `01542`, NPL Victoria `03469`. Owner decisions on the four open findings (2026-12-13): velocity 1.0 s until step 2.3, interim `air_ratio` 2.0, gap fill 0 s, keeper rule later (step 2.x) |
-| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
+| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Proposal 2026-12-13 (section 5.8), awaiting the owner: Part A on GSR valid (trackers K0, K0b, K0d; detectors S2, S0; motion check M1 for Venezuela's failure), owner checkpoint, Part B GSR test once, Part C runtime on ten 60 s windows. Effort M. Planned at first as S. Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
 
 ### Phase 2: possession engine and visualisation (v0.2)
 

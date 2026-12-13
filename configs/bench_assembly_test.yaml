@@ -1,0 +1,61 @@
+# Step 1.8 Part B (docs/plans/ACTIVE.md, section 5.8): the assembly stage's scoring on
+# SoccerNet GSR test, read once at the configuration frozen at f6a8455 (owner checkpoint
+# 2026-12-13). Same settings as configs/bench_assembly.yaml; only the split, the output
+# folders and the upstream configs differ. Not run by itself: bench_frozen_test reads it.
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_test).
+engine_bench_assembly:
+  dataset: gamestate-2024/test  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  out_dir: outputs/bench_test/assembly
+  results_dir: outputs/eval
+  fps: 25.0  # GSR's frame rate
+  workers: 12
+  upstream:
+    teams: bench_teams_test
+    calibration: bench_calibration_test
+  # The teams, calibrate and ball blocks of this engine config are the inputs' settings.
+  engine_config: engine_venezuela_01542
+  assemble:  # the incumbent: no linking, no gap fill, G0 (kit) keepers
+    linking:
+      mode: none
+      max_gap_s: 2.0
+      radius_m: 1.5
+      max_speed_mps: 7.0  # as the set-piece app and step 1.4's K1
+      min_frames: 3
+      inherit: false
+      nominal_height_m: 1.8  # K1's stand-in: box heights times this
+    gap_fill_max_s: 0.0
+    velocity: {window_s: 0.6, min_samples: 3, max_speed_mps: 12.0}  # set-piece configs
+    ball_velocity: {window_s: 0.2, min_samples: 3, max_speed_mps: 40.0}
+    keeper:
+      rule: none
+      keeper_share: 0.6
+      min_calib_share: 0.5
+      side_min_players: 3  # section 5.5's side vote
+      side_min_share: 0.7
+    ball:
+      diameter_m: 0.22
+      air_ratio: 1.5  # starting value; step 2.3 sets it (owner decision 4)
+      v_flight_mps: 25.0  # starting value; step 2.3 sets it
+    shot_types: [main_wide]
+  match_iou: 0.5
+  good_m: 2.0  # section 5.6's line
+  wrong_weight: 2.0  # U_pos = good - 2 wrong, over GSR rows
+  reference: {people: 1.0, ball: 0.2}  # GSR velocity windows, a convention
+  implausible_mps: {people: 10.0, ball: 40.0}
+  linking_grid:  # L1 (image) and L2 (pitch), section 5.2's grid
+    mode: [image, pitch]
+    max_gap_s: [2.0, 5.0, 10.0]
+    radius_m: [1.5, 3.0]
+    inherit: [false, true]
+  gap_fill_max_s: [0.0, 0.5, 1.0]
+  velocity_window_s: [0.4, 0.6, 1.0]  # shorter first: ties go to the shorter window
+  ball_window_s: [0.12, 0.2, 0.4]
+  keeper_share: [0.6, 0.8]
+  selection:
+    link_u_gain: 0.01  # 1 point of field-row team U, pooled and in 2 of 3 games
+    link_transfer_factor: 1.05  # cross-team transfers at most 5% above L0
+    keeper_accuracy_min: 0.9  # section 5.5's bar for a keeper rule
+    false_keeper_max: 0.005
+    keeper_u_cost: 0.005

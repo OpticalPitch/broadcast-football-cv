@@ -1,0 +1,88 @@
+# Step 1.8 Part B (docs/plans/ACTIVE.md, section 5.8): camera motion (C1) and the ball
+# stage's inputs on SoccerNet GSR test, read once at the configuration frozen at f6a8455
+# (owner checkpoint 2026-12-13). Same settings as configs/bench_ball.yaml; only the split,
+# the output folders differ. Not run by itself: bench_frozen_test reads it.
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_test).
+engine_bench_ball:
+  dataset: gamestate-2024/test  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  detections_dir: outputs/bench_test/detections
+  out_dir: outputs/bench_test/ball
+  results_dir: outputs/eval
+  device: mps
+  fps: 25.0  # GSR's frame rate
+  workers: 12  # processes that estimate motion and run the chain, one clip each
+  detectors:  # the step 1.3 and 1.4 arms, unchanged (configs/bench_tracking.yaml)
+    S2:  # research-only weights
+      backend: rfdetr
+      weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+      sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+      score_floor: 0.01
+      resolution: 1120
+      agnostic_nms_iou: 0.7
+  motion:
+    mask_input: S2  # masks take S2's people and ball boxes
+    arms:
+      C0:  # Project 2's settings (configs/touch_camera_motion.yaml), no mask
+        scale: 0.5
+        max_corners: 800
+        quality: 0.01
+        min_distance_px: 8
+        window_px: 21
+        levels: 3
+        ransac_px: 2.0
+        min_inliers: 20
+        mask: null
+      C1:  # C0 with people and ball boxes masked
+        scale: 0.5
+        max_corners: 800
+        quality: 0.01
+        min_distance_px: 8
+        window_px: 21
+        levels: 3
+        ransac_px: 2.0
+        min_inliers: 20
+        # Boxes from 0.3 (about S2's person F1-best threshold at step 1.3), grown by a
+        # tenth of their height: a player's corners and the grass right at his feet.
+        mask: {score_floor: 0.3, margin: 0.1}
+  ball:
+    # Project 2's chain (configs/touch_rfdetr_ball_track.yaml, set from physics for a
+    # 16 px ball at 25 fps), in ball diameters and seconds: 4 px is 0.25 diameters,
+    # 3.0e+4 px/s^3 is 1875 diameters/s^3, 800 px/s is 50, 5000 px/s^2 is 312.5,
+    # 6.4 diameters per frame is 160 per second, 5 frames 0.2 s.
+    base:
+      meas_std_diam: 0.25
+      jerk_std_diamps3: 1875.0
+      acc_tau_s: 0.1
+      init_vel_std_diamps: 50.0
+      init_acc_std_diamps2: 312.5
+      gate_chi2: 9.21
+      max_gap_s: 0.2
+      min_tracklet_len: 2
+      max_speed_diamps: 160.0
+      switch_penalty: 0.25
+      break_penalty: 2.0
+      static_extent_diam: 3.0
+      static_weight: 0.2
+      gap_fill_max_s: null  # stage version 2 (step 1.5a); null and null are version 1's rows
+      gap_check_diam: null
+    # The first point is Project 2's: floor 0.05, start 0.25, bridges up to 10 frames.
+    grid:
+      min_score: [0.05, 0.01]  # S2 has some box on the ball in 81.5% of frames from 0.01
+      start_score: [0.25, 0.1]
+      max_bridge_s: [0.4, 0.8]
+    arms:
+      B1: none  # Project 2's step A
+      B2: static  # Project 2's round 3: the static test with the camera's motion removed
+      B3: full  # the chain itself with the camera's motion removed
+  # B0, the top box per frame: thresholds tried (LOGO best F1).
+  top_box_thresholds: [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7]
+  max_off: 0.20  # section 8's bound on positions off the ball
+  size_bins_px: [8, 12, 20]  # the ball's diameter
+  camera_speed_bins_px: [2, 10]  # image centre shift per frame: still, slow, fast
+  lost_run_s: 0.5  # section 6's max_gap: possession turns unknown after this
+  oracle_min_people: 8
+  carry_frames: [1, 25, 125]  # 1 frame, 1 s (step 1.7's key frame interval), 5 s
+  carry_stride: 5

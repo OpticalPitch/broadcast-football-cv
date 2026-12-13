@@ -325,7 +325,7 @@ def run_fits(
 
         def one(s: tuple[str, str, list[int]]) -> None:
             kind, clip, frames = s
-            info = ClipInfo("valid", clip, split_dir / clip, "", 0)
+            info = ClipInfo(split_dir.name, clip, split_dir / clip, "", 0)
             work = out_dir / "work" / f"{kind}__{clip}"
             start = time.perf_counter()
 

@@ -2173,7 +2173,8 @@ over 2.0). The GSR figures above are unchanged: gap fill 0 s is the grid point w
 ### 5.8 Benchmark report and selection (step 1.8, 2026-12-13)
 
 Status: proposal on `phase1/benchmark` (off `refactor/match-intelligence` at `b5df74d`),
-written before any step 1.8 arm was built, run or scored. Awaiting the owner.
+written before any step 1.8 arm was built, run or scored (`b9be496`). Approved by the
+owner 2026-12-13 (all five decisions as recommended, at the end); Part A in progress.
 
 **State checked before writing (2026-12-13).** PR 226 is merged (`b5df74d`): the engine
 configs run velocity 1.0 s, `air_ratio` 2.0, gap fill 0 s and G0 keepers. The fast suite
@@ -2345,6 +2346,11 @@ precision (needs the owner's cut labels); SoccerTrack; any training.
    instead.
 5. Runtime from ten 60 s windows, summed, until a 10 min video exists; the final
    segment's run at step 2.6 is the real check.
+
+**Owner decisions (2026-12-13).** All five approved as recommended: one step with the
+checkpoint before the test split; U_pt, the K0d grid and rules 1 to 3; M1, rule 4 and
+`motion_suspect`; IDF1 reported, not a target, with cross-team transfers per person-minute
+as the target instead; runtime from ten 60 s windows, summed. The owner asked for Part A.
 
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 

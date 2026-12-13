@@ -34,8 +34,9 @@ replaces K0 with at least ``tracker_u_gain`` of U_pt pooled and in every game an
 cross-team transfers at most ``transfer_factor`` times K0's; the faster detector replaces
 the incumbent unless the incumbent leads by ``detector_gain`` on U_pt or ball U pooled;
 M1 passes GSR's bar when pooled U_cal falls by at most ``cal_u_cost`` and coverage by at
-most ``cal_coverage_cost`` (the real-footage part of the rule is judged by eye). The
-motion check is chosen first, on the incumbent detector, and the arms run on it.
+most ``cal_coverage_cost``. The real-footage part of rule 4 is judged by eye outside the
+benchmark and recorded in ``arms_motion_check``: the arms run with M1 only when it is
+true and GSR's bar is passed, else with M0.
 
 Leakage: every input was chosen on GSR valid; GSR's positions come from GSR's own
 calibration. The test split is not read here.
@@ -89,6 +90,7 @@ BENCH_KEYS = frozenset(
         "detector_s_per_frame",
         "trackers",
         "motion_check",
+        "arms_motion_check",
         "match_iou",
         "good_m",
         "wrong_weight",
@@ -118,6 +120,7 @@ class BenchConfig:
     detector_s_per_frame: Mapping[str, float]
     trackers: Mapping[str, tuple[dict[str, Any], ...]]
     motion_check: tuple[bool, ...]
+    arms_motion_check: bool
     match_iou: float
     good_m: float
     wrong_weight: float
@@ -173,11 +176,14 @@ class BenchConfig:
             detector_s_per_frame=speed,
             trackers=trackers,
             motion_check=mc,
+            arms_motion_check=d["arms_motion_check"],
             match_iou=float(d["match_iou"]),
             good_m=float(d["good_m"]),
             wrong_weight=float(d["wrong_weight"]),
             selection=sel,
         )
+        if not isinstance(cfg.arms_motion_check, bool):
+            raise EngineError(f"{name}: arms_motion_check must be true or false")
         if cfg.fps <= 0 or cfg.workers < 1 or cfg.good_m <= 0 or not 0 < cfg.match_iou <= 1:
             raise EngineError(f"{name}: fps, good_m over 0; workers at least 1; 0 < IoU <= 1")
         return cfg
@@ -752,7 +758,7 @@ def run_bench(
         mcheck = motion_check_passes(first.cal_scores[False][POOLED],
                                      first.cal_scores[True][POOLED], cfg.selection)  # fmt: skip
         decisions["motion_check"] = mcheck
-        mc = bool(mcheck["gsr_bar_passed"])
+        mc = bool(mcheck["gsr_bar_passed"]) and cfg.arms_motion_check
         decisions["arms_run_with_motion_check"] = mc
 
         per_det: dict[str, dict[str, Any]] = {}

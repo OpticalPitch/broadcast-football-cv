@@ -34,6 +34,7 @@ def test_the_config_parses_with_the_grids_of_section_5_8() -> None:
         ({"surprise": 1}, "unknown keys"),
         ({"selection": {"tracker_u_gain": 0.01}}, "selection"),
         ({"motion_check": [True, False]}, "motion_check"),
+        ({"arms_motion_check": "no"}, "arms_motion_check"),
         ({"detector_s_per_frame": {"S2": 0.277}}, "detector_s_per_frame"),
         ({"upstream": {"teams": "bench_teams"}}, "upstream"),
     ],

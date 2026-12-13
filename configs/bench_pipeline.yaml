@@ -65,6 +65,11 @@ engine_bench_pipeline:
       grid:
         minimum_consecutive_frames: [2, 3]
   motion_check: [false, true]  # M0 (section 5.6's guard), M1
+  # Rule 4's real-footage part, judged by eye before the arms ran (section 5.8): on NPL
+  # Victoria 03469, M1 accepts 13 key frames that M0's guard rejected, among them
+  # collapsed fits (1001, 1026 and 1076 draw the whole pitch inside the frame). Rule 4
+  # therefore keeps M0, whatever GSR's bar says; the arms run with M0.
+  arms_motion_check: false
   match_iou: 0.5
   good_m: 2.0  # sections 5.6 and 5.7
   wrong_weight: 2.0  # U_pt = good - 2 wrong; ball U = hit - 2 off (section 5.4)

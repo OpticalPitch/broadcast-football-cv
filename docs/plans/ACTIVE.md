@@ -2174,7 +2174,8 @@ over 2.0). The GSR figures above are unchanged: gap fill 0 s is the grid point w
 
 Status: proposal on `phase1/benchmark` (off `refactor/match-intelligence` at `b5df74d`),
 written before any step 1.8 arm was built, run or scored (`b9be496`). Approved by the
-owner 2026-12-13 (all five decisions as recommended, at the end); Part A in progress.
+owner 2026-12-13 (all five decisions as recommended, at the end). Part A done
+2026-12-13 (results at the end): S2, K0b, M0; awaiting the owner's checkpoint.
 
 **State checked before writing (2026-12-13).** PR 226 is merged (`b5df74d`): the engine
 configs run velocity 1.0 s, `air_ratio` 2.0, gap fill 0 s and G0 keepers. The fast suite
@@ -2352,6 +2353,133 @@ checkpoint before the test split; U_pt, the K0d grid and rules 1 to 3; M1, rule 
 `motion_suspect`; IDF1 reported, not a target, with cross-team transfers per person-minute
 as the target instead; runtime from ten 60 s windows, summed. The owner asked for Part A.
 
+**Part A results (2026-12-13).** `bench_pipeline` at `85821c1` (clean), 12,671 s on the
+M5 Pro, peak RSS 4.4 GB: 18 tracker points over two detectors, 14 of them with new teams
+crop features on CPU (about 11 min each; the cost estimate of an hour left them out).
+Results: `outputs/eval/bench_pipeline__85821c1348f2.parquet`, decisions in
+`outputs/bench_pipeline/bench.json`. The selected configuration alone
+(`bench_pipeline_frozen`, `f6a8455`) reproduces every number below to the fourth digit
+(`outputs/eval/bench_pipeline_frozen__f6a84555057c.parquet`). GSR valid, 43,500 frames,
+609,357 GSR player rows on frames with a valid calibration. Every arm runs with M0 (rule
+4 below). A and B are mapped to GSR's sides per game by majority, as section 5.5's
+per-run mapping.
+
+*Motion check first (rule 4).* On GSR valid, M1 costs 0.09 points of U_cal (0.872 to
+0.871, S2) and 1.44 points of coverage (99.8% to 98.4%; S0 1.27): over the 1 point bar.
+1.8% of frames become `motion_suspect`; the frames M1 removes were mostly right. On real
+footage (first pass by Claude from the cached fits and motion, sheets and scripts in
+`outputs/bench_pipeline/motion_check/`): on Venezuela `01542` M1 does what it was built
+for: it accepts key frames 1463 and 1488, which are right by eye, and the frames between
+1439 and 1487 turn invalid instead of wrong; it also turns 1339 to 1362 invalid, which were right
+(1350, 1361), so valid frames fall from 1,428 to 1,368. On NPL Victoria `03469` it accepts
+13 key frames that M0 rejected (626, 751, 776, 901, 976, 1001, 1026, 1076, 1101, 1226,
+1351, 1376, 1401); 1001, 1026 and 1076 draw the whole pitch in miniature and 1351 and
+1376 draw nothing on the frame: collapsed fits, which rule 4 forbids. Valid frames fall
+from 651 to 568 (883 frames `motion_suspect`). M1 fails both parts; **M0 stays** and
+Venezuela's frames 1439 to 1488 stay a recorded limitation (wrong and flagged valid).
+Stage `calibrate` version 2 keeps `motion_check: false`, which reproduces version 1.
+
+*Trackers (rules 1 and 2)*, U_pt held out (each game at the point chosen on the other
+two), cross-team transfers per person-minute pooled:
+
+| Detector | Arm | U_pt pooled | Game 2 | Game 3 | Game 5 | Transfers | IDF1 | In-view switches per min | Impurity ceiling |
+|---|---|---|---|---|---|---|---|---|---|
+| S2 | K0 ByteTrack | 0.539 | 0.382 | 0.607 | 0.587 | 2.84 | 0.671 | 5.9 | 7.0% |
+| S2 | **K0b OC-SORT** | **0.616** | 0.473 | 0.688 | 0.648 | **2.21** | 0.630 | 7.0 | 3.8% |
+| S2 | K0d | 0.532 | 0.369 | 0.600 | 0.584 | 2.77 | 0.671 | 5.6 | 7.0% |
+| S0 | K0 ByteTrack | 0.543 | 0.403 | 0.605 | 0.584 | 3.77 | 0.589 | 12.1 | 6.4% |
+| S0 | **K0b OC-SORT** | **0.621** | 0.456 | 0.701 | 0.662 | **2.92** | 0.555 | 14.1 | 3.4% |
+| S0 | K0d | 0.537 | 0.414 | 0.587 | 0.578 | 3.69 | 0.595 | 11.3 | 6.5% |
+
+K0b's grid, pooled on S2 (S0 in brackets): buffer 1 s with high threshold 0.6 0.577
+(0.580), with 0.4 **0.616** (0.621); 2 s 0.568 (0.569) and 0.609 (0.600); 4 s 0.553
+(0.550) and 0.582 (0.580). LOGO chose buffer 1 s, threshold 0.4 in every fold for both
+detectors. K0b gains 7.7 points on S2 (9.1, 8.2 and 6.1 by game) and 7.8 on S0 (5.3, 9.6,
+7.8), with fewer transfers: **K0b replaces K0** for both. K0d loses in every game on S2
+(-1.3, -0.7, -0.4; frames to confirm 3 chosen everywhere, 2 pooled 0.529): not adopted.
+Where K0b gains: team U 0.783 to 0.873 and team coverage 0.927 to 0.985 (its tracklets mix
+teams half as often, section 5.5 finding 1), wrong rows 11.6% to 10.1%. U_pos is flat
+(0.715 to 0.707).
+
+*Detector (rule 3)*, each at K0b: S2 against S0, U_pt -0.5 points (0.616 against 0.621),
+ball U +12.4 points (0.459 against 0.335; hit 0.678 against 0.529, off 0.109 against
+0.097). S2 leads by more than 2 points on ball U: **S2 stays**, on the ball alone. On the
+player rows the two are level, on S0's home ground (leakage in S0's favour), with S0 at
+1.3 times S2's cross-team transfers and twice its in-view switches.
+
+*Per stage time* (seconds per frame, S2 at K0b): detection 0.277 (section 5.1, not
+measured here), tracking 0.0006, teams crop features 0.018 on CPU, assembly 0.00001.
+Detection is 94% of the time; the end-to-end figure is Part C's.
+
+**Selected (engine configs from `f6a8455`):** S2 (unchanged); K0b OC-SORT at buffer
+1 s, high threshold 0.4, three frames to confirm, IoU 0.3, direction weight 0.2,
+`delta_t` 3, backfill on; M0 (`motion_check: false`); every other stage as after PR 226.
+Valid at this configuration: U_pt 0.616 (by game 0.473, 0.688, 0.648), team U 0.873,
+accuracy 0.962, coverage 0.985, purity median 0.967 with 0 of 58 shots under 0.8, U_pos
+0.707, IDF1 0.630, in-view switches 7.0 and cross-team transfers 2.21 per person-minute,
+ball hit 0.678 and off 0.109, calibration error median 0.61 m and p90 1.52 m, coverage
+99.8%, 0.6% of valid frames over 5 m.
+
+*Real footage at the selection* (engine runs at `f6a8455`, every stage before `track`
+cached; first pass by Claude on top-view strips at 1 s,
+`outputs/bench_pipeline/sheets/`; K0 rerun into a scratch root for the comparison):
+
+| Window | Tracker | Rows | Tracklets | Rows with metres | Team unknown | Speeds over 10 m/s |
+|---|---|---|---|---|---|---|
+| Venezuela `01542` | K0 | 21,482 | 111 | 95.5% | 16.4% | 0.6% |
+| Venezuela `01542` | K0b | 20,268 | 162 | 95.5% | 0.0% | 0.6% |
+| NPL Victoria `03469` | K0 | 13,677 | 134 | 36.3% | 0.0% | 0.3% |
+| NPL Victoria `03469` | K0b | 12,502 | 153 | 35.3% | 0.0% | 0.1% |
+
+On Venezuela the 9 `low_margin` tracklets under K0 (16.4% of rows) are gone: under K0b
+the smallest kit margin is 0.46 (K0 median 0.64, K0b 0.79), so the teams stage abstains on
+nothing in either window. By eye (Venezuela 301 to 426, 1051 and 1151; NPL Victoria 476
+and 551): one field player with the wrong team in about 20 at Venezuela 301 and
+one at NPL 551, the rest right; the keeper gets a kit team (G0, unreliable as decided);
+players in a tight cluster are missed by the detector, as before. Positions agree with
+the markings by eye; frames 1439 to 1488 are wrong as recorded.
+
+**Deviations.** D-eye-first: rule 4's real-footage part was judged before the arms ran
+and entered as `arms_motion_check: false`, so the arms did not wait for the GSR bar (the
+first launch took the GSR bar alone and was stopped before any arm finished). Both parts
+fail, so the order changes nothing. D-measures: purity per shot and the share over 5 m
+were added after the selection, for the checkpoint and Part B; nothing was selected on
+them. D-cost: Part A took 3.5 h, not an hour (teams features per tracker point).
+
+**Findings for the owner.**
+
+1. K0b fragments more. IDF1 falls 0.671 to 0.630 and in-view switches rise 5.9 to 7.0
+   per minute (ids per GSR person 2.95 to 3.57): shorter but purer tracklets. v0.2 reads
+   no identity across tracklets (section 5.7, decision 2), so the rule stands; anything
+   that later reads identity pays for it.
+2. The chosen high threshold (0.4) is the grid's lowest value, and its gain over 0.6 is
+   3 to 4 points at every buffer. The optimum may lie lower. The grid was fixed in advance and
+   is not widened here; widening it later would be a choice on valid again.
+3. S2 stays on the ball alone. At 4.8 times S0's detection time, it buys 12.4 points of
+   ball U and half the transfers, and no U_pt.
+4. The teams stage no longer abstains on either real window. That is the purer tracklets
+   at work (GSR: coverage 0.985, accuracy 0.962), but it also means a wrong label now
+   shows as a team, not as unknown.
+
+**Checkpoint (owner): configuration and targets.** Freeze the engine configs at
+`f6a8455` (the selection above; detection weights, TVCalib and the registry unchanged).
+Proposed final targets for section 8's GSR rows, read once on GSR test in Part B, each
+next to valid's number at the frozen configuration (in sample: every choice was made on
+valid):
+
+| Row | Valid (frozen) | Section 8 now | Proposed |
+|---|---|---|---|
+| Player recall and precision at IoU 0.5 | 0.922 and 0.947 (section 5.1, S2 at the thresholds of the other games) | at least 0.95 and 0.90 | at least 0.90 and 0.90. The 0.95 came from another count (95.7% held out in Project 1) and valid already misses it |
+| Ball hit within one diameter; off the ball (share of GSR ball frames) | 0.678 (games 0.677, 0.615, 0.749); 0.109 (0.092, 0.149, 0.081) | at least 0.65; at most 0.20 | at least 0.65; at most 0.15, on test without Project 2's 11 clips; all of test reported too |
+| IDF1, in-view switches | 0.630; 7.0 per min | set after step 1.8 | reported, no target (decision 4) |
+| Cross-team transfers per person-minute | 2.21 (1.98 to 2.48 by game) | none | at most 2.5 (decision 4: the identity target) |
+| Team purity median; shots under 0.8 | 0.967; 0 of 58 | at least 0.92; at most 10% | unchanged. Test was read for team purity in 2026-10 (H1, H1g): optimistic |
+| Calibration error median and p90; valid coverage; over 5 m among valid frames | 0.61 m and 1.52 m; 99.8% of judged frames; 0.6% | at most 1.0 m and 2.5 m; at least 85%; at most 2% | unchanged. GSR coverage says nothing about real footage (NPL Victoria 43% valid) |
+| U_pt (new) | 0.616 (0.473 to 0.688 by game) | none | reported, no target: no outside reference yet |
+
+The test split is not read until the owner approves both the frozen configuration and
+these targets.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -2415,7 +2543,7 @@ component is scored on GSR.
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Done 2026-12-12: `engine/teams.py` writes `tracklet_teams` (one row per tracklet: team A, B, referee or unknown, stage role, margin, reason), one fit per run over main-camera shots; `engine/bench_teams.py` on GSR valid, one pseudo-run per game (section 5.5); 33 new tests. Provisional: T3 (DINOv2-small and colour), `m_min` 0.2, referees from the detector, no keeper rule: S2 U 0.783, accuracy 0.948, coverage 0.927, purity median 0.952, 0 flips across 58 shots; keepers 14% wrong (game 3: 38%). K1t (team-gated linking) IDF1 0.733 against K1 0.711 and K3 0.742, for step 1.7. Real footage: Venezuela `01542` (same kits A and B on both sides of both cuts) and NPL Victoria `03469`. No deviations in arms or rule |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Done 2026-12-12: `engine/calibrate.py` writes `calibration` (TVCalib key frames per main-camera shot, loss and consistency guards, propagation by C1 motion, fits cached per key frame) and `engine/bench_calibration.py` scores the grid on GSR valid from cached TVCalib fits (section 5.6); 50 new tests. Provisional: P2 blend, 1 s key frames, loss 0.024, consistency 2 m, carry up to 5 s by the rule, 2 s in the engine configs by owner decision (in sample U_cal 0.872, coverage 0.997): held-out U_cal 0.873, coverage 1.0, error median 0.61 m, p90 1.52 m, `jump_m` p99 0.10 m (forward 0.62 m); TVCalib every frame (F) is worse (U_cal 0.829) and jitters. Real footage: Venezuela `01542` (shot behind the goal rejected; last 2.5 s wrong after the consistency guard rejected two correct fits on a motion failure) and NPL Victoria `03469` (48% valid at 5 s carry, 43% at 2 s: close midfield views fail TVCalib). Owner decisions on the open findings: keep the consistency guard, carry 2 s. Assembly moved to step 1.7a. Deviations: D-tvcalib seeds within the loss guard; the consistency guard needs two neighbours |
 | 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | GSR valid: positions (U_pos), team U and cross-team transfers, keepers, velocity, ball metres (section 5.7) | Done 2026-12-13: `engine/assemble.py` writes `tracks` and `ball` (pitch metres where the calibration is valid, gap fill, velocity, keeper rule G3 as an arm, ball `size_ratio`); `engine/bench_assembly.py` on GSR valid from caches (section 5.7). Provisional: no linking (L1 and L2 raise IDF1, not team U, and add cross-team transfers), gap fill 1 s, velocity 1.0 s (circular, open), G0 keepers (G3 accuracy 0.856 under 0.9): U_pos 0.715, error median 0.78 m, p90 1.84 m; ball within 2 m of GSR's 79%. Ball stage fix (v3): `diameter_px` and `score_raw` were another frame's box. Real footage: Venezuela `01542`, NPL Victoria `03469`. Owner decisions on the four open findings (2026-12-13): velocity 1.0 s until step 2.3, interim `air_ratio` 2.0, gap fill 0 s, keeper rule later (step 2.x) |
-| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Proposal 2026-12-13 (section 5.8), awaiting the owner: Part A on GSR valid (trackers K0, K0b, K0d; detectors S2, S0; motion check M1 for Venezuela's failure), owner checkpoint, Part B GSR test once, Part C runtime on ten 60 s windows. Effort M. Planned at first as S. Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
+| 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Proposal 2026-12-13 (section 5.8), approved by the owner the same day. Part A done 2026-12-13: K0b OC-SORT (buffer 1 s, high threshold 0.4) replaces K0 for both detectors (S2 U_pt 0.539 to 0.616, ahead in every game; cross-team transfers 2.84 to 2.21); K0d not adopted; S2 stays on ball U (+12.4 points; U_pt level); M1 fails both GSR's bar and the real-footage check, M0 stays; engine configs at `f6a8455`. Awaiting the owner's checkpoint (frozen configuration and section 8 targets). Plan: Part A on GSR valid (trackers K0, K0b, K0d; detectors S2, S0; motion check M1 for Venezuela's failure), owner checkpoint, Part B GSR test once, Part C runtime on ten 60 s windows. Effort M. Planned at first as S. Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
 
 ### Phase 2: possession engine and visualisation (v0.2)
 

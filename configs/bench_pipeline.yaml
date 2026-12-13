@@ -30,7 +30,7 @@ engine_bench_pipeline:
   detectors: [S2, S0]  # the incumbent first
   detector_s_per_frame: {S2: 0.277, S0: 0.058}  # section 5.1, MPS (4.8 times)
   trackers:  # the incumbent first, one point
-    K0:  # the engine configs' track block, unchanged
+    K0:  # the engine configs' track block before step 1.8 (they now carry K0b's point)
       base:
         tracker: bytetrack
         score_floor: 0.1

@@ -153,3 +153,26 @@ def test_the_motion_check_bar_on_gsr() -> None:
     assert not bp.motion_check_passes(m0, {"U_cal": 0.873, "cal_coverage": 0.98}, SEL)[
         "gsr_bar_passed"
     ]
+
+
+def test_the_frozen_config_is_the_engine_configs_track_block() -> None:
+    frozen = yaml.safe_load((CONFIG.parent / "bench_pipeline_frozen.yaml").read_text())
+    cfg = bp.BenchConfig.from_dict("bench_pipeline_frozen", frozen[bp.KIND])
+    assert cfg.detectors == ("S2",) and list(cfg.trackers) == ["K0b"]
+    (point,) = cfg.trackers["K0b"]
+    for name in ("engine_venezuela_01542", "engine_npl_vic_03469"):
+        engine = yaml.safe_load((CONFIG.parent / f"{name}.yaml").read_text())
+        assert engine["engine_run"]["stages"]["track"] == point, name
+
+
+def test_purity_pools_shots_and_counts_those_under_0p8() -> None:
+    from bfcv.engine import bench_assembly
+
+    acfg_raw = yaml.safe_load((CONFIG.parent / "bench_assembly.yaml").read_text())
+    acfg = bench_assembly.BenchConfig.from_dict("bench_assembly", acfg_raw[bench_assembly.KIND])
+    cfg = bp.BenchConfig.from_dict("bench_pipeline", raw())
+    a, b = bp.Score(purity=[0.95, 0.7]), bp.Score(purity=[0.9, 0.99])
+    m = bp.metrics(bp.pool_scores([a, b]), cfg, acfg)
+    assert m["purity_median"] == pytest.approx(0.925)
+    assert m["shots_under_0p8"] == pytest.approx(0.25)
+    assert "purity_median" not in bp.metrics(bp.Score(), cfg, acfg)

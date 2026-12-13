@@ -25,9 +25,11 @@ Measures, per game and pooled:
   minus ``wrong_weight`` times off (a position that is no hit), over those frames.
 - For reference: section 5.5's team U, accuracy and coverage, the impurity ceiling,
   section 5.7's U_pos and errors, section 5.2's IDF1, in-view switches and cross-team
-  transfers; per stage seconds.
+  transfers; section 8's team purity median and share of shots under 0.8 (shots with at
+  least the teams bench's ``min_shot_rows``); per stage seconds.
 - Calibration (motion check, per detector): section 5.6's U_cal, coverage, error median
-  and p90, and the share of frames ``motion_suspect``.
+  and p90, section 8's share over 5 m among valid frames, and the share of frames
+  ``motion_suspect``.
 
 Selection (section 5.8, fixed before any result): grid points LOGO on U_pt; a tracker
 replaces K0 with at least ``tracker_u_gain`` of U_pt pooled and in every game and
@@ -206,6 +208,7 @@ class Score:
     impurity: Counter = field(default_factory=Counter)
     ball: Counter = field(default_factory=Counter)
     seconds: Counter = field(default_factory=Counter)
+    purity: list[float] = field(default_factory=list)  # per shot (section 5.5), large ones
 
 
 def pool_scores(scores: Sequence[Score]) -> Score:
@@ -216,6 +219,7 @@ def pool_scores(scores: Sequence[Score]) -> Score:
         out.impurity.update(s.impurity)
         out.ball.update(s.ball)
         out.seconds.update(s.seconds)
+        out.purity += s.purity
     return out
 
 
@@ -308,6 +312,10 @@ def metrics(s: Score, cfg: BenchConfig, acfg: bench_assembly.BenchConfig) -> dic
         "pt_rows": float(p["n"]),
         "impurity_ceiling": _ratio(s.impurity["impure_rows"], s.impurity["impure_of"]),
     }
+    if s.purity:
+        pur = np.asarray(s.purity)
+        out["purity_median"] = float(np.median(pur))
+        out["shots_under_0p8"] = float((pur < 0.8).mean())
     if b["n_gt"]:
         out.update(
             {
@@ -463,6 +471,7 @@ def _cal_counts(parts: Sequence[tuple[Any, Any]], ccfg: bench_calibration.BenchC
         "cal_error_median_m": float(np.median(err)) if len(err) else math.nan,
         "cal_error_p90_m": float(np.quantile(err, 0.9)) if len(err) else math.nan,
         "cal_valid_share": _ratio(c["valid"], c["frames"]),
+        "cal_over5_share": float((err > 5).mean()) if len(err) else math.nan,
         "motion_suspect_share": _ratio(suspect, frames),
     }
 
@@ -607,6 +616,8 @@ def run_arm(
         a.ident = bench_assembly.identity_scores(g, ppl, sh.labels, tc, pool, False)
         s.assembly = a
         s.impurity = bench_teams.impurity(g.rows)
+        shots = bench_teams.score_run(g.rows, bench_assembly.tracklet_labels(ppl)).shots
+        s.purity = [x["purity"] for x in shots if x["n"] >= sh.tcfg.min_shot_rows]
         valid = set(g.calibration.loc[g.calibration["valid"], "frame"].astype(int))
         gt = sh.people[sh.people["clip"].isin(g.clips) & sh.people["gframe"].isin(valid)]
         own = ppl[ppl["pitch_x_m"].notna()].rename(columns={"frame": "gframe"})

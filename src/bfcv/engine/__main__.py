@@ -11,7 +11,9 @@ the detectors whose boxes to predict, the expensive part), ``engine_bench_ball``
 ``engine_bench_teams`` (``bfcv.engine.bench_teams.BenchConfig``; the same boxes) or
 ``engine_bench_calibration`` (``bfcv.engine.bench_calibration.BenchConfig``; ``--arm
 tvcalib`` runs only the TVCalib fits) or ``engine_bench_assembly``
-(``bfcv.engine.bench_assembly.BenchConfig``; reads the earlier benchmarks' caches). A
+(``bfcv.engine.bench_assembly.BenchConfig``; reads the earlier benchmarks' caches) or
+``engine_bench_pipeline`` (``bfcv.engine.bench_pipeline.BenchConfig``; the same caches,
+every stage end to end). A
 video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -35,6 +37,7 @@ from bfcv.engine import (
     bench_ball_gaps,
     bench_calibration,
     bench_detection,
+    bench_pipeline,
     bench_teams,
     bench_tracking,
 )
@@ -96,6 +99,7 @@ def bench_kind(config: str, workspace: Path) -> str:
         bench_teams.KIND,
         bench_calibration.KIND,
         bench_assembly.KIND,
+        bench_pipeline.KIND,
     )
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
@@ -252,8 +256,23 @@ def _bench_assembly(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_pipeline(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_pipeline runs no model: --arm does not apply")
+    name, raw = _load(args.config, workspace, bench_pipeline.KIND)
+    cfg = bench_pipeline.BenchConfig.from_dict(name, raw[bench_pipeline.KIND])
+    result = bench_pipeline.run_bench(cfg, workspace, gsr_dir(workspace / ".env"), code_revision())
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(bench_pipeline.summary_table(result.rows).round(3))
+    print(f"decisions: {result.decisions}")
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
     kind = bench_kind(args.config, workspace)
+    if kind == bench_pipeline.KIND:
+        return _bench_pipeline(args, workspace)
     if kind == bench_assembly.KIND:
         return _bench_assembly(args, workspace)
     if kind == bench_calibration.KIND:

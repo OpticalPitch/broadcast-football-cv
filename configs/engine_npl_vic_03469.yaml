@@ -144,6 +144,7 @@ engine_run:
       max_loss: 0.024  # H1b's loss guard
       max_disagree_m: 2.0
       max_carry_s: 2.0
+      motion_check: false  # step 1.8 decides (M1, section 5.8)
       shot_types: [main_wide]
       tvcalib:  # H1's settings; TVCalib is an external checkout under TVCALIB_DIR
         optim_steps: 2000

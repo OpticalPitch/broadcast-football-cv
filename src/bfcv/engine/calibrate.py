@@ -21,6 +21,13 @@ frames are chosen per shot and nothing is carried across a cut.
    candidates on each side in the same motion segment. Disagreement is the median
    distance in metres over nine image points (``GRID_X`` by ``GRID_Y``, the grass part of
    a broadcast frame; H1d). A key frame compared with fewer than two is accepted.
+   With ``motion_check`` (step 1.8, M1), such a key frame is rejected only when the
+   motion around it is corroborated: its nearest candidate on each side, compared with
+   each other through the motion, agree within ``max_disagree_m`` (at a shot's or
+   segment's end, its two nearest candidates on the one side). Otherwise the motion is
+   suspect, not the fit: the key frame is accepted, and every frame strictly between two
+   consecutive accepted key frames that disagree through the motion by more than
+   ``max_disagree_m`` is invalid (``motion_suspect``).
 4. Propagation from accepted key frames inside a motion segment (frames joined by valid
    motion), at most ``max_carry_s`` from the key frame: ``forward`` (the previous key
    frame, NC2), ``nearest`` (the nearer one, forward or backward) or ``blend`` (both
@@ -62,9 +69,11 @@ from bfcv.interfaces import FrameMotion
 
 PROPAGATIONS = ("forward", "nearest", "blend")
 RULE_KEYS = frozenset({"key_every_s", "propagation", "max_loss", "max_disagree_m", "max_carry_s"})
+# Optional for ``RuleParams`` (off when absent, as version 1); required of the stage.
+MOTION_CHECK = "motion_check"
 TVCALIB_KEYS = frozenset({"optim_steps", "batch_size_seg", "batch_size_calib", "device"})
 SEGMENTER_KEYS = frozenset({"path", "sha256"})
-KEYS = RULE_KEYS | {"shot_types", "tvcalib", "segmenter", "jpeg_quality", "reader"}
+KEYS = RULE_KEYS | {MOTION_CHECK, "shot_types", "tvcalib", "segmenter", "jpeg_quality", "reader"}
 # H1d's nine image points: shares of the width and height (the grass of a broadcast frame).
 GRID_X = (0.25, 0.5, 0.75)
 GRID_Y = (0.6, 0.75, 0.9)
@@ -90,10 +99,12 @@ class RuleParams:
     max_loss: float | None
     max_disagree_m: float | None
     max_carry_s: float
+    motion_check: bool = False
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> RuleParams:
-        """Raises ``EngineError`` on a missing or bad value (other keys are ignored)."""
+        """Raises ``EngineError`` on a missing or bad value (other keys are ignored;
+        ``motion_check`` is off when absent)."""
         if missing := sorted(RULE_KEYS - set(d)):
             raise EngineError(f"calibrate: missing keys {missing}")
         loss, disagree = d["max_loss"], d["max_disagree_m"]
@@ -103,7 +114,12 @@ class RuleParams:
             max_loss=None if loss is None else float(loss),
             max_disagree_m=None if disagree is None else float(disagree),
             max_carry_s=float(d["max_carry_s"]),
+            motion_check=d.get(MOTION_CHECK, False),
         )
+        if not isinstance(p.motion_check, bool):
+            raise EngineError("calibrate: motion_check must be true or false")
+        if p.motion_check and p.max_disagree_m is None:
+            raise EngineError("calibrate: motion_check needs max_disagree_m")
         if p.propagation not in PROPAGATIONS:
             raise EngineError(f"calibrate: propagation must be one of {PROPAGATIONS}")
         if p.key_every_s <= 0 or p.max_carry_s < 0:
@@ -313,6 +329,7 @@ def guard_key_frames(
     pts: NDArray[np.float64],
     max_loss: float | None,
     max_disagree_m: float | None,
+    motion_check: bool = False,
 ) -> tuple[list[str], list[float]]:
     """Status of each key frame (``schema.KEY_STATUSES``) and its disagreement with the
     nearer comparable neighbour (NaN when not compared).
@@ -324,6 +341,8 @@ def guard_key_frames(
         sm: the shot's motion.
         pts: the nine image points.
         max_loss, max_disagree_m: the guards; None turns one off.
+        motion_check: reject an outlier only when the motion around it is corroborated
+            (module docstring, point 3).
     """
     k = len(key_idx)
     fits = np.asarray(fits, dtype=np.float64).reshape(k, 3, 3)
@@ -340,15 +359,58 @@ def guard_key_frames(
         neighbours = cand[max(0, pos - NEIGHBOURS) : pos] + cand[pos + 1 : pos + 1 + NEIGHBOURS]
         a = key_idx[i]
         d = [
-            float(point_distance(fits[i], carry(fits[j], sm.ref[key_idx[j]], sm.ref[a]), pts))
+            key_disagreement(key_idx, fits, sm, pts, j, i)
             for j in neighbours
             if sm.segment[key_idx[j]] == sm.segment[a]
         ]
         if d:
             dis[i] = min(d)
             if len(d) >= MIN_COMPARED and min(d) > max_disagree_m:
-                status[i] = "consistency_guard"
+                if not motion_check or _corroborated(key_idx, fits, sm, pts, cand, pos,
+                                                     max_disagree_m):  # fmt: skip
+                    status[i] = "consistency_guard"
     return status, dis
+
+
+def key_disagreement(
+    key_idx: Sequence[int],
+    fits: NDArray[np.float64],
+    sm: ShotMotion,
+    pts: NDArray[np.float64],
+    j: int,
+    i: int,
+) -> float:
+    """Median distance over ``pts`` between key frame ``i``'s fit and key frame ``j``'s
+    carried to it through the motion (same segment assumed)."""
+    a, b = key_idx[i], key_idx[j]
+    return float(point_distance(fits[i], carry(fits[j], sm.ref[b], sm.ref[a]), pts))
+
+
+def _corroborated(
+    key_idx: Sequence[int],
+    fits: NDArray[np.float64],
+    sm: ShotMotion,
+    pts: NDArray[np.float64],
+    cand: Sequence[int],
+    pos: int,
+    max_disagree_m: float,
+) -> bool:
+    """Whether the motion around candidate ``cand[pos]`` is corroborated: its nearest
+    candidate on each side of its segment agree with each other through the motion, or,
+    with candidates on one side only, its two nearest there do. False when no such pair
+    exists."""
+    seg = sm.segment[key_idx[cand[pos]]]
+    left = [j for j in reversed(cand[:pos]) if sm.segment[key_idx[j]] == seg]
+    right = [j for j in cand[pos + 1 :] if sm.segment[key_idx[j]] == seg]
+    if left and right:
+        pair = (left[0], right[0])
+    elif len(left) >= 2:
+        pair = (left[1], left[0])
+    elif len(right) >= 2:
+        pair = (right[1], right[0])
+    else:
+        return False
+    return key_disagreement(key_idx, fits, sm, pts, pair[0], pair[1]) <= max_disagree_m
 
 
 @dataclass(frozen=True)
@@ -411,7 +473,9 @@ def calibrate_shot(
     n = len(sm)
     key_idx = np.asarray(key_idx, dtype=np.int64)
     fits = np.asarray(fits, dtype=np.float64).reshape(-1, 3, 3)
-    status, _ = guard_key_frames(key_idx, fits, losses, sm, pts, rule.max_loss, rule.max_disagree_m)
+    status, _ = guard_key_frames(
+        key_idx, fits, losses, sm, pts, rule.max_loss, rule.max_disagree_m, rule.motion_check
+    )
     key_status: list[str | None] = [None] * n
     loss = np.full(n, np.nan)
     for i, k in enumerate(key_idx):
@@ -455,6 +519,19 @@ def calibrate_shot(
             reason[i] = "motion_break" if (near_p[i] or near_n[i]) else "carry_limit"
         for i in idx:
             reason[i] = "ok"
+        if rule.motion_check:
+            assert rule.max_disagree_m is not None
+            pos_of = {int(kk): p for p, kk in enumerate(key_idx)}
+            for a, b in zip(acc[:-1], acc[1:], strict=True):
+                if sm.segment[a] != sm.segment[b] or b - a < 2:
+                    continue
+                d = key_disagreement(key_idx, fits, sm, pts, pos_of[int(a)], pos_of[int(b)])
+                if d > rule.max_disagree_m:
+                    h[a + 1 : b] = np.nan
+                    key_frame[a + 1 : b] = -1
+                    carry_s[a + 1 : b] = np.nan
+                    for i in range(a + 1, b):
+                        reason[i] = "motion_suspect"
     valid = key_frame >= 0
     source = [
         "none" if not valid[i] else "keyframe" if key_frame[i] == i else "propagated"
@@ -704,7 +781,7 @@ def run(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
 
 CALIBRATE = Stage(
     name="calibrate",
-    version="1",
+    version="2",
     outputs=("calibration",),
     run=run,
     needs=("ingest", "shots", "motion"),

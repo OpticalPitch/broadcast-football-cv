@@ -1846,7 +1846,7 @@ each; no new fits):
 Status: proposal on `phase1/assembly` (off `refactor/match-intelligence` at `682bb23`),
 written before any assembly arm was built or scored (`105b3ef`), approved by the owner the
 same day (all five decisions at the end), implemented and benchmarked 2026-12-13
-(results and open findings at the end).
+(results and open findings at the end); owner decisions on the open findings 2026-12-13.
 
 **State checked before writing (2026-12-12).** PR 224 (step 1.7 re-landed after the
 revert in PR 223, carry 2 s, consistency guard kept) is merged (`682bb23`). The fast suite
@@ -2128,7 +2128,8 @@ failure; at 1476 people leave the pitch); a resting ball reads `size_ratio` 1.61
 where nobody is (87% of its filled rows overlap no observed box).
 
 **Selected (engine configs, until step 1.8):** no linking, gap fill 1 s, velocity 1.0 s,
-ball velocity 0.12 s, G0 keepers, ball height signals at the starting values.
+ball velocity 0.12 s, G0 keepers, ball height signals at the starting values. Gap fill
+and `air_ratio` changed by the owner's decisions below (0 s and 2.0).
 
 **Deviations.** D-match: own rows are matched to GSR per frame by most overlap (Hungarian
 at IoU 0.5), not by `clear_matches`' continuity, since positions are scored per frame.
@@ -2151,6 +2152,23 @@ the results table. The ball stage fix is outside the step.
    Recommended: 0 s (no fill) for v0.2, against the rule's 1 s.
 4. Keepers: G3 finds keepers (role 0.78) but its side vote gives game 3 the wrong team on
    21% of keeper rows. A per-half side check is a step 2.x candidate; not tuned here.
+
+**Owner decisions on the open findings (2026-12-13).**
+
+1. Velocity: keep 1.0 s until step 2.3 judges the window on possession labels.
+2. `air_ratio`: an interim 2.0 until step 2.3 sets it (on the 84 sure moments: 8 of 22
+   air balls flagged, 2 of 62 ground balls).
+3. Gap fill: 0 s (no fill), against the rule's 1 s.
+4. Keepers: later. G0 stays; a keeper rule (G3 with a per-half side check, or another)
+   is a step 2.x candidate, and possession treats a keeper's team as unreliable until then.
+
+Both engine configs carry 1 to 3 (G0 was already there). Reruns of the assemble stage on
+the real footage (every earlier stage cached, about 0.1 s each): Venezuela `01542`, person
+rows with metres 95.6% to 95.5% (no filled rows), ball rows with metres reliable 39 to
+1,062 of 1,279 (`size_ratio` median 1.79; 14.5% over 2.0); NPL Victoria `03469`, person
+rows with metres 37% to 36.3%, ball rows reliable 220 to 531 of 616 (median 1.55; 11.5%
+over 2.0). The GSR figures above are unchanged: gap fill 0 s is the grid point with U_pos
+0.7148, and `air_ratio` is not scored. Not checked by eye after the change.
 
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
@@ -2214,7 +2232,7 @@ component is scored on GSR.
 | 1.5a | Ball tracking reliability: bridged positions, frames without a GSR ball | `engine/ball.py`, `engine/bench_ball.py` | GSR ball | Done 2026-12-11: stage `ball` v2 with gap rules (`gap_fill_max_s`, `gap_check_diam`); `engine/bench_ball_gaps.py` (section 5.4). Bridges between pieces are on the ball in 13% of cases. Provisional: B1a, no position without a box: hit 0.675, off 0.121 (B1 0.715, 0.193), off lower in every game (game 3: 0.264 to 0.151; its hit 0.612). Frames without a GSR ball: about 61% of positions there are wrong objects (56-frame sample by Claude, owner to check 10). Real footage: NPL Victoria `03469` and Venezuela `01542` rerun with B1a |
 | 1.6 | Teams stage, anchored across shots | `team`, `team_embedding` | purity, cross-shot consistency | Done 2026-12-12: `engine/teams.py` writes `tracklet_teams` (one row per tracklet: team A, B, referee or unknown, stage role, margin, reason), one fit per run over main-camera shots; `engine/bench_teams.py` on GSR valid, one pseudo-run per game (section 5.5); 33 new tests. Provisional: T3 (DINOv2-small and colour), `m_min` 0.2, referees from the detector, no keeper rule: S2 U 0.783, accuracy 0.948, coverage 0.927, purity median 0.952, 0 flips across 58 shots; keepers 14% wrong (game 3: 38%). K1t (team-gated linking) IDF1 0.733 against K1 0.711 and K3 0.742, for step 1.7. Real footage: Venezuela `01542` (same kits A and B on both sides of both cuts) and NPL Victoria `03469`. No deviations in arms or rule |
 | 1.7 | Calibration stage: key frames, propagation, guard, reset at cuts | `calibration`, `touch.window_calib`, `touch.camera_motion` | GSR calibration: propagated error over time (cumulative drift, error distribution, valid coverage), not the 1 s motion figure of section 5.3 | Done 2026-12-12: `engine/calibrate.py` writes `calibration` (TVCalib key frames per main-camera shot, loss and consistency guards, propagation by C1 motion, fits cached per key frame) and `engine/bench_calibration.py` scores the grid on GSR valid from cached TVCalib fits (section 5.6); 50 new tests. Provisional: P2 blend, 1 s key frames, loss 0.024, consistency 2 m, carry up to 5 s by the rule, 2 s in the engine configs by owner decision (in sample U_cal 0.872, coverage 0.997): held-out U_cal 0.873, coverage 1.0, error median 0.61 m, p90 1.52 m, `jump_m` p99 0.10 m (forward 0.62 m); TVCalib every frame (F) is worse (U_cal 0.829) and jitters. Real footage: Venezuela `01542` (shot behind the goal rejected; last 2.5 s wrong after the consistency guard rejected two correct fits on a motion failure) and NPL Victoria `03469` (48% valid at 5 s carry, 43% at 2 s: close midfield views fail TVCalib). Owner decisions on the open findings: keep the consistency guard, carry 2 s. Assembly moved to step 1.7a. Deviations: D-tvcalib seeds within the loss guard; the consistency guard needs two neighbours |
-| 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | GSR valid: positions (U_pos), team U and cross-team transfers, keepers, velocity, ball metres (section 5.7) | Done 2026-12-13: `engine/assemble.py` writes `tracks` and `ball` (pitch metres where the calibration is valid, gap fill, velocity, keeper rule G3 as an arm, ball `size_ratio`); `engine/bench_assembly.py` on GSR valid from caches (section 5.7). Provisional: no linking (L1 and L2 raise IDF1, not team U, and add cross-team transfers), gap fill 1 s, velocity 1.0 s (circular, open), G0 keepers (G3 accuracy 0.856 under 0.9): U_pos 0.715, error median 0.78 m, p90 1.84 m; ball within 2 m of GSR's 79%. Ball stage fix (v3): `diameter_px` and `score_raw` were another frame's box. Real footage: Venezuela `01542`, NPL Victoria `03469`. Four open findings for the owner |
+| 1.7a | Assembly stage: `tracks` and `ball` in pitch metres, speed, ground assumption, K1t linking within a team, a keeper rule from calibrated positions | `calibration`, `tracklets`, `tracklet_teams`, `ball_image` | GSR valid: positions (U_pos), team U and cross-team transfers, keepers, velocity, ball metres (section 5.7) | Done 2026-12-13: `engine/assemble.py` writes `tracks` and `ball` (pitch metres where the calibration is valid, gap fill, velocity, keeper rule G3 as an arm, ball `size_ratio`); `engine/bench_assembly.py` on GSR valid from caches (section 5.7). Provisional: no linking (L1 and L2 raise IDF1, not team U, and add cross-team transfers), gap fill 1 s, velocity 1.0 s (circular, open), G0 keepers (G3 accuracy 0.856 under 0.9): U_pos 0.715, error median 0.78 m, p90 1.84 m; ball within 2 m of GSR's 79%. Ball stage fix (v3): `diameter_px` and `score_raw` were another frame's box. Real footage: Venezuela `01542`, NPL Victoria `03469`. Owner decisions on the four open findings (2026-12-13): velocity 1.0 s until step 2.3, interim `air_ratio` 2.0, gap fill 0 s, keeper rule later (step 2.x) |
 | 1.8 | Benchmark report, arm selection, runtime and memory | all | written here | Planned (S). Includes: K0 against K0b on possession's lines (section 5.2), K0c only if section 5.3's finding 5 is resolved; S2 against S0 on runtime; GSR test for the ball with and without Project 2's 11 test clips (section 5.3); K0 against K0b also on the teams' impurity ceiling (section 5.5, finding 1) |
 
 ### Phase 2: possession engine and visualisation (v0.2)

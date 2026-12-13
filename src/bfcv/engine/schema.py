@@ -95,7 +95,14 @@ POS_SOURCES = ("observed", "interpolated")
 BALL_STATES = ("observed", "bridged", "missing")
 CALIBRATION_SOURCES = ("keyframe", "propagated", "none")
 # Why a frame has its calibration or none (``calibration``, step 1.7).
-CALIBRATION_REASONS = ("ok", "not_main_camera", "no_key_frame", "motion_break", "carry_limit")
+CALIBRATION_REASONS = (
+    "ok",
+    "not_main_camera",
+    "no_key_frame",
+    "motion_break",
+    "carry_limit",
+    "motion_suspect",
+)
 # What became of a key frame's own TVCalib fit.
 KEY_STATUSES = ("accepted", "failed", "loss_guard", "consistency_guard")
 BALL_CONTROL = ("player", "contested", "loose", "in_flight", "out_of_play", "unknown")

@@ -85,6 +85,7 @@ STAGE = {
     "max_loss": 0.024,
     "max_disagree_m": 2.0,
     "max_carry_s": 2.0,
+    "motion_check": False,
     "shot_types": ["main_wide"],
     "tvcalib": {"optim_steps": 10, "batch_size_seg": 2, "batch_size_calib": 4, "device": "cpu"},
     "segmenter": {"path": "/nowhere/train_59.pt", "sha256": "cd" * 32},
@@ -108,6 +109,8 @@ def test_parameters_parse_and_name_the_segmenter_weights() -> None:
         ({"tvcalib": {"optim_steps": 1}}, "tvcalib"),
         ({"surprise": 1}, "unknown keys"),
         ({"jpeg_quality": 10}, "jpeg_quality"),
+        ({"motion_check": "yes"}, "motion_check"),
+        ({"motion_check": True, "max_disagree_m": None}, "motion_check needs"),
     ],
 )
 def test_bad_parameters_are_refused(change: dict[str, Any], message: str) -> None:
@@ -216,6 +219,58 @@ def test_a_rejected_key_frame_takes_a_carried_homography() -> None:
     assert out.key_status[25] == "consistency_guard" and out.source[25] == "propagated"
     assert out.key_frame[25] == 0 and out.carry_s[25] == pytest.approx(1.0)
     assert calibrate.point_distance(out.h[25], truth[25], PTS) < 1e-6
+
+
+def wrong_motion_from(n: int, start: int):
+    """A pan whose motion reads still (identity) from frame ``start`` on, flagged valid,
+    and the true homographies: correct key frames disagree through that motion."""
+    sm, truth = motion_of(n)
+    step = sm.step.copy()
+    step[start:] = np.eye(3)
+    return calibrate.shot_motion(sm.t_s, step, np.ones(n, bool)), truth
+
+
+def test_the_motion_check_keeps_correct_key_frames_across_wrong_motion() -> None:
+    # Venezuela's case (section 5.8): the motion goes wrong after key 25 to the shot's
+    # end; keys 50 and 75 are correct fits.
+    sm, truth = wrong_motion_from(80, 30)
+    keys = calibrate.key_frames(80, 25)
+    m0 = calibrate.calibrate_shot(sm, keys, truth[keys], [0.0] * 4, rule(max_disagree_m=2.0), PTS)
+    assert [m0.key_status[k] for k in keys] == ["accepted", "accepted", "consistency_guard",
+                                               "consistency_guard"]  # fmt: skip
+    assert m0.valid[26:].all()  # carried from key 25 through the wrong motion: wrong
+    assert calibrate.point_distance(m0.h[75], truth[75], PTS) > 2.0
+    rule_m1 = rule(max_disagree_m=2.0, motion_check=True)
+    m1 = calibrate.calibrate_shot(sm, keys, truth[keys], [0.0] * 4, rule_m1, PTS)
+    assert [m1.key_status[k] for k in keys] == ["accepted"] * 4
+    assert set(m1.reason[26:50]) == {"motion_suspect"} and not m1.valid[26:50].any()
+    assert set(m1.reason[51:75]) == {"motion_suspect"} and np.isnan(m1.h[51:75]).all()
+    for k in (50, 75):
+        assert m1.valid[k] and calibrate.point_distance(m1.h[k], truth[k], PTS) < 1e-6
+    assert m1.valid[:26].all() and m1.valid[75:].all()
+    np.testing.assert_allclose(m1.h[:26], m0.h[:26])
+
+
+def test_the_motion_check_still_rejects_a_bad_fit_between_agreeing_neighbours() -> None:
+    sm, truth = motion_of(101)
+    keys = calibrate.key_frames(101, 25)
+    fits = truth[keys].copy()
+    fits[2] = shifted(fits[2], 10.0)
+    status, _ = calibrate.guard_key_frames(keys, fits, [0.0] * 5, sm, PTS, None, 2.0, True)
+    assert status == ["accepted", "accepted", "consistency_guard", "accepted", "accepted"]
+    out = calibrate.calibrate_shot(
+        sm, keys, fits, [0.0] * 5, rule(max_disagree_m=2.0, motion_check=True), PTS
+    )
+    assert "motion_suspect" not in out.reason and out.valid.all()
+
+
+def test_the_motion_check_at_a_shot_end_needs_two_agreeing_neighbours() -> None:
+    sm, truth = motion_of(76)
+    keys = calibrate.key_frames(76, 25)
+    fits = truth[keys].copy()
+    fits[3] = shifted(fits[3], 10.0)  # the last key is off; keys 1 and 2 agree
+    status, _ = calibrate.guard_key_frames(keys, fits, [0.0] * 4, sm, PTS, None, 2.0, True)
+    assert status == ["accepted", "accepted", "accepted", "consistency_guard"]
 
 
 def test_motion_break_and_carry_limit() -> None:

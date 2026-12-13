@@ -156,3 +156,33 @@ engine_run:
         path: $TVCALIB_DIR/data/segment_localization/train_59.pt
         sha256: ec551dc181692e1758c953e9bffde718664cebd19f39b674918f7a4588ca9066
       jpeg_quality: 95
+    assemble:
+      # Step 1.7a: people and ball in pitch metres, at the selection of section 5.7's rule
+      # on all of GSR valid (bench_assembly). Until step 1.8. No linking (L1 and L2 raised
+      # IDF1 but not field-row team U, and raised cross-team transfers; inheriting a team
+      # through a link lowered U). No keeper rule (G3 team accuracy 0.856, under 0.9).
+      linking:
+        mode: none
+        max_gap_s: 2.0
+        radius_m: 1.5
+        max_speed_mps: 7.0
+        min_frames: 3
+        inherit: false
+        nominal_height_m: 1.8
+      gap_fill_max_s: 1.0  # U_pos +0.0006 over no fill: negligible
+      # The rule picks 1.0 s against a GSR reference that is itself a 1.0 s fit: circular,
+      # open for the owner (section 5.7). The set-piece app uses 0.6 s.
+      velocity: {window_s: 1.0, min_samples: 3, max_speed_mps: 12.0}
+      # 0.12 s and 0.2 s both round to two frames each side at 25 fps (a tie; the shorter).
+      ball_velocity: {window_s: 0.12, min_samples: 3, max_speed_mps: 40.0}
+      keeper:
+        rule: none
+        keeper_share: 0.6
+        min_calib_share: 0.5
+        side_min_players: 3
+        side_min_share: 0.7
+      ball:  # height signals at starting values; step 2.3 sets them (owner decision 4)
+        diameter_m: 0.22
+        air_ratio: 1.5
+        v_flight_mps: 25.0
+      shot_types: [main_wide]

@@ -616,7 +616,8 @@ def run_arm(
     for game in sh.games:
         g = _game_input(sh, data, di, game, mc, cfg.fps, balls)
         s = Score()
-        a, ppl = bench_assembly.run_game(g, params, sh.acfg, False)
+        # The ball in metres only with GSR's balls (Part B); Part A ran without them.
+        a, ppl = bench_assembly.run_game(g, params, sh.acfg, balls is not None)
         a.ident = bench_assembly.identity_scores(g, ppl, sh.labels, tc, pool, False)
         s.assembly = a
         s.impurity = bench_teams.impurity(g.rows)

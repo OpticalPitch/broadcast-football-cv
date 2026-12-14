@@ -2579,7 +2579,7 @@ interval.
    tuned to valid beyond that.
 2. Game 8 is weak everywhere: player recall 0.885, cross-team transfers 3.39, in-view
    switches 10.2, 2.7% of valid frames over 5 m, U_pt 0.423, ball within 2 m 68.7%. Taken
-   alone it would miss three targets. Not checked by eye yet.
+   alone it would miss three targets. Checked by eye after the merge (follow-up below).
 3. Detection is 75% of cold time and calibration 14%. At 8.8 times real time, a full
    match (about 95 min) takes about 14 h cold on the M5 Pro; v0.2's 10 min target holds.
 4. Calibration coverage on real footage is the open risk. On both Belarus windows TVCalib
@@ -2587,8 +2587,79 @@ interval.
    0.011 to 0.020 elsewhere), so 5% and 16% of main-camera frames are valid. One frame of
    each by eye: a low camera close to the touchline, an artificial pitch at night, few
    markings in view and extra goals and markings beside the pitch. Estonia and NPL
-   Victoria lose about a quarter. GSR's 99% says nothing about such grounds.
+   Victoria lose about a quarter. GSR's 99% says nothing about such grounds. The
+   follow-up below corrects the cause: the markings are visible, the segmenter
+   mislabels them.
 5. Azerbaijan `02214` is 14% main camera by the shots stage; not checked by eye.
+
+**Follow-up: game 8 and Belarus checked by eye (2026-12-14, after PR 228 merged).**
+Diagnosis only. No setting changed and nothing was reread for a score. The frozen arm was
+recomputed per clip from the Part B caches; the pooled values reproduce Part B (game 8
+U_pt 0.423). Sheets, tables and scratch scripts are in `outputs/bench_test/findings/`
+(not committed).
+
+*Belarus (findings 4).* The guards are right; TVCalib's segmenter is the cause.
+
+- All 120 key frames of the two windows drawn with their raw fits. Every loss-guard
+  rejection on the sheets is wrong by eye, and so are the four consistency-guard
+  rejections looked at (`01348` frames 51, 101, 226 and 351, loss 0.010 to 0.017).
+- Of the four accepted keys, three look right (`01348` 1476, `01954` 913 and 938). One is
+  wrong: `01954` frame 226, a blurred replay, where the fit draws a penalty area on empty
+  grass (loss 0.004).
+- The earlier reading "few markings in view" was wrong. `01954` frames 1 to 201 show the
+  centre circle and the halfway line clearly, and TVCalib still fails (loss 0.17 to 0.56).
+  The segmenter gives the lines the wrong classes on this low camera. In frame 1 the
+  halfway line comes out as "Side line right" (a goal line), and in frame 101 "Middle line"
+  is missing. With wrong classes no camera fits, so the loss is high.
+- The camera prior is not the cause. TVCalib's prior (camera 40 to 110 m from the centre
+  line across, 5 to 40 m high) against a low, near one (36 to 60 m, 2 to 14 m high, pan
+  up to 60 degrees): 14 of 120 key frames under the loss guard either way, median loss
+  0.142 and 0.159 against 0.149 and 0.126. The rerun in one batch of 120 reproduces the
+  stage's losses closely, not exactly (correlation 0.95 and 0.89; the batch differs).
+- The shots stage counts replays and transition wipes in `01954` as main camera (frames
+  476 to 601 carry a "RePlay" overlay; 476 and 638 are wipes). This is section 9's risk 5,
+  and here it gave the one false accept.
+
+*Game 8 (finding 2).* Teams are not the problem (purity median 0.965, the best of the
+three games; team wrong 4.1% of U_pt rows). Two things are.
+
+1. Accepted wrong calibrations on midfield views. Of game 8's 482 accepted key frames
+   with GSR error, 7.1% are over 2 m and 2.7% over 5 m. Game 7 has 4.1% and 0.9%, game 11
+   0.7% and 0, and valid's games at most 5.7% and 0.7%. Over 5 m: 434 of 13,104 judged
+   valid frames in game 8, 186 of 11,697 in game 7, none in game 11. They sit in five
+   clips (SNGS-136, 138, 143, 144, 148); without them game 8's U_pt is 0.556, not 0.423.
+   The typical view shows only an arc of the centre circle and the far touchline. Here
+   the segmenter labels the lines correctly (checked on four frames). Two features do
+   not fix the camera, so TVCalib returns a wrong fit with a low loss (0.013 to 0.020) and
+   places a penalty area on empty grass. Consecutive keys are wrong in the same way, so
+   the consistency guard passes them (SNGS-148 keys 426 to 476: 13 to 16 m off). The
+   same class confusion as on Belarus also occurs on GSR: SNGS-143 frame 1 shows the
+   halfway line labelled as goal posts and small area (loss 0.56, rightly rejected).
+2. Cross-team transfers come from crowded goalmouths at set pieces, far from the camera
+   (SNGS-135, 136, 142 and 145: 6.0 to 8.6 per person-minute; player recall 0.75 on
+   SNGS-135 and 142, in one frame 11 of 17 people). The mean over game 8's clips is 3.3
+   with them and 2.2 without. SNGS-145 also blurs on a fast pan. These are the scenes
+   the set-piece work cares about most, and the pooled numbers hide them.
+
+*Leakage.* The test split was read once at `9cbbb64` for Part B. This follow-up looked
+at test clips frame by frame after that reading. Any fix below must be chosen on GSR
+valid. A later reading of test is a second reading and must be reported as such.
+
+*Options for the owner (none decided).*
+
+1. A feature guard on key frames: refuse a fit whose segmentation has too few distinct
+   line classes, or no straight line besides the far touchline. The TVCalib wrapper
+   exports only the homography and the loss, so the segmentation would have to be
+   exported first. Tune on valid. Expected to help game 8's midfield views, not Belarus.
+2. Belarus-type grounds: a fit that ignores the segmenter's classes, another line
+   detector, or treating such grounds as out of scope for v0.2 with the coverage loss
+   stated. New calibration models are deferred (section 10), so the first two need an
+   owner decision.
+3. Replays: the one false accept on Belarus came from a replay that the shots stage
+   counted as main camera (section 9, risk 5; section 10 defers a replay detector unless
+   leakage is material).
+4. Report detection and identity on crowded goalmouth frames as their own line, so that
+   set-piece weakness is visible instead of averaged away.
 
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
@@ -2702,7 +2773,7 @@ its independent check here.
 1. Open-play ball tracking bounds possession accuracy.
 2. No independent broadcast possession ground truth without owner annotation.
 3. Footage permissions for streams and Wyscout are unverified.
-4. TVCalib: converged wrong fits, zoom drift, about 40 min per 10 min of video.
+4. TVCalib: converged wrong fits (low loss on midfield views with too few lines, section 5.8 follow-up), wrong line classes on low cameras (Belarus), zoom drift, about 40 min per 10 min of video.
 5. Replays and close-ups counted as live play (measure before building a detector).
 6. Team consistency across shots; S2 has no keeper class.
 7. Detection runtime, about 1 h per 10 min on MPS.

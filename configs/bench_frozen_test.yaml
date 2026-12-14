@@ -1,0 +1,34 @@
+# Step 1.8 Part B (docs/plans/ACTIVE.md, section 5.8): GSR test, read once at the
+# configuration frozen at f6a8455 (owner checkpoint 2026-12-13), against section 8's GSR
+# rows. Nothing changes after the reading; a missed target is reported as missed.
+#
+#   uv run python -m bfcv.engine bench bench_frozen_test
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_test). Leakage (section
+# 5.8): Project 2 designed the ball chain on 11 of these clips (reported without them as
+# the target, with them for the record); the teams features were read on test in 2026-10;
+# TVCalib's loss guard used every split and its segmenter may have seen test games; GSR is
+# S0's home ground and S2's labels came from S0.
+engine_bench_frozen:
+  pipeline: bench_pipeline_frozen_test
+  # Project 2's test clips (data/labels/touch_windows.csv, split test)
+  ball_exclude_clips: [SNGS-116, SNGS-122, SNGS-125, SNGS-131, SNGS-135, SNGS-140, SNGS-145, SNGS-187, SNGS-193, SNGS-198, SNGS-199]
+  out_dir: outputs/bench_test/frozen
+  device: mps  # the detector runs only when the split's boxes are not cached
+  detection:
+    config: bench_detection  # section 5.1's rules: IoU 0.5, ignore regions, ball radius, grid
+    threshold_from: bench_pipeline_frozen  # operating thresholds: best F1 on all of GSR valid
+    frame_step: 25  # every 25th frame, as section 5.1
+  targets:  # section 8's GSR rows (owner, 2026-12-13), judged on the pooled value
+    player_recall: [">=", 0.90]
+    person_precision: [">=", 0.90]
+    ball_hit_ex: [">=", 0.65]
+    ball_off_ex: ["<=", 0.15]
+    transfers_cross_team_per_min: ["<=", 2.5]
+    purity_median: [">=", 0.92]
+    shots_under_0p8: ["<=", 0.10]
+    cal_error_median_m: ["<=", 1.0]
+    cal_error_p90_m: ["<=", 2.5]
+    cal_coverage: [">=", 0.85]
+    cal_over5_share: ["<=", 0.02]
+  results_dir: outputs/eval

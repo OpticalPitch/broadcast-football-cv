@@ -13,7 +13,10 @@ the detectors whose boxes to predict, the expensive part), ``engine_bench_ball``
 tvcalib`` runs only the TVCalib fits) or ``engine_bench_assembly``
 (``bfcv.engine.bench_assembly.BenchConfig``; reads the earlier benchmarks' caches) or
 ``engine_bench_pipeline`` (``bfcv.engine.bench_pipeline.BenchConfig``; the same caches,
-every stage end to end). A
+every stage end to end) or ``engine_bench_frozen`` (``bfcv.engine.bench_frozen.BenchConfig``;
+one pipeline arm on one split against section 8's targets) or ``engine_bench_runtime``
+(``bfcv.engine.bench_runtime.BenchConfig``; the whole engine on stream windows, cold and
+warm). A
 video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -21,6 +24,7 @@ the workspace); each must have a footage registry row.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Mapping, Sequence
@@ -37,7 +41,9 @@ from bfcv.engine import (
     bench_ball_gaps,
     bench_calibration,
     bench_detection,
+    bench_frozen,
     bench_pipeline,
+    bench_runtime,
     bench_teams,
     bench_tracking,
 )
@@ -100,6 +106,8 @@ def bench_kind(config: str, workspace: Path) -> str:
         bench_calibration.KIND,
         bench_assembly.KIND,
         bench_pipeline.KIND,
+        bench_frozen.KIND,
+        bench_runtime.KIND,
     )
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
@@ -269,8 +277,40 @@ def _bench_pipeline(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_frozen(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_frozen runs one fixed arm: --arm does not apply")
+    name, raw = _load(args.config, workspace, bench_frozen.KIND)
+    cfg = bench_frozen.BenchConfig.from_dict(name, raw[bench_frozen.KIND])
+    result = bench_frozen.run_bench(cfg, workspace, gsr_dir(workspace / ".env"), code_revision())
+    with pd.option_context("display.width", 250, "display.max_columns", 30):
+        print(bench_frozen.summary_table(result.rows).round(3))
+    for metric, j in result.judged.items():
+        print(f"{metric}: {j['value']:.4f} {j['target']}: {'met' if j['met'] else 'MISSED'}")
+    print(f"results: {result.results}")
+    return 0
+
+
+def _bench_runtime(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_runtime runs the whole engine: --arm does not apply")
+    name, raw = _load(args.config, workspace, bench_runtime.KIND)
+    cfg = bench_runtime.BenchConfig.from_dict(name, raw[bench_runtime.KIND])
+    result = bench_runtime.run_bench(
+        cfg, workspace, lambda c: config_path(c, workspace), code_revision()
+    )
+    for phase, t in result.totals.items():
+        print(f"{phase}: {json.dumps({k: round(v, 1) for k, v in t.items()})}")
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
     kind = bench_kind(args.config, workspace)
+    if kind == bench_runtime.KIND:
+        return _bench_runtime(args, workspace)
+    if kind == bench_frozen.KIND:
+        return _bench_frozen(args, workspace)
     if kind == bench_pipeline.KIND:
         return _bench_pipeline(args, workspace)
     if kind == bench_assembly.KIND:

@@ -529,8 +529,10 @@ def load_detector(
 
 def _game_input(
     sh: Shared, data: bench_teams.InputData, di: DetectorInput, game: str, mc: bool,
-    fps: float,
+    fps: float, balls: pd.DataFrame | None = None,
 ) -> bench_assembly.Game:  # fmt: skip
+    """One game's assembly input; ``balls`` (``bench_assembly.gsr_balls`` with ``gframe``)
+    scores the ball in metres, none leaves it out (Part A)."""
     clips = sh.games[game]
     rows = data.rows[data.rows["game"] == game]
     tl = pd.DataFrame(
@@ -579,7 +581,8 @@ def _game_input(
         gx=people["pitch_x"].to_numpy() + PITCH_HALF[0],
         gy=people["pitch_y"].to_numpy() + PITCH_HALF[1],
     )
-    return bench_assembly.Game(game, clips, rows, tl, lab, cal, bi, gp, sh.gsr.balls.iloc[:0])
+    gb = sh.gsr.balls.iloc[:0] if balls is None else balls[balls["clip"].isin(clips)]
+    return bench_assembly.Game(game, clips, rows, tl, lab, cal, bi, gp, gb)
 
 
 def run_arm(
@@ -591,8 +594,9 @@ def run_arm(
     workspace: Path,
     pool: Any,
     log: Callable[[str], None],
+    balls: pd.DataFrame | None = None,
 ) -> dict[str, Score]:
-    """One detector and tracker point, per game."""
+    """One detector and tracker point, per game; ``balls`` as ``_game_input``'s."""
     tcfg = dataclasses.replace(sh.tcfg, tracker=dict(point))
     tparams = teams.TeamParams.from_dict(sh.stages["teams"])
     data = bench_teams.load_input(
@@ -610,9 +614,10 @@ def run_arm(
     out: dict[str, Score] = {}
     frames_all = float(len(sh.labels.frames))
     for game in sh.games:
-        g = _game_input(sh, data, di, game, mc, cfg.fps)
+        g = _game_input(sh, data, di, game, mc, cfg.fps, balls)
         s = Score()
-        a, ppl = bench_assembly.run_game(g, params, sh.acfg, False)
+        # The ball in metres only with GSR's balls (Part B); Part A ran without them.
+        a, ppl = bench_assembly.run_game(g, params, sh.acfg, balls is not None)
         a.ident = bench_assembly.identity_scores(g, ppl, sh.labels, tc, pool, False)
         s.assembly = a
         s.impurity = bench_teams.impurity(g.rows)

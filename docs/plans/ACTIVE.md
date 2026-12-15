@@ -3095,6 +3095,13 @@ reference's agreement with it on reference A or B time, and the arms' accuracy a
 (1 and 2 mapped to A and B per half by the majority at touch events, 0 as `stopped`, 3 as
 `unattributed`), labelled as an inferred reading.
 
+**Deviation found before the run.** The registry gate refused 132831: its row has split
+`test` (Project 1's detector test match), which 7.2 and the data list above missed. The
+run uses the other eight matches (16 halves, leave one match out over eight); 132831 is
+not read. Whether 132831 joins the development matches (its test status belongs to the
+detector decision; this benchmark reads only annotations) or stays held out beside 128057
+for step 2.6 is an owner decision.
+
 **Planned outputs.** `src/bfcv/engine/possession_eval.py` (metrics, arms P0 and P1; reused
 by condition E), `src/bfcv/engine/bench_possession_g.py` (inputs, event conversion,
 grid, selection), config `bench_possession_soccertrack`, tests on synthetic events and

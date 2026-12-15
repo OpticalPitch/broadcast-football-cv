@@ -28,9 +28,9 @@ def raw() -> dict[str, Any]:
     return yaml.safe_load((CONFIGS / "bench_possession_soccertrack.yaml").read_text())[g.KIND]
 
 
-def test_the_config_reads_nine_matches_without_128057_and_a_90_point_grid() -> None:
+def test_the_config_reads_eight_matches_without_the_test_ones_and_a_90_point_grid() -> None:
     cfg = g.BenchConfig.from_dict("bench_possession_soccertrack", raw())
-    assert len(cfg.matches) == 9 and "128057" not in cfg.matches
+    assert len(cfg.matches) == 8 and not {"128057", "132831"} & set(cfg.matches)
     points = cfg.grid_points()
     assert len(points) == 90
     assert cfg.params(points[0]) == cfg.params()

@@ -6,12 +6,14 @@
 #   uv run python -m bfcv.engine bench bench_possession_soccertrack
 #
 # SoccerTrack v2 is CC BY 4.0 (registry rows soccertrack_v2_*). 128057 is held out
-# (registry split test; the run refuses it) and is read once at step 2.6. 118578 set
+# (registry split test; the run refuses it) and is read once at step 2.6; so is 132831. 118578 set
 # set-piece thresholds earlier (optimistic). The ball is interpolated between the events
 # the reference comes from: every number is optimistic (docs/possession.md 7.1).
 engine_bench_possession_g:
   match_dir: soccertrack_v2  # under VIDEO_LOCAL_DIR
-  matches: ["117092", "117093", "118575", "118576", "118577", "118578", "128058", "132831", "132877"]
+  # 132831 is left out: its registry split is test (Project 1's detector test match). Found
+  # when the gate refused it, before any result; section 5.12 records the deviation.
+  matches: ["117092", "117093", "118575", "118576", "118577", "118578", "128058", "132877"]
   registry_dir: data/registry
   out_dir: outputs/bench_possession_soccertrack
   results_dir: outputs/eval

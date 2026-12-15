@@ -18,12 +18,13 @@ The active roadmap is `docs/plans/ACTIVE.md`. The evidence behind it is
 | **Implemented and measured (Phase 1, closed 2026-12-15)** | Broadcast engine (`python -m bfcv.engine`): ingest, shots, detection, player tracking, camera motion, ball, teams, calibration and assembly into versioned tables, with pitch metres where the calibration is valid. Configuration frozen at `f6a8455`; measured on SoccerNet GSR test (49 clips, three games, read once) and for runtime on ten 60 s stream windows (below) |
 | **Implemented and measured (v0.1, frozen)** | Set-piece application on SoccerTrack v2 with the analyst's check (below) |
 | **Experimental** | Ball height (an interim box-size flag); ball speed; goalkeeper teams (no rule; about half right on GSR test); tracking identity beyond one tracklet; the research line's touch detection, first contact, passes and pressure |
-| **In progress (v0.2, Phase 2)** | Possession definitions (`docs/possession.md`, step 2.1, awaiting owner review), then a possession state engine with explicit unknown time, an annotated video, a synchronised top view, structured exports and a quality report |
+| **In progress (v0.2, Phase 2)** | Possession definitions (`docs/possession.md`, approved) and the possession stage (`bfcv.engine.possession`, spatial mode, experimental): measured on SoccerTrack v2 ground-truth inputs only (condition G, development matches; `docs/plans/ACTIVE.md` 5.12), not yet on broadcast. Then broadcast evaluation on annotated windows, an annotated video, a synchronised top view, structured exports and a quality report |
 | **Planned** | Full matches (v0.3), football events (v0.4), tactical analytics (v0.5), model optimisation on authorised footage (v0.6) |
 
 Phase 1 is accepted at the level of its pooled component and runtime targets. That is not
-a claim that the engine works on any football footage, and no possession number exists
-yet. None of the research results is a claim of commercial clearance.
+a claim that the engine works on any football footage. The only possession numbers so far
+are development numbers on SoccerTrack v2's own annotations (optimistic: its ball is
+interpolated between the events the reference comes from); none is a broadcast result. None of the research results is a claim of commercial clearance.
 
 ## Data, licences and validation (research)
 
@@ -377,7 +378,7 @@ config names (renamed on 2026-12-11, old names in `docs/config-names.csv`).
 
 - `bfcv.engine` (Phase 1, frozen baseline): continuous video in, versioned contract
   tables out, and the benchmarks that chose its configuration (`bench_*`).
-  `bfcv.possession` (Phase 2, planned) reads those tables; `bfcv.render` draws them.
+  Its `possession` stage (Phase 2, experimental) reads those tables; `bfcv.render` draws them.
 - Shared building blocks: `frame_reader`, `video`, `shots`, `detection_rfdetr`, `tiling`,
   `tracking`, `tracklets`, `team`, `team_embedding`, `calibration`, `velocity`,
   `touch.ball_track`, `touch.camera_motion`.

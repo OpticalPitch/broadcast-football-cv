@@ -816,7 +816,7 @@ def run_bench(
                 log(f"  {k}/{len(tasks)} tasks")
     match_of = {h.name: h.match for h in halves}
     folds, final = lomo(scores, match_of, cfg.tie)
-    log(f"folds: {folds}; all nine: {final}")
+    log(f"folds: {folds}; all matches: {final}")
 
     pred_dir = out / "predictions"
     final_tasks = [

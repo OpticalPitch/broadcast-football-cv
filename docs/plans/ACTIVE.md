@@ -3001,8 +3001,9 @@ once the owner's two annotation passes exist (replay leakage from pass 1 first).
 
 ### 5.12 Possession evaluation, condition G on SoccerTrack v2 (step 2.3, part 1, 2026-12-15)
 
-Status: plan, written and committed before any possession accuracy was computed. Rules
-below are fixed for this part; results follow in this section once the run exists.
+Status: part 1 done, on `phase2/possession-g`. The plan below was committed (`b8da474`)
+before any possession accuracy was computed; results and owner decisions at the end of
+this section. Awaiting the owner.
 
 **What was looked at before this plan.** (1) The ball arrays' `status` field (below,
 diagnostic D1) on the nine development matches. (2) On 117092's first half only: the
@@ -3107,6 +3108,99 @@ by condition E), `src/bfcv/engine/bench_possession_g.py` (inputs, event conversi
 grid, selection), config `bench_possession_soccertrack`, tests on synthetic events and
 frames. Outputs under `outputs/bench_possession_soccertrack/` (not in git).
 
+**Results (run at `ea872ae`, 2026-12-15).** Eight matches, 16 halves, 12.5 h referenced,
+8.4 h of it reference A or B, 2,404 reference transitions (4.2 per in-play minute). 90
+grid points on 16 halves in 354 s wall on 14 processes (the stage takes about 2 s per half
+after the candidate grouping was vectorised; output identical, checked on a shuffled real
+half and by the 36 stage tests). `outputs/eval/bench_possession_soccertrack__ea872aeedade.parquet`,
+`outputs/bench_possession_soccertrack/` (decisions, per-frame predictions, card).
+
+*Selection.* Every fold, and all eight together, picks grid point 70: `r_enter` 2.5 m,
+`r_exit` 4.1 m, `v_rel` 8 m/s, `t_enter` 0.12 s. Two of the four sit at the edge of the
+grid (`v_rel` at its largest, `t_enter` at its smallest), so the optimum may lie beyond
+it. These values fit the dataset's inputs (positions rounded to a 1.05 m by 0.68 m grid,
+an interpolated ball) and are not broadcast thresholds.
+
+*Pooled, time-weighted (P2-lomo: each match at its fold's point).*
+
+| Metric | P0 | P1 | P2-start | P2-lomo |
+|---|---|---|---|---|
+| Conditional accuracy | 0.764 | 0.754 | 0.928 | 0.881 |
+| All-interval accuracy | 0.764 | 0.751 | 0.301 | 0.779 |
+| Known-team coverage | 1.000 | 0.996 | 0.324 | 0.884 |
+| Wrong confident attribution | 0.236 | 0.245 | 0.023 | 0.105 |
+| State accuracy | 0.514 | 0.506 | 0.278 | 0.559 |
+| Team A share error, mean and max over halves (points) | 7.0, 22.4 | 6.3, 22.3 | 5.4, 14.7 | 4.1, 14.3 |
+| Transition offset median, p90 (s) | 0.44, 1.56 | 1.28, 2.60 | 1.20, 2.56 | 0.88, 2.32 |
+| Missed, spurious transitions per minute | 0.4, 60.8 | 2.3, 6.5 | 3.4, 1.3 | 1.6, 5.0 |
+| Predicted unattributed, contested, unknown share | 0, 0, 0 | 0, 0, 0.003 | 0.55, 0.01, 0.11 | 0.12, 0.04, 0.04 |
+
+Without frames within 0.2 s of a reference change, every accuracy moves by under one
+point (P2-lomo conditional 0.887, all-interval 0.788): boundary jitter is not the error.
+By match, P2-lomo's conditional accuracy runs from 0.859 (118577, 118578) to 0.919
+(132877), all-interval from 0.717 (118577) to 0.827 (132877); 118578 (used for set-piece
+thresholds) is not better than the rest.
+
+*Section 8 preview (development only; the reading is 128057 at step 2.6).* On the frames
+where both decide, P2-lomo 0.881 against P1 0.763: 11.8 points above P1 and over 0.80.
+By match it is above P1 everywhere, by 8.9 to 21.8 points, but by 10 or more in only five
+of eight (117093 9.7, 128058 9.4, 118578 8.9): one held-out match can miss the 10-point
+bar by chance. Share error: mean 4.1 points, but 118576 13.4 (14.3
+and 12.6 by half) and 118575's first half 8.2. Transition median 0.88 s, within 1.0 s.
+
+*Findings.*
+
+1. **The starting candidates abstain on two thirds of possession time** (coverage 0.32,
+   55% `unattributed` from `loose_expired`): on these inputs the ball is within 1.2 m of
+   the acting side at only about half of the touch events, so control is rarely
+   established. Tuned, the stage gains 48 points of all-interval accuracy, mostly by
+   coverage; conditional accuracy falls from 0.93 to 0.88. Condition E must be tuned on
+   its own data: these thresholds describe the dataset's rounding, not footballers.
+2. **Where P2-lomo is wrong**, by its reason code on reference A or B time: control held
+   (33 of 53 min wrong), then a loose ball within its limit (15 min), then a change of
+   control too early or late (3 min). Its abstentions are contests (26 min) and expired
+   loose balls (24 min); rejected balls 5 min (a static ball with nobody near, all true
+   balls here). A wrong `control_held` is a player standing near the ball's line while
+   the provider credits the other side: with no height signal here, passes and clearances
+   in the air pass players as ground balls (4.3).
+3. **Stoppages are mostly not seen.** Reference stopped time (23% of referenced time; the
+   ball out, free kicks, goals) is called A or B on half of it and stopped on 7%: rule 1
+   of 4.6 needs the ball beyond a line, and a foul leaves it on the pitch. This inflates
+   the predicted team time and the share error, not the conditional accuracy. Restart rule
+   2 is the candidate, judged on condition E.
+4. **Share error grows with a lopsided match.** 118576's reference share is 22% and 77% by
+   half; P2 says 37% and 64%. Errors in both directions pull a share towards 50%, so a 4
+   point mean hides 13 points on the most one-sided match. Section 8's 5-point row on one
+   match (128057) depends on how one-sided it is.
+5. **P0 and P1 are close** (conditional 0.76 and 0.75): P1's 40-frame streak buys stable
+   transitions (6.5 spurious per minute against 60.8) but not accuracy.
+6. **D1, the ball arrays' `status`, agrees with the event reference**: on the time both
+   call A or B, 98.4% agreement, covering 93.3% of status A or B time; transition median
+   0.08 s. The arms score within 1.5 points of their event scores against it. The
+   conversion of 7.1 is therefore consistent with the provider's own possession flag; and
+   that flag (M1 to M8 only; 132831 and 132877 carry 4 throughout) marks stoppages the
+   events miss.
+
+**Disclosed looks before the run.** Besides those listed at the top of this section:
+132831's events and ball `status` were read once (the `status` survey) before the gate
+showed its test split; no possession output exists for it.
+
+**Owner decisions requested.**
+
+1. **2.3-1 132831.** Add it to the development matches and rerun (10 min; its test status
+   belongs to the detector decision) or hold it out beside 128057 for step 2.6 (two
+   held-out matches instead of one). Recommendation: hold it out; the step 2.6 reading
+   then rests on two matches.
+2. **2.3-2 Grid edge.** Point 70 sits at the largest `v_rel` and the smallest `t_enter`.
+   Either accept it as condition G's frozen setting (recommended: it only matters for the
+   128057 reading, which tests the logic, and the gain from point 61 to 70 is 0.6 points),
+   or fix an extended grid now (`v_rel` 12, no limit; `t_enter` 0.08, 0.04) and rerun.
+3. **2.3-3 D1.** Report the `status` comparison beside the event reference at step 2.6 as
+   a second, inferred reference (recommended), or drop it.
+
+**Next.** Condition E (part 2) waits for the owner's annotation passes of the 17
+windows; replay leakage first, from pass 1 alone (7.4).
+
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
 The text below is the plan of 2026-12-11, kept as written. Its thresholds are the starting
@@ -3183,7 +3277,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | In progress: part 1, condition G on SoccerTrack v2 (section 5.12); part 2, condition E, after annotation |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; owner decisions 2.3-1 to 2.3-3 pending. Part 2, condition E, after annotation |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Planned (S) |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Planned (M) |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |

@@ -10,7 +10,7 @@ committed.
 | `configs/` | One YAML file per run; the file name is the run's name. Prefixes are explained in `configs/README.md` | Yes |
 | `tests/` | Unit and config tests (`uv run pytest -q -m "not slow"`), small fixtures and fakes | Yes |
 | `tools/` | Scripts around the code: wheel build, licence check, clean-install smoke, benchmarks, `rename_outputs.py` | Yes |
-| `docs/` | The plan, decisions (`decisions.md`), licensing (`licensing.md`, the operating model; `licensing-register.md`, the detailed tables the registry cites), this page, the config rename map | Yes |
+| `docs/` | The plan, decisions (`decisions.md`), licensing (`licensing.md`, the operating model; `licensing-register.md`, the detailed tables the registry cites), the possession definitions (`possession.md`) and their annotation instructions (`possession-annotation.md`), this page, the config rename map | Yes |
 | `docs/plans/ACTIVE.md` | The one current plan; read it first. Step plans are sections of it, not files of their own | Yes |
 | `docs/archive/` | Earlier plans and runbooks, frozen; indexed in its `README.md`; they use the old config names | Yes |
 | `audits/` | Dated audits of the repository, frozen | Yes |

@@ -89,10 +89,10 @@ def test_player_errors_are_the_distance_between_the_two_projections() -> None:
     assert player_errors([], H, H).shape == (0,)
 
 
-def test_the_config_takes_the_tvcalib_settings_of_h1_heldout() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "nc_window_calib.yaml").read_text())
-    cfg = WindowCalibRunConfig.from_dict("nc_window_calib", raw)
-    held = yaml.safe_load((REPO_ROOT / "configs" / "h1_heldout.yaml").read_text())
+def test_the_config_takes_the_tvcalib_settings_of_heldout_gsr() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "touch_soccana_window_calib.yaml").read_text())
+    cfg = WindowCalibRunConfig.from_dict("touch_soccana_window_calib", raw)
+    held = yaml.safe_load((REPO_ROOT / "configs" / "heldout_gsr.yaml").read_text())
     assert raw["calibration"] == held["calibration"]
     assert (cfg.every, cfg.pad_frames) == (25, 5)
     for path in (cfg.parts_dir, cfg.work_dir, cfg.output, cfg.errors):

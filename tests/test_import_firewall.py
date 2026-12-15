@@ -1,5 +1,7 @@
-"""The licence firewall (CLAUDE.md, audit 2026-12-02 C1 and C2): the product never imports
-research code or AGPL packages, and the product dependencies hold none.
+"""The licence firewall (CLAUDE.md, audit 2026-12-02 C1 and C2, docs/decisions.md D2): the
+set-piece application never imports research code or AGPL packages, the core dependencies
+hold none, restricted packages are imported only by their adapters, and the engine's core
+imports with core dependencies only.
 
 These tests need no research package, so they run in the product CI job, which installs
 no `research` group, and in the full one.
@@ -11,10 +13,14 @@ import tomllib
 
 import pytest
 from import_graph import (
+    ENGINE_CORE,
+    OPTIONAL_PACKAGES,
     PRODUCT_ROOTS,
     REPO,
     RESEARCH_MODULES,
     RESEARCH_PACKAGES,
+    RESTRICTED_ADAPTERS,
+    all_modules,
     closure,
     imports_of,
     is_under,
@@ -63,6 +69,41 @@ def test_the_firewall_sees_the_research_line() -> None:
     reached = research_reached(closure(["bfcv.research_cli"]))
     assert any(r.startswith("ultralytics") for r in reached)
     assert any(r.startswith("bfcv.pipeline") for r in reached)
+
+
+def test_restricted_packages_are_imported_only_by_their_adapters() -> None:
+    # docs/decisions.md, D2: the firewall follows dependencies, not module locations.
+    bad = []
+    for module in all_modules():
+        for name in imports_of(module, lazy=True):
+            top = name.split(".")[0]
+            if top in RESTRICTED_ADAPTERS and module not in RESTRICTED_ADAPTERS[top]:
+                bad.append(f"{module} imports {top}")
+    assert not bad, "\n".join(bad)
+
+
+def test_every_restricted_adapter_exists_and_imports_its_package() -> None:
+    for package, adapters in RESTRICTED_ADAPTERS.items():
+        for module in adapters:
+            assert module_file(module) is not None, module
+            tops = {m.split(".")[0] for m in imports_of(module, lazy=True)}
+            assert package in tops, f"{module} no longer imports {package}; drop it"
+
+
+def test_every_engine_core_module_exists() -> None:
+    missing = [m for m in ENGINE_CORE if module_file(m) is None]
+    assert not missing, missing
+
+
+def test_the_engine_core_imports_with_core_dependencies_only() -> None:
+    parent = closure(ENGINE_CORE)
+    reached = sorted(m for m in parent if m.split(".")[0] in OPTIONAL_PACKAGES)
+    assert not reached, reached
+
+
+def test_the_optional_package_check_is_not_vacuous() -> None:
+    parent = closure(["bfcv.detection"])
+    assert any(m.split(".")[0] in OPTIONAL_PACKAGES for m in parent)
 
 
 PROBE = """

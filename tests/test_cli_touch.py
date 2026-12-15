@@ -20,7 +20,7 @@ Result = tuple[TouchWindow, list[TouchLabel]] | None
 @pytest.fixture
 def touch_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with the touch label config and two labelled-box clips, faked."""
-    with open(REPO_ROOT / "configs" / "b1_touch_labels.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_labels.yaml") as f:
         config = yaml.safe_load(f)
     config["touch_labels"]["touches"] = "labels/touches.csv"
     config["touch_labels"]["windows"] = "labels/touch_windows.csv"

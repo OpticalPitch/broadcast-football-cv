@@ -1,0 +1,50 @@
+# Step 1.8 checkpoint (docs/plans/ACTIVE.md, section 5.8): the configuration Part A
+# selected, alone, on SoccerNet GSR valid, for valid's number next to every target of
+# section 8 at the owner's checkpoint. Same code and caches as bench_pipeline; one
+# detector (S2) and one tracker point (K0b at the point LOGO chose in every fold), no
+# grid and no selection to make.
+#
+#   uv run python -m bfcv.engine bench bench_pipeline_frozen
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_valid). Leakage: this is
+# the split every choice was made on, so these numbers are in sample. The test split is
+# not read.
+engine_bench_pipeline:
+  dataset: gamestate-2024/valid  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  out_dir: outputs/bench_pipeline_frozen
+  results_dir: outputs/eval
+  fps: 25.0
+  workers: 12
+  upstream:
+    teams: bench_teams
+    calibration: bench_calibration
+    ball: bench_ball
+    assembly: bench_assembly
+  engine_config: engine_venezuela_01542  # the frozen stages' settings
+  detectors: [S2]
+  detector_s_per_frame: {S2: 0.277}
+  trackers:
+    K0b:  # the engine configs' track block
+      base:
+        tracker: ocsort
+        score_floor: 0.1
+        buffer_s: 1.0
+        minimum_consecutive_frames: 3
+        minimum_iou_threshold: 0.3
+        high_conf_det_threshold: 0.4
+        direction_consistency_weight: 0.2
+        delta_t: 3
+        backfill: true
+      grid: {}
+  motion_check: [false, true]  # both scored for the record; the arms run with M0
+  arms_motion_check: false  # rule 4 kept M0 (section 5.8)
+  match_iou: 0.5
+  good_m: 2.0
+  wrong_weight: 2.0
+  selection:  # bench_pipeline's; nothing is selected with one arm
+    tracker_u_gain: 0.01
+    transfer_factor: 1.05
+    detector_gain: 0.02
+    cal_u_cost: 0.005
+    cal_coverage_cost: 0.01

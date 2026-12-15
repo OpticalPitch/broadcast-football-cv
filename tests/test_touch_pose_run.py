@@ -77,7 +77,7 @@ def _balls() -> dict[int, tuple[float, float]]:
 
 
 def _config() -> PoseRunConfig:
-    return load_pose_run_config(REPO_ROOT / "configs" / "b2_pose_gt.yaml")
+    return load_pose_run_config(REPO_ROOT / "configs" / "touch_pose_gtball.yaml")
 
 
 def test_pose_clip_poses_the_nearest_players_inside_the_window() -> None:
@@ -126,9 +126,9 @@ def test_pose_clip_picks_the_players_by_the_given_ball_positions() -> None:
 
 def test_track_config_differs_from_the_ground_truth_one_only_in_the_ball() -> None:
     gt = _config()
-    track = load_pose_run_config(REPO_ROOT / "configs" / "b3_pose_track.yaml")
+    track = load_pose_run_config(REPO_ROOT / "configs" / "touch_pose_trackball.yaml")
     assert gt.ball_track is None and gt.ball_max_bridge is None
-    assert track.ball_track == Path("outputs/b3_ball_track_stab/ball_track.parquet")
+    assert track.ball_track == Path("outputs/touch_ball_track_stab/ball_track.parquet")
     assert track.ball_max_bridge == 10
     assert (track.model, track.nearest_k, track.min_keypoint_score) == (
         gt.model,
@@ -136,7 +136,7 @@ def test_track_config_differs_from_the_ground_truth_one_only_in_the_ball() -> No
         gt.min_keypoint_score,
     )
     assert track.output != gt.output
-    with open(REPO_ROOT / "configs" / "b3_pose_track.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_pose_trackball.yaml") as f:
         raw = yaml.safe_load(f)
     del raw["pose"]["ball_max_bridge"]
     with pytest.raises(ValueError, match="set together"):
@@ -144,7 +144,11 @@ def test_track_config_differs_from_the_ground_truth_one_only_in_the_ball() -> No
 
 
 @pytest.mark.parametrize(
-    ("base", "wide"), [("b2_pose_gt", "b5_pose_gt_k5"), ("b3_pose_track", "b5_pose_track_k5")]
+    ("base", "wide"),
+    [
+        ("touch_pose_gtball", "touch_pose_gtball_k5"),
+        ("touch_pose_trackball", "touch_pose_trackball_k5"),
+    ],
 )
 def test_wide_pose_configs_differ_only_in_nearest_k_and_output(base: str, wide: str) -> None:
     raw = {}
@@ -200,7 +204,7 @@ def test_summary_lines_report_per_action_and_all() -> None:
 def test_run_dispatches_a_pose_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with open(REPO_ROOT / "configs" / "b2_pose_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_pose_gtball.yaml") as f:
         config = yaml.safe_load(f)
     config["touch_labels"]["windows"] = "labels/touch_windows.csv"
     config["outputs"]["pose"] = "out/pose.parquet"
@@ -267,7 +271,7 @@ def test_run_dispatches_a_pose_config(
 def test_run_refuses_a_pose_output_under_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with open(REPO_ROOT / "configs" / "b2_pose_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_pose_gtball.yaml") as f:
         config = yaml.safe_load(f)
     config["outputs"]["pose"] = "data/labels/pose.parquet"
     (tmp_path / "configs").mkdir()

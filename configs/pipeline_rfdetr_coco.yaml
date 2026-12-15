@@ -1,0 +1,179 @@
+# L1 option (b), A6 PR 4: pipeline_team_colour with RF-DETR Medium (COCO weights, Apache 2.0)
+# and a standalone ByteTrack in place of Soccana and Ultralytics. Everything else is
+# pipeline_team_colour, value for value. This is system S1 of round R2 (Project 1 plan, A6);
+# the thresholds are starting values until R2 fixes them, and nothing was measured yet.
+# Needs the dependency group: `uv sync --group rfdetr`.
+seed: 10  # random, numpy, torch; same as the TVCalib seed
+device: cpu  # mps/cuda float reductions are not bit-deterministic
+# torch threads of the detector. Floats differ with the thread count and the machine
+# (owner decision 2026-11-21, Project 1 plan, Step 0); 8 is the M5 Pro's Ultralytics default.
+num_threads: 8
+
+paths:
+  homographies: data/golden/homographies_tvcalib.parquet  # cached TVCalib, never recomputed
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+windows:
+  frame_window: 15  # pitch control window: frames 1..31 (centre 16, +-15)
+  # Frames tracked. Only frames with a homography are used, and those are 1..31, so
+  # tracking further (250 in every earlier config) changes nothing but the run time.
+  fitting_window: 31
+
+player_class: 0
+referee_class: 2
+player_pitch_margin_m: 3.0  # raw GT labels put the taker up to 2.9 m out; thesis 0.0
+
+player_tracker:
+  classes: [0, 2]  # pipeline classes; the COCO weights give no referee (class 2)
+  conf: 0.25  # starting value, the Soccana one; fixed on the val match before R2
+
+ball_detector:  # A2 ball stage on the same model; tiles and gates as pipeline_team_colour
+  classes: [1]
+  conf: 0.25  # starting value; fixed on the val match before R2
+  max_frame: 31  # detect on frames 1..31 only, the rest frame priority window
+  pitch_margin_m: 2.0  # a corner ball on the line plus calibration error lands just outside
+  by_action:
+    Corner:
+      tiles:  # 8 tiles at 1920x1080, 2x upscale at imgsz 1280
+        tile_px: 640
+        overlap: 0.2
+        nms_iou: 0.5
+      corner_radius_m: 3.0  # only candidates this close to a pitch corner
+    Direct free-kick:
+      tiles: null  # full frame; the free-kick ball is 11 to 30 px wide
+      corner_radius_m: null
+
+detector:  # L1 option (b): RF-DETR behind `Detector`, standalone ByteTrack behind `Tracker`
+  backend: rfdetr
+  weights:
+    # Under RFDETR_WEIGHTS_DIR (.env). Download once by hand, the code downloads nothing:
+    # https://repo.roboflow.com/rfdetr/medium_coco/checkpoint_best_regular.pth, saved as
+    # rf-detr-medium.pth (rfdetr 1.12.1 lists it with md5 7223f764a87b863f02eb8d52bf0ce2ee).
+    # Apache 2.0, COCO; licence row in docs/licensing.md.
+    file: rf-detr-medium.pth
+    # Pinned 2026-11-16 from the file downloaded that day; its md5 is the one above.
+    sha256: 749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8
+  resolution: null  # the checkpoint's own, 576; must be divisible by 32
+  # Model class id to pipeline class id. COCO category ids: 1 person, 37 sports ball.
+  class_map: {1: 0, 37: 1}
+  agnostic_nms_iou: null  # COCO weights have one person class, nothing to merge
+  tracker:  # trackers 2.7.0 ByteTrack; its defaults but for the two thresholds
+    lost_track_buffer: 30
+    frame_rate: 25.0  # SoccerNet GSR
+    # A box under this never starts a track, and a player without a track gets no team.
+    # The package default 0.7 would drop most players; the detector threshold is used.
+    track_activation_threshold: 0.25
+    minimum_consecutive_frames: 1
+    minimum_iou_threshold: 0.1
+    high_conf_det_threshold: 0.6
+    # The package gives a track its id on its second match. Frame 1 goes through twice,
+    # so the rest frame of the set piece has ids and teams, as on the Ultralytics path.
+    prime_first_frame: true
+
+team:
+  method: embedding_kmeans
+  model:  # Apache 2.0
+    repo_id: facebook/dinov2-small
+    revision: ed25f3a31f01632728cabb09d1542f84ab7b0056  # main @ 2023-09-06
+  crop:  # torso band, as the thesis HSV crop: fractions of box width (x) and height (y)
+    x_lo: 0.25
+    x_hi: 0.75
+    y_lo: 0.15
+    y_hi: 0.45
+  crops_per_track: 8  # evenly spaced over the track's rows
+  # H1g: a colour histogram of the same crops next to the embedding. Lab a by b, grass
+  # pixels left out (OpenCV HSV hue, saturation and value). It does not depend on the
+  # crop size; the embedding of a small crop does.
+  colour:
+    bins: 8
+    grass_hue_lo: 35
+    grass_hue_hi: 85
+    grass_min_sat: 40
+    grass_min_val: 40
+  batch_size: 32
+  umap:  # per clip, on the per-track mean embeddings
+    n_components: 3
+    n_neighbors: 15  # capped at the clip's track count minus one
+    random_state: 42
+    min_tracks: 6  # smaller clips go to KMeans directly
+  kmeans:
+    n_clusters: 2  # two teams; referees are a separate detector class
+    n_init: 10
+    random_state: 42
+    init: k-means++
+    max_iter: 300
+    tol: 1.0e-4
+    algorithm: lloyd
+
+ball:  # resting ball position, all in frames
+  max_interp_gap: 5  # fill gaps of up to 5 missing frames linearly
+  rest_frame: 1  # take this frame's detection as is when there is one
+  rest_window_end: 5  # else median of frames rest_frame..5, else median of all
+
+ball_track:  # A2 Kalman track (Singer model) plus RTS smoother, per frame
+  fps: 25  # SoccerNet GSR: 30 s clips of 750 frames
+  meas_std_m: 1.0  # per axis; the resting ball is a median 0.94 m from the GT ball
+  # Process noise and acceleration decay, chosen on a synthetic rest-then-kick (15 to
+  # 35 m/s, measurement noise 0.3 to 1 m): every post-kick box stays in the gate, the
+  # acceleration peaks at the kick frame. Not tuned on the cohort GT.
+  jerk_std_mps3: 1600.0
+  acc_tau_s: 0.1  # a kick's acceleration is gone after a few frames
+  init_vel_std_mps: 10.0  # a track starts at rest, with this uncertainty
+  init_acc_std_mps2: 10.0
+  gate_chi2: 9.21  # 2 dof, p = 0.99
+  max_gap: 5  # as ball.max_interp_gap: longer gaps end the segment (ball_lost)
+
+ball_fallback:  # A2: analyst clicks the resting ball once where no ball is found
+  clicks: data/clicks/ball_clicks.csv  # written by `bfcv click`; SoccerNet-derived, gitignored
+
+pitch_control:  # Shaw / Spearman time-to-intercept model, players at rest
+  track: soccana_tvcalib  # output `track` column: detector + calibration source
+  grid_nx: 60  # grid points along the pitch length
+  grid_ny: 40  # grid points along the pitch width
+  max_speed: 5.0  # m/s
+  reaction_time: 0.7  # s
+  sigma: 0.45  # s, logistic spread over the time-to-intercept difference
+  attack_team: clip  # one attacking team per clip, by vote over the frames
+  attack_gate_m: 5.0  # a frame votes if its nearest player is this close to the ball
+  # Without a vote (no player ever seen at the ball): the side whose players stand on
+  # average farther from the goal on the ball's side attacks. Every earlier config
+  # falls back to the per-frame rule.
+  attack_fallback: farther_from_goal
+
+outputs:  # written by `bfcv run pipeline_rfdetr_coco`, read by `bfcv eval pipeline_rfdetr_coco`
+  detections: outputs/pipeline_rfdetr_coco/detections.parquet
+  ball_positions: outputs/pipeline_rfdetr_coco/ball_positions.parquet
+  pitch_control: outputs/pipeline_rfdetr_coco/pitch_control.parquet
+  ball_track: outputs/pipeline_rfdetr_coco/ball_track.parquet
+
+eval:
+  # Cohort for ball coverage: the homography cache has a row per frame of all 33
+  # discovered set-piece clips. GT detections cover only 32 (SNGS-125 has no GT in
+  # frames 1 to 31), and setpieces.parquet is the StatsBomb Euro 2024 context table.
+  cohort: data/golden/homographies_tvcalib.parquet
+  gt_pitch_control: data/references/pitch_control_gt_full.parquet
+  gt_ball: data/references/gt_ball_positions.parquet  # per frame, pitch metres
+  gt_detections: data/references/detections_gt_full.parquet  # per frame GT players, side labels
+  # Per-frame GT homographies fitted from the label boxes; built from the labels
+  # under SOCCERNET_LOCAL_DIR on the first eval run, read from here afterwards.
+  gt_homographies: data/references/gt_homographies_labels.parquet
+  # Hungarian pairs of pipeline and GT players count up to this distance. Measured on
+  # the goldens without a gate: p50 0.80 m, p90 1.96 m, p95 3.07 m; beyond ~5 m the
+  # pair density falls to the flat tail of random pairs.
+  match_gate_m: 5.0
+  # A resting ball further than this from the GT resting ball (median of the GT
+  # ball over the `ball:` rest window, else over all GT frames) counts as off.
+  ball_off_m: 5.0
+  results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run
+  ranking:  # A4: seeded random sets of clips, each ranked by the pipeline and by GT
+    set_size: 10  # set pieces per set
+    n_sets: 10000  # the sets share clips: a sampling resolution, not a sample size
+    top_k: 3  # clips in both the pipeline's and GT's top 3 of a set
+    seed: 0
+    primary: pc_in_box  # the metric the pass rule applies to, on all clips
+    # Pass rule, fixed on 2026-10-03 before the first run.
+    pass_rho_median: 0.6  # median Spearman over the sets
+    pass_top_k_overlap: 2.0  # mean top-k overlap in clips; chance is top_k^2 / set_size = 0.9

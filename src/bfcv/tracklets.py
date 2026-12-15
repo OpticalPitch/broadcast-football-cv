@@ -24,7 +24,7 @@ Frames are 1-based video frames; pitch positions are metres, origin at a corner.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,6 +44,17 @@ TRACK_COLUMNS = [
     "window", "frame", "track_id", "score", "x1_px", "y1_px", "x2_px", "y2_px", "x_m", "y_m",
 ]  # fmt: skip
 VARIANTS = ("bytetrack", "associated", "filled")
+# Distances from each tracklet's last row (rows of the first frame) to each tracklet's
+# first row (columns), in metres or the caller's stand-in for them.
+Distance = Callable[[pd.DataFrame, pd.DataFrame], NDArray[np.float64]]
+
+
+def pitch_distance(last: pd.DataFrame, first: pd.DataFrame) -> NDArray[np.float64]:
+    """Distance on the pitch between the rows' ``x_m, y_m``: last rows by first rows."""
+    return np.hypot(
+        first["x_m"].to_numpy(float)[None, :] - last["x_m"].to_numpy(float)[:, None],
+        first["y_m"].to_numpy(float)[None, :] - last["y_m"].to_numpy(float)[:, None],
+    )
 
 
 @dataclass(frozen=True)
@@ -126,6 +137,7 @@ def associate(
     cfg: Association,
     teams: Mapping[int, int] | None = None,
     features: Mapping[int, NDArray] | None = None,
+    distance: Distance = pitch_distance,
 ) -> dict[int, int]:
     """``track_id`` to a player id for one window's ``TRACK_COLUMNS`` rows (ids of -1 and
     tracklets under ``min_frames`` left out).
@@ -145,6 +157,10 @@ def associate(
             boxes at the kick).
         features: ``track_id`` -> unit kit embedding (``tracklet_features``); needed when
             ``cfg.appearance_weight`` is over 0.
+        distance: from tracklet ends to tracklet starts; the pitch distance of the rows'
+            ``x_m, y_m`` by default. The engine's image fallback passes its own, in box
+            heights times a nominal height (``bfcv.engine.bench_tracking``); the rows
+            then need only ``frame`` and ``track_id`` and what it reads.
 
     Raises:
         ValueError: if ``appearance_weight`` is over 0 and no ``features`` are given.
@@ -164,10 +180,7 @@ def associate(
     ids = [int(i) for i in first.index]
     gap = (first["frame"].to_numpy()[None, :] - last["frame"].to_numpy()[:, None]) / fps
     reach = cfg.max_speed_mps * gap + cfg.radius_m
-    d = np.hypot(
-        first["x_m"].to_numpy()[None, :] - last["x_m"].to_numpy()[:, None],
-        first["y_m"].to_numpy()[None, :] - last["y_m"].to_numpy()[:, None],
-    )
+    d = distance(last, first)
     team = np.array([teams.get(i, -1) for i in ids])
     cross = (team[:, None] >= 0) & (team[None, :] >= 0) & (team[:, None] != team[None, :])
     feasible = (gap > 0) & (gap <= cfg.max_gap_s) & (d <= reach) & ~cross

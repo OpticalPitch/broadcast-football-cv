@@ -53,7 +53,7 @@ class PipelineBoxes:
     """NB: where a touch config takes its player boxes from when not from the labels.
 
     Attributes:
-        table: box table written by ``bfcv run nb_player_boxes``
+        table: box table written by ``bfcv run touch_soccana_player_boxes``
             (``bfcv.touch.player_boxes.PLAYER_BOX_COLUMNS``), relative to the repo root.
         label_min_iou: the labels name ground-truth track ids. A labelled player is the
             pipeline box paired with its ground-truth box on the touch frame (Hungarian
@@ -1652,7 +1652,7 @@ class AppBoxes:
     from the labels.
 
     Attributes:
-        table: box table with teams of ``bfcv run nc_window_teams``
+        table: box table with teams of ``bfcv run touch_soccana_window_teams``
             (``bfcv.touch.window_teams.TEAM_COLUMNS``), relative to the repo root.
         team_column: ``team`` (the window's clusters) or ``gt_side`` (the side of the
             paired ground-truth box, level L1).
@@ -1675,7 +1675,7 @@ class AppBoxes:
 
 @dataclass(frozen=True)
 class WindowHomographies:
-    """NC3: the homographies of ``bfcv run nc_window_calib``, key frames carried by the
+    """NC3: the homographies of ``bfcv run touch_soccana_window_calib``, key frames carried by the
     camera motion (``homography: window``).
 
     Attributes:
@@ -2202,7 +2202,7 @@ class TileBoxesRunConfig:
         windows: window file, relative to the repo root; only labelled clips run.
         touches: touch label file, for the labelled players the eval looks for.
         pad_frames: frames before and after each window that get a tile.
-        tracked: the tracker's box table (``bfcv run nb_player_boxes``) the tile boxes
+        tracked: the tracker's box table (``bfcv run touch_soccana_player_boxes``) the tile boxes
             are added to.
         ball_track: ball track table the tile follows; None for the ground-truth ball.
         ball_max_bridge: lost runs of the ball track up to this many frames are
@@ -2339,8 +2339,8 @@ class WindowTeamsRunConfig:
         splits, actions: the cohort, as in the pipeline configs.
         clip_table: E1, clips cut from a video in place of the cohort; None for it.
         windows, touches: label files; the touches for the eval.
-        boxes: box table of ``bfcv run nb_player_boxes``, relative to the repo root.
-        pairs: its pairs with the ground-truth boxes (``bfcv eval nb_player_boxes``).
+        boxes: box table of ``bfcv run touch_soccana_player_boxes``, relative to the repo root.
+        pairs: its pairs with the ground-truth boxes (``bfcv eval touch_soccana_player_boxes``).
         team: the team assigner, as the ``team`` section of the pipeline configs;
             ``method: embedding_kmeans`` only.
         parts_dir: ``<parts_dir>/<clip_id>.parquet`` per finished clip.

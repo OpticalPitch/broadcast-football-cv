@@ -1,0 +1,98 @@
+# B5 (Project 2), disclosed round of 2026-10-09 on the peak rule: `touch_classifier_trackball` with a touch
+# taken as a score peak with no larger value within 5 frames instead of 2. Nothing else
+# differs. The diagnosis of the false touches found a second peak 6 to 10 frames from a
+# found label in 49 of 107 (ground-truth ball) and 62 of 206 (track) of them. Radius 5 is
+# the eval radius: two detections within it are one event at the eval's resolution. It
+# was chosen by the user with a sweep over the stored scores on the table, so this is
+# not a blind result. At most 8 of 391 labels follow the previous one within 5 frames.
+#
+# B5 (Project 2), learned touch classifier on the pipeline ball track: gradient-boosted trees
+# score every frame of a label window from the signals of the B3 rule, a touch is a peak of
+# the score. `bfcv run touch_classifier_trackball_nms5` trains and scores out of fold and writes the touches,
+# `bfcv eval touch_classifier_trackball_nms5` scores them against the hand labels. Baselines: touch_kink_baseline_trackball and
+# touch_contact_rule_trackball. Not a pipeline config; no detector runs.
+#
+# Every value below was fixed on 2026-10-06, before the first run on the cohort, and is not
+# tuned on the labels.
+
+paths:
+  # Written by `bfcv run touch_camera_motion`: frame-to-frame homographies from the images.
+  camera_motion: outputs/touch_camera_motion/camera_motion.parquet
+  # Written by `bfcv run touch_ball_track_stab` (round 3 of the ball track).
+  ball_track: outputs/touch_ball_track_stab/ball_track.parquet
+  # Written by `bfcv run touch_pose_trackball`: the 2 players nearest the track ball.
+  pose: outputs/touch_pose_trackball/pose.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball:  # as the contact block of touch_contact_rule_trackball
+  source: track  # the round 3 ball track; its bridged positions are not observed
+  pad_frames: 5
+  min_samples: 3
+  max_bridge: 10
+
+proximity:  # as touch_contact_rule_trackball; the distance is a feature here, there is no max_dist
+  min_keypoint_score: 0.3
+  height_ratio: [0.6, 1.6]
+
+features:  # all values in frames
+  # Trajectory change with 0.2 s and 0.12 s on each side at 25 fps. The first is the B3
+  # setting; speeds, turn angle and observed counts are taken with it.
+  half_windows: [5, 3]
+  offsets: [1, 2, 3]  # the trajectory change is also given 1 to 3 frames before and after
+  peak_radius: 2  # change minus its largest value within 2 frames, as the B3 peak rule
+  proximity_radii: [1, 2]  # smallest body distance over +-1 (the B3 rule) and +-2 frames
+  trend_offset: 3  # foot distance 3 frames before and after, against the frame itself
+
+classifier:
+  label_radius: 2  # a frame is a positive within 2 frames of a label, the tighter eval radius
+  nms_radius: 5  # the eval radius; 2 in touch_classifier_trackball
+  # The 33 clips come from 9 matches (3 or 4 each). All clips of a match are held out
+  # together, so a clip is scored by a model trained on the other 8 matches.
+  fold_by: match
+  feature_groups: [trajectory, proximity]
+  # The score threshold used on a held-out match is the grid value with the best F1 at
+  # +-5 on out-of-fold scores of the clips of its 8 training matches (4 folds by match).
+  inner_folds: 4
+  threshold_radius: 5
+  threshold_grid: [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50,
+                   0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
+  # sklearn HistGradientBoostingClassifier, small and regularised for about 2,000 positive
+  # frames from 33 clips. No search over these values.
+  model:
+    max_iter: 200
+    learning_rate: 0.05
+    max_leaf_nodes: 8
+    min_samples_leaf: 20
+    l2_regularization: 1.0
+    class_weight: balanced
+    random_state: 0
+  # Printed by `bfcv run`, not stored and not part of the pass rule.
+  diagnostics:
+    # What the distance to the players adds as a feature.
+    - {name: trajectory only, feature_groups: [trajectory], fold_by: match}
+    # What sharing a match is worth: one clip held out, the other 32 train.
+    - {name: clip held out, feature_groups: [trajectory, proximity], fold_by: clip}
+
+score:
+  touch_radii: [2, 5]  # precision and recall at +-2 and +-5 frames
+  results_dir: outputs/eval
+  # Fixed on 2026-10-09 before the first run, over all clips at +-5, against the stored
+  # run of touch_classifier_trackball (57.0% / 69.8% / F1 62.8): F1 not lower, precision not lower, recall at
+  # most 2 points lower. The sweep already shows about what to expect.
+  pass_rule: {radius: 5, min_f1: 0.628, min_precision: 0.570, min_recall: 0.678}
+
+outputs:
+  # One row per detected touch, each from a model that was not trained on its match: split,
+  # clip_id, action_class, frame_idx, track_id (nearest box), body_point and dist_norm
+  # (empty), change_diam_per_frame.
+  touches: outputs/touch_classifier_trackball_nms5/touches.parquet
+  # One row per window frame: split, clip_id, action_class, frame_idx, fold, threshold,
+  # score, target.
+  frame_scores: outputs/touch_classifier_trackball_nms5/frame_scores.parquet

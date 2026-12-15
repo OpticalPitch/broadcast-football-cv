@@ -19,9 +19,9 @@ from bfcv.touch.player_boxes import NO_PIPELINE_BOX, PLAYER_BOX_COLUMNS
 from bfcv.touch.window_teams import TEAM_COLUMNS, team_boxes_by_frame, to_pipeline_ids
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TEAMS = "outputs/nc_window_teams/player_teams.parquet"
-KEY_FRAMES = "outputs/nc_window_calib/homographies.parquet"
-MOTION = "outputs/b3_camera_motion/camera_motion.parquet"
+TEAMS = "outputs/touch_soccana_window_teams/player_teams.parquet"
+KEY_FRAMES = "outputs/touch_soccana_window_calib/homographies.parquet"
+MOTION = "outputs/touch_camera_motion/camera_motion.parquet"
 
 
 def _table(rows: list[tuple[int, int, int, int, str | None]]) -> pd.DataFrame:
@@ -112,10 +112,13 @@ def _l1(original: str, app: str) -> dict:
     """The L0 config on the touches of the chain without ground-truth boxes, the label
     teams on the pipeline boxes, outputs moved."""
     text = (REPO_ROOT / "configs" / f"{original}.yaml").read_text()
-    text = text.replace("outputs/b5_attr_track_stacked/", "outputs/nb_attr_track/")
-    text = text.replace(f"outputs/{original}/", f"outputs/{app}_l1/")
     text = text.replace(
-        "outputs/app_pass_reception_track_stacked/", "outputs/nc_pass_reception_l1/"
+        "outputs/touch_attr_trackball_stacked/", "outputs/touch_soccana_attr_trackball/"
+    )
+    text = text.replace(f"outputs/{original}/", f"outputs/{app}_level1/")
+    text = text.replace(
+        "outputs/touch_app_pass_reception_trackball_stacked/",
+        "outputs/touch_soccana_app_pass_reception_level1/",
     )
     expected = yaml.safe_load(text)
     expected["pipeline_boxes"] = _boxes("gt_side")
@@ -125,69 +128,85 @@ def _l1(original: str, app: str) -> dict:
 @pytest.mark.parametrize(
     ("original", "app"),
     [
-        ("app_first_contact_track_stacked", "nc_first_contact"),
-        ("app_pass_reception_track_stacked", "nc_pass_reception"),
-        ("app_pressure_track_stacked", "nc_pressure"),
+        ("touch_app_first_contact_trackball_stacked", "touch_soccana_app_first_contact"),
+        ("touch_app_pass_reception_trackball_stacked", "touch_soccana_app_pass_reception"),
+        ("touch_app_pressure_trackball_stacked", "touch_soccana_app_pressure"),
     ],
 )
 def test_an_l1_config_is_its_l0_config_on_the_pipeline_boxes(original: str, app: str) -> None:
-    assert _load(f"{app}_l1") == _l1(original, app)
+    assert _load(f"{app}_level1") == _l1(original, app)
 
 
 def test_the_l2_configs_change_the_teams_and_the_homography_only() -> None:
     window = {"window_homographies": KEY_FRAMES, "camera_motion": MOTION}
 
-    fc = _l1("app_first_contact_track_stacked", "nc_first_contact")
-    fc = yaml.safe_load(yaml.safe_dump(fc).replace("nc_first_contact_l1", "nc_first_contact"))
+    fc = _l1("touch_app_first_contact_trackball_stacked", "touch_soccana_app_first_contact")
+    fc = yaml.safe_load(
+        yaml.safe_dump(fc).replace(
+            "touch_soccana_app_first_contact_level1", "touch_soccana_app_first_contact"
+        )
+    )
     fc["pipeline_boxes"] = _boxes("team")
     for key in ("homographies", "lead_in_motion", "camera_motion"):
         del fc["paths"][key]
     fc["paths"] |= window
     fc["first_contact"] = {"homography": "window"}
-    assert _load("nc_first_contact") == fc
+    assert _load("touch_soccana_app_first_contact") == fc
 
-    pr = _l1("app_pass_reception_track_stacked", "nc_pass_reception")
-    pr = yaml.safe_load(yaml.safe_dump(pr).replace("nc_pass_reception_l1", "nc_pass_reception"))
+    pr = _l1("touch_app_pass_reception_trackball_stacked", "touch_soccana_app_pass_reception")
+    pr = yaml.safe_load(
+        yaml.safe_dump(pr).replace(
+            "touch_soccana_app_pass_reception_level1", "touch_soccana_app_pass_reception"
+        )
+    )
     pr["pipeline_boxes"] = _boxes("team")
     pr["paths"] |= window
     pr["pass_reception"]["homography"] = "window"
-    assert _load("nc_pass_reception") == pr
+    assert _load("touch_soccana_app_pass_reception") == pr
 
-    pp = _l1("app_pressure_track_stacked", "nc_pressure")
-    pp = yaml.safe_load(yaml.safe_dump(pp).replace("_l1/", "/"))
+    pp = _l1("touch_app_pressure_trackball_stacked", "touch_soccana_app_pressure")
+    pp = yaml.safe_load(yaml.safe_dump(pp).replace("_level1/", "/"))
     pp["pipeline_boxes"] = _boxes("team")
     pp["paths"] |= window
     pp["pressure"]["homography"] = "window"
-    assert _load("nc_pressure") == pp
+    assert _load("touch_soccana_app_pressure") == pp
 
 
 def test_the_configs_load_with_their_inputs() -> None:
     teams = AppBoxes(Path(TEAMS), "team")
     window = WindowHomographies(Path(KEY_FRAMES), Path(MOTION))
-    fc = FirstContactRunConfig.from_dict("nc_first_contact", _load("nc_first_contact"))
+    fc = FirstContactRunConfig.from_dict(
+        "touch_soccana_app_first_contact", _load("touch_soccana_app_first_contact")
+    )
     assert (fc.homography, fc.pipeline_boxes, fc.window) == ("window", teams, window)
     assert fc.homographies is None and fc.camera_motion is None
-    fc1 = FirstContactRunConfig.from_dict("nc_first_contact_l1", _load("nc_first_contact_l1"))
+    fc1 = FirstContactRunConfig.from_dict(
+        "touch_soccana_app_first_contact_level1", _load("touch_soccana_app_first_contact_level1")
+    )
     assert fc1.homography == "carried" and fc1.window is None
     assert fc1.pipeline_boxes == AppBoxes(Path(TEAMS), "gt_side")
-    pr = PassReceptionRunConfig.from_dict("nc_pass_reception", _load("nc_pass_reception"))
+    pr = PassReceptionRunConfig.from_dict(
+        "touch_soccana_app_pass_reception", _load("touch_soccana_app_pass_reception")
+    )
     assert (pr.pipeline_boxes, pr.window) == (teams, window)
-    pp = PressureRunConfig.from_dict("nc_pressure", _load("nc_pressure"))
+    pp = PressureRunConfig.from_dict(
+        "touch_soccana_app_pressure", _load("touch_soccana_app_pressure")
+    )
     assert (pp.pipeline_boxes, pp.window) == (teams, window)
-    l0 = PressureRunConfig.from_dict("x", _load("app_pressure_track_stacked"))
+    l0 = PressureRunConfig.from_dict("x", _load("touch_app_pressure_trackball_stacked"))
     assert l0.pipeline_boxes is None and l0.window is None
 
 
 def test_a_window_homography_needs_its_table_and_nothing_else_takes_one() -> None:
-    raw = _load("nc_pass_reception")
+    raw = _load("touch_soccana_app_pass_reception")
     del raw["paths"]["window_homographies"]
     with pytest.raises(ValueError, match="window_homographies"):
         PassReceptionRunConfig.from_dict("x", raw)
-    raw = _load("nc_pass_reception_l1")
+    raw = _load("touch_soccana_app_pass_reception_level1")
     raw["paths"]["window_homographies"] = KEY_FRAMES
     with pytest.raises(ValueError, match="window_homographies"):
         PassReceptionRunConfig.from_dict("x", raw)
-    raw = _load("nc_first_contact")
+    raw = _load("touch_soccana_app_first_contact")
     raw["pipeline_boxes"]["team_column"] = "side"
     with pytest.raises(ValueError, match="team_column"):
         FirstContactRunConfig.from_dict("x", raw)

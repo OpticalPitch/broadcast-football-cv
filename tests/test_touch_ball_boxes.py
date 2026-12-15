@@ -65,7 +65,7 @@ def test_top_box_positions_takes_the_best_box_from_the_score_floor(tmp_path: Pat
     assert top_box_positions(detections, frames, 0.05)[3].tolist() == [55.0, 55.0]
 
 
-# The writer of the pre-work (b3_ball_box_cache).
+# The writer of the pre-work (touch_ball_box_cache).
 
 
 class _FakeBallDetector:

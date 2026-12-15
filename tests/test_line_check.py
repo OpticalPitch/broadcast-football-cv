@@ -142,7 +142,7 @@ def test_the_line_check_settings_refuse_unknown_keys_and_bad_values() -> None:
 
 
 def test_a_review_calibration_with_an_unknown_key_is_refused() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_review_132831.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_team_check_132831.yaml").read_text())
     assert TeamReviewConfig.from_dict("x", raw).line_check == lc.LineCheck(max_m=3.0)
     raw["team_review"]["calibration"]["lines_check"] = {}
     with pytest.raises(ValueError, match="calibration: unknown keys"):
@@ -150,7 +150,7 @@ def test_a_review_calibration_with_an_unknown_key_is_refused() -> None:
 
 
 def test_the_card_and_the_report_read_it_back(tmp_path: Path) -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_review_132831.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "setpiece_team_check_132831.yaml").read_text())
     raw["team_review"]["out_dir"] = "out"
     cfg = TeamReviewConfig.from_dict("x", raw)
     halves = {"1st": {"far touchline": 8.3, "halfway line": 0.0, "left box far": np.nan},

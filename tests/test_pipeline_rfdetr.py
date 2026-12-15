@@ -25,14 +25,14 @@ def _raw(name: str) -> dict[str, Any]:
 
 
 def test_a_config_without_a_detector_section_is_the_ultralytics_path() -> None:
-    for name in ("thesis_baseline", "a2_team_colour"):
+    for name in ("thesis_baseline", "pipeline_team_colour"):
         cfg = load_config(REPO_ROOT / "configs" / f"{name}.yaml")
         assert cfg.detector is None
         assert cfg.weights is not None and cfg.player_tracker is not None
 
 
-def test_the_l1_config_is_a2_team_colour_with_another_detector() -> None:
-    base, l1 = _raw("a2_team_colour"), _raw("l1_rfdetr_medium")
+def test_the_l1_config_is_pipeline_team_colour_with_another_detector() -> None:
+    base, l1 = _raw("pipeline_team_colour"), _raw("pipeline_rfdetr_coco")
     changed = {k for k in base.keys() | l1.keys() if base.get(k) != l1.get(k)}
     assert changed == {"weights", "player_tracker", "ball_detector", "detector", "outputs"}
     assert "weights" not in l1
@@ -45,7 +45,7 @@ def test_the_l1_config_is_a2_team_colour_with_another_detector() -> None:
 
 
 def test_the_l1_config_loads_with_its_backend() -> None:
-    cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium.yaml")
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_rfdetr_coco.yaml")
     backend = cfg.detector
     assert backend is not None and backend.backend == "rfdetr"
     assert cfg.weights is None and cfg.player_tracker is None and cfg.ball_tracker is None
@@ -65,31 +65,33 @@ S2_WEIGHTS_SHA256 = "b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f
 
 def test_the_s1_config_of_set_2_is_l1_at_the_training_resolution_of_s2() -> None:
     """R2 (A6, PR 6): S1 runs at the input resolution of S2, 1120 px since the 1120 px run
-    was taken at PR 5 (2026-11-23); `l1_rfdetr_medium` stays at the checkpoint's own."""
-    l1, s1 = _raw("l1_rfdetr_medium"), _raw("l1_rfdetr_medium_1120")
+    was taken at PR 5 (2026-11-23); `pipeline_rfdetr_coco` stays at the checkpoint's own."""
+    l1, s1 = _raw("pipeline_rfdetr_coco"), _raw("pipeline_rfdetr_coco_1120")
     changed = {k for k in l1.keys() | s1.keys() if l1.get(k) != s1.get(k)}
     assert changed == {"detector", "outputs"}
     keys = l1["detector"].keys() | s1["detector"].keys()
     assert {k for k in keys if l1["detector"].get(k) != s1["detector"].get(k)} == {"resolution"}
-    assert all(v.startswith("outputs/l1_rfdetr_medium_1120/") for v in s1["outputs"].values())
-    cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium_1120.yaml")
+    assert all(v.startswith("outputs/pipeline_rfdetr_coco_1120/") for v in s1["outputs"].values())
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_rfdetr_coco_1120.yaml")
     assert cfg.detector is not None and cfg.detector.resolution == 1120
-    assert load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium.yaml").detector.resolution is None
+    assert (
+        load_config(REPO_ROOT / "configs" / "pipeline_rfdetr_coco.yaml").detector.resolution is None
+    )
 
 
 def test_the_s2_config_of_set_2_is_s1_with_the_fine_tuned_weights() -> None:
     """R2 (A6, PR 6): S1 and S2 share size, input resolution and tracker settings, so
-    `l1_rfdetr_medium_a6` differs from `l1_rfdetr_medium_1120` only in its detector
+    `pipeline_rfdetr_s2` differs from `pipeline_rfdetr_coco_1120` only in its detector
     weights, class map, merge, the comment on the player classes and its outputs."""
-    s1, s2 = _raw("l1_rfdetr_medium_1120"), _raw("l1_rfdetr_medium_a6")
+    s1, s2 = _raw("pipeline_rfdetr_coco_1120"), _raw("pipeline_rfdetr_s2")
     changed = {k for k in s1.keys() | s2.keys() if s1.get(k) != s2.get(k)}
     assert changed == {"detector", "outputs"}
     keys = s1["detector"].keys() | s2["detector"].keys()
     moved = {k for k in keys if s1["detector"].get(k) != s2["detector"].get(k)}
     assert moved == {"weights", "class_map", "agnostic_nms_iou"}
     assert s2["detector"]["tracker"] == s1["detector"]["tracker"]
-    assert all(v.startswith("outputs/l1_rfdetr_medium_a6/") for v in s2["outputs"].values())
-    cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml")
+    assert all(v.startswith("outputs/pipeline_rfdetr_s2/") for v in s2["outputs"].values())
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_rfdetr_s2.yaml")
     backend = cfg.detector
     assert backend is not None and backend.weights.file == "a6_train_rfdetr_medium_1120.pth"
     # 0-based ids of the fine-tuned checkpoint: goalkeeper into player, ball, referee.
@@ -98,12 +100,13 @@ def test_the_s2_config_of_set_2_is_s1_with_the_fine_tuned_weights() -> None:
     assert backend.ball.classes == (1,)
     # checkpoint_best_total.pth of the run taken at PR 5, pinned 2026-11-23.
     assert backend.weights.sha256 == S2_WEIGHTS_SHA256 and backend.resolution == 1120
-    # Owner decision of 2026-11-22, the same in S2 of a6_r2; the ball line merges nothing.
+    # Owner decision of 2026-11-22, the same in S2 of detector_round_r2; the ball line merges
+    # nothing.
     assert backend.player.agnostic_nms_iou == 0.7 and backend.ball.agnostic_nms_iou is None
 
 
 def test_the_backend_section_is_checked() -> None:
-    raw = _raw("l1_rfdetr_medium")
+    raw = _raw("pipeline_rfdetr_coco")
     bad = {**raw, "detector": {**raw["detector"], "backend": "dfine"}}
     with pytest.raises(ValueError, match="detector.backend"):
         PipelineConfig.from_dict("x", bad)
@@ -136,7 +139,7 @@ def rfdetr_stages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def _config(tmp_path: Path, cache_dir: Path, pinned: bool = True) -> PipelineConfig:
-    cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium.yaml")
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_rfdetr_coco.yaml")
     assert cfg.detector is not None
     sha = hashlib.sha256(b"not a model").hexdigest() if pinned else None
     backend = dataclasses.replace(cfg.detector, weights=RFDetrWeights("rf-detr-medium.pth", sha))
@@ -166,7 +169,7 @@ def test_weights_that_are_not_pinned_are_refused(tmp_path: Path, rfdetr_stages: 
     with pytest.raises(ValueError, match="not pinned"):
         build_stages(_config(tmp_path, cache_dir, pinned=False), tmp_path)
     assert rfdetr_stages == []
-    cfg = load_config(REPO_ROOT / "configs" / "l1_rfdetr_medium.yaml")
+    cfg = load_config(REPO_ROOT / "configs" / "pipeline_rfdetr_coco.yaml")
     # The config of the repo is pinned since 2026-11-16.
     assert cfg.detector is not None and cfg.detector.weights.sha256 == (
         "749ff6071828aaffac63e204c4f4135ed3d6cdae4d702e086c360edc3b5768c8"
@@ -178,7 +181,7 @@ def test_bfcv_run_says_what_the_backend_lacks(
 ) -> None:
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "l1.yaml").write_text(
-        (REPO_ROOT / "configs" / "l1_rfdetr_medium.yaml").read_text()
+        (REPO_ROOT / "configs" / "pipeline_rfdetr_coco.yaml").read_text()
     )
     weights = tmp_path / "weights"
     weights.mkdir()

@@ -13,8 +13,8 @@ from bfcv.team_review import TeamReviewConfig
 from bfcv.workspace import CONFIG_DIR_ENV, WORKSPACE_ENV, config_path, workspace_root
 
 REPO = Path(__file__).resolve().parents[1]
-REVIEW = "pilot_review_118578_club"
-REPORT = "pilot_118578_club"
+REVIEW = "setpiece_team_check_118578_club"
+REPORT = "setpiece_report_118578_club"
 
 
 def _review_raw() -> dict:
@@ -50,7 +50,9 @@ def test_every_product_config_in_the_repo_parses() -> None:
     assert sum(k == "team_review" for k in kinds.values()) == 10
 
 
-@pytest.mark.parametrize("research", ["thesis_baseline", "st2_pipeline_t2", "st2_positions"])
+@pytest.mark.parametrize(
+    "research", ["thesis_baseline", "pipeline_rfdetr_t2", "soccertrack_positions"]
+)
 def test_a_research_config_is_refused_by_name(
     research: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

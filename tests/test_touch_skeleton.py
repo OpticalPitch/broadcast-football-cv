@@ -209,13 +209,17 @@ def _pose_raw(name: str) -> dict:
 
 
 def test_round2_pose_configs_load_their_backends() -> None:
-    mp = load_pose_run_config(REPO_ROOT / "configs" / "nb_mppose_pose_track.yaml").model
+    mp = load_pose_run_config(
+        REPO_ROOT / "configs" / "touch_soccana_mediapipe_pose_trackball.yaml"
+    ).model
     assert mp == MediaPipePoseConfig(
         Path("weights/mediapipe/pose_landmarker_heavy.task"),
         "64437af838a65d18e5ba7a0d39b465540069bc8aae8308de3e318aad31fcbc7b",
         1.25,
     )
-    rf = load_pose_run_config(REPO_ROOT / "configs" / "nb_rfkp_pose_gt.yaml").model
+    rf = load_pose_run_config(
+        REPO_ROOT / "configs" / "touch_soccana_rfkpose_pose_gtball.yaml"
+    ).model
     assert rf == RFDetrKeypointConfig(
         "rf-detr-keypoint-preview-xlarge.pth",
         "2b70ddf51d2b9e026b340030c7d9bd2cdca2532d081ec16fce8d1695b0ce6d98",
@@ -225,12 +229,16 @@ def test_round2_pose_configs_load_their_backends() -> None:
         0.1,
         0.5,
     )
-    table = load_pose_run_config(REPO_ROOT / "configs" / "nb_b7coco_pose_track.yaml").model
-    assert table == PoseTableConfig(Path("outputs/nb_pose_track/pose.parquet"), "coco17")
+    table = load_pose_run_config(
+        REPO_ROOT / "configs" / "touch_soccana_body7coco_pose_trackball.yaml"
+    ).model
+    assert table == PoseTableConfig(
+        Path("outputs/touch_soccana_pose_trackball/pose.parquet"), "coco17"
+    )
 
 
 def test_pose_config_refuses_an_unknown_backend_or_skeleton() -> None:
-    raw = _pose_raw("nb_b7coco_pose_track")
+    raw = _pose_raw("touch_soccana_body7coco_pose_trackball")
     raw["pose"]["skeleton"] = "halpe26"
     with pytest.raises(ValueError, match="coco17"):
         PoseRunConfig.from_dict("x", raw)
@@ -274,7 +282,7 @@ def test_reduce_to_coco17_rewrites_keypoints_and_height_only() -> None:
 def test_run_reduces_a_pose_table(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw = _pose_raw("nb_b7coco_pose_track")
+    raw = _pose_raw("touch_soccana_body7coco_pose_trackball")
     raw["pose"]["source"] = "in/pose.parquet"
     raw["outputs"]["pose"] = "out/pose.parquet"
     (tmp_path / "configs").mkdir()
@@ -294,7 +302,7 @@ def test_run_reduces_a_pose_table(
 def test_run_says_what_is_missing_for_the_pinned_weights(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw = _pose_raw("nb_mppose_pose_gt")
+    raw = _pose_raw("touch_soccana_mediapipe_pose_gtball")
     raw["outputs"]["pose"] = "out/pose.parquet"
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "mp.yaml").write_text(yaml.safe_dump(raw))

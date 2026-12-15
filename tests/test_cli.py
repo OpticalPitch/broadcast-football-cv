@@ -286,7 +286,7 @@ H_COLUMNS = ["h00", "h01", "h02", "h10", "h11", "h12", "h20", "h21", "h22"]
 @pytest.fixture
 def click_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with the fallback config, an identity homography cache, clips faked."""
-    with open(REPO_ROOT / "configs" / "a2_ball_fallback.yaml") as f:
+    with open(REPO_ROOT / "configs" / "pipeline_ball_click_fallback.yaml") as f:
         config = yaml.safe_load(f)
     config["paths"]["homographies"] = "cache/homographies.parquet"
     config["ball_fallback"]["clicks"] = "clicks/ball_clicks.csv"

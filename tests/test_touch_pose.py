@@ -151,11 +151,11 @@ def test_poses_checks_shapes() -> None:
 
 
 def test_pose_run_config_loads() -> None:
-    cfg = load_pose_run_config(REPO_ROOT / "configs" / "b2_pose_gt.yaml")
-    assert cfg.name == "b2_pose_gt"
+    cfg = load_pose_run_config(REPO_ROOT / "configs" / "touch_pose_gtball.yaml")
+    assert cfg.name == "touch_pose_gtball"
     assert cfg.nearest_k == 2
     assert cfg.model.input_size == (192, 256)
     assert cfg.model.device == "cpu"
     assert len(cfg.model.sha256) == 64
     assert cfg.windows == Path("data/labels/touch_windows.csv")
-    assert cfg.output == Path("outputs/b2_pose_gt/pose.parquet")
+    assert cfg.output == Path("outputs/touch_pose_gtball/pose.parquet")

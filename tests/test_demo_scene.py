@@ -88,22 +88,24 @@ def _story(tables: dict[str, pd.DataFrame] | None = None):
 
 
 def test_the_demo_config_loads() -> None:
-    cfg = load_demo_config(REPO_ROOT / "configs" / "demo.yaml")
+    cfg = load_demo_config(REPO_ROOT / "configs" / "touch_demo.yaml")
     assert list(cfg.balls) == ["pipeline", "gt", "track"]
     assert cfg.balls["gt"].ball_track is None
     assert cfg.balls["gt"].pipeline is None and cfg.balls["track"].pipeline is None
     scene = cfg.balls["pipeline"].pipeline
     assert scene is not None
-    assert scene.player_teams == Path("outputs/nc_window_teams/player_teams.parquet")
+    assert scene.player_teams == Path("outputs/touch_soccana_window_teams/player_teams.parquet")
     assert set(scene.paths()) == {"player_teams", "window_homographies", "camera_motion"}
-    assert cfg.balls["pipeline"].touches == Path("outputs/nb_attr_track/touches.parquet")
+    assert cfg.balls["pipeline"].touches == Path(
+        "outputs/touch_soccana_attr_trackball/touches.parquet"
+    )
     assert "ball_track" in cfg.balls["track"].tables()
     assert "ball_track" not in cfg.balls["gt"].tables()
     assert (cfg.pitch_control.grid_nx, cfg.pitch_control.grid_ny) == (60, 40)
 
 
 def test_a_variant_names_the_tables_it_lacks(tmp_path: Path) -> None:
-    cfg = load_demo_config(REPO_ROOT / "configs" / "demo.yaml")
+    cfg = load_demo_config(REPO_ROOT / "configs" / "touch_demo.yaml")
     gt, pipeline = cfg.balls["gt"], cfg.balls["pipeline"]
     assert gt.missing(tmp_path) == list(gt.tables().values())
     for path in list(gt.tables().values()) + [pipeline.touches]:

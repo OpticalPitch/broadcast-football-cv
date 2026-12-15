@@ -1,0 +1,29 @@
+# Step 1.8 Part B (docs/plans/ACTIVE.md, section 5.8): the same lines as bench_frozen_test
+# on GSR valid, for valid's number next to each test line. In sample: every choice was
+# made on valid. Same caches as bench_pipeline_frozen (about a minute).
+#
+#   uv run python -m bfcv.engine bench bench_frozen_valid
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_valid).
+engine_bench_frozen:
+  pipeline: bench_pipeline_frozen
+  ball_exclude_clips: []  # the exclusion is about test; valid's ball line is all of valid
+  out_dir: outputs/bench_frozen_valid
+  device: mps  # the detector runs only when the split's boxes are not cached
+  detection:
+    config: bench_detection  # section 5.1's rules: IoU 0.5, ignore regions, ball radius, grid
+    threshold_from: bench_pipeline_frozen  # operating thresholds: best F1 on all of GSR valid
+    frame_step: 25  # every 25th frame, as section 5.1
+  targets:  # section 8's GSR rows (owner, 2026-12-13), judged on the pooled value
+    player_recall: [">=", 0.90]
+    person_precision: [">=", 0.90]
+    ball_hit_ex: [">=", 0.65]
+    ball_off_ex: ["<=", 0.15]
+    transfers_cross_team_per_min: ["<=", 2.5]
+    purity_median: [">=", 0.92]
+    shots_under_0p8: ["<=", 0.10]
+    cal_error_median_m: ["<=", 1.0]
+    cal_error_p90_m: ["<=", 2.5]
+    cal_coverage: [">=", 0.85]
+    cal_over5_share: ["<=", 0.02]
+  results_dir: outputs/eval

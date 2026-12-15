@@ -1,0 +1,36 @@
+# Application (Project 2, P2-M3), pressure at receipt on the ground-truth ball: for every pass of
+# `touch_app_pass_reception_gtball` the opponent nearest the receiver on the reception frame, his distance on the
+# pitch and his closing speed. `bfcv run touch_app_pressure_gtball` writes one row per pass, `bfcv eval touch_app_pressure_gtball`
+# compares the passes found with the right players against the same values from the hand
+# labels. Ground-truth player boxes and teams, label homographies. Not a pipeline config.
+#
+# Every value below was fixed on 2026-10-09, before the first run on the cohort.
+
+paths:
+  # Written by `bfcv run touch_app_pass_reception_gtball`.
+  passes: outputs/touch_app_pass_reception_gtball/passes.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+pressure:
+  # Closing speed: the distance to the opponent nearest on the reception frame, 10 frames
+  # earlier minus on the reception frame, over 0.4 s. Only frames before the reception.
+  lookback_frames: 10
+  fps: 25
+
+score:  # counts and medians, no pass rule: the pass list is scored by touch_app_pass_reception_gtball
+  radius: 5  # frames, both touches of a pass, as in the pass eval
+  near_m: 2.0  # an opponent this close is counted as near
+  far_m: 1.0  # distance differences to the labels above this are counted
+  results_dir: outputs/eval
+
+outputs:
+  # One row per pass: split, clip_id, action_class, status, pass_frame, reception_frame,
+  # passer_id, receiver_id, opponent_id, opp_dist_m, closing_mps (positive: closing in).
+  pressure: outputs/touch_app_pressure_gtball/pressure.parquet

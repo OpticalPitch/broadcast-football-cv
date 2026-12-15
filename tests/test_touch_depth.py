@@ -176,18 +176,18 @@ def test_summary_lines_report_per_action_and_all() -> None:
 
 
 def _config(ball: str) -> dict:
-    with open(REPO_ROOT / "configs" / f"b4_depth_{ball}.yaml") as f:
+    with open(REPO_ROOT / "configs" / f"touch_depth_{ball}ball.yaml") as f:
         return yaml.safe_load(f)
 
 
 def test_configs_load_and_differ_only_in_the_ball_and_the_inputs() -> None:
-    gt = DepthRunConfig.from_dict("b4_depth_gt", _config("gt"))
-    track = DepthRunConfig.from_dict("b4_depth_track", _config("track"))
+    gt = DepthRunConfig.from_dict("touch_depth_gtball", _config("gt"))
+    track = DepthRunConfig.from_dict("touch_depth_trackball", _config("track"))
     assert gt.ball == "gt" and gt.ball_track is None
     assert track.ball == "track"
-    assert track.ball_track == Path("outputs/b3_ball_track_stab/ball_track.parquet")
-    assert gt.input_touches == Path("outputs/b5_touch_gt/touches.parquet")
-    assert track.input_touches == Path("outputs/b5_touch_track_kick/touches.parquet")
+    assert track.ball_track == Path("outputs/touch_ball_track_stab/ball_track.parquet")
+    assert gt.input_touches == Path("outputs/touch_classifier_gtball/touches.parquet")
+    assert track.input_touches == Path("outputs/touch_classifier_trackball_kick/touches.parquet")
     for field in ("model", "depth", "label_offsets", "pad_frames", "max_bridge"):
         assert getattr(gt, field) == getattr(track, field), field
     assert gt.model.model_id == "depth-anything/Depth-Anything-V2-Small-hf"
@@ -195,7 +195,7 @@ def test_configs_load_and_differ_only_in_the_ball_and_the_inputs() -> None:
     assert gt.depth == DepthConfig(5, 518, 1080, (0.3, 0.7), (0.2, 0.6), 1.0)
     assert gt.label_offsets == (-2, -1, 0, 1, 2)
     # The same candidates and training frames as the attribution it is for.
-    with open(REPO_ROOT / "configs" / "b5_attr_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_attr_gtball.yaml") as f:
         attr = yaml.safe_load(f)["attribution"]
     assert gt.depth.n_candidates == attr["n_candidates"]
     assert list(gt.label_offsets) == attr["train_offsets"]

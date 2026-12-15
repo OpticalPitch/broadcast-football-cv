@@ -41,8 +41,12 @@ def _config(name: str) -> dict:
     return yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
 
 
-REVIEW = TeamReviewConfig.from_dict("st2_review_118578", _config("st2_review_118578"))
-REPORT = PilotReportConfig.from_dict("pilot_118578_club", _config("pilot_118578_club"))
+REVIEW = TeamReviewConfig.from_dict(
+    "setpiece_team_check_118578", _config("setpiece_team_check_118578")
+)
+REPORT = PilotReportConfig.from_dict(
+    "setpiece_report_118578_club", _config("setpiece_report_118578_club")
+)
 
 
 def _tracks(boxes: np.ndarray, class_id: list[int], frame: int, ids: list[int]) -> Tracks:
@@ -233,7 +237,7 @@ def _checked_review() -> CheckedReview:
 def _team_label_review(tmp_path: Path, left_keeper: str) -> PilotReportConfig:
     """A step 9 review (labels GK_A, GK_B; no sides.json) checked at one corner frame,
     with ``left_keeper``'s goalkeeper in the left goal, and a report reading it."""
-    raw = _config("st2_review_132831")
+    raw = _config("setpiece_team_check_132831")
     raw["team_review"] |= {"out_dir": "outputs/review", "clicks": "data/clicks/review.json"}
     (tmp_path / "review.yaml").write_text(yaml.safe_dump(raw))
     (tmp_path / "outputs/review").mkdir(parents=True)

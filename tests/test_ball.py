@@ -32,7 +32,7 @@ from bfcv.pipeline import load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BALL_CONFIG = load_config(REPO_ROOT / "configs" / "thesis_baseline.yaml").ball
-TRACK_CONFIG = load_config(REPO_ROOT / "configs" / "a2_ball_track.yaml").ball_track
+TRACK_CONFIG = load_config(REPO_ROOT / "configs" / "pipeline_ball_track.yaml").ball_track
 
 
 def _random_ball(rng: np.random.Generator, n_frames: int, keep: float) -> pd.DataFrame:

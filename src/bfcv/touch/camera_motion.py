@@ -89,12 +89,26 @@ class LkCameraMotion:
         s = self._config.scale
         return cv2.resize(grey, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
 
-    def estimate(self, prev: Image, cur: Image) -> tuple[NDArray[np.float64], int] | None:
+    def estimate(
+        self, prev: Image, cur: Image, mask: NDArray[np.bool_] | None = None
+    ) -> tuple[NDArray[np.float64], int] | None:
         """``(H, n_inliers)``: (3, 3) homography from ``prev`` pixels to ``cur`` pixels at
-        full resolution, or None if too few corners can be followed."""
+        full resolution, or None if too few corners can be followed.
+
+        ``mask``: (H, W) at full resolution, True where a corner of ``prev`` may be
+        taken (moving objects masked out); None takes corners anywhere."""
         cfg = self._config
         a, b = self._grey(prev), self._grey(cur)
-        corners = cv2.goodFeaturesToTrack(a, cfg.max_corners, cfg.quality, cfg.min_distance_px)
+        small = None
+        if mask is not None:
+            small = cv2.resize(
+                mask.astype(np.uint8) * 255,
+                (a.shape[1], a.shape[0]),
+                interpolation=cv2.INTER_NEAREST,
+            )
+        corners = cv2.goodFeaturesToTrack(
+            a, cfg.max_corners, cfg.quality, cfg.min_distance_px, mask=small
+        )
         if corners is None or len(corners) < cfg.min_inliers:
             return None
         moved, status, _ = cv2.calcOpticalFlowPyrLK(

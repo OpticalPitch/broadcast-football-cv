@@ -62,12 +62,12 @@ def write_match(ws: Path, name: str, match: str, corners: list[dict], *,
     (the inventory), its report config, ``run.json``, ``set_pieces.csv``,
     ``report_doc.json`` and clips. Returns the report config's name."""
     review_out, report_out = f"outputs/review_{name}", f"outputs/report_{name}"
-    review = _raw("pilot_review_118578_club")
+    review = _raw("setpiece_team_check_118578_club")
     review["team_review"] |= {"match": match, "out_dir": review_out,
                               "clicks": f"data/clicks/review_{name}.json",
                               "kinds": ["free_kick", "corner"]}  # fmt: skip
     (ws / "configs" / f"review_{name}.yaml").write_text(yaml.safe_dump(review))
-    report = _raw("pilot_118578_club")
+    report = _raw("setpiece_report_118578_club")
     report["pilot_report"] |= {"review_config": f"configs/review_{name}.yaml",
                                "out_dir": report_out, "attacks": "review"}  # fmt: skip
     (ws / "configs" / f"{name}.yaml").write_text(yaml.safe_dump(report))
@@ -254,7 +254,7 @@ def test_one_match_is_never_read_as_a_pattern(ws: Path) -> None:
 @pytest.mark.parametrize("second", ["same_report", "same_match"])
 def test_the_same_match_twice_is_refused(ws: Path, second: str) -> None:
     m1 = write_match(ws, "m1", "1001", [_corner("1st", "01_corner", "A")])
-    # a second report of the same match (as pilot_118578 and pilot_118578_club)
+    # a second report of the same match (as setpiece_report_118578 and setpiece_report_118578_club)
     m2 = m1 if second == "same_report" else write_match(
         ws, "m2", "1001", [_corner("1st", "01_corner", "A")])  # fmt: skip
     cfg = _cfg([{"report": m1, "opponent": {"1st": "A"}, "label": "one"},

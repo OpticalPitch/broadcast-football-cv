@@ -251,12 +251,12 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
     xy[0] = np.nan
     np.savez(match / "ball.npz", frame=np.arange(1, 81), x=xy[:, 0] - 52.5, y=xy[:, 1] - 34.0,
              status=np.ones(80, dtype=np.int64), y_flipped=np.bool_(False))  # fmt: skip
-    raw = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
+    raw = yaml.safe_load((cli.WORKSPACE / "configs" / "soccertrack_demo.yaml").read_text())
     s = raw["panorama_demo"]
     s |= {"match": "900001", "match_dir": "soccertrack_v2/900001", "video": "half.avi",
           "gsr": "gsr.json", "ball": "ball.npz", "intrinsics": "raw/intrinsics.npz",
           "homography": "raw/h.npy", "events": "bas.json", "window_s": 1.0, "velocity_span": 3,
-          "width_px": 640, "out_dir": "out/st2_demo"}  # fmt: skip
+          "width_px": 640, "out_dir": "out/soccertrack_demo"}  # fmt: skip
     s["still"]["set_piece"] = "02_corner"
     s["corners"]["file"] = "eight.json"
     monkeypatch.setattr(cli, "WORKSPACE", tmp_path)
@@ -266,8 +266,8 @@ def _synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any
 
 
 def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
-    raw = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
-    cfg = PanoramaDemoConfig.from_dict("st2_demo", raw)
+    raw = yaml.safe_load((cli.WORKSPACE / "configs" / "soccertrack_demo.yaml").read_text())
+    cfg = PanoramaDemoConfig.from_dict("soccertrack_demo", raw)
     assert (cfg.match, cfg.half, cfg.kinds) == ("132877", "1st", ("free_kick", "corner"))
     for key, value, message in (
         ("half", "3rd", "half"),
@@ -276,11 +276,11 @@ def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
         ("attribution", " ", "attribution"),
         ("marked_within_m", 0, "marked_within_m"),
     ):
-        bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
+        bad = yaml.safe_load((cli.WORKSPACE / "configs" / "soccertrack_demo.yaml").read_text())
         bad["panorama_demo"][key] = value
         with pytest.raises(ValueError, match=message):
             PanoramaDemoConfig.from_dict("x", bad)
-    bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
+    bad = yaml.safe_load((cli.WORKSPACE / "configs" / "soccertrack_demo.yaml").read_text())
     bad["panorama_demo"].pop("corners")
     with pytest.raises(ValueError, match="corners"):
         PanoramaDemoConfig.from_dict("x", bad)
@@ -292,11 +292,11 @@ def test_the_config_reads_and_refuses_what_it_cannot_show() -> None:
         ("levels", [0.8, 0.5]),
         ("levels", [0.5, 1.0]),
     ):
-        bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
+        bad = yaml.safe_load((cli.WORKSPACE / "configs" / "soccertrack_demo.yaml").read_text())
         bad["panorama_demo"]["still"][key] = value
         with pytest.raises(ValueError, match=key):
             PanoramaDemoConfig.from_dict("x", bad)
-    bad = yaml.safe_load((cli.WORKSPACE / "configs" / "st2_demo.yaml").read_text())
+    bad = yaml.safe_load((cli.WORKSPACE / "configs" / "soccertrack_demo.yaml").read_text())
     bad["panorama_demo"].pop("still")
     assert PanoramaDemoConfig.from_dict("x", bad).still is None
 
@@ -358,9 +358,9 @@ def test_run_writes_one_page_with_the_clip_and_the_animated_top_view(
     from bfcv.render.demo import doc_from_json
 
     raw = _synthetic(tmp_path, monkeypatch)
-    cfg = PanoramaDemoConfig.from_dict("st2_demo", raw)
+    cfg = PanoramaDemoConfig.from_dict("soccertrack_demo", raw)
     assert cli._run_panorama_demo(cfg) == 0
-    out = tmp_path / "out" / "st2_demo"
+    out = tmp_path / "out" / "soccertrack_demo"
     table = pd.read_csv(out / "set_pieces.csv")
     assert table["set_piece"].tolist() == ["01_free_kick", "02_corner"]
     assert table["end_frame"].tolist() == [36, 66]  # 1 s at 25 fps after the kick
@@ -400,7 +400,7 @@ def test_run_writes_one_page_with_the_clip_and_the_animated_top_view(
     }
     still = json.loads((out / "still" / "02_corner.json").read_text())
     assert (still["set_piece"], still["match"], still["half"]) == ("02_corner", "900001", "1st")
-    assert still["source"] == {"config": "st2_demo", "commit": "c" * 40, "dirty": False}
+    assert still["source"] == {"config": "soccertrack_demo", "commit": "c" * 40, "dirty": False}
     assert "CC BY 4.0" in still["attribution"] and still["shape"]["attackers_box"] == 0
     assert not (out / "still" / "01_free_kick.json").exists()
     # bfcv render redraws the page from demo_doc.json, without the video
@@ -410,7 +410,7 @@ def test_run_writes_one_page_with_the_clip_and_the_animated_top_view(
 
 
 def test_eval_refuses_a_demo(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli._eval("st2_demo") == 1
+    assert cli._eval("soccertrack_demo") == 1
     assert "nothing to score" in capsys.readouterr().err
 
 
@@ -419,7 +419,7 @@ def test_a_still_of_a_set_piece_the_run_does_not_have_stops_it_first(
 ) -> None:
     raw = _synthetic(tmp_path, monkeypatch)
     raw["panorama_demo"]["still"]["set_piece"] = "09_corner"
-    assert cli._run_panorama_demo(PanoramaDemoConfig.from_dict("st2_demo", raw)) == 1
+    assert cli._run_panorama_demo(PanoramaDemoConfig.from_dict("soccertrack_demo", raw)) == 1
     assert "no set piece '09_corner'" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
 
@@ -429,7 +429,7 @@ def test_a_wrong_corner_clock_stops_the_run_before_anything_is_written(
 ) -> None:
     raw = _synthetic(tmp_path, monkeypatch)
     raw["panorama_demo"]["corners"]["offset_ms"] = 3000
-    assert cli._run_panorama_demo(PanoramaDemoConfig.from_dict("st2_demo", raw)) == 1
+    assert cli._run_panorama_demo(PanoramaDemoConfig.from_dict("soccertrack_demo", raw)) == 1
     assert "no 12-class partner" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
 

@@ -12,8 +12,8 @@ code). Local only: it needs the RF-DETR weights and the videos named in `.env`.
    importable; `uv pip check` passes.
 4. In an empty workspace (copies of `configs/`, `.env`, `weights/teams/` and the owner's
    check of the review),
-   runs `bfcv run st2_review_118578_corners` (RF-DETR on real footage), `bfcv lines` and
-   `bfcv run pilot_118578_corners`.
+   runs `bfcv run setpiece_team_check_118578_corners` (RF-DETR on real footage), `bfcv lines` and
+   `bfcv run setpiece_report_118578_corners`.
 5. Compares the pre-labels and the report's `set_pieces.csv` with the checkout's outputs,
    and checks that the report's `run.json` records the checkout's commit.
 
@@ -35,8 +35,8 @@ from pathlib import Path
 import pandas as pd
 
 REPO = Path(__file__).resolve().parents[1]
-REVIEW = "st2_review_118578_corners"
-PILOT = "pilot_118578_corners"
+REVIEW = "setpiece_team_check_118578_corners"
+PILOT = "setpiece_report_118578_corners"
 CLICKS = Path("data/clicks") / f"{REVIEW}.json"
 # The review's goalkeeper feature model: a workspace path from its config, sha256-pinned
 # (RF-DETR comes from RFDETR_WEIGHTS_DIR in .env instead).

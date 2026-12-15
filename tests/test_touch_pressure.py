@@ -153,14 +153,14 @@ def test_the_configs_load() -> None:
         with open(REPO_ROOT / "configs" / f"{name}.yaml") as f:
             return yaml.safe_load(f)
 
-    gt = PressureRunConfig.from_dict("gt", raw("app_pressure_gt"))
-    track = PressureRunConfig.from_dict("track", raw("app_pressure_track"))
-    assert gt.passes == Path("outputs/app_pass_reception_gt/passes.parquet")
-    assert track.passes == Path("outputs/app_pass_reception_track/passes.parquet")
+    gt = PressureRunConfig.from_dict("gt", raw("touch_app_pressure_gtball"))
+    track = PressureRunConfig.from_dict("track", raw("touch_app_pressure_trackball"))
+    assert gt.passes == Path("outputs/touch_app_pass_reception_gtball/passes.parquet")
+    assert track.passes == Path("outputs/touch_app_pass_reception_trackball/passes.parquet")
     assert gt.pressure == PressureConfig(10, 25.0)
     assert (gt.radius, gt.near_m, gt.far_m) == (5, 2.0, 1.0)
-    assert track.output == Path("outputs/app_pressure_track/pressure.parquet")
-    bad = raw("app_pressure_gt")
+    assert track.output == Path("outputs/touch_app_pressure_trackball/pressure.parquet")
+    bad = raw("touch_app_pressure_gtball")
     bad["pressure"]["lookback_frames"] = 0
     with pytest.raises(ValueError, match="lookback_frames"):
         PressureRunConfig.from_dict("x", bad)
@@ -169,7 +169,7 @@ def test_the_configs_load() -> None:
 @pytest.fixture
 def pressure_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A repo root with one clip: an opponent walks towards the receiver of a labelled pass."""
-    with open(REPO_ROOT / "configs" / "app_pressure_gt.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_app_pressure_gtball.yaml") as f:
         config = yaml.safe_load(f)
     config["touch_labels"] = {"touches": "labels/touches.csv", "windows": "labels/windows.csv"}
     config["paths"]["passes"] = "out/passes.parquet"

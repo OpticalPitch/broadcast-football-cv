@@ -231,9 +231,9 @@ def test_bfcv_run_says_why_training_cannot_start(
 
 
 def test_the_train_config_of_the_repo_loads_and_waits_for_its_dataset() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a6_train_rfdetr_medium.yaml").read_text())
-    cfg = TrainRunConfig.from_dict("a6_train_rfdetr_medium", raw)
-    assert cfg.dataset == Path("outputs/a6_dataset")
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "detector_train_s2_576.yaml").read_text())
+    cfg = TrainRunConfig.from_dict("detector_train_s2_576", raw)
+    assert cfg.dataset == Path("outputs/detector_dataset_s2")
     # Pinned 2026-11-22 after valid and test were corrected (plan, A6, PR 3).
     assert cfg.dataset_sha256 == A6_DATASET_SHA256
     assert cfg.base_weights.file == "rf-detr-medium.pth"
@@ -246,7 +246,7 @@ def test_the_train_config_of_the_repo_loads_and_waits_for_its_dataset() -> None:
 
 @pytest.mark.parametrize(
     ("name", "resolution", "batch_size", "grad_accum_steps"),
-    [("a6_train_rfdetr_medium", 576, 4, 1), ("a6_train_rfdetr_medium_1120", 1120, 1, 4)],
+    [("detector_train_s2_576", 576, 4, 1), ("detector_train_s2", 1120, 1, 4)],
 )
 def test_the_train_configs_of_the_repo_hold_the_owner_decision_of_pr5(
     name: str, resolution: int, batch_size: int, grad_accum_steps: int
@@ -262,8 +262,13 @@ def test_the_train_configs_of_the_repo_hold_the_owner_decision_of_pr5(
         grad_accum_steps,
     )
     assert (cfg.epochs, cfg.early_stopping, cfg.early_stopping_patience) == (50, True, 10)
-    assert cfg.out_dir == Path("weights/a6") / name
-    twin = yaml.safe_load((REPO_ROOT / "configs" / "a6_train_rfdetr_medium.yaml").read_text())
+    # The weights folders keep their names from before the config rename.
+    old = {
+        "detector_train_s2_576": "a6_train_rfdetr_medium",
+        "detector_train_s2": "a6_train_rfdetr_medium_1120",
+    }
+    assert cfg.out_dir == Path("weights/a6") / old[name]
+    twin = yaml.safe_load((REPO_ROOT / "configs" / "detector_train_s2_576.yaml").read_text())
     differ = {"resolution", "batch_size", "grad_accum_steps", "out_dir"}
     assert {k: v for k, v in raw["train"].items() if k not in differ} == {
         k: v for k, v in twin["train"].items() if k not in differ

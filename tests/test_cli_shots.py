@@ -151,7 +151,7 @@ def test_run_shots_reports_a_broken_file_and_keeps_the_rest(
 
 
 @pytest.mark.parametrize(
-    ("name", "root"), [("a6_shots", "wyscout"), ("a6_shots_streams", "streams")]
+    ("name", "root"), [("detector_shots_wyscout", "wyscout"), ("detector_shots_streams", "streams")]
 )
 def test_the_shots_configs_of_the_repo_load(name: str, root: str) -> None:
     raw = yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
@@ -168,21 +168,23 @@ def test_the_shots_configs_of_the_repo_load(name: str, root: str) -> None:
 def test_both_sources_are_cut_into_shots_the_same_way() -> None:
     wyscout, streams = (
         yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())["shots"]
-        for name in ("a6_shots", "a6_shots_streams")
+        for name in ("detector_shots_wyscout", "detector_shots_streams")
     )
     for key in ("cut", "main_camera", "detector"):
         assert wyscout[key] == streams[key]
 
 
 def test_the_dataset_samples_with_the_rule_of_the_shot_tables() -> None:
-    shots = yaml.safe_load((REPO_ROOT / "configs" / "a6_shots.yaml").read_text())["shots"]
-    dataset = yaml.safe_load((REPO_ROOT / "configs" / "a6_dataset.yaml").read_text())
+    shots = yaml.safe_load((REPO_ROOT / "configs" / "detector_shots_wyscout.yaml").read_text())[
+        "shots"
+    ]
+    dataset = yaml.safe_load((REPO_ROOT / "configs" / "detector_dataset_s2.yaml").read_text())
     for key in ("cut", "main_camera", "detector"):
         assert dataset["dataset"]["shots"][key] == shots[key]
 
 
 def _video_raw(clips: list[dict[str, Any]]) -> dict[str, Any]:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "a5_roundtrip.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "pipeline_video_roundtrip.yaml").read_text())
     raw["paths"]["homographies"] = "out/homographies.parquet"
     raw["outputs"] = {k: f"out/{k}.parquet" for k in raw["outputs"]}
     raw.pop("eval")

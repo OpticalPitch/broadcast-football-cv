@@ -5069,7 +5069,7 @@ def _run_panorama_positions(cfg: PanoramaPositionsConfig) -> int:
     both halves, its feet taken to the pitch by both calibration arms, and the GSR timing
     checked on the matched pairs. With ``teams.stage: gsr`` the run writes the positions
     without a team stage (the eval takes GSR's sides), and only into an empty out_dir: a
-    gsr config may score another run's tables (``st2_teams_gsr`` on step 3d's)."""
+    gsr config may score another run's tables (``soccertrack_teams_gsr`` on step 3d's)."""
     by_gsr = cfg.teams is not None and cfg.teams.stage == "gsr"
     if by_gsr and (WORKSPACE / cfg.feet).is_file():
         print(

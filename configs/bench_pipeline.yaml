@@ -1,0 +1,81 @@
+# Step 1.8, Part A (docs/plans/ACTIVE.md, section 5.8): the pipeline end to end on
+# SoccerNet GSR valid, one pseudo-run per game (its clips as shots, in match time order),
+# by the stages' own code from cached detections to the assembled tracks and ball. Arms,
+# grids and the selection rule were fixed in section 5.8 before any result (proposal
+# b9be496, approved by the owner 2026-12-13).
+#
+#   uv run python -m bfcv.engine bench bench_pipeline
+#
+# No detector or TVCalib call: both detectors' boxes (bench_tracking) and the TVCalib fits
+# (bench_calibration) are cached. Computed once on CPU and cached: C1 motion with S0's
+# boxes as the mask, and teams crop features of tracklets not seen at step 1.6. GSR is
+# research-only under the NDA (registry row soccernet_gsr_valid). Leakage: every upstream
+# choice was made on GSR valid; GSR's positions come from GSR's own calibration. The test
+# split is not read.
+engine_bench_pipeline:
+  dataset: gamestate-2024/valid  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  out_dir: outputs/bench_pipeline
+  results_dir: outputs/eval
+  fps: 25.0  # GSR's frame rate
+  workers: 12
+  upstream:
+    teams: bench_teams  # detectors, tracklet and feature caches, GSR team identity
+    calibration: bench_calibration  # TVCalib fits, the C1 motion arm
+    ball: bench_ball  # its motion cache (read through bench_calibration's motion arm)
+    assembly: bench_assembly  # position and identity scoring settings
+  # The track, teams, calibrate, ball and assemble blocks of this engine config are the
+  # stages' settings (the incumbent configuration after PR 226).
+  engine_config: engine_venezuela_01542
+  detectors: [S2, S0]  # the incumbent first
+  detector_s_per_frame: {S2: 0.277, S0: 0.058}  # section 5.1, MPS (4.8 times)
+  trackers:  # the incumbent first, one point
+    K0:  # the engine configs' track block before step 1.8 (they now carry K0b's point)
+      base:
+        tracker: bytetrack
+        score_floor: 0.1
+        buffer_s: 1.0
+        minimum_consecutive_frames: 1
+        minimum_iou_threshold: 0.1
+        high_conf_det_threshold: 0.6
+        track_activation_threshold: 0.25
+        backfill: true
+      grid: {}
+    K0b:  # OC-SORT, section 5.2's base and grid (configs/bench_tracking.yaml)
+      base:
+        tracker: ocsort
+        score_floor: 0.1
+        minimum_consecutive_frames: 3
+        minimum_iou_threshold: 0.3
+        direction_consistency_weight: 0.2
+        delta_t: 3
+        backfill: true
+      grid:
+        buffer_s: [1.0, 2.0, 4.0]
+        high_conf_det_threshold: [0.6, 0.4]
+    K0d:  # K0 with more frames to confirm (backfill keeps a confirmed track's first rows)
+      base:
+        tracker: bytetrack
+        score_floor: 0.1
+        buffer_s: 1.0
+        minimum_iou_threshold: 0.1
+        high_conf_det_threshold: 0.6
+        track_activation_threshold: 0.25
+        backfill: true
+      grid:
+        minimum_consecutive_frames: [2, 3]
+  motion_check: [false, true]  # M0 (section 5.6's guard), M1
+  # Rule 4's real-footage part, judged by eye before the arms ran (section 5.8): on NPL
+  # Victoria 03469, M1 accepts 13 key frames that M0's guard rejected, among them
+  # collapsed fits (1001, 1026 and 1076 draw the whole pitch inside the frame). Rule 4
+  # therefore keeps M0, whatever GSR's bar says; the arms run with M0.
+  arms_motion_check: false
+  match_iou: 0.5
+  good_m: 2.0  # sections 5.6 and 5.7
+  wrong_weight: 2.0  # U_pt = good - 2 wrong; ball U = hit - 2 off (section 5.4)
+  selection:
+    tracker_u_gain: 0.01  # 1 point of U_pt, pooled and in every game
+    transfer_factor: 1.05  # cross-team transfers at most 5% above K0's
+    detector_gain: 0.02  # section 5's rule: 2 points for more than twice the runtime
+    cal_u_cost: 0.005  # M1: U_cal at most 0.5 points lower, pooled
+    cal_coverage_cost: 0.01  # and coverage at most 1 point lower

@@ -107,9 +107,9 @@ def test_the_clip_table_comes_with_its_frames_or_not_at_all() -> None:
     with pytest.raises(ValueError, match="go together"):
         ClipTable.from_cohort({"clips": "c.csv"})
     for name, kind in (
-        ("nd_detections", DetectionCacheRunConfig),
-        ("nd_player_boxes", PlayerBoxesRunConfig),
-        ("b3_ball_box_cache", BallBoxCacheRunConfig),
+        ("touch_rfdetr_detections", DetectionCacheRunConfig),
+        ("touch_rfdetr_player_boxes", PlayerBoxesRunConfig),
+        ("touch_ball_box_cache", BallBoxCacheRunConfig),
     ):
         assert kind.from_dict("x", _yaml(name)).clip_table is None, name
 
@@ -128,10 +128,10 @@ def test_the_detection_pass_and_the_player_boxes_run_on_a_match(
     monkeypatch.setattr(cli, "set_num_threads", lambda n: None)
     monkeypatch.setattr(cli, "git_revision", lambda repo: Revision("c" * 40, False))
     (tmp_path / "configs").mkdir()
-    (tmp_path / "configs" / "l1_rfdetr_medium_a6.yaml").write_text(
-        (REPO_ROOT / "configs" / "l1_rfdetr_medium_a6.yaml").read_text()
+    (tmp_path / "configs" / "pipeline_rfdetr_s2.yaml").write_text(
+        (REPO_ROOT / "configs" / "pipeline_rfdetr_s2.yaml").read_text()
     )
-    raw = _yaml("nd_detections")
+    raw = _yaml("touch_rfdetr_detections")
     raw["touch_labels"] = {"windows": "out/e1/windows.csv"}
     raw["cohort"] = cohort
     raw["detection_cache"] |= {"out_dir": "out/e1/detections", "pad_frames": 2}
@@ -150,7 +150,7 @@ def test_the_detection_pass_and_the_player_boxes_run_on_a_match(
         return ByteTrackTracker(detector, BYTETRACK, new_tracker=_InnerStub, new_detections=_Boxes)
 
     monkeypatch.setattr(cli, "ByteTrackTracker", stubbed)
-    raw = _yaml("nd_player_boxes")
+    raw = _yaml("touch_rfdetr_player_boxes")
     raw["touch_labels"] = {"touches": "out/e1/none.csv", "windows": "out/e1/windows.csv"}
     raw["cohort"] = cohort
     raw["player_boxes"] |= {"detections": "out/e1/detections/parts", "pad_frames": 2}
@@ -179,7 +179,7 @@ def test_the_ball_box_pass_runs_on_the_frames_on_disk(
     fakes = {"tiles2x": _Fake("tiles2x")}
     monkeypatch.setattr(cli, "load_config", lambda path: SimpleNamespace(seed=0))
     monkeypatch.setattr(cli, "_ball_cache_detectors", lambda cfg, pipeline: fakes)
-    raw = _yaml("b3_ball_box_cache")
+    raw = _yaml("touch_ball_box_cache")
     raw["touch_labels"]["windows"] = "out/e1/windows.csv"
     raw["cohort"] = cohort | {"actions": ["Corner"]}  # the free kick is left out
     raw["ball_box_cache"] |= {"out_dir": "out/e1/ball", "pad_frames": 2}

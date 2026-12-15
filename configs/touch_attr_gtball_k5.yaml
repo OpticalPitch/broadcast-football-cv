@@ -1,0 +1,76 @@
+# B5 (Project 2), learned attribution step 2 on the ground-truth ball: `touch_attr_gtball` with a
+# pose for all 5 candidates instead of the nearest 2. Differs from `touch_attr_gtball` only in the
+# pose table and the outputs; the input touches, the features, the model and the pass rule
+# are the same, so the two runs compare on the same touches. `bfcv run touch_attr_gtball_k5`
+# trains and attributes out of fold, `bfcv eval touch_attr_gtball_k5` scores the touches beside
+# the input touches (nearest box). Not a pipeline config; no detector runs.
+#
+# Nothing was tuned after the step 1 run of 2026-10-06; every value below is the one fixed
+# before it.
+
+paths:
+  # Written by `bfcv run touch_camera_motion`: frame-to-frame homographies from the images.
+  camera_motion: outputs/touch_camera_motion/camera_motion.parquet
+  # Written by `bfcv run touch_pose_gtball_k5`: the 5 players nearest the ground-truth ball.
+  pose: outputs/touch_pose_gtball_k5/pose.parquet
+  # Written by `bfcv run touch_classifier_gtball`: the touches to attribute; their frames are kept.
+  input_touches: outputs/touch_classifier_gtball/touches.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball:  # as touch_classifier_gtball
+  source: gt  # ball boxes of the GSR labels
+  pad_frames: 5
+  half_window: 5  # the ball's velocity after the frame, fitted over 5 frames
+  min_samples: 3
+  max_bridge: 10
+
+proximity:  # as touch_classifier_gtball
+  min_keypoint_score: 0.3
+  height_ratio: [0.6, 1.6]
+
+attribution:  # all radii and offsets in frames
+  # Diagnosis: the labelled player is among the nearest 3 boxes in 98% of the matched
+  # touches, at first contact in 83%; 5 leaves room for the crowd at first contact.
+  n_candidates: 5
+  # A label trains on its own frame and 1 and 2 frames around it: a detection is rarely
+  # exactly on the label (the tighter eval radius).
+  train_offsets: [-2, -1, 0, 1, 2]
+  window_radius: 2  # box distance summarised over +-2 frames
+  trend_offset: 3  # box distance 3 frames before and after, as the touch features
+  pose_radius: 2  # smallest foot and head distance over +-2 frames
+  near_height: 0.5  # a candidate within half a box height counts as near the ball
+  ball_diameter_m: 0.22
+  player_height_m: 1.80
+  # All clips of a match are held out together (9 matches), as touch_classifier_gtball.
+  fold_by: match
+  # The model and settings of touch_classifier_gtball. No search over these values.
+  model:
+    max_iter: 200
+    learning_rate: 0.05
+    max_leaf_nodes: 8
+    min_samples_leaf: 20
+    l2_regularization: 1.0
+    class_weight: balanced
+    random_state: 0
+
+score:
+  touch_radii: [2, 5]
+  results_dir: outputs/eval
+  # Fixed by the user on 2026-10-06 before the first run, at +-5, both against the input
+  # touches scored in the same eval (nearest box, 86.7%): attribution at least 3 points
+  # higher, first contacts with the right player not fewer (16 of 24).
+  pass_rule: {radius: 5, min_gain: 0.03}
+
+outputs:
+  # The input touches with the learned track_id; every other column as it was.
+  touches: outputs/touch_attr_gtball_k5/touches.parquet
+  # One row per candidate of a touch: split, clip_id, action_class, frame_idx, track_id,
+  # box_rank, score, picked.
+  candidates: outputs/touch_attr_gtball_k5/candidates.parquet

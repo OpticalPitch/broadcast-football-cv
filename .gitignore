@@ -191,3 +191,6 @@ outputs/
 *.pt
 *.onnx
 .DS_Store
+
+# Drafts written by planning skills; step plans live in docs/plans/ACTIVE.md (CLAUDE.md)
+docs/superpowers/

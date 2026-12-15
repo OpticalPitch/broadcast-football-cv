@@ -28,8 +28,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _config() -> CameraMotionRunConfig:
-    with open(REPO_ROOT / "configs" / "b3_camera_motion.yaml") as f:
-        return CameraMotionRunConfig.from_dict("b3_camera_motion", yaml.safe_load(f))
+    with open(REPO_ROOT / "configs" / "touch_camera_motion.yaml") as f:
+        return CameraMotionRunConfig.from_dict("touch_camera_motion", yaml.safe_load(f))
 
 
 def _texture(seed: int = 0) -> np.ndarray:
@@ -150,7 +150,7 @@ def test_motion_table_round_trips(tmp_path: Path) -> None:
 
 
 def _repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str) -> None:
-    with open(REPO_ROOT / "configs" / "b3_camera_motion.yaml") as f:
+    with open(REPO_ROOT / "configs" / "touch_camera_motion.yaml") as f:
         config = yaml.safe_load(f)
     config["touch_labels"]["windows"] = "labels/touch_windows.csv"
     config["ball_boxes"]["dir"] = str(tmp_path / "boxes")

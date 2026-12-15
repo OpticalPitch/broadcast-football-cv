@@ -131,24 +131,30 @@ def test_the_added_ids_must_lie_above_the_trackers() -> None:
 
 
 @pytest.mark.parametrize("ball", ["gt", "track"])
-def test_the_config_takes_the_detector_and_the_boxes_of_nb_player_boxes(ball: str) -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / f"nb_tile_boxes_{ball}.yaml").read_text())
-    base = yaml.safe_load((REPO_ROOT / "configs" / "nb_player_boxes.yaml").read_text())
+def test_the_config_takes_the_detector_and_the_boxes_of_touch_soccana_player_boxes(
+    ball: str,
+) -> None:
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / f"touch_soccana_tile_boxes_{ball}ball.yaml").read_text()
+    )
+    base = yaml.safe_load((REPO_ROOT / "configs" / "touch_soccana_player_boxes.yaml").read_text())
     for key in ("seed", "device", "weights", "cohort", "touch_labels", "score"):
         assert raw[key] == base[key], key
     tracker = dict(base["player_tracker"])
     del tracker["tracker"]
     assert raw["detector"] == tracker  # conf 0.25, both classes, image size 1280
-    cfg = TileBoxesRunConfig.from_dict(f"nb_tile_boxes_{ball}", raw)
+    cfg = TileBoxesRunConfig.from_dict(f"touch_soccana_tile_boxes_{ball}ball", raw)
     assert cfg.pad_frames == base["player_boxes"]["pad_frames"]
     assert cfg.tracked == Path(base["outputs"]["player_boxes"])
     assert cfg.tile == CFG
     for path in (cfg.parts_dir, cfg.output, cfg.pairs):
-        assert path.parts[:2] == ("outputs", f"nb_tile_boxes_{ball}")
+        assert path.parts[:2] == ("outputs", f"touch_soccana_tile_boxes_{ball}ball")
     if ball == "gt":
         assert cfg.ball_track is None and cfg.ball_max_bridge is None
     else:
-        pose = yaml.safe_load((REPO_ROOT / "configs" / "nb_pose_track.yaml").read_text())
+        pose = yaml.safe_load(
+            (REPO_ROOT / "configs" / "touch_soccana_pose_trackball.yaml").read_text()
+        )
         assert cfg.ball_track == Path(pose["paths"]["ball_track"])
         assert cfg.ball_max_bridge == pose["pose"]["ball_max_bridge"]
 
@@ -186,7 +192,9 @@ def _labelled_clip(tmp_path: Path) -> ClipInfo:
 
 
 def _run_config(ball: str) -> dict:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / f"nb_tile_boxes_{ball}.yaml").read_text())
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / f"touch_soccana_tile_boxes_{ball}ball.yaml").read_text()
+    )
     raw["touch_labels"] = {"touches": "labels/touches.csv", "windows": "labels/windows.csv"}
     raw["cohort"] = {"splits": ["valid"], "actions": ["Corner"]}
     raw["paths"]["player_boxes"] = "outputs/tracked.parquet"

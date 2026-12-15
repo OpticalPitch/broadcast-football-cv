@@ -11,7 +11,7 @@ from bfcv.tracking import UntrackedDetector
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PLAYER = load_config(REPO_ROOT / "configs" / "thesis_baseline.yaml").player_tracker
-A2_BALL = load_config(REPO_ROOT / "configs" / "a2_corner_tiles.yaml").ball_detector
+A2_BALL = load_config(REPO_ROOT / "configs" / "pipeline_corner_ball_tiles.yaml").ball_detector
 IMAGE = np.zeros((240, 320, 3), dtype=np.uint8)
 
 

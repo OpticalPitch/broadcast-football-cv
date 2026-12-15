@@ -1,0 +1,29 @@
+# B3 pre-work (Project 2): the ball detector over every touch label window, raw boxes from
+# score 0.05, one <clip_id>__<variant>.npz per clip and variant (bfcv.touch.ball_boxes).
+# Used by `bfcv run touch_ball_box_cache`; nothing to evaluate.
+#
+# The frozen cache the ball track reads is data/cache/b3_ball_boxes/, written on
+# 2026-10-04 by the pre-work script this config ports. This config writes to outputs/,
+# never to data/; replacing the frozen cache is a decision, then a copy by hand. Do not run
+# it on the cohort without one: about 7.1 h on CPU, nearly all of it the tiles.
+
+paths:
+  # Weights, predict settings (classes, imgsz, NMS), tiles and seed of the ball stage.
+  pipeline_config: configs/pipeline_ball_click_fallback.yaml
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  windows: data/labels/touch_windows.csv
+
+ball_box_cache:
+  # full1280: the full frame at imgsz 1280. tiles2x: the 640 px tiles of the corner stage,
+  # upscaled 2x, on every clip, free kicks too.
+  variants:
+    full1280: null
+    tiles2x: Corner
+  conf_floor: 0.05  # boxes are stored from this score; thresholds are applied afterwards
+  pad_frames: 5  # frames before and after a window, for touches at its edges
+  out_dir: outputs/touch_ball_box_cache

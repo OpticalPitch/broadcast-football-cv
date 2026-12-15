@@ -17,7 +17,7 @@ FPS = 25.0
 
 def _tracker() -> ChainBallTracker:
     return ChainBallTracker(
-        load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track.yaml").track
+        load_ball_track_run_config(REPO_ROOT / "configs" / "touch_ball_track.yaml").track
     )
 
 
@@ -309,7 +309,7 @@ def test_the_chain_switches_to_a_parallel_tracklet_that_is_clearly_better() -> N
 
 
 def _stab_tracker() -> ChainBallTracker:
-    cfg = load_ball_track_run_config(REPO_ROOT / "configs" / "b3_ball_track_stab.yaml")
+    cfg = load_ball_track_run_config(REPO_ROOT / "configs" / "touch_ball_track_stab.yaml")
     return ChainBallTracker(cfg.track)
 
 

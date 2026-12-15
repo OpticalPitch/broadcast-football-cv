@@ -1,0 +1,194 @@
+# Steps 1.2 to 1.5 (docs/plans/ACTIVE.md): ingest, shots, detection, tracking, camera motion
+# and ball on one NPL Victoria stream window, a development window under owner decision 4
+# (research-only). The video and its registry row stay local; everything written goes under
+# the workspace's outputs/.
+engine_run:
+  video: streams/npl_vic__HbeU2pQQuas/npl_vic__HbeU2pQQuas__03469.mp4
+  fps: 25
+  device: mps  # the detector behind the shots' box signal
+  stages:
+    ingest: {}
+    shots:
+      # The owner's settings of 2026-11-21 (configs/detector_shots_streams.yaml), unchanged.
+      cut:
+        width_px: 160
+        bins: [16, 4, 4]
+        threshold: 0.3
+        ratio: 3.0
+        window: 12
+        min_shot_frames: 12  # decoded frames: 0.2 s at 60 fps
+      main_camera:
+        sample_frames: 5
+        green_lo: [35, 40, 40]
+        green_hi: [85, 255, 255]
+        green_share_min: null  # does not separate main camera on floodlit pitches
+        box_height_lo: 0.04
+        box_height_hi: 0.20
+        min_boxes: 6
+      detector:  # Soccana (research-only, Ultralytics AGPL); never downloaded by the code
+        weights: ~/.cache/huggingface/hub/models--Adit-jain--soccana/snapshots/305936007fe7d19ea528d73d08ccd7e70d088adf/Model/weights/best.pt
+        sha256: dd5f0bec29931dfe22f6dc691dde75d5cf3d3b48ec4cfe5ac2d115538cfd1123
+        classes: [0]
+        conf: 0.25
+        imgsz: 1280
+        augment: false
+        agnostic_nms: true
+    detect:
+      # Step 1.3: S2, the candidate with the best prior evidence (held-out GSR player
+      # recall 0.962), until step 1.8 picks the arm from bench_detection. Every box from
+      # the floor up; the operating threshold is applied downstream.
+      arm:
+        backend: rfdetr
+        weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+        sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+        class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+        score_floor: 0.01
+        resolution: 1120
+        agnostic_nms_iou: 0.7
+    track:
+      # Step 1.8: K0b (OC-SORT) at the grid point LOGO chose in every fold (buffer 1 s,
+      # high threshold 0.4); U_pt 0.616 against K0's 0.539 on GSR valid, ahead in every
+      # game, cross-team transfers 2.21 against 2.84 per person-minute (ACTIVE.md, 5.8).
+      tracker: ocsort
+      score_floor: 0.1
+      buffer_s: 1.0
+      minimum_consecutive_frames: 3
+      minimum_iou_threshold: 0.3
+      high_conf_det_threshold: 0.4
+      direction_consistency_weight: 0.2
+      delta_t: 3
+      backfill: true
+    motion:
+      # Step 1.5: C1, frame-to-frame motion at Project 2's settings with people and ball
+      # boxes masked (configs/bench_ball.yaml; GSR valid, section 5.3: 0.34 m median after
+      # 1 s against 0.67 m unmasked).
+      scale: 0.5
+      max_corners: 800
+      quality: 0.01
+      min_distance_px: 8
+      window_px: 21
+      levels: 3
+      ransac_px: 2.0
+      min_inliers: 20
+      mask: {score_floor: 0.3, margin: 0.1}
+    ball:
+      # Step 1.5a: B1a, Project 2's chain in image pixels (compensation none) with no
+      # position on a frame without a box (gap_fill_max_s 0), at the grid point chosen on
+      # all of GSR valid by section 5.4's rule (link up to 0.8 s), until step 1.8. Lengths
+      # in ball diameters, times in seconds (owner decision of 2026-12-11).
+      compensation: none
+      min_score: 0.05
+      start_score: 0.25
+      meas_std_diam: 0.25
+      jerk_std_diamps3: 1875.0
+      acc_tau_s: 0.1
+      init_vel_std_diamps: 50.0
+      init_acc_std_diamps2: 312.5
+      gate_chi2: 9.21
+      max_gap_s: 0.2
+      min_tracklet_len: 2
+      max_speed_diamps: 160.0
+      max_bridge_s: 0.8  # the chain's link rule only: no gap is filled
+      switch_penalty: 0.25
+      break_penalty: 2.0
+      static_extent_diam: 3.0
+      static_weight: 0.2
+      gap_fill_max_s: 0.0  # bridged positions are wrong more often than right (5.4)
+      gap_check_diam: null
+    teams:
+      # Step 1.6: T3 (DINOv2-small and grass-masked colour, H1g's recipe), one fit per run
+      # over main-camera shots, at the grid point chosen on all of GSR valid by section
+      # 5.5's rule (S2 tracklets: U 0.783, coverage 0.927, in sample). No referee kit rule
+      # (R1) and no keeper rule (G1, G2): neither cleared its bar. Until step 1.8.
+      feature: dinov2_colour
+      scope: run
+      crop: {x_lo: 0.25, x_hi: 0.75, y_lo: 0.15, y_hi: 0.45}  # torso band
+      candidates: 16
+      crops: 8
+      min_box_h_px: 24
+      occlusion_share: 0.3
+      occlusion_filter: false
+      n_min: 1
+      margin_min: 0.2  # under it the team is unknown
+      fit_min_crops: 3
+      fit_min_s: 1.0
+      fit_shot_types: [main_wide]
+      shot_min_fit: 6
+      referee_kit: false
+      outlier_quantile: null
+      keeper: none
+      side_min_players: 3
+      side_min_share: 0.7
+      colour: {bins: 8, grass_hue_lo: 35, grass_hue_hi: 85, grass_min_sat: 40, grass_min_val: 40}
+      umap: {n_components: 3, n_neighbors: 15, random_state: 42, min_tracks: 6}
+      kmeans:
+        n_clusters: 2
+        n_init: 10
+        random_state: 42
+        init: k-means++
+        max_iter: 300
+        tol: 1.0e-4
+        algorithm: lloyd
+      model:  # facebook/dinov2-small @ ed25f3a3 (Apache 2.0), local cache only, never downloaded
+        dir: ~/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056
+        sha256: ae1e99fcefd534ed978cdeb8326f08030c96e28b7a81ffcbc98a857c84d14be1
+      batch_size: 32
+    calibrate:
+      # Step 1.7: TVCalib key frames every 1 s per main-camera shot, blended between the
+      # two neighbouring accepted key frames through the C1 motion (P2), at the grid point
+      # chosen on all of GSR valid by section 5.6's rule (held-out U_cal 0.873, coverage
+      # 1.0, position error median 0.61 m, p90 1.52 m; jump p99 0.10 m against 0.62 m for
+      # forward carry). Until step 1.8. Owner decisions on the open findings (2026-12-12):
+      # keep the consistency guard; carry up to 2 s, not the grid's 5 s, so frames past
+      # 2 s from an accepted key frame are invalid (carry_limit) rather than drifting.
+      key_every_s: 1.0
+      propagation: blend
+      max_loss: 0.024  # H1b's loss guard
+      max_disagree_m: 2.0
+      max_carry_s: 2.0
+      motion_check: false  # step 1.8 decides (M1, section 5.8)
+      shot_types: [main_wide]
+      tvcalib:  # H1's settings; TVCalib is an external checkout under TVCALIB_DIR
+        optim_steps: 2000
+        batch_size_seg: 8
+        batch_size_calib: 256
+        device: cpu
+      segmenter:  # TVCalib's line segmenter, SoccerNet-trained (research-only)
+        path: $TVCALIB_DIR/data/segment_localization/train_59.pt
+        sha256: ec551dc181692e1758c953e9bffde718664cebd19f39b674918f7a4588ca9066
+      jpeg_quality: 95
+    assemble:
+      # Step 1.7a: people and ball in pitch metres, at the selection of section 5.7's rule
+      # on all of GSR valid (bench_assembly). Until step 1.8. No linking (L1 and L2 raised
+      # IDF1 but not field-row team U, and raised cross-team transfers; inheriting a team
+      # through a link lowered U). No keeper rule (G3 team accuracy 0.856, under 0.9);
+      # a keeper rule is deferred to step 2.x (owner, 2026-12-13).
+      linking:
+        mode: none
+        max_gap_s: 2.0
+        radius_m: 1.5
+        max_speed_mps: 7.0
+        min_frames: 3
+        inherit: false
+        nominal_height_m: 1.8
+      # No fill (owner, 2026-12-13): the rule's 1 s gained U_pos 0.0006 and added rows on
+      # people already tracked under another id.
+      gap_fill_max_s: 0.0
+      # 1.0 s kept until step 2.3 judges it on possession labels (owner, 2026-12-13); the
+      # rule's pick is circular (GSR's reference is itself a 1.0 s fit).
+      velocity: {window_s: 1.0, min_samples: 3, max_speed_mps: 12.0}
+      # 0.12 s and 0.2 s both round to two frames each side at 25 fps (a tie; the shorter).
+      ball_velocity: {window_s: 0.12, min_samples: 3, max_speed_mps: 40.0}
+      keeper:
+        rule: none
+        keeper_share: 0.6
+        min_calib_share: 0.5
+        side_min_players: 3
+        side_min_share: 0.7
+      ball:  # height signals; step 2.3 sets them (owner decision 4)
+        diameter_m: 0.22
+        # Interim 2.0 (owner, 2026-12-13): at 1.5 the flag fell on 41 of 62 ground balls
+        # (S2's boxes are 1.34 times GSR's); at 2.0, 2 of 62, catching 8 of 22 air balls.
+        air_ratio: 2.0
+        v_flight_mps: 25.0
+      shot_types: [main_wide]

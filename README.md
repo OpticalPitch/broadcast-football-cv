@@ -1,26 +1,123 @@
-# bfcv
+# OpticalPitch (`bfcv`)
 
-Set-piece analysis from football match video. For every corner and free kick, `bfcv`
-finds the players, places them on the pitch, and writes a report: a top view at the kick,
-the box numbers (attackers against defenders, marking, the defensive line), the space each
-side reaches first after the kick, and the video clip. A briefing then sums up one
-opponent's corners over up to three matches.
+Football computer vision and match intelligence, research first: one video in, football
+data out. The goal is to turn match video (broadcast, tactical camera or a fixed camera)
+into tracking data, match state, events and statistics that analysts can check, without
+external tracking or event data. Set-piece analysis, the project's first application, now
+sits on top of that engine.
 
-OpticalPitch runs `bfcv` itself. Clubs receive the outputs (HTML pages, PDFs, CSV files,
-clips), not the software (`docs/licensing.md`). The previous README is archived at
-`docs/archive/README.md`.
+The active roadmap is `docs/plans/ACTIVE.md`. The evidence behind it is
+`audits/opticalpitch-research-first-audit-2026-12-11.md`. Decisions are in
+`docs/decisions.md`. The set-piece product as it stood before the scope change is tagged
+`v0.1.0-setpiece-baseline`.
 
-## Status at a glance
+## Status
+
+| | What |
+|---|---|
+| **Implemented and measured (Phase 1, closed 2026-12-15)** | Broadcast engine (`python -m bfcv.engine`): ingest, shots, detection, player tracking, camera motion, ball, teams, calibration and assembly into versioned tables, with pitch metres where the calibration is valid. Configuration frozen at `f6a8455`; measured on SoccerNet GSR test (49 clips, three games, read once) and for runtime on ten 60 s stream windows (below) |
+| **Implemented and measured (v0.1, frozen)** | Set-piece application on SoccerTrack v2 with the analyst's check (below) |
+| **Experimental** | Ball height (an interim box-size flag); ball speed; goalkeeper teams (no rule; about half right on GSR test); tracking identity beyond one tracklet; the research line's touch detection, first contact, passes and pressure |
+| **In progress (v0.2, Phase 2)** | Possession definitions (`docs/possession.md`, step 2.1, awaiting owner review), then a possession state engine with explicit unknown time, an annotated video, a synchronised top view, structured exports and a quality report |
+| **Planned** | Full matches (v0.3), football events (v0.4), tactical analytics (v0.5), model optimisation on authorised footage (v0.6) |
+
+Phase 1 is accepted at the level of its pooled component and runtime targets. That is not
+a claim that the engine works on any football footage, and no possession number exists
+yet. None of the research results is a claim of commercial clearance.
+
+## Data, licences and validation (research)
+
+- **Data sources.** SoccerNet Game State Reconstruction clips (under the SoccerNet NDA,
+  non-commercial research) for broadcast component benchmarks. SoccerTrack v2 (Scott et
+  al., CC BY 4.0) for fixed-camera work and as a possession reference from its
+  human-annotated events. Footage samples from public streams and event clips are used for
+  research only, with their permissions recorded as unverified. No footage is downloaded
+  by the code.
+- **Models.** RF-DETR (Apache 2.0) checkpoints, Soccana YOLO (Ultralytics, AGPL-3.0, an
+  optional research group), TVCalib (MIT optimiser; its SoccerNet-trained segmenter has no
+  licence). Weights are local and pinned by SHA-256; nothing is downloaded at run time.
+  Every run records which footage and weights it used and their permissions.
+- **Validation.** Components are scored against independent annotations: SoccerNet GSR for
+  detection, tracking, teams, ball and calibration; SoccerTrack v2 events and owner
+  annotations for possession. Thresholds are set on development data; held-out matches are
+  used once per decision.
+- **Leakage risks.** Soccana was trained on SoccerNet, so GSR is its home ground. The
+  RF-DETR A6 checkpoint learnt from Soccana's labels and saw frames of every stream match
+  held locally. SoccerTrack v2 match 118578 set the set-piece thresholds. These are
+  reported with every affected number.
+
+## Broadcast engine (Phase 1, research)
+
+One broadcast video (or a window of one) goes in; contract tables come out: `frames`,
+`shots`, `detections`, `tracklets`, `camera_motion`, `ball_image`, `tracklet_teams`,
+`calibration`, `tracks` and `ball` (Parquet), with `source.json` and `run.json`
+(provenance, registry rows, weight hashes, stage timing, peak memory). Each stage is
+cached by its inputs, configuration and weight hashes, so a later layer reruns in seconds.
+Contracts: `docs/plans/ACTIVE.md`, section 4, and `bfcv.engine.schema`.
+
+```bash
+uv sync --all-groups
+uv run python -m bfcv.engine run engine_venezuela_01542   # a 60 s stream window
+```
+
+The video must have a row in the footage registry (`data/registry/footage.csv`, local) and
+every weight file a row in the weights registry; unregistered inputs are refused. Most 30
+fps stream windows have a variable frame rate and are refused by ingest.
+
+**Frozen configuration** (`configs/engine_*.yaml`, frozen at `f6a8455`; selection in
+ACTIVE.md, section 5.8): RF-DETR M fine-tuned on A6 (S2) for people and ball, OC-SORT
+tracking reset at every cut (K0b), the ball chain without gap filling (B1a), camera motion
+with people masked (C1) for calibration only, DINOv2-small and colour teams fitted per run
+(T3), TVCalib key frames every 1 s blended through the motion (P2) with loss and
+consistency guards, carried at most 2 s, no motion check (M0), no track linking (L0) and
+no gap filling of players.
+
+**Measured** (GSR test, 49 clips of three games, read once at `9cbbb64`; every target set
+before the reading; pooled over the games):
+
+| Line | Test | Target |
+|---|---|---|
+| Player recall; person precision (IoU 0.5) | 0.920; 0.940 | at least 0.90; 0.90 |
+| Ball within one diameter; wrong-object share (without 11 clips the ball chain was designed on) | 0.729; 0.099 | at least 0.65; at most 0.15 |
+| Cross-team identity transfers per person-minute | 2.46 | at most 2.5 |
+| Team purity median; shots under 0.8 | 0.932; 0 | at least 0.92; at most 10% |
+| Calibration error median; p90 | 0.59 m; 1.47 m | at most 1.0 m; 2.5 m |
+| Calibration valid coverage; over 5 m among valid frames | 99.0%; 1.5% | at least 85%; at most 2% |
+| IDF1 | 0.640 | reported only |
+
+Runtime on an M5 Pro (MPS), ten 60 s windows summed: 1 h 28 min cold (detection 75%),
+9 s warm, peak memory 2.1 GB.
+
+**Limits that the pooled numbers hide** (ACTIVE.md, section 5.8 follow-up and 5.9):
+
+- One of three test games (game 8) would miss three targets alone: accepted but wrong
+  calibrations on midfield views that show only a centre-circle arc and the far
+  touchline, and identity transfers in crowded goalmouths at set pieces.
+- Supported camera: an elevated main broadcast camera near the halfway line, with pitch
+  lines visible. A low camera close to the touchline is not supported: on both Belarus
+  windows 5% and 16% of main-camera frames are calibrated. Windows with many close
+  midfield views (NPL Victoria, Estonia) are calibrated on 72 to 74%. Frames without a
+  valid calibration keep image positions and have no pitch metres; nothing is forced
+  onto the pitch.
+- Replays and transition wipes can be counted as main camera by the shots stage.
+- GSR is SoccerNet broadcast footage, the home ground of the label source behind S2; the
+  stream windows are research-only and their permissions unverified.
+
+## Set-piece application (v0.1 baseline, frozen)
+
+For every corner and free kick, `bfcv` finds the players, places them on the pitch, and
+writes a report: a top view at the kick, the box numbers (attackers against defenders,
+marking, the defensive line), the space each side reaches first after the kick, and the
+video clip. A briefing then sums up one opponent's corners over up to three matches. It is
+kept working and regression-tested, without new features.
 
 | | What |
 |---|---|
 | **Implemented** | Team review with the analyst's timed check, pilot report (HTML, PDF, CSV, clips), opponent corner briefing, painted-line calibration check, evaluation against SoccerTrack v2 ground truth, demo page with clip and animated top view, installable wheel with a clean-install smoke test |
 | **Experimental** | Box control numbers (a model estimate, not validated against outcomes); thresholds chosen on one match; automatic kick-frame detection (implemented, on in no config); embedding team assignment (`--group embedding`, on in no product run) |
-| **Planned** | Broadcast footage (feasibility experiment waiting for footage with rights); analyst validation of the briefing; report generation on Linux (clip encoding open, see below) |
+| **Not pursued under the new roadmap** | Analyst validation of the briefing; report generation on Linux (clip encoding open, see below) |
 
-The current plan is `docs/plans/ACTIVE.md`.
-
-## Quick start
+### Quick start
 
 Requires Python 3.11 and [uv](https://docs.astral.sh/uv/). On macOS, Google Chrome is used
 for the PDFs and the print check (both are skipped without it).
@@ -39,25 +136,25 @@ RFDETR_WEIGHTS_DIR=/path/to/weights      # pinned detector weights, checked by S
 Weights are never downloaded at run time. A config names each weight file with its SHA-256
 and the run fails if the file is missing or different.
 
-## Analysing a match
+### Analysing a match
 
 One match goes through four steps. The example uses the corners of SoccerTrack v2 match
 118578; each config's header comment lists its own commands.
 
 ```bash
 # 1. Pre-labels: detect players at every kick and guess their teams (RF-DETR, minutes)
-uv run --group rfdetr bfcv run st2_review_118578_corners
+uv run --group rfdetr bfcv run setpiece_team_check_118578_corners
 
 # 2. The analyst's check: a window per set piece to confirm or correct the teams, timed.
 #    Shift+click on a player's feet adds a player the detector missed.
-uv run bfcv teams st2_review_118578_corners
-uv run bfcv teams st2_review_118578_corners --recheck corner   # reopen confirmed frames
+uv run bfcv teams setpiece_team_check_118578_corners
+uv run bfcv teams setpiece_team_check_118578_corners --recheck corner   # reopen confirmed frames
 
 # 3. Optional check of the calibration against the painted lines (flags, never refuses)
-uv run bfcv lines st2_review_118578_corners
+uv run bfcv lines setpiece_team_check_118578_corners
 
 # 4. The report, from the checked teams
-uv run --group rfdetr bfcv run pilot_118578_corners
+uv run --group rfdetr bfcv run setpiece_report_118578_corners
 ```
 
 If a review config sets `kick_frames`, the first `bfcv teams` call locks the kick frames
@@ -69,7 +166,7 @@ Then, for an opponent across matches:
 uv run bfcv run data/briefings/<opponent>.yaml   # reads finished reports only, no video
 ```
 
-### Commands
+#### Commands
 
 | Command | Takes | Does |
 |---|---|---|
@@ -82,7 +179,7 @@ uv run bfcv run data/briefings/<opponent>.yaml   # reads finished reports only, 
 A config is a name (`configs/<name>.yaml`, or `$BFCV_CONFIG_DIR/<name>.yaml`) or a path
 to a `.yaml` file. A config of a kind the command does not take is an error.
 
-## What you get
+### What you get
 
 | Output | Where | Contents |
 |---|---|---|
@@ -98,9 +195,9 @@ directly from disk in a browser (`open outputs/<name>/report.html`). Previews th
 run JavaScript, such as Finder's Quick Look or an editor's HTML preview, show still frames
 only.
 
-## The demo page (SoccerTrack v2)
+### The demo page (SoccerTrack v2)
 
-`outputs/st2_demo/index.html` shows the set pieces near the box of match 132877, 1st half:
+`outputs/soccertrack_demo/index.html` shows the set pieces near the box of match 132877, 1st half:
 per set piece the real clip and the animated top view with box control, in sync.
 
 - Click the clip, the top view or **Play** to play and pause. The slider scrubs.
@@ -112,15 +209,15 @@ per set piece the real clip and the animated top view with box control, in sync.
   public posts (owner, 2026-12-01; players' consent scope unverified).
 
 ```bash
-uv run bfcv render st2_demo                          # redraw the page from demo_doc.json
-uv run python -m bfcv.research_cli run st2_demo      # full rebuild from the video (research CLI)
+uv run bfcv render soccertrack_demo                       # redraw the page from demo_doc.json
+uv run python -m bfcv.research_cli run soccertrack_demo   # full rebuild from the video (research CLI)
 ```
 
-## Data, licences and validation
+### Data, licences and validation (set-piece application)
 
 **Data sources.** SoccerTrack v2 (Scott et al., CC BY 4.0) for development and
 evaluation: panorama video, ground-truth positions (GSR) and event files. Rights-cleared
-club footage for the club pilot (`pilot_review_118578_club`). No SoccerNet data, frames or
+club footage for the club pilot (`setpiece_team_check_118578_club`). No SoccerNet data, frames or
 SoccerNet-trained weights in any product config.
 
 **Models.** RF-DETR N/S/M/L (Apache 2.0) for detection. Product dependencies are MIT, BSD
@@ -145,7 +242,7 @@ an outcome (goal, shot, first contact).
   in the box while the report does not. Box counts within about 1 m of a line differ for
   that reason alone.
 
-## Workspace and paths
+### Workspace and paths
 
 Nothing is resolved relative to the source tree.
 
@@ -160,7 +257,7 @@ A workspace also needs `weights/teams/` (the goalkeeper feature model a review c
 names, pinned by SHA-256) and the analyst's checks under `data/clicks/`. Analyst inputs
 (`data/`) and outputs (`outputs/`) stay out of git.
 
-## Installing from the wheel
+### Installing from the wheel
 
 For running `bfcv` outside the checkout. Dependency groups are not part of a wheel's
 metadata, so the detector is installed from the lock first, then the wheel, neither
@@ -183,7 +280,7 @@ real weights and footage (local only), runs a review, `bfcv lines` and a report 
 empty workspace, and compares the outputs with the checkout's. Last passed 2026-12-05,
 outputs identical (review 361 s on M5 Pro/MPS).
 
-## Model and runtime details
+### Model and runtime details
 
 **Space control.** Implemented and on in every product config: the integrated model
 (`pitch_control.model: integrated`, after Spearman 2018) with player velocities after the
@@ -217,7 +314,7 @@ SHA-256, and the kit model.
 The Linux OpenCV wheel does not, so on a Linux server clips would fall back to `mp4v`,
 which most browsers do not play. Checked on macOS only.
 
-## Opponent corner briefing: config
+### Opponent corner briefing: config
 
 The briefing reads only finished pilot reports. Keep its config under `data/briefings/`,
 out of git:
@@ -257,10 +354,11 @@ corner_briefing:
 
 ## Research command line
 
-`python -m bfcv.research_cli` runs everything outside the product: the SoccerNet thesis
+`python -m bfcv.research_cli` runs the earlier research runs: the SoccerNet thesis
 pipeline, detector rounds, touch and line models, SoccerTrack development runs and the full
-`st2_demo` build. It runs from the source tree only; the wheel ships the product modules
-alone (`tests/test_wheel.py`).
+`soccertrack_demo` build. It runs from the source tree only; the wheel ships the set-piece
+application alone (`tests/test_wheel.py`). New run kinds get their own thin entry point
+instead of growing this module; the engine's is `python -m bfcv.engine`.
 
 ```bash
 uv sync --group research --group rfdetr
@@ -272,7 +370,19 @@ research too. It shows SoccerNet frames and is served to `localhost` only.
 
 `uv sync --group train` adds the RF-DETR training extra for fine-tuning.
 
-## Code layout (product)
+## Code layout
+
+`docs/repo-layout.md` explains every top-level folder; `configs/README.md` explains the
+config names (renamed on 2026-12-11, old names in `docs/config-names.csv`).
+
+- `bfcv.engine` (Phase 1, frozen baseline): continuous video in, versioned contract
+  tables out, and the benchmarks that chose its configuration (`bench_*`).
+  `bfcv.possession` (Phase 2, planned) reads those tables; `bfcv.render` draws them.
+- Shared building blocks: `frame_reader`, `video`, `shots`, `detection_rfdetr`, `tiling`,
+  `tracking`, `tracklets`, `team`, `team_embedding`, `calibration`, `velocity`,
+  `touch.ball_track`, `touch.camera_motion`.
+
+The set-piece application:
 
 - `bfcv.cli`: argument and config parsing only.
 - `bfcv.pilot_runs`: the commands. They print, turn `PilotError` into exit code 1 and
@@ -283,9 +393,10 @@ research too. It shows SoccerNet frames and is served to `localhost` only.
 - `bfcv.pilot_report`, `bfcv.pitch_control`, `bfcv.team_review`, `bfcv.render`: the
   analysis and drawing they call.
 
-Product modules never import research modules (`bfcv.detection`, `bfcv.touch`,
-`bfcv.lines`, `bfcv.pipeline`, `bfcv.calibration`); `tests/test_import_firewall.py`
-checks it.
+The set-piece application never imports research modules (`bfcv.detection`,
+`bfcv.touch`, `bfcv.lines`, `bfcv.pipeline`, `bfcv.calibration`), and restricted packages
+such as Ultralytics are imported only inside adapter modules;
+`tests/test_import_firewall.py` checks both (`docs/decisions.md`, D2).
 
 ## Development
 

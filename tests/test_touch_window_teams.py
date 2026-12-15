@@ -160,18 +160,18 @@ def test_the_touching_players_box_is_right_if_its_cluster_maps_to_his_side() -> 
     ]
 
 
-def test_the_config_takes_the_team_section_of_a2_team_colour_unchanged() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "nc_window_teams.yaml").read_text())
-    cfg = WindowTeamsRunConfig.from_dict("nc_window_teams", raw)
-    a2 = yaml.safe_load((REPO_ROOT / "configs" / "a2_team_colour.yaml").read_text())
+def test_the_config_takes_the_team_section_of_pipeline_team_colour_unchanged() -> None:
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "touch_soccana_window_teams.yaml").read_text())
+    cfg = WindowTeamsRunConfig.from_dict("touch_soccana_window_teams", raw)
+    a2 = yaml.safe_load((REPO_ROOT / "configs" / "pipeline_team_colour.yaml").read_text())
     assert raw["window_teams"]["team"] == a2["team"]
     assert cfg.team == EmbeddingTeamConfig.from_dict(a2["team"])
-    assert cfg.boxes == Path("outputs/nb_player_boxes/player_boxes.parquet")
+    assert cfg.boxes == Path("outputs/touch_soccana_player_boxes/player_boxes.parquet")
     assert not cfg.output.is_relative_to("data")
 
 
 def test_the_config_takes_no_other_team_method() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "nc_window_teams.yaml").read_text())
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "touch_soccana_window_teams.yaml").read_text())
     raw["window_teams"]["team"] = {"method": "hsv_kmeans"}
     with pytest.raises(ValueError, match="embedding_kmeans"):
         WindowTeamsRunConfig.from_dict("x", raw)

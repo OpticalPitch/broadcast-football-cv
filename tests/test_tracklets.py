@@ -134,19 +134,21 @@ def test_scores_count_coverage_and_the_ids_that_carry_a_player() -> None:
 
 
 def test_the_shipped_config_reads_and_refuses_what_it_cannot_run() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_tracklets_118578.yaml").read_text())
-    cfg = TrackletsConfig.from_dict("st2_tracklets_118578", raw)
+    raw = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_tracklets_118578.yaml").read_text())
+    cfg = TrackletsConfig.from_dict("soccertrack_tracklets_118578", raw)
     assert cfg.every == 2 and cfg.bytetrack.frame_rate == 12.5
-    assert cfg.detections == Path("outputs/st2_tracklets_118578/detections.parquet")
+    assert cfg.detections == Path("outputs/soccertrack_tracklets_118578/detections.parquet")
     for section, key, value, message in (
         ("tracklets", "every", 0, "every"),
         ("score", "max_match_m", 0, "max_match_m"),
     ):
-        bad = yaml.safe_load((REPO_ROOT / "configs" / "st2_tracklets_118578.yaml").read_text())
+        bad = yaml.safe_load(
+            (REPO_ROOT / "configs" / "soccertrack_tracklets_118578.yaml").read_text()
+        )
         bad[section][key] = value
         with pytest.raises(ValueError, match=message):
             TrackletsConfig.from_dict("x", bad)
-    bad = yaml.safe_load((REPO_ROOT / "configs" / "st2_tracklets_118578.yaml").read_text())
+    bad = yaml.safe_load((REPO_ROOT / "configs" / "soccertrack_tracklets_118578.yaml").read_text())
     bad["tracklets"]["association"]["min_frames"] = 0
     with pytest.raises(ValueError, match="min_frames"):
         TrackletsConfig.from_dict("x", bad)

@@ -1,0 +1,34 @@
+# B5 (Project 2), kick from the rest: camera motion over the lead-in of each clip, from
+# frame 1 to the first frame of the ball box cache. Used by `bfcv run touch_camera_motion_leadin`;
+# not a pipeline or eval config. It carries the resting ball position of Project 1 (frames
+# 1 to 5, or the clicked frame) to the label window; `touch_camera_motion` covers the window.
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  windows: data/labels/touch_windows.csv
+
+ball_boxes:  # only for the first detector frame of each clip, where the lead-in ends
+  dir: data/cache/b3_ball_boxes  # frozen input; `touch_ball_box_cache` rebuilds it into outputs/
+  variant: tiles2x
+  class_id: 1
+
+lead_in:
+  first_frame: 1  # the rest frame of the Project 1 ball locator; clicks are later frames
+
+camera_motion:  # as touch_camera_motion, so both tables join into one motion
+  scale: 0.5
+  max_corners: 800
+  quality: 0.01
+  min_distance_px: 8
+  window_px: 21
+  levels: 3
+  ransac_px: 2.0
+  min_inliers: 20
+
+outputs:
+  # One row per clip and frame: split, clip_id, action_class, frame_idx, h00..h22 (the
+  # homography from the previous frame's pixels to this frame's), n_inliers, valid.
+  camera_motion: outputs/touch_camera_motion_leadin/camera_motion.parquet

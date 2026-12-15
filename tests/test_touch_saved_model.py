@@ -139,7 +139,7 @@ def test_the_trained_model_section_takes_one_of_save_and_apply(section: dict, me
 
 
 def test_a_model_is_applied_only_on_inputs_without_labels() -> None:
-    raw = _config("track")
+    raw = _config("trackball")
     raw["classifier"]["diagnostics"] = []
     raw["trained_model"] = {"apply": "weights/touch/m"}
     with pytest.raises(ValueError, match="ball.source track and pipeline_boxes"):
@@ -286,16 +286,23 @@ def test_a_ranker_saved_by_a_run_names_the_players_of_clips_without_labels(
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize(("name", "original"), [("touch", "touch_track"), ("attr", "attr_track")])
+@pytest.mark.parametrize(
+    ("name", "original"), [("classifier", "classifier_trackball"), ("attr", "attr_trackball")]
+)
 def test_the_e1_fit_configs_are_the_chain_of_e1_with_the_model_saved(
     name: str, original: str
 ) -> None:
     def load(config: str) -> dict:
         return yaml.safe_load((REPO_ROOT / "configs" / f"{config}.yaml").read_text())
 
-    fit, chain = load(f"e1_fit_{name}"), load(f"ndt_rfkp_{original}")
-    assert fit.pop("trained_model") == {"save": f"weights/touch/e1_fit_{name}"}
+    fit, chain = (
+        load(f"touch_fit_{name}_final"),
+        load(f"touch_rfdetr_soccanaball_rfkpose_{original}"),
+    )
+    # The weights folders keep their names from before the config rename.
+    saved = {"classifier": "e1_fit_touch", "attr": "e1_fit_attr"}[name]
+    assert fit.pop("trained_model") == {"save": f"weights/touch/{saved}"}
     outputs = fit.pop("outputs")
-    assert all(v.startswith(f"outputs/e1_fit_{name}/") for v in outputs.values())
+    assert all(v.startswith(f"outputs/touch_fit_{name}_final/") for v in outputs.values())
     assert outputs.keys() == chain.pop("outputs").keys()
     assert fit == chain

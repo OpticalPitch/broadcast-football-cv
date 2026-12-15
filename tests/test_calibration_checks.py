@@ -169,7 +169,9 @@ def test_the_drift_check_reads_and_refuses_what_it_cannot_do() -> None:
 
 
 def _club_review(tmp_path: Path, check: MarkCheck | None, drift: DriftCheck | None):
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / "setpiece_team_check_118578_club.yaml").read_text()
+    )
     cfg = TeamReviewConfig.from_dict("club", raw)
     intrinsics, homography, _ = _calibration(tmp_path)
     m = _means(noise_px=0.3)
@@ -182,7 +184,9 @@ def _club_review(tmp_path: Path, check: MarkCheck | None, drift: DriftCheck | No
 
 
 def test_the_club_config_turns_the_checks_on() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "pilot_review_118578_club.yaml").read_text())
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / "setpiece_team_check_118578_club.yaml").read_text()
+    )
     marks = TeamReviewConfig.from_dict("club", raw).marks
     assert marks is not None and marks.refit.prior is not None
     assert marks.check is not None and marks.drift is not None

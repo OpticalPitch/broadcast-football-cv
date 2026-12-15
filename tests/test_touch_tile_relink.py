@@ -104,23 +104,29 @@ def test_a_carried_id_that_is_already_on_the_frame_is_not_carried() -> None:
     assert _ids(relink_ids(rows, CFG)) == [[1, 7], [2, 7], [3, 7], [3, ADDED]]
 
 
-@pytest.mark.parametrize("ball", ["gt", "track"])
+@pytest.mark.parametrize("ball", ["gtball", "trackball"])
 def test_the_config_reads_the_table_of_d2(ball: str) -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / f"nb_tilelink_boxes_{ball}.yaml").read_text())
-    base = yaml.safe_load((REPO_ROOT / "configs" / f"nb_tile_boxes_{ball}.yaml").read_text())
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / f"touch_soccana_tilelink_boxes_{ball}.yaml").read_text()
+    )
+    base = yaml.safe_load(
+        (REPO_ROOT / "configs" / f"touch_soccana_tile_boxes_{ball}.yaml").read_text()
+    )
     for key in ("cohort", "touch_labels", "score"):
         assert raw[key] == base[key], key
-    cfg = TileRelinkRunConfig.from_dict(f"nb_tilelink_boxes_{ball}", raw)
+    cfg = TileRelinkRunConfig.from_dict(f"touch_soccana_tilelink_boxes_{ball}", raw)
     assert cfg.source == Path(base["outputs"]["player_boxes"])
     assert cfg.relink == CFG and cfg.relink.first_id == base["tile_boxes"]["first_id"]
     for path in (cfg.output, cfg.pairs):
-        assert path.parts[:2] == ("outputs", f"nb_tilelink_boxes_{ball}")
+        assert path.parts[:2] == ("outputs", f"touch_soccana_tilelink_boxes_{ball}")
 
 
 def test_run_writes_the_table_with_the_new_ids(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "nb_tilelink_boxes_gt.yaml").read_text())
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / "touch_soccana_tilelink_boxes_gtball.yaml").read_text()
+    )
     raw["paths"]["tile_boxes"] = "outputs/tile.parquet"
     cfg = TileRelinkRunConfig.from_dict("link", raw)
     a = _rows([(1, 7, 0.0), (2, ADDED, 4.0)], "SNGS-001")

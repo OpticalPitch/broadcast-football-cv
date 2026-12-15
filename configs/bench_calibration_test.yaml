@@ -1,0 +1,52 @@
+# Step 1.8 Part B (docs/plans/ACTIVE.md, section 5.8): TVCalib key-frame fits on SoccerNet
+# GSR test, read once at the configuration frozen at f6a8455 (owner checkpoint
+# 2026-12-13). Same settings as configs/bench_calibration.yaml; only the split, the output
+# folders, the fit interval (1 s, the frozen key frames) and the grid's intervals differ.
+# Not run by itself: bench_frozen_test reads it.
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_test).
+engine_bench_calibration:
+  dataset: gamestate-2024/test  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  out_dir: outputs/bench_test/calibration
+  results_dir: outputs/eval
+  fps: 25.0  # GSR's frame rate
+  workers: 12  # processes that score the grid, one clip each
+  motion:  # C1 on GSR test with S2's boxes as the mask
+    config: bench_ball_test
+    arm: C1
+  tvcalib:
+    run:  # H1's settings (configs/heldout_gsr.yaml), as the engine stage's
+      optim_steps: 2000
+      batch_size_seg: 8
+      batch_size_calib: 256
+      device: cpu  # the reproducible one; TVCalib still samples line points unseeded
+    segmenter:  # TVCalib's DeepLabV3 line segmenter, SoccerNet-trained (research-only)
+      path: $TVCALIB_DIR/data/segment_localization/train_59.pt
+      sha256: ec551dc181692e1758c953e9bffde718664cebd19f39b674918f7a4588ca9066
+    fit_every: 25  # the frozen 1 s key frames only (frames 1, 26, 51, ...)
+    every_frame_clips: []
+    parallel: 3  # TVCalib calls side by side
+  min_people: 4  # a frame is judged with at least this many GSR people with a position
+  good_m: 2.0  # H1b's line
+  failed_m: 5.0
+  wrong_weight: 2.0  # U_cal = good - 2 (wrong + failed), as sections 5.4 and 5.5
+  arms:
+    P0: forward  # NC2, the incumbent
+    P1: nearest
+    P2: blend
+  grid:  # per arm; the first point of each interval is NC2 as built (no guard, carry 1 s)
+    key_every_s: [1.0]  # the frozen interval; no grid is scored on test
+    max_loss: [null, 0.024]  # H1b's loss threshold
+    max_disagree_m: [null, 1.0, 2.0, 4.0]
+    max_carry_s: [1.0, 2.0, 5.0]
+  drift:
+    seed_every_s: 5.0
+    buckets_s: [0.0, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
+  jump_over_m: 0.2  # 5 m/s of spurious speed at 25 fps
+  coverage_line: 0.85  # section 8
+  rule:
+    cost_ratio: 2.0  # section 5's runtime rule
+    interval_gain: 0.02
+    propagation_gain: 0.01
+    blend_tolerance: 0.005

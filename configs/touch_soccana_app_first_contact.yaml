@@ -1,0 +1,66 @@
+# NC3 (Project 2), app_first_contact without ground truth, level L2: the touches
+# and player boxes of the chain without ground-truth boxes (`touch_soccana_attr_trackball`,
+# `touch_soccana_player_boxes`), the team clusters over the window (NC1, `team`)
+# and the key frame homographies of NC2 (`window`); nothing from the labels in the input.
+# Otherwise `touch_app_first_contact_trackball_stacked` (level L0), value for value; its comments follow.
+# The eval names the labelled players by the pipeline box paired with their ground-truth
+# box on the frame (IoU 0.5, the label bridge of NB step B).
+# Definitions and rule: docs/archive/plans/project2-touch-detection-plan.md, NC. Fixed on
+# 2026-10-16 before the run.
+#
+# Chain rerun of 2026-10-09 on the touches of the stacked-tree detector
+# (`touch_classifier_gtball_stacked`, `touch_classifier_trackball_stacked`): `touch_app_first_contact_trackball` with its input and output
+# paths moved to the new tables. Nothing else differs; the text below is that config's.
+#
+# Application (Project 2, P2-M3), first contact at corners and free kicks on the pipeline ball:
+# who wins it, where, and with what Pitch Control. The first touch of a clip is the kick,
+# the second the first contact. `bfcv run touch_app_first_contact_trackball` writes one row per clip,
+# `bfcv eval touch_app_first_contact_trackball` scores it against the same table built from the hand labels and the
+# label homographies. Ground-truth player boxes and teams, as everywhere in Project 2.
+# Not a pipeline config; no detector runs.
+#
+# Every value below was fixed on 2026-10-09, before the first run on the cohort.
+
+paths:
+  # Written by `bfcv run touch_attr_trackball`: the touches with the learned player.
+  input_touches: outputs/touch_soccana_attr_trackball/touches.parquet
+  # NC2: key frame homographies, carried by the camera motion of the windows.
+  window_homographies: outputs/touch_soccana_window_calib/homographies.parquet
+  camera_motion: outputs/touch_camera_motion/camera_motion.parquet
+
+pipeline_boxes:  # NC3: boxes and teams of `bfcv run touch_soccana_window_teams`
+  table: outputs/touch_soccana_window_teams/player_teams.parquet
+  team_column: team
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+first_contact:
+  # The TVCalib cache ends at frame 31. Its last valid homography is carried into the
+  # label window by the camera motion. Premise check of 2026-10-09: the carry never
+  # breaks; median player error 1.00 m (corners) and 1.53 m (free kicks) on the first
+  # contact frame, against 0.63 m and 0.66 m of TVCalib on frame 31.
+  homography: window  # NC2 in place of the carried homography
+
+pitch_control:  # the model of pipeline_ball_click_fallback, players at rest; attacking = the taker's team
+  grid_nx: 60
+  grid_ny: 40
+  max_speed: 5.0  # m/s
+  reaction_time: 0.7  # s
+  sigma: 0.45  # s
+
+score:  # counts, no pass rule: 28 first contacts carry a player id
+  radius: 5  # frames, the wider radius of the touch eval
+  far_m: 5.0  # spot errors above this are counted
+  results_dir: outputs/eval
+
+outputs:
+  # One row per clip: split, clip_id, action_class, status, homography, kick_frame,
+  # contact_frame, track_id, side (attacking or defending), x_m, y_m (bottom centre of the
+  # player's box on the pitch), pc_kick, pc_contact (attacking control at that spot).
+  first_contacts: outputs/touch_soccana_app_first_contact/first_contacts.parquet

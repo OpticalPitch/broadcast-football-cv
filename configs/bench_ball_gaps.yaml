@@ -1,0 +1,71 @@
+# Step 1.5a (docs/plans/ACTIVE.md, section 5.4): the ball stage's gap rules on SoccerNet GSR
+# valid, and the adjudication sample of positions on frames GSR left without a ball. Arms,
+# grids and the selection rule were fixed in section 5.4 before any result (2026-12-11).
+#
+#   uv run python -m bfcv.engine bench bench_ball_gaps
+#
+# No detector runs: S2's boxes are the tracking benchmark's cache (same detector
+# parameters, same key). Camera speed (a covariate) comes from bench_ball's C0 motion
+# cache. GSR is research-only under the NDA (registry row soccernet_gsr_valid). Leakage:
+# S2's labels are Soccana's (trained on SoccerNet); Project 2 chose the chain's design on
+# 10 valid clips; all of valid was seen at step 1.5. The test split is not read.
+engine_bench_ball_gaps:
+  dataset: gamestate-2024/valid  # under SOCCERNET_LOCAL_DIR
+  registry_dir: data/registry
+  detections_dir: outputs/bench_tracking/detections
+  out_dir: outputs/bench_ball_gaps
+  results_dir: outputs/eval
+  fps: 25.0  # GSR's frame rate
+  workers: 12
+  detector:
+    S2:  # research-only weights; configs/bench_ball.yaml, unchanged
+      backend: rfdetr
+      weights: $RFDETR_WEIGHTS_DIR/a6_train_rfdetr_medium_1120.pth
+      sha256: b2cac9dde995d35d28eec432bf0e826b4b64886fb298af30c1a6be3281f9937b
+      class_names: {0: player, 1: goalkeeper, 2: referee, 3: ball}
+      score_floor: 0.01
+      resolution: 1120
+      agnostic_nms_iou: 0.7
+  speed_motion: {config: bench_ball, arm: C0}
+  ball:
+    # Step 1.5's chain and grid (configs/bench_ball.yaml), unchanged.
+    base:
+      meas_std_diam: 0.25
+      jerk_std_diamps3: 1875.0
+      acc_tau_s: 0.1
+      init_vel_std_diamps: 50.0
+      init_acc_std_diamps2: 312.5
+      gate_chi2: 9.21
+      max_gap_s: 0.2
+      min_tracklet_len: 2
+      max_speed_diamps: 160.0
+      switch_penalty: 0.25
+      break_penalty: 2.0
+      static_extent_diam: 3.0
+      static_weight: 0.2
+    grid:
+      min_score: [0.05, 0.01]
+      start_score: [0.25, 0.1]
+      max_bridge_s: [0.4, 0.8]
+  arms:  # the first arm is the baseline; config order is simplicity order
+    B1: {gap_fill_max_s: [null], gap_check_diam: [null]}  # step 1.5's B1
+    B1a: {gap_fill_max_s: [0.0], gap_check_diam: [null]}  # no position without a box
+    B1b: {gap_fill_max_s: [0.1, 0.2, 0.4], gap_check_diam: [null]}  # 2, 5, 10 frames
+    B1c: {gap_fill_max_s: [null], gap_check_diam: [1.0, 2.0]}  # one velocity change
+    B1d: {gap_fill_max_s: [0.1, 0.2, 0.4], gap_check_diam: [1.0, 2.0]}
+  selection:
+    min_hit: 0.65  # section 8
+    max_off: 0.20  # section 8
+    off_weight: 2.0  # U = hit - 2 off: a wrong position costs twice a missing one
+    min_off_gain: 0.03  # a meaningful fall in off, pooled
+    u_tie: 0.01  # within this of the best U, the simpler arm
+  size_bins_px: [8, 12, 20]
+  camera_speed_bins_px: [2, 10]
+  gap_bins_frames: [2, 5, 10]  # 1 to 2, 3 to 5, 6 to 10, over 10 frames
+  lost_run_s: 0.5
+  sample:  # frames with a position and no GSR ball, step 1.5's configuration
+    per_cell_game: 4  # 4 cells (observed or bridged, short or long label gap) x 3 games
+    static: 8
+    label_gap_s: 0.5  # a label gap over this is long
+    static_window_s: 1.0  # static: within one diameter over the previous second
+    seed: 20261211

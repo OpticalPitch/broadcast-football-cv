@@ -26,7 +26,7 @@ from bfcv.eval.substitution import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_DIR = REPO_ROOT / "data" / "golden"
-REFERENCE_DIR = REPO_ROOT / "data" / "reference"
+REFERENCE_DIR = REPO_ROOT / "data" / "references"
 COHORT_COLUMNS = ["split", "clip_id"]
 CONFIG = load_eval_config(REPO_ROOT / "configs" / "thesis_baseline.yaml")
 SHARED_COLUMNS = ["metric", "n_clips", "mean_pipe", "mean_gt", "bias", "spearman"]

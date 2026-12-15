@@ -44,12 +44,12 @@ def _raw(name: str) -> dict:
     return yaml.safe_load((REPO_ROOT / "configs" / f"{name}.yaml").read_text())
 
 
-def test_the_heldout_config_is_a2_attack_fallback_on_every_labelled_clip() -> None:
-    base, held_raw = _raw("a2_attack_fallback"), _raw("h1_heldout")
+def test_the_heldout_config_is_pipeline_attack_fallback_on_every_labelled_clip() -> None:
+    base, held_raw = _raw("pipeline_attack_fallback"), _raw("heldout_gsr")
     changed = {k for k in base.keys() | held_raw.keys() if base.get(k) != held_raw.get(k)}
     assert changed == {"paths", "outputs", "eval", "heldout", "calibration"}
     assert "eval" not in held_raw
-    cfg = PipelineConfig.from_dict("h1_heldout", held_raw)
+    cfg = PipelineConfig.from_dict("heldout_gsr", held_raw)
     held = HeldoutConfig.from_dict(held_raw, cfg.actions)
     assert cfg.actions == ("Corner", "Direct free-kick")
     assert len(held.actions) == 10 and not set(held.actions) & set(cfg.actions)
@@ -57,19 +57,19 @@ def test_the_heldout_config_is_a2_attack_fallback_on_every_labelled_clip() -> No
     assert held.match_gate_m == base["eval"]["match_gate_m"]
     assert held.gt_margin_m == 2.0
     for path in [*held.written(), cfg.homographies]:
-        assert path.parts[:2] == ("outputs", "h1_heldout")
+        assert path.parts[:2] == ("outputs", "heldout_gsr")
 
 
-def test_the_guard_config_is_h1_heldout_plus_the_loss_guard() -> None:
-    base, guard_raw = _raw("h1_heldout"), _raw("h1c_loss_guard")
+def test_the_guard_config_is_heldout_gsr_plus_the_loss_guard() -> None:
+    base, guard_raw = _raw("heldout_gsr"), _raw("heldout_gsr_loss_guard")
     changed = {k for k in base.keys() | guard_raw.keys() if base.get(k) != guard_raw.get(k)}
     assert changed == {"outputs", "heldout", "calibration_guard"}
-    assert PipelineConfig.from_dict("h1_heldout", base).max_loss_ndc is None
+    assert PipelineConfig.from_dict("heldout_gsr", base).max_loss_ndc is None
     assert load_config(THESIS).max_loss_ndc is None
-    cfg = PipelineConfig.from_dict("h1c_loss_guard", guard_raw)
+    cfg = PipelineConfig.from_dict("heldout_gsr_loss_guard", guard_raw)
     held = HeldoutConfig.from_dict(guard_raw, cfg.actions)
     assert cfg.max_loss_ndc == 0.0236
-    assert cfg.homographies == Path("outputs/h1_heldout/homographies.parquet")
+    assert cfg.homographies == Path("outputs/heldout_gsr/homographies.parquet")
     assert (
         held.guard is not None and held.expect == HeldoutConfig.from_dict(base, cfg.actions).expect
     )
@@ -77,25 +77,25 @@ def test_the_guard_config_is_h1_heldout_plus_the_loss_guard() -> None:
     assert (held.guard.min_boxes, held.guard.wrong_m, held.guard.failed_m) == (4, 2.0, 5.0)
     assert HeldoutConfig.from_dict(base, cfg.actions).guard is None
     for path in held.written():
-        assert path.parts[:2] == ("outputs", "h1c_loss_guard")
+        assert path.parts[:2] == ("outputs", "heldout_gsr_loss_guard")
 
 
-def test_the_team_config_is_h1_heldout_plus_the_colour_feature() -> None:
-    base, team_raw = _raw("h1_heldout"), _raw("h1g_team_colour")
+def test_the_team_config_is_heldout_gsr_plus_the_colour_feature() -> None:
+    base, team_raw = _raw("heldout_gsr"), _raw("heldout_gsr_team_colour")
     changed = {k for k in base.keys() | team_raw.keys() if base.get(k) != team_raw.get(k)}
     assert changed == {"windows", "team", "outputs", "heldout"}
     assert team_raw["windows"] == {**base["windows"], "fitting_window": 31}
     assert {k: v for k, v in team_raw["team"].items() if k != "colour"} == base["team"]
-    cfg = PipelineConfig.from_dict("h1g_team_colour", team_raw)
+    cfg = PipelineConfig.from_dict("heldout_gsr_team_colour", team_raw)
     held = HeldoutConfig.from_dict(team_raw, cfg.actions)
     assert cfg.team.colour is not None and cfg.team.colour.bins == 8
-    assert PipelineConfig.from_dict("h1_heldout", base).team.colour is None
-    assert cfg.homographies == Path("outputs/h1_heldout/homographies.parquet")
+    assert PipelineConfig.from_dict("heldout_gsr", base).team.colour is None
+    assert cfg.homographies == Path("outputs/heldout_gsr/homographies.parquet")
     assert held.team is not None and held.guard is None
     assert (held.team.lift_low, held.team.lift_low_max_clips) == (0.1, 12)
     assert HeldoutConfig.from_dict(base, cfg.actions).team is None
     for path in held.written():
-        assert path.parts[:2] == ("outputs", "h1g_team_colour")
+        assert path.parts[:2] == ("outputs", "heldout_gsr_team_colour")
 
 
 def test_team_rows_count_the_clips_with_a_low_lift(tmp_path: Path) -> None:
@@ -105,7 +105,7 @@ def test_team_rows_count_the_clips_with_a_low_lift(tmp_path: Path) -> None:
     clips["action_class"] = ["Corner", "Corner", "Foul", "Foul"]
     clips["purity"] = [0.9, 0.6, 0.8, np.nan]
     clips["lift"] = [0.4, 0.05, 0.2, np.nan]
-    team = HeldoutConfig.from_dict(_raw("h1g_team_colour"), ["Corner"]).team
+    team = HeldoutConfig.from_dict(_raw("heldout_gsr_team_colour"), ["Corner"]).team
     assert team is not None
     rows = pd.DataFrame(team_rows(replace(scores, clips=clips), ["Corner"], team))
     value = rows[rows["check"] == "team"].set_index(["variant", "metric"])["value"]
@@ -122,7 +122,7 @@ def test_team_rows_count_the_clips_with_a_low_lift(tmp_path: Path) -> None:
 
 
 def test_heldout_actions_must_not_repeat_the_cohort() -> None:
-    raw = _raw("h1_heldout")
+    raw = _raw("heldout_gsr")
     raw["heldout"]["actions"].append("Corner")
     with pytest.raises(ValueError, match="repeats cohort.actions"):
         HeldoutConfig.from_dict(raw, ["Corner", "Direct free-kick"])
@@ -369,7 +369,7 @@ def test_a_clip_below_the_purity_minimum_is_excluded(tmp_path: Path) -> None:
 
 def test_result_rows_carry_groups_classes_splits_and_the_expectation(tmp_path: Path) -> None:
     scores, _, _ = _scored(tmp_path)
-    expect = HeldoutConfig.from_dict(_raw("h1_heldout"), ["Corner", "Direct free-kick"]).expect
+    expect = HeldoutConfig.from_dict(_raw("heldout_gsr"), ["Corner", "Direct free-kick"]).expect
     rows = pd.DataFrame(result_rows(scores, ["Corner", "Direct free-kick"], 0.7, expect))
     assert set(rows["variant"]) == {
         STANDARD,
@@ -386,7 +386,7 @@ def test_result_rows_carry_groups_classes_splits_and_the_expectation(tmp_path: P
 
 
 def test_expectation_has_absolute_and_relative_lines() -> None:
-    expect = HeldoutConfig.from_dict(_raw("h1_heldout"), ["Corner", "Direct free-kick"]).expect
+    expect = HeldoutConfig.from_dict(_raw("heldout_gsr"), ["Corner", "Direct free-kick"]).expect
     standard = {"gt_matched": 0.975, "pos_err_median_m": 0.77}
     good = {
         "gt_matched": 0.955,
@@ -453,7 +453,9 @@ def test_guard_frames_and_rows_count_what_the_guard_dropped(tmp_path: Path) -> N
         [("valid", "SNGS-001", "Corner"), ("valid", "SNGS-002", "Foul")],
         columns=["split", "clip_id", "action_class"],
     )
-    guard = HeldoutConfig.from_dict(_raw("h1c_loss_guard"), ["Corner", "Direct free-kick"]).guard
+    guard = HeldoutConfig.from_dict(
+        _raw("heldout_gsr_loss_guard"), ["Corner", "Direct free-kick"]
+    ).guard
     assert guard is not None
 
     frames = guard_frames(
@@ -519,7 +521,7 @@ def test_guard_frames_and_rows_count_what_the_guard_dropped(tmp_path: Path) -> N
 def _heldout_raw(tmp_path: Path) -> dict:
     """The thesis config with the held-out sections, everything written under outputs/."""
     raw = yaml.safe_load(THESIS.read_text())
-    sections = _raw("h1_heldout")
+    sections = _raw("heldout_gsr")
     raw["paths"]["homographies"] = "outputs/h/homographies.parquet"
     raw["cohort"] = {"splits": ["valid"], "actions": ["Corner"]}
     raw["outputs"] = {
@@ -528,7 +530,7 @@ def _heldout_raw(tmp_path: Path) -> dict:
         "pitch_control": "outputs/h/pitch_control.parquet",
     }
     raw["heldout"] = {
-        k: v.replace("outputs/h1_heldout", "outputs/h") if isinstance(v, str) else v
+        k: v.replace("outputs/heldout_gsr", "outputs/h") if isinstance(v, str) else v
         for k, v in sections["heldout"].items()
     }
     raw["heldout"]["actions"] = ["Foul"]
@@ -628,7 +630,7 @@ def test_heldout_run_resumes_and_eval_scores_it(
             for k, v in guarded[section].items()
         }
     guarded["heldout"]["guard"] = {
-        **_raw("h1c_loss_guard")["heldout"]["guard"],
+        **_raw("heldout_gsr_loss_guard")["heldout"]["guard"],
         "baseline_detections": "outputs/h/detections.parquet",
         "frames": "outputs/g/guard_frames.parquet",
     }

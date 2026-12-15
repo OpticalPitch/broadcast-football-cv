@@ -1,0 +1,64 @@
+# NB (Project 2), step D2: the boxes of a 640 px tile around the ball, added to the
+# tracker's boxes of touch_soccana_player_boxes. This config follows the pipeline ball track of touch_ball_track_stab.
+# The detector is that of touch_soccana_player_boxes without the tracker, value for value.
+# `bfcv run touch_soccana_tile_boxes_trackball` detects one clip at a time (a finished clip is not run
+# again), `bfcv eval touch_soccana_tile_boxes_trackball` scores the boxes as touch_soccana_player_boxes is scored.
+#
+# Definitions and pass rule: docs/archive/plans/project2-touch-detection-plan.md, NB step D2.
+# Fixed on 2026-10-13 before the run.
+seed: 10  # random, numpy, torch; set before every clip
+device: cpu  # mps/cuda float reductions are not bit-deterministic
+
+paths:
+  player_boxes: outputs/touch_soccana_player_boxes/player_boxes.parquet  # the tracker's boxes
+  # Written by `bfcv run touch_ball_track_stab` (round 3 of the ball track).
+  ball_track: outputs/touch_ball_track_stab/ball_track.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+tile_boxes:
+  pad_frames: 5  # as touch_soccana_player_boxes
+  # One tile per frame, centred on the ball and moved inside the frame; at the detector's
+  # image size of 1280 that is twice the scale. A frame without a ball position gets none.
+  tile_px: 640
+  # Lost runs of the track up to 10 frames are interpolated, as touch_soccana_pose_trackball does: the
+  # pose is read on these frames, so the boxes have to exist there.
+  ball_max_bridge: 10
+  # A tile box is added to a frame if it overlaps no tracker box of the frame with this
+  # IoU or more.
+  overlap_iou: 0.5
+  # An added box takes the id of the added box of the previous frame it overlaps most,
+  # from this IoU on and one to one; else a new id.
+  link_min_iou: 0.3
+  first_id: 100000  # ids of added boxes, per clip; the tracker's ids end at 1345
+
+weights:
+  repo_id: Adit-jain/soccana
+  filename: Model/weights/best.pt
+  revision: 305936007fe7d19ea528d73d08ccd7e70d088adf  # main @ 2025-08-30
+
+detector:
+  classes: [0, 2]  # player and referee; on the tile both count as a player (D1)
+  conf: 0.25  # as the pipeline; 0.05 was the alternative and is not used
+  imgsz: 1280  # Soccana training resolution
+  augment: true
+  agnostic_nms: true
+
+score:
+  # A pipeline box and a ground-truth box of a frame are a pair from this IoU
+  # (Hungarian per frame on the IoU).
+  min_iou: 0.5
+  loose_iou: 0.3  # the touch coverage is also given at this bound
+  results_dir: outputs/eval  # one <config>__<commit>[-dirty].parquet per run
+
+outputs:
+  parts_dir: outputs/touch_soccana_tile_boxes_trackball/parts  # <clip_id>.parquet per finished clip
+  # The rows of touch_soccana_player_boxes and, with a track_id from first_id on, the added boxes.
+  player_boxes: outputs/touch_soccana_tile_boxes_trackball/player_boxes.parquet
+  pairs: outputs/touch_soccana_tile_boxes_trackball/pairs.parquet  # written by `eval`

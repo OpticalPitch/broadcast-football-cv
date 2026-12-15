@@ -1,0 +1,91 @@
+# ND (Project 2), step A: touch_ball_track_stab on the RF-DETR ball boxes of touch_rfdetr_detections
+# (full frame, no tiles) in place of the Soccana tile boxes of the frozen B3 cache. Only
+# ball_boxes.dir, ball_boxes.variant and the output path differ from touch_ball_track_stab;
+# a test holds that. Scored by the B3 ball track eval, unchanged.
+# The S2 weights behind the boxes are research only; SoccerNet numbers describe the
+# research pipeline, not a product.
+#
+# B3 (Project 2), round 3: touch_ball_track with the static test on stabilised positions.
+# Per-frame ball track over the touch label windows, in image pixels,
+# scored against the ground-truth ball boxes of the GSR labels.
+# Used by `bfcv run touch_ball_track_stab`, after `bfcv run touch_camera_motion`; not a pipeline or eval config. No detector runs:
+# the boxes come from the B3 pre-work cache.
+
+paths:
+  # Written by `bfcv run touch_camera_motion`: frame-to-frame homographies from the images.
+  camera_motion: outputs/touch_camera_motion/camera_motion.parquet
+
+cohort:
+  splits: [train, valid, test, challenge]
+  actions: [Corner, Direct free-kick]
+
+touch_labels:
+  touches: data/labels/touches.csv
+  windows: data/labels/touch_windows.csv
+
+ball_boxes:
+  # <clip_id>__<variant>.npz per clip, written by the B3 pre-work (7 h of tiles on CPU,
+  # not rerun). Gitignored under data/; the windows are padded by 5 frames on both sides.
+  dir: outputs/touch_rfdetr_detections/ball_boxes  # written by `bfcv run touch_rfdetr_detections`
+  variant: rfdetr1120  # RF-DETR S2, full frame at 1120 px
+  class_id: 1  # the ball's pipeline class, as in the Soccana cache
+
+ball_track:  # tracklets, global chain, RTS smoother; image pixels, all gaps in frames
+  # Fixed on 2026-10-04 from physics and synthetic trajectories (tests/test_touch_ball_track.py),
+  # not tuned on the cohort ground truth.
+  fps: 25  # SoccerNet GSR: 30 s clips of 750 frames
+  min_score: 0.05  # the cache floor; a live tracklet may take any cached box in its gate
+  start_score: 0.25  # as ball_detector.conf: only such a box opens a tracklet
+  meas_std_px: 4.0  # per axis; the pre-work top box is a median 3.9 to 4.2 px off
+  # Process noise: one frame adds about 1 px/frame of velocity uncertainty (1 sigma),
+  # enough for gravity (about 1 px/frame per frame for a 16 px ball, carried by the
+  # acceleration state), drag and a camera pan that speeds up by 2 px/frame per frame.
+  # A kick or a bounce ends the tracklet and the chain links the next one; each
+  # tracklet is smoothed on its own, so the smoother does not round that corner.
+  # First value was 2.0e+5: the gate reached 117 px after one missed frame and 356 px
+  # after three, and tracklets hopped between objects (steps up to 32 diameters per
+  # frame). Changed on that, see the plan doc.
+  jerk_std_pxps3: 3.0e+4
+  acc_tau_s: 0.1  # as pipeline_ball_track: an impulse is gone after a few frames
+  # A tracklet starts at rest with unknown velocity: 3 sigma is 96 px/frame, about 6
+  # diameters of a 16 px ball, the top speed below.
+  init_vel_std_pxps: 800.0
+  init_acc_std_pxps2: 5000.0
+  gate_chi2: 9.21  # 2 dof, p = 0.99
+  max_gap: 5  # as pipeline_ball_track: a tracklet ends after more than 5 frames without a box
+  min_tracklet_len: 2  # a single box carries no motion evidence
+  # 35 m/s at 25 fps is 1.4 m per frame, 6.4 diameters of a 0.22 m ball. Bounds both
+  # the step from a tracklet's last box to its next and the link between two tracklets.
+  max_speed_diam_per_frame: 6.4
+  # Oracle check on the cached boxes: bridging gaps up to 10 keeps 81 to 83% of the
+  # bridged frames on the ball, up to 25 only 71 to 75%.
+  max_bridge: 10
+  # Chain over tracklet boxes (round 2, step A). Leaving a tracklet for a box of another
+  # one that links costs one box at the start score, so the chain does not flip between
+  # two parallel tracklets on the same ball frame by frame.
+  switch_penalty: 0.25
+  break_penalty: 2.0  # score units: what is reached by a jump must outweigh this
+  # A path that stays within 3 diameters (0.66 m) is a static object: weight x 0.2.
+  # Here the path is taken in the pixels of the tracklet's first frame (camera motion
+  # removed), so a pan does not turn a fixed object into a moving one.
+  static_extent_diam: 3.0
+  static_weight: 0.2
+
+baseline:  # raw boxes: the best-scored box of each frame
+  min_score: 0.25  # as ball_detector.conf and the B3 pre-work tables
+
+score:
+  # A position is a hit within one ball diameter (longer side of the ground-truth box)
+  # of the ground-truth ball centre.
+  lost_run: 5  # frames in lost runs longer than this are reported
+  touch_radii: [2, 5]  # frames around a touch, as the touch eval (+-2, +-5)
+  pass_rule:  # fixed on 2026-10-04 before the first tracker run; holds per action
+    min_hit_rate: 0.75  # raw boxes 0.63; oracle box choice plus bridging about 0.85
+    touch_radius: 5
+    min_touch_hit_both_sides: 0.85  # on the ball before and after the touch frame
+    max_off_rate: 0.10  # ground-truth frames with an estimate off the ball
+
+outputs:
+  # One row per clip and detector frame: split, clip_id, action_class, frame_idx, x_px,
+  # y_px, vx_pxps, vy_pxps, ax_pxps2, ay_pxps2, diameter_px, observed, lost.
+  ball_track: outputs/touch_rfdetr_ball_track/ball_track.parquet

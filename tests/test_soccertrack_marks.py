@@ -97,11 +97,13 @@ def test_clicks_are_compared_with_the_keypoints_and_taken_to_the_pitch() -> None
 
 
 def test_the_shipped_config_reads_and_run_refuses_it() -> None:
-    raw = yaml.safe_load((REPO_ROOT / "configs" / "st2_marks_117093.yaml").read_text())
-    cfg = PanoramaMarksConfig.from_dict("st2_marks_117093", raw)
+    raw = yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_pitch_marks_117093.yaml").read_text()
+    )
+    cfg = PanoramaMarksConfig.from_dict("soccertrack_pitch_marks_117093", raw)
     assert cfg.match == "117093" and len(cfg.marks) == 19
     assert cfg.clicks.parts[:2] == ("data", "clicks")
-    assert cli._run("st2_marks_117093") == 1
+    assert cli._run("soccertrack_pitch_marks_117093") == 1
 
 
 def test_eval_compares_clicks_on_a_synthetic_match(
@@ -111,7 +113,9 @@ def test_eval_compares_clicks_on_a_synthetic_match(
     (tmp_path / "configs").mkdir(exist_ok=True)
     (tmp_path / "configs" / "st2_calib.yaml").write_text(yaml.safe_dump(raw))
     assert cli._run("st2_calib") == 0
-    marks = yaml.safe_load((REPO_ROOT / "configs" / "st2_marks_117093.yaml").read_text())
+    marks = yaml.safe_load(
+        (REPO_ROOT / "configs" / "soccertrack_pitch_marks_117093.yaml").read_text()
+    )
     marks["panorama_marks"] |= {
         "calibration_config": "configs/st2_calib.yaml",
         "clicks": "out/clicks.csv",

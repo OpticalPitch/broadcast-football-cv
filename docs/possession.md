@@ -414,7 +414,8 @@ read with that in mind. Condition E is not run on SoccerTrack's panorama: the en
 calibration is not built for it.
 
 Data use: SoccerTrack 128057 is the held-out match of the set-piece work and section 8's
-possession row; it is read once at the end. Parameters are set on the other nine matches
+possession row; 132831, the detector test match, is held out beside it (owner,
+2026-12-15). Both are read once, at the end. Parameters are set on the other eight matches
 by leaving one match out; 118578 already set set-piece thresholds (optimistic, reported).
 On broadcast, thresholds are set on the development windows by leaving one match out
 (eight matches). The final segment (step 2.6) is never used for tuning.

@@ -3001,9 +3001,10 @@ once the owner's two annotation passes exist (replay leakage from pass 1 first).
 
 ### 5.12 Possession evaluation, condition G on SoccerTrack v2 (step 2.3, part 1, 2026-12-15)
 
-Status: part 1 done, on `phase2/possession-g`. The plan below was committed (`b8da474`)
-before any possession accuracy was computed; results and owner decisions at the end of
-this section. Awaiting the owner.
+Status: part 1 done. PR 234 (`phase2/possession-g`) merged by the owner on 2026-12-15;
+decisions 2.3-1 to 2.3-3 approved as recommended (end of this section). The plan below was
+committed (`b8da474`) before any possession accuracy was computed. Part 2, condition E,
+waits for annotation.
 
 **What was looked at before this plan.** (1) The ball arrays' `status` field (below,
 diagnostic D1) on the nine development matches. (2) On 117092's first half only: the
@@ -3198,6 +3199,30 @@ showed its test split; no possession output exists for it.
 3. **2.3-3 D1.** Report the `status` comparison beside the event reference at step 2.6 as
    a second, inferred reference (recommended), or drop it.
 
+**Owner decisions (2026-12-15).** All three approved as recommended.
+
+1. **2.3-1:** 132831 is held out beside 128057. Condition G's development matches are the
+   eight above; step 2.6 reads 128057 and 132831 once each. The registry already refuses
+   both (split `test`), and the config lists neither. The look at 132831's events and ball
+   `status` before the gate (disclosed above) stays on record.
+2. **2.3-2:** grid point 70 is condition G's frozen setting: `r_enter` 2.5 m, `r_exit`
+   4.1 m, `r_contest` 2.5 m, `v_rel` 8 m/s, `t_enter` 0.12 s, the other parameters as fixed
+   in the plan above. It is the same rule's choice on all eight matches (the plan said
+   nine; 132831 is out). No extended grid is run. The setting is for the held-out reading
+   of the logic only and is not a starting point for condition E.
+3. **2.3-3:** at step 2.6, D1 is reported beside the event reference as a second,
+   inferred reference, never as the approved one. It applies only to a held-out match
+   whose `status` takes 0 to 3: 132831 carries 4 throughout (seen in the survey), so it
+   has no D1 reading; 128057's `status` has not been read.
+
+**Reading at step 2.6, proposed (2.3-4, for the owner to confirm before step 2.6).**
+Section 8's condition G rows are read on the two matches pooled, time-weighted, as the
+GSR test rows were read pooled, and each match is reported beside it. Conditional accuracy
+and the margin over P1 are pooled on the frames where both decide; the transition median
+is pooled over matched transitions; the share error, a per match quantity, is the mean of
+the two matches' errors, each reported with its halves. Finding 4 applies: the share error
+depends on how one-sided each match is.
+
 **Next.** Condition E (part 2) waits for the owner's annotation passes of the 17
 windows; replay leakage first, from pass 1 alone (7.4).
 
@@ -3277,7 +3302,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; owner decisions 2.3-1 to 2.3-3 pending. Part 2, condition E, after annotation |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; the two-match reading (2.3-4) proposed. Part 2, condition E, after annotation |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Planned (S) |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Planned (M) |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |
@@ -3303,10 +3328,10 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | Team purity median; segments under 0.8 | GSR test, final segment | at least 0.92; at most 10% (final for GSR) | valid 0.967, 0 of 58; test read for teams in 2026-10 (H1, H1g). Test 0.932, 0: met |
 | Calibration position error median and p90; valid coverage; over 5 m among valid frames | GSR test | at most 1.0 m and 2.5 m; at least 85% of live main-camera frames; at most 2% (final for GSR) | valid 0.61 m, 1.52 m, 99.8%, 0.6%. Test 0.59 m, 1.47 m, 99.0%, 1.5%: met |
 | U_pt (players: position within 2 m and team) | GSR test | reported, no target | valid 0.616. Test 0.580 |
-| Possession state accuracy, time-weighted where both sides are known (conditional accuracy, `docs/possession.md` 7.3) | SoccerTrack 128057 (condition G), final segment (condition E) | at least 0.80, and 10 points above the reel's rule (P1) on the same frames | none. On 128057 optimistic: its ball is interpolated between the events the reference comes from |
+| Possession state accuracy, time-weighted where both sides are known (conditional accuracy, `docs/possession.md` 7.3) | SoccerTrack 128057 and 132831 pooled (condition G, owner 2026-12-15; reading in section 5.12, 2.3-4), final segment (condition E) | at least 0.80, and 10 points above the reel's rule (P1) on the same frames | Condition G development, eight matches: 0.881, 11.8 points above P1 (section 5.12). On SoccerTrack optimistic: its ball is interpolated between the events the reference comes from |
 | All-interval accuracy (abstention counts as wrong) | final segment | at least 0.60 (owner 2026-12-15) | 0.80 at 75% coverage |
 | Wrong confident attribution | final segment | at most 10% of reference A or B time (owner 2026-12-15) | |
-| Team possession share, absolute error | final segment, SoccerTrack 128057 | at most 5 points | |
+| Team possession share, absolute error | final segment, SoccerTrack 128057 and 132831 (mean of the two) | at most 5 points | Condition G development: mean 4.1, 13.4 on the most one-sided match (118576) |
 | Transition timing error, median | same | at most 1.0 s | |
 | Unknown share | final segment | at most 25% of the reference's live-view time, always reported | |
 | Replay leakage | final segment | at most 5% of reference replay and other-view time attributed (owner 2026-12-15) | |

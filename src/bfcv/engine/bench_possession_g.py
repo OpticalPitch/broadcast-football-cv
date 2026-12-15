@@ -19,7 +19,7 @@ selected by leaving one match out on pooled all-interval accuracy. Diagnostic D1
 against the ball arrays' undocumented ``status`` field (an inferred reading).
 
 Leakage: the ball track is interpolated between the events the reference comes from, so
-every number is optimistic (7.1). A match whose registry split is ``test`` (128057) is
+every number is optimistic (7.1). A match whose registry split is ``test`` (128057, 132831) is
 refused. Frames are 1-based video frames; times are seconds from the half's first frame.
 """
 
@@ -746,8 +746,8 @@ def lomo(
 
 
 def gate(cfg: BenchConfig, workspace: Path, root: Path) -> dict[str, Any]:
-    """The registry gate: each match's footage row; a ``test`` row is refused (128057 is
-    read once, at step 2.6, by another config)."""
+    """The registry gate: each match's footage row; a ``test`` row is refused (128057 and
+    132831 are read once each, at step 2.6, by another config)."""
     from bfcv import registry
 
     reg = registry.load_registry(workspace / cfg.registry_dir)

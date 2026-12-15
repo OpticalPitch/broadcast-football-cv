@@ -200,15 +200,22 @@ def _candidates(tracks: pd.DataFrame) -> dict[int, Candidates]:
         & tracks["pitch_x_m"].notna()
     )
     df = tracks[keep]
-    out: dict[int, Candidates] = {}
-    for frame, g in df.groupby("frame", sort=False):
-        out[int(frame)] = Candidates(
-            g["track_id"].to_numpy(np.int64),
-            g["team"].to_numpy(str),
-            g[["pitch_x_m", "pitch_y_m"]].to_numpy(float),
-            g[["vx_mps", "vy_mps"]].to_numpy(float),
-        )
-    return out
+    frame = df["frame"].to_numpy(np.int64)
+    # A stable sort keeps each frame's rows in table order, as a groupby would.
+    order = np.argsort(frame, kind="stable")
+    f = frame[order]
+    track = df["track_id"].to_numpy(np.int64)[order]
+    team = df["team"].to_numpy(str)[order]
+    xy = df[["pitch_x_m", "pitch_y_m"]].to_numpy(float)[order]
+    v = df[["vx_mps", "vy_mps"]].to_numpy(float)[order]
+    if not len(f):
+        return {}
+    starts = np.flatnonzero(np.r_[True, f[1:] != f[:-1]])
+    ends = np.r_[starts[1:], len(f)]
+    return {
+        int(f[a]): Candidates(track[a:b], team[a:b], xy[a:b], v[a:b])
+        for a, b in zip(starts, ends, strict=True)
+    }
 
 
 # ---------------------------------------------------------------------------------------

@@ -16,7 +16,8 @@ tvcalib`` runs only the TVCalib fits) or ``engine_bench_assembly``
 every stage end to end) or ``engine_bench_frozen`` (``bfcv.engine.bench_frozen.BenchConfig``;
 one pipeline arm on one split against section 8's targets) or ``engine_bench_runtime``
 (``bfcv.engine.bench_runtime.BenchConfig``; the whole engine on stream windows, cold and
-warm). A
+warm) or ``engine_bench_possession_g`` (``bfcv.engine.bench_possession_g.BenchConfig``;
+possession condition G on SoccerTrack v2 annotations). A
 video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -43,6 +44,7 @@ from bfcv.engine import (
     bench_detection,
     bench_frozen,
     bench_pipeline,
+    bench_possession_g,
     bench_runtime,
     bench_teams,
     bench_tracking,
@@ -108,6 +110,7 @@ def bench_kind(config: str, workspace: Path) -> str:
         bench_pipeline.KIND,
         bench_frozen.KIND,
         bench_runtime.KIND,
+        bench_possession_g.KIND,
     )
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
@@ -305,8 +308,24 @@ def _bench_runtime(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_possession_g(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_possession_g runs no model: --arm does not apply")
+    name, raw = _load(args.config, workspace, bench_possession_g.KIND)
+    cfg = bench_possession_g.BenchConfig.from_dict(name, raw[bench_possession_g.KIND])
+    result = bench_possession_g.run_bench(
+        cfg, workspace, video_root(workspace / ".env"), code_revision()
+    )
+    with pd.option_context("display.width", 200, "display.max_columns", 20):
+        print(bench_possession_g.summary_table(result.rows).round(3))
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
     kind = bench_kind(args.config, workspace)
+    if kind == bench_possession_g.KIND:
+        return _bench_possession_g(args, workspace)
     if kind == bench_runtime.KIND:
         return _bench_runtime(args, workspace)
     if kind == bench_frozen.KIND:

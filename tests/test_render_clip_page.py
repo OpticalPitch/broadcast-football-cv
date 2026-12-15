@@ -90,6 +90,7 @@ def test_page_is_self_contained(view: cv.RunView) -> None:
     assert "http://" not in html and "https://" not in html
     assert "NaN" not in html.split('id="data">')[1].split("</script>")[0]
     assert payload_of(html)["n"] == 75
+    assert "frame=(\\d+)" in html  # a link can open one frame
 
 
 def test_page_states_status_and_scope(view: cv.RunView) -> None:

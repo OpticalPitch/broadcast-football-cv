@@ -309,6 +309,11 @@ JS = """
   }
   video.addEventListener('seeked', tick);
   video.addEventListener('loadeddata', tick);
+  // A link to one frame: index.html#frame=<processed frame number>.
+  var wanted = /frame=(\d+)/.exec(location.hash);
+  if (wanted) {
+    video.addEventListener('loadedmetadata', function () { seek(Number(wanted[1]) - d.first); });
+  }
   video.addEventListener('play', function () { play.textContent = 'Pause'; });
   video.addEventListener('pause', function () { play.textContent = 'Play'; });
   function toggle() { if (video.paused) { video.play(); } else { video.pause(); } }
@@ -438,7 +443,8 @@ def page_html(view: RunView, ovs: Sequence[FrameOverlay], clip_name: str, theme:
         "player identity. A dashed ellipse is an interpolated position, a triangle the "
         "player in control, a ring the ball (dashed when bridged), a cross a ball the "
         "possession stage rejected. Dashed lines on the timeline are cuts. Space plays and "
-        "pauses; the arrow keys step one frame.</p>"
+        "pauses; the arrow keys step one frame; <code>#frame=N</code> after the address opens "
+        "processed frame N.</p>"
         f"{_totals(view)}"
         f'<script type="application/json" id="data">{payload}</script>'
         f"<script>{JS}</script></main></body></html>"

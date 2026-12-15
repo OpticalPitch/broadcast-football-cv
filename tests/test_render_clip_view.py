@@ -248,6 +248,12 @@ def test_render_mp4_gives_each_table_frame_once(view: cv.RunView, tmp_path: Path
     cap.release()
 
 
+def ring_max(pic: np.ndarray, x: float, r: int) -> int:
+    """The brightest pixel around a ring of radius ``r`` at source x (picture scale 2, y 200)."""
+    cx, cy = round(x * 2), 200
+    return int(pic[cy - r - 2 : cy + r + 3, cx - r - 2 : cx + r + 3].max())
+
+
 def test_each_frame_carries_its_own_overlay(view: cv.RunView, tmp_path: Path) -> None:
     # The ball jumps between the left and the right of the picture every frame, so an
     # overlay drawn on a neighbouring frame's picture puts the ring on the wrong side.
@@ -264,12 +270,8 @@ def test_each_frame_carries_its_own_overlay(view: cv.RunView, tmp_path: Path) ->
         pic = cv2.cvtColor(img[strip:], cv2.COLOR_BGR2GRAY)
         r = cv.ball_radius(ov.ball_d, 2.0)
 
-        def ring(x: float) -> int:
-            cx, cy = round(x * 2), 200
-            return int(pic[cy - r - 2 : cy + r + 3, cx - r - 2 : cx + r + 3].max())
-
         here, there = (60.0, 260.0) if ov.frame % 2 == 0 else (260.0, 60.0)
-        assert ring(here) > 200 and ring(there) < 160, ov.frame
+        assert ring_max(pic, here, r) > 200 and ring_max(pic, there, r) < 160, ov.frame
 
 
 def test_render_mp4_of_a_range_starts_at_its_first_frame(view: cv.RunView, tmp_path: Path) -> None:

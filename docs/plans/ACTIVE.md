@@ -1,7 +1,9 @@
 # OpticalPitch: active roadmap
 
-Last updated: 2026-12-13. Approved by the owner on 2026-12-11. Baseline: tag
+Last updated: 2026-12-15. Approved by the owner on 2026-12-11. Baseline: tag
 `v0.1.0-setpiece-baseline` (`6225afc`). Working branch: `refactor/match-intelligence`.
+Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and runtime
+targets, engine configuration frozen at `f6a8455`. Current work: Phase 2, step 2.1.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -2661,6 +2663,191 @@ valid. A later reading of test is a second reading and must be reported as such.
 4. Report detection and identity on crowded goalmouth frames as their own line, so that
    set-piece weakness is visible instead of averaged away.
 
+*Owner decisions on the options (2026-12-15, with the Phase 1 closure).*
+
+1. Feature guard: recorded as a targeted follow-up candidate, not a Phase 1 change.
+   Accepted low-loss but geometrically ambiguous midfield fits are a real reliability
+   problem. No new calibration model and no segmentation infrastructure before Phase 2.
+   First check whether the existing TVCalib wrapper can expose enough segmentation
+   evidence with a minimal change (done, section 5.9); propose the design and its
+   evaluation on development data; implement before possession only if possession would
+   otherwise give materially unreliable results. The frozen configuration stays
+   reproducible. Any change informed by the game 8 look is post-test development, and a
+   later GSR test reading is a second reading, not an independent confirmation.
+2. Belarus-type grounds: the current calibration does not reliably support this camera
+   domain. TVCalib is not replaced, no pitch-line detector is trained and no second
+   calibration pipeline is built in this cycle. The supported camera conditions and the
+   coverage limits are documented (section 5.9, README). Possession must be able to use a
+   separately validated image-space fallback, or return unknown, where no reliable
+   pitch position exists; image-space estimates are never presented as pitch metres.
+3. Replays: directly relevant to possession statistics. Step 2.1 separates live play,
+   replays, close-ups, unobserved play and stoppages. Replay leakage is measured on
+   annotated development footage before deciding on a replay detector. A main-camera
+   shot is not evidence of live play.
+4. Crowded goalmouths: approved as a separate reporting line for detection and tracking.
+   No detector or tracker optimisation cycle for them now; the findings are kept for the
+   set-piece and model optimisation work.
+
+### 5.9 Phase 1 closure (2026-12-15)
+
+Status: Phase 1 accepted by the owner on 2026-12-15 at the level of its approved pooled
+component and runtime criteria (sections 5.8 and 8). This is not a claim that the engine
+generalises to any football footage, and no possession accuracy has been measured. Branch
+`phase1/closure` (off `refactor/match-intelligence` at `35ec337`), PR into
+`refactor/match-intelligence`; the Phase 1 integration into `main` waits for the owner.
+
+**State checked (2026-12-15).** `origin/refactor/match-intelligence` at `35ec337` (PR 229
+merged), no open PRs, clean main checkout. `main` is one commit ahead of the branch point
+(`9106f3a`, the deletion of this file, 2026-12-11, made while the plan lived on the
+research branches) and 70 commits behind. This branch merges `main` and keeps this file
+(`eb0882c`); nothing else differed, so the integration PR is conflict-free once this PR
+is in. Nothing was force-pushed.
+
+**Frozen configuration, checked against the files, not restated.** The engine configs
+(`configs/engine_npl_vic_03469.yaml`, `configs/engine_venezuela_01542.yaml`) and every
+stage module under `src/bfcv/engine/` are unchanged since `f6a8455` (`git diff f6a8455`
+touches only the benchmark harness: `bench_frozen.py`, `bench_runtime.py`, the `*_test`
+configs, the ball-in-metres fix in `bench_pipeline.py` and a split label in
+`bench_calibration.py`). The two engine configs differ only in the video and the header
+comment. What they carry:
+
+| Component | Arm | Where in the config |
+|---|---|---|
+| Detection | S2, RF-DETR M fine-tuned on A6 at 1120, every box from score 0.01 | `detect.arm` (`sha256: b2cac9dd…`) |
+| Player tracking | K0b, OC-SORT, buffer 1 s, high threshold 0.4, reset per shot | `track` |
+| Camera motion | C1, people and ball masked; calibration only | `motion` |
+| Ball | B1a, the chain in image pixels, no position without a box | `ball` (`gap_fill_max_s: 0.0`, `gap_check_diam: null`) |
+| Teams | T3, DINOv2-small and colour, one fit per run, `margin_min` 0.2, no keeper or referee rule | `teams` |
+| Calibration | TVCalib key frames every 1 s, P2 blend, loss 0.024, consistency 2 m, carry at most 2 s | `calibrate` |
+| Calibration motion check | M0 (none) | `calibrate.motion_check: false` |
+| Assembly | L0 (no linking), no player gap fill, velocity 1.0 s, interim `air_ratio` 2.0 | `assemble` |
+
+Some header comments in those configs still say "until step 1.8". They are left as they
+are: editing a frozen file for its comments is not worth the doubt it raises.
+
+B1c and B1d stay reproducible ball alternatives for step 2.3: both are settings of the
+same ball stage (`gap_fill_max_s`, `gap_check_diam`), with grids in
+`configs/bench_ball_gaps.yaml` and results in
+`outputs/eval/bench_ball_gaps__12ee775b8092.parquet`. Their grid point is taken by
+section 5.4's rule on GSR valid before possession reads them.
+
+**Results checked.**
+
+- GSR test: `outputs/bench_test/frozen/bench.json` (commit `1f29e92`, clean) holds the
+  eleven judged values of section 5.8, all met, equal to the table there.
+- GSR valid, rerun from the caches at `35ec337` (clean):
+  `bench_frozen_valid` (about 20 min, results
+  `outputs/eval/bench_frozen_valid__35ec3379aef3.parquet`). All 344 rows match
+  `bench_frozen_valid__1f29e925a900.parquet` exactly except timings and peak memory: the
+  same eleven judged values (player recall 0.922, precision 0.948, ball hit and off
+  without the 11 clips 0.678 and 0.109, transfers 2.21, purity 0.967, calibration 0.61 m
+  and 1.52 m, coverage 99.8%, over 5 m 0.6%) and U_pt 0.616.
+- Runtime: `outputs/eval/bench_runtime__9cbbb640e028.parquet` is on disk; not rerun (a
+  cold rerun takes 1.5 h and needs a fresh output root).
+
+**Regression suite at this branch (2026-12-15, M5 Pro, without `BFCV_WORKSPACE`).**
+
+| Check | Environment | Result |
+|---|---|---|
+| CI research job, locally | `uv sync --locked --group research --group rfdetr` | 2,143 passed, 4 skipped, 25 deselected (golden); no engine test skipped. Skips: RF-DETR weights, `pycocotools`, the SigLIP cache, `pytorch_lightning` |
+| CI product job, locally | `uv sync --locked` | 841 passed, 9 skipped; no research package installed; `bfcv --help` starts |
+| Set-piece goldens | workspace `data/golden` | 55 passed (`-m "golden and not slow"`) |
+| Licence check | `uv sync --locked --group rfdetr --group embedding` | `licence check: ok` |
+| Ruff | | check and format clean |
+
+The firewall (`tests/test_import_firewall.py`) and the wheel test (`tests/test_wheel.py`)
+are part of both jobs and pass. Set-piece baseline: against `v0.1.0-setpiece-baseline`
+(`6225afc`) the frozen app's modules differ in one comment (`pilot/briefing.py`) and in
+`tracklets.associate`, which takes an optional distance function with the old pitch
+distance as its default; the goldens pass.
+
+**CI.** `.github/workflows/ci.yml` ran on `main` only, so no research PR since 213 had CI.
+Change: push and pull request triggers on `main` and `refactor/match-intelligence`. All
+three jobs (product, research, licences) run unchanged on both. The research job is the
+one that runs the engine's tests (locally 2,143 tests with every engine module, see
+above); the product job runs the firewall without research packages. CI reads no
+footage, weights, credentials or benchmark outputs: tests that need them skip, and
+goldens are skipped because `data/golden` is not in git. Stacked PRs whose base is
+another step branch get CI only once retargeted onto `refactor/match-intelligence`.
+
+**Calibration feature guard: what the wrapper can expose (inspection, no change made).**
+TVCalib runs as a subprocess, `$TVCALIB_DIR/run_inference.py`, which writes `calib.json`
+with the homography and the loss only. Inside that script the segmentation is already
+reduced to what a guard needs: `keypoints_raw`, one dictionary per image from line class
+(for instance `Middle line`, `Side line top`, `Circle central`, `Big rect. left main`) to
+the extremity points of that line found in the mask. It is computed and then dropped. A
+guard needs no new model and no new segmentation code: writing those per-class point
+lists next to `calib.json` (a sidecar file, so `calib.json` and its parser stay as they
+are) is a change of a few lines. Two caveats:
+
+1. `run_inference.py` is not under version control: it is an untracked file in the
+   TVCalib checkout (`git status` there shows it and two modified files). The calibration
+   stage therefore depends on a script no commit pins. Recommendation, independent of the
+   guard: copy it into `tools/` beside `tools/tvcalib_optim.py` (MIT, with its notice) or
+   record its SHA-256 in `run.json`.
+2. The cached fits (`outputs/bench_calibration/fits`, the runs' `fits__*.parquet`) have
+   no class evidence. Evaluating a guard means running segmentation and line extraction
+   again on the key frames, not the 2,000-step optimiser. On the 1 s key frames of GSR
+   valid (about 1,740 frames) that is about 20 min on CPU.
+
+*Proposed guard (G-feat), not implemented.* On each key frame, from the extracted line
+classes: refuse the fit when there is no straight line across the pitch (`Middle line`, a
+goal line, the front line of a penalty or goal area) or no straight line along it (a
+touchline, a side of a penalty or goal area), or fewer than `k` classes in all. Circles do
+not count towards either direction. Game 8's failures (an arc of the centre circle and the
+far touchline) fail the first condition; a midfield view with the halfway line passes. The
+guard is a refusal only: a refused key is invalid and propagation and carry work as today.
+`k` from {2, 3, 4}, the direction rule on or off.
+
+*Proposed evaluation.* On GSR valid only, from the rerun segmentation and the cached fits:
+accepted keys over 2 m and over 5 m, valid coverage, U_cal and U_pt, held out by game
+(LOGO), as sections 5.6 and 5.8. Rule fixed before the run: adopt the simplest setting
+that halves the share of accepted key frames over 5 m on valid while costing at most 2
+points of valid coverage on valid and on the main-camera frames of the ten runtime
+windows; otherwise not adopted. The engine configs stay at `f6a8455` unless the owner
+approves; a guarded configuration gets new config names. A later GSR test reading is a
+second reading. Expected to help game 8's midfield views, not Belarus.
+
+*Timing.* Not before step 2.2. Recommendation: build the possession engine on the frozen
+configuration; in step 2.3, check whether wrong attributions or wrong out-of-play states
+cluster on frames whose calibration comes from a key without a cross line. Implement the
+guard then, if they do. Possession compares distances within one frame through one
+homography, so a wrong fit hurts its out-of-play test (absolute position) more than its
+player-to-ball test (relative distance near the ball).
+
+**Supported camera conditions (measured, v0.2).** Elevated main broadcast camera near the
+halfway line, pitch lines visible, 25 to 60 fps constant frame rate, 1080p. GSR (SoccerNet
+broadcast): valid coverage 99%. Stream windows: Kazakhstan, Lithuania, Serbia 2,
+Venezuela and Azerbaijan `01527` 92 to 100% of main-camera frames; Estonia and NPL
+Victoria 72 to 74% (close midfield views fail TVCalib); Belarus 5 and 16% (low camera near
+the touchline, artificial pitch at night, segmenter mislabels the lines). Not supported:
+low or touchline cameras, tactical or fixed cameras (SoccerTrack's panorama has its own
+homography and is not run through TVCalib), variable frame rate video (refused by ingest).
+Where calibration is invalid, `tracks` and `ball` keep image positions with null metres.
+
+**Crowded goalmouths (approved reporting line, not implemented).** Definition fixed now,
+before any reading: a GSR frame is crowded when at least 8 annotated people (players and
+keepers, from GSR's pitch positions) stand inside one penalty area. Lines: player recall
+and precision on those frames, cross-team transfers per person-minute and in-view switches
+on those frames, next to the pooled line, by game. Read on valid; on test only as part of
+a reading made for another reason, and then labelled as a second reading.
+
+**Branches after the gate (proposed).** 1. This PR into `refactor/match-intelligence`.
+2. PR `refactor/match-intelligence` into `main` (the phase gate, owner decision 3), a merge
+commit, no squash, so the step history stays. 3. Tag `v0.1.1-phase1` on the merge commit
+(optional; `v0.2.0` stays for the milestone). 4. Fast-forward `refactor/match-intelligence`
+to `main` (no force needed) and keep it as the Phase 2 integration branch; each Phase 2
+step branches from it (`phase2/...`), one PR per step, as in Phase 1. Step 2.1's documents
+are on `phase2/possession-definitions`, stacked on this branch until the gate.
+Leftover local Phase 1 worktrees and branches whose remotes are gone can be removed after
+the gate (owner's call; none is deleted here).
+
+**Remaining limitations carried into Phase 2.** Game 8's accepted wrong midfield fits;
+Belarus-type grounds; replays and wipes counted as main camera; crowded goalmouths; S2 has
+no keeper class and keepers are about half right; `air_ratio` 2.0 flags 8 of 22 airborne
+balls in section 5.7's by-eye sample; the velocity window 1.0 s is circular; S2's labels come from
+Soccana, trained on SoccerNet, so GSR numbers are optimistic for S2 as for S0.
+
 ## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
 
 Thresholds are in metres and seconds and are set on development data only.
@@ -2711,7 +2898,9 @@ Effort: S under a day, M one to three days, L about a week.
 ### Phase 1: unified broadcast clip processing
 
 Objective: a stream window or a 10 min segment goes in, contract tables come out, and every
-component is scored on GSR.
+component is scored on GSR. **Closed 2026-12-15** (section 5.9): accepted at the level of
+the pooled component and runtime targets of section 8, not as a claim of generalisation;
+the configuration at `f6a8455` is the reference baseline for Phase 2.
 
 | Step | Change | Reuses | Validation | Status |
 |---|---|---|---|---|
@@ -2773,8 +2962,8 @@ its independent check here.
 1. Open-play ball tracking bounds possession accuracy.
 2. No independent broadcast possession ground truth without owner annotation.
 3. Footage permissions for streams and Wyscout are unverified.
-4. TVCalib: converged wrong fits (low loss on midfield views with too few lines, section 5.8 follow-up), wrong line classes on low cameras (Belarus), zoom drift, about 40 min per 10 min of video.
-5. Replays and close-ups counted as live play (measure before building a detector).
+4. TVCalib: converged wrong fits (low loss on midfield views with too few lines, section 5.8 follow-up; a feature guard is proposed in 5.9), wrong line classes on low cameras (Belarus: out of the supported conditions, 5.9), zoom drift, about 40 min per 10 min of video. The TVCalib wrapper `run_inference.py` is not under version control (5.9).
+5. Replays and close-ups counted as live play: the shots stage calls replays and wipes main camera (Belarus `01954`). Measured on the annotated development windows before a detector is considered (owner, 2026-12-15).
 6. Team consistency across shots; S2 has no keeper class.
 7. Detection runtime, about 1 h per 10 min on MPS.
 8. Regressions in the frozen set-piece app through shared modules.

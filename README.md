@@ -15,13 +15,15 @@ The active roadmap is `docs/plans/ACTIVE.md`. The evidence behind it is
 
 | | What |
 |---|---|
-| **Implemented and measured** | Set-piece application on SoccerTrack v2 with the analyst's check (below). Research line on SoccerNet broadcast clips: player detection, TVCalib calibration, HSV and embedding teams, a ball track, camera motion and touch detection, each measured on 33 to 164 clips of 30 s (numbers in the audit) |
-| **Experimental** | Ball tracking in open play (measured only at set pieces, below its pass rule); calibration validity checks; tracking identity (no IDF1 or HOTA yet); first contact, passes and pressure |
-| **In progress (v0.2)** | Engine for continuous broadcast video: shots, detection, tracking, ball, teams, calibration, then a possession state engine with explicit unknown time, an annotated video, a synchronised top view, structured exports and a quality report |
+| **Implemented and measured (Phase 1, closed 2026-12-15)** | Broadcast engine (`python -m bfcv.engine`): ingest, shots, detection, player tracking, camera motion, ball, teams, calibration and assembly into versioned tables, with pitch metres where the calibration is valid. Configuration frozen at `f6a8455`; measured on SoccerNet GSR test (49 clips, three games, read once) and for runtime on ten 60 s stream windows (below) |
+| **Implemented and measured (v0.1, frozen)** | Set-piece application on SoccerTrack v2 with the analyst's check (below) |
+| **Experimental** | Ball height (an interim box-size flag); ball speed; goalkeeper teams (no rule; about half right on GSR test); tracking identity beyond one tracklet; the research line's touch detection, first contact, passes and pressure |
+| **In progress (v0.2, Phase 2)** | Possession definitions (`docs/possession.md`, step 2.1, awaiting owner review), then a possession state engine with explicit unknown time, an annotated video, a synchronised top view, structured exports and a quality report |
 | **Planned** | Full matches (v0.3), football events (v0.4), tactical analytics (v0.5), model optimisation on authorised footage (v0.6) |
 
-No numbers for continuous broadcast play exist yet. None of the research results is a
-claim of commercial clearance.
+Phase 1 is accepted at the level of its pooled component and runtime targets. That is not
+a claim that the engine works on any football footage, and no possession number exists
+yet. None of the research results is a claim of commercial clearance.
 
 ## Data, licences and validation (research)
 
@@ -43,6 +45,63 @@ claim of commercial clearance.
   RF-DETR A6 checkpoint learnt from Soccana's labels and saw frames of every stream match
   held locally. SoccerTrack v2 match 118578 set the set-piece thresholds. These are
   reported with every affected number.
+
+## Broadcast engine (Phase 1, research)
+
+One broadcast video (or a window of one) goes in; contract tables come out: `frames`,
+`shots`, `detections`, `tracklets`, `camera_motion`, `ball_image`, `tracklet_teams`,
+`calibration`, `tracks` and `ball` (Parquet), with `source.json` and `run.json`
+(provenance, registry rows, weight hashes, stage timing, peak memory). Each stage is
+cached by its inputs, configuration and weight hashes, so a later layer reruns in seconds.
+Contracts: `docs/plans/ACTIVE.md`, section 4, and `bfcv.engine.schema`.
+
+```bash
+uv sync --all-groups
+uv run python -m bfcv.engine run engine_venezuela_01542   # a 60 s stream window
+```
+
+The video must have a row in the footage registry (`data/registry/footage.csv`, local) and
+every weight file a row in the weights registry; unregistered inputs are refused. Most 30
+fps stream windows have a variable frame rate and are refused by ingest.
+
+**Frozen configuration** (`configs/engine_*.yaml`, frozen at `f6a8455`; selection in
+ACTIVE.md, section 5.8): RF-DETR M fine-tuned on A6 (S2) for people and ball, OC-SORT
+tracking reset at every cut (K0b), the ball chain without gap filling (B1a), camera motion
+with people masked (C1) for calibration only, DINOv2-small and colour teams fitted per run
+(T3), TVCalib key frames every 1 s blended through the motion (P2) with loss and
+consistency guards, carried at most 2 s, no motion check (M0), no track linking (L0) and
+no gap filling of players.
+
+**Measured** (GSR test, 49 clips of three games, read once at `9cbbb64`; every target set
+before the reading; pooled over the games):
+
+| Line | Test | Target |
+|---|---|---|
+| Player recall; person precision (IoU 0.5) | 0.920; 0.940 | at least 0.90; 0.90 |
+| Ball within one diameter; wrong-object share (without 11 clips the ball chain was designed on) | 0.729; 0.099 | at least 0.65; at most 0.15 |
+| Cross-team identity transfers per person-minute | 2.46 | at most 2.5 |
+| Team purity median; shots under 0.8 | 0.932; 0 | at least 0.92; at most 10% |
+| Calibration error median; p90 | 0.59 m; 1.47 m | at most 1.0 m; 2.5 m |
+| Calibration valid coverage; over 5 m among valid frames | 99.0%; 1.5% | at least 85%; at most 2% |
+| IDF1 | 0.640 | reported only |
+
+Runtime on an M5 Pro (MPS), ten 60 s windows summed: 1 h 28 min cold (detection 75%),
+9 s warm, peak memory 2.1 GB.
+
+**Limits that the pooled numbers hide** (ACTIVE.md, section 5.8 follow-up and 5.9):
+
+- One of three test games (game 8) would miss three targets alone: accepted but wrong
+  calibrations on midfield views that show only a centre-circle arc and the far
+  touchline, and identity transfers in crowded goalmouths at set pieces.
+- Supported camera: an elevated main broadcast camera near the halfway line, with pitch
+  lines visible. A low camera close to the touchline is not supported: on both Belarus
+  windows 5% and 16% of main-camera frames are calibrated. Windows with many close
+  midfield views (NPL Victoria, Estonia) are calibrated on 72 to 74%. Frames without a
+  valid calibration keep image positions and have no pitch metres; nothing is forced
+  onto the pitch.
+- Replays and transition wipes can be counted as main camera by the shots stage.
+- GSR is SoccerNet broadcast footage, the home ground of the label source behind S2; the
+  stream windows are research-only and their permissions unverified.
 
 ## Set-piece application (v0.1 baseline, frozen)
 
@@ -299,7 +358,7 @@ corner_briefing:
 pipeline, detector rounds, touch and line models, SoccerTrack development runs and the full
 `soccertrack_demo` build. It runs from the source tree only; the wheel ships the set-piece
 application alone (`tests/test_wheel.py`). New run kinds get their own thin entry point
-instead of growing this module; the engine's will be `python -m bfcv.engine`.
+instead of growing this module; the engine's is `python -m bfcv.engine`.
 
 ```bash
 uv sync --group research --group rfdetr
@@ -316,8 +375,9 @@ research too. It shows SoccerNet frames and is served to `localhost` only.
 `docs/repo-layout.md` explains every top-level folder; `configs/README.md` explains the
 config names (renamed on 2026-12-11, old names in `docs/config-names.csv`).
 
-- `bfcv.engine` (in progress): continuous video in, versioned contract tables out.
-  `bfcv.possession` (planned) reads those tables; `bfcv.render` draws them.
+- `bfcv.engine` (Phase 1, frozen baseline): continuous video in, versioned contract
+  tables out, and the benchmarks that chose its configuration (`bench_*`).
+  `bfcv.possession` (Phase 2, planned) reads those tables; `bfcv.render` draws them.
 - Shared building blocks: `frame_reader`, `video`, `shots`, `detection_rfdetr`, `tiling`,
   `tracking`, `tracklets`, `team`, `team_embedding`, `calibration`, `velocity`,
   `touch.ball_track`, `touch.camera_motion`.

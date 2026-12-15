@@ -2848,7 +2848,54 @@ no keeper class and keepers are about half right; `air_ratio` 2.0 flags 8 of 22 
 balls in section 5.7's by-eye sample; the velocity window 1.0 s is circular; S2's labels come from
 Soccana, trained on SoccerNet, so GSR numbers are optimistic for S2 as for S0.
 
-## 6. Possession definitions (to be written in full in `docs/possession.md`, step 2.1)
+### 5.10 Possession definitions and the development benchmark (step 2.1, 2026-12-15)
+
+Status: proposal on `phase2/possession-definitions` (stacked on `phase1/closure`),
+written before any possession code or output exists. Awaiting the owner. The definitions
+are `docs/possession.md`; the annotation instructions `docs/possession-annotation.md`.
+
+**What it settles.** Section 6's clarification of 2026-12-11 (four states, the
+denominator, replays). `docs/possession.md` separates three dimensions: what the video
+shows (live, replay, other view, unknown), what the match and ball do (play state, ball
+observation, ball height, ball control) and who has the ball (controller track, team
+possession A, B, contested, unattributed, unknown, none). It fixes how possession starts,
+persists through passes, flights and short loose phases, changes and ends; contested,
+missing and false balls; cuts (a reset, nothing bridged); identity changes; unknown teams;
+keepers and referees; the evidence hierarchy (spatial, image fallback with its own bar,
+unknown); one duration partition that sums to the source duration; and the evaluation.
+
+**Development benchmark (step 2.3), as proposed.**
+
+- References: owner annotations of 17 development windows (two earliest windows of each of
+  the eight matches ingest accepts, plus NPL Victoria `03469`; 17 min), chosen by rule
+  before any possession output; SoccerTrack v2 events converted to last-touch intervals
+  (`docs/possession.md`, 7.1), with the warning that its ball track is interpolated
+  between the same events.
+- Conditions: G, ground-truth inputs on SoccerTrack v2 (logic only, fixed camera); E, the
+  frozen engine's tables on the broadcast windows against the annotations.
+- Arms: P0 nearest player, P1 the reel's rule (45 px for 40 frames), P2 the engine in
+  spatial mode, P3 with the image fallback if it passes its bar.
+- Tuning: leave one match out (eight broadcast matches; nine SoccerTrack matches, 128057
+  held out). The final segment and 128057 are not read until step 2.6.
+- First measurement, from annotation pass 1 alone: replay leakage of the shots stage
+  (reference replay and other-view time called `main_wide`). Under 2% of live-view time:
+  no replay detector is proposed.
+
+**Owner decisions requested (step 2.1).** 2.1-1 to 2.1-5 at the end of
+`docs/possession.md` (video states; possession rules; denominators; the `possession`
+contract replaced before its first producer, without a version bump; evaluation), and:
+
+6. **2.1-6 Annotation.** `docs/possession-annotation.md`: the 17 windows, two passes,
+   three CSV files under `data/annotations/possession/` (not in git), the conventions for
+   ambiguous situations, the final segment's labels written before its run and hashed.
+7. **2.1-7 Section 8's possession rows** as amended below: all-interval accuracy and wrong
+   confident attribution added so abstention cannot raise the score, replay leakage added,
+   and the unknown share defined on the reference's live-view time.
+
+## 6. Possession definitions (superseded by `docs/possession.md` once the owner approves it)
+
+The text below is the plan of 2026-12-11, kept as written. Its thresholds are the starting
+candidates of `docs/possession.md`; its states are replaced there.
 
 Thresholds are in metres and seconds and are set on development data only.
 
@@ -2919,7 +2966,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 
 | Step | Change | Validation | Status |
 |---|---|---|---|
-| 2.1 | `docs/possession.md` | owner review | Planned (S) |
+| 2.1 | `docs/possession.md` | owner review | Proposal 2026-12-15 (section 5.10, `docs/possession.md`, `docs/possession-annotation.md`), awaiting the owner |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Planned (M) |
 | 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Planned (M) |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Planned (S) |
@@ -2947,10 +2994,13 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | Team purity median; segments under 0.8 | GSR test, final segment | at least 0.92; at most 10% (final for GSR) | valid 0.967, 0 of 58; test read for teams in 2026-10 (H1, H1g). Test 0.932, 0: met |
 | Calibration position error median and p90; valid coverage; over 5 m among valid frames | GSR test | at most 1.0 m and 2.5 m; at least 85% of live main-camera frames; at most 2% (final for GSR) | valid 0.61 m, 1.52 m, 99.8%, 0.6%. Test 0.59 m, 1.47 m, 99.0%, 1.5%: met |
 | U_pt (players: position within 2 m and team) | GSR test | reported, no target | valid 0.616. Test 0.580 |
-| Possession state accuracy, time-weighted where both sides are known | SoccerTrack 128057, final segment | at least 0.80, and 10 points above the reel's rule | none |
+| Possession state accuracy, time-weighted where both sides are known (conditional accuracy, `docs/possession.md` 7.3) | SoccerTrack 128057 (condition G), final segment (condition E) | at least 0.80, and 10 points above the reel's rule (P1) on the same frames | none. On 128057 optimistic: its ball is interpolated between the events the reference comes from |
+| All-interval accuracy (abstention counts as wrong) | final segment | at least 0.60 (proposed 2026-12-15) | 0.80 at 75% coverage |
+| Wrong confident attribution | final segment | at most 10% of reference A or B time (proposed 2026-12-15) | |
 | Team possession share, absolute error | final segment, SoccerTrack 128057 | at most 5 points | |
 | Transition timing error, median | same | at most 1.0 s | |
-| Unknown share of live main-camera time | final segment | at most 25%, always reported | |
+| Unknown share | final segment | at most 25% of the reference's live-view time, always reported | |
+| Replay leakage | final segment | at most 5% of reference replay and other-view time attributed (proposed 2026-12-15) | |
 | Runtime for 10 min, cold and warm; peak memory | M5 Pro, MPS | at most 3 h and 10 min; at most 16 GB | 0.25 s per forward pass. Ten 60 s windows summed (step 1.8): 1 h 28 min cold, 9 s warm, 2.1 GB |
 
 Every phase keeps the set-piece goldens, the firewall and the wheel test green. Expected

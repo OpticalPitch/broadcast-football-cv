@@ -1,10 +1,14 @@
 name: CI
 
+# main and the research integration branch (ACTIVE.md, owner decision 3: one PR per step
+# into refactor/match-intelligence, merged into main at each phase gate). Every job runs on
+# both: the research job is the one that runs the engine's tests. Nothing here needs
+# footage, weights, credentials or benchmark outputs; the tests that need them skip.
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/match-intelligence]
   pull_request:
-    branches: [main]
+    branches: [main, refactor/match-intelligence]
 
 permissions:
   contents: read

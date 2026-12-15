@@ -103,7 +103,7 @@ CSV and JSON for analyst exports.
 | `ball.parquet` | written by the assembly stage (step 1.7a, no model) from `ball_image` and the calibration: pixels, `diameter_px`, observed, bridged or missing, `det_id` (exactly on observed rows), calibration valid, nullable pitch metres on the ground-plane assumption (only where valid), velocity, `size_ratio`, projection reliable (false without metres) |
 | `calibration.parquet` | image-to-pitch homography, key frame or propagated, valid, reason, loss, jump |
 | `possession.parquet` | written by the possession stage (step 2.2, no model), one row per processed frame, replacing the unproduced v1 columns (owner decision 2.1-4, no version bump): `dur_s`; view state; play state, ball observation, ball height, ball control; nullable `controller_track_id`; team possession; evidence mode; one reason code; `dist`, `dist_unit`, `second_dist`, `rel_speed`; nullable `conf_raw` (`docs/possession.md`, section 8) |
-| `possession_spans.csv`, `match_stats.json`, `quality_report.json` | analyst exports |
+| `possession_spans.csv`, `match_stats.json`, `quality_report.json` | analyst exports (step 2.4, `engine/exports.py`), written by the runner beside `run.json` after every run that writes `possession` and `ball`, from those tables only: spans (a contract table, `possession_spans`), `docs/possession.md` section 6's partition and shares, section 6.2's coverages; their versions and SHA-256 in `run.json` |
 
 Pitch coordinates: metres, corner origin, x along the touchline 0 to 105, y across 0 to 68
 (`interfaces.py`). TVCalib's centre origin is converted inside its adapter. Raw coordinates
@@ -3226,6 +3226,121 @@ depends on how one-sided each match is.
 **Next.** Condition E (part 2) waits for the owner's annotation passes of the 17
 windows; replay leakage first, from pass 1 alone (7.4).
 
+### 5.13 Possession exports and quality report (step 2.4, 2026-12-15)
+
+Status: done, for the owner to review (PR on `phase2/exports`). Interpretations 1 to 9
+below are for the owner to confirm or overrule.
+
+**What changed.** `src/bfcv/engine/exports.py` computes the three analyst exports of
+`docs/possession.md` section 8 from the `possession` table and the `ball` table's
+`calib_valid`, and nothing else: no model, no change to any possession value.
+
+- `possession_spans.csv`: one row per maximal run of frames of one shot with one team
+  possession value: shot, view state, value, first and last frame, start and end `t_s`
+  (end exclusive), `dur_s`, start and end reason, spatial and image evidence shares, ball
+  observed share, number of controller tracks. It is a contract table
+  (`schema.POSSESSION_SPANS`) with partition rules: spans numbered in frame order, each
+  starting on the frame after the previous one ends, never two adjacent spans of one shot
+  with one value.
+- `match_stats.json`: section 6.1's partition (R, O, V, P, T_A, T_B, C, U, K by name), the
+  derived durations (S, L, I, unobserved, unknown, known-team), section 6.3's shares, each
+  as value, numerator, denominator and the denominator's name, the excluded time
+  itemised, `t_flight_max` and `t_loose_max`, every possession threshold, the run, the
+  possession stage's cache key, the source's path, fingerprint, frame rate and kits, and
+  the run's `commercial_status`. The scope sentence of 6.3 (observed live time of this
+  segment only, no extrapolation) is in the file.
+- `quality_report.json`: section 6.2's coverages of live view (ball observed, missing,
+  rejected; calibration valid; spatial and image evidence), ball states inside possession
+  (in flight, loose, missing, rejected, any), unknown time after cuts, seconds per reason
+  code (all twenty, summing to the source duration), rejected balls and shot counts.
+
+The runner (`run_engine`) writes the three files beside `run.json` after every run whose
+stages write both `possession` and `ball`, each replaced in one move, and records the
+export and schema versions (the CSV cannot carry them) and each file's SHA-256 in
+`run.json`. A run that no longer writes those tables has its old export files removed, so
+a stale export never sits beside a new `run.json`. Exports are recomputed on every run,
+cached stages or not (about 1.2 s for a 45 min half); they are not content-addressed.
+
+Every duration is a sum of `dur_s`. Each export checks its own sum against the source
+duration (relative tolerance 1e-9) and refuses to write otherwise. A share with a zero
+denominator is null, never NaN. Floats are written with twelve significant digits.
+
+**Files.** `src/bfcv/engine/exports.py` (new), `src/bfcv/engine/schema.py` (table
+`possession_spans`, its end reasons and rules), `src/bfcv/engine/run.py` (exports after
+the stages, `run.json` field `exports`), `tests/test_engine_exports.py` (new),
+`tests/test_engine_schema.py`, `tests/test_engine_run.py`, `tests/test_engine_possession.py`,
+`tests/import_graph.py` (the module is engine core: core dependencies only).
+
+**Reused.** The contract and its validation (`schema`), the possession stage's frame
+durations (through `dur_s`), the runner's stage keys and provenance.
+
+**Tests (fixtures, synthetic).** 21 export tests on hand-built `possession` tables (every
+row of the partition with known lengths; spans split at a cut even for the same value;
+end reasons; shares and controllers; spans expanding back to the frame values on a
+random table; null shares and valid JSON without known-team time or live view; unknown
+after cuts across four shots; rejected runs; a `ball` table of other frames refused;
+files written and replaced), 10 contract tests for `possession_spans`, 2 runner tests
+(exports and their hashes in `run.json`; old exports removed) and one end-to-end test on
+the possession stage's own table (an interception, a cut, a close-up). Eight rules were
+broken one at a time (no split at a cut, the span's own reason as its end reason, all of K
+counted as in play, C left out of in play, unknown after a cut running past the first
+control, a contest counted as control, calibration counted on non-live frames, rejected
+frames counted as runs): each broke at least one test. Full fast suite: 2,246 passed, 25
+skipped.
+
+**Real data, invariants only (condition G development, at `d701be7`).** On the eight
+development matches' 16 halves (1,123,899 frames; not 128057 or 132831, which the registry
+gate refuses), the stage's tables at grid point 70 went through `write_exports` and back
+through `read_spans`. On every half: the source duration equals the time the frames span
+exactly; the partition, the spans and the reason durations sum to it within 1e-12 s;
+expanding the 10,117 spans gives back every frame's team value. 1.2 s per half (18.9 s in
+all), outside the stage. The stream windows were not used: no engine config has a
+`possession` stage before annotation pass 2 (section 5.11), so no export exists for them.
+The script (`check_exports_g.py`) stays outside the repository.
+
+**Interpretations (where section 8 or 6 is silent), for the owner to confirm or
+overrule.**
+
+1. **Spans end at every cut**, even when the value is the same on both sides: a cut
+   resets every state (4.7). `none` spans cover both non-live views and stoppages; their
+   `view_state` tells which.
+2. **End reason** is the reason code of the frame after the span in the same shot, else
+   `shot_end` (a cut follows) or `run_end`. The two extra values exist only in the export.
+3. **Evidence shares** are the spatial and image shares of the span's time; the span also
+   gets the ball observed share and the number of distinct controller tracks (a count of
+   track ids, never of players).
+4. **Unknown after cuts**: in each live shot, the `unknown` time before its first player
+   control (a contest is not control; all of it when the shot has none). The run's first
+   shot counts, as its start resets every state like a cut; its part is given apart.
+5. **Ball states inside possession** (6.2): in flight, loose, missing and rejected, each a
+   share of T_A + T_B, and their union. Rejected is its own row: a wrong ball and a missing
+   one are different failures (3.2).
+6. **Calibration coverage** is the share of live view with the assembly stage's
+   `ball.calib_valid`, the flag the possession stage reads.
+7. **Rejected balls**: seconds on live frames, the number of maximal runs of rejected
+   frames within a shot, and the share of ball-box time (observed plus rejected).
+8. **No replay detector**: `match_stats.json` says `replay_detected: false`, so its zero
+   replay time is not read as no replays (risk 5). Registry-recorded gaps (6.1) are null
+   with a note: the registry records none.
+9. **When exports are written**: by the runner, after any run that writes `possession`
+   and `ball`, not as a stage (a stage writes only Parquet contract tables) and not by a
+   separate command. They are cheap, so not cached.
+
+**Deviations.** None from section 8's list. Additions beyond it: the span's ball observed
+share and controller count; the excluded time itemised in `match_stats.json` as well as the
+partition; reason durations on non-live frames (`non_live_view`) so the reasons sum to S.
+
+**Remaining limitations.** The exports inherit every limitation of the possession table
+(section 5.11 and 5.12): no replay detection, stoppages mostly not seen (condition G
+finding 3: on the development halves P is 0 to 7% of each half, against the reference's
+23% of referenced time), thresholds not tuned for broadcast. No export carries a team share for a whole match.
+The viewer (step 2.5) will read these files and the tables; nothing reads them yet.
+
+**Recommended next step.** Step 2.5, `render/clip_view.py` (annotated MP4 and HTML viewer
+with synced top view, timeline and quality strip), developed on SoccerTrack condition G
+development halves or synthetic tables until annotation pass 2 lifts the restriction on
+the stream windows. Condition E (step 2.3 part 2) still waits for the annotation passes.
+
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
 The text below is the plan of 2026-12-11, kept as written. Its thresholds are the starting
@@ -3303,7 +3418,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
 | 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation |
-| 2.4 | Exports and quality report | schema tests; durations sum to the segment | Planned (S) |
+| 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; nine interpretations for the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Planned (M) |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |
 

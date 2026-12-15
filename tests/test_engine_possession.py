@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from bfcv.engine import possession, schema
+from bfcv.engine import exports, possession, schema
 from bfcv.engine.run import EngineError, SourceInfo, StageContext, available_stages
 
 FPS = 25.0
@@ -798,3 +798,38 @@ def test_play_state_is_unknown_without_evidence() -> None:
     out = scene.run()
     assert (out["play_state"] == "unknown").all()
     assert (out["team_possession"] == "unknown").all()
+
+
+# ---------------------------------------------------------------------------------------
+# Exports (step 2.4) of the stage's own table
+
+
+def test_the_exports_partition_the_stage_table() -> None:
+    """An interception, a cut, a close-up and a new live shot: the spans give back every
+    frame's value, and the partition and spans sum to the source duration."""
+    scene = Scene(6.0, shots=((0, 3, "main_wide"), (3, 4, "close"), (4, 9, "main_wide")))
+    scene.player(1, "A", (40.0, 30.0))
+    scene.player(2, "B", (51.0, 30.0))
+    scene.ball(
+        path(
+            (0.0, (40.5, 30.0)), (1.0, moving((40.5, 30.0), (10.0, 0.0), 1.0)), (2.0, (50.5, 30.0))
+        )
+    )
+    poss = scene.run()
+    ball = scene.ball_table()
+    spans = exports.possession_spans(poss)
+    expanded = np.repeat(spans["team_possession"].to_numpy(), spans["n_frames"].to_numpy())
+    assert expanded.tolist() == poss["team_possession"].tolist()
+    assert spans["shot_id"].tolist() == sorted(spans["shot_id"])
+    assert spans.iloc[-1]["end_t_s"] == pytest.approx(6.0)
+    assert "opponent_control" in set(spans["end_reason"])
+    assert "shot_end" in set(spans["end_reason"])
+    stats = exports.match_stats(poss, params=PARAMS, source={}, stage_key="k",
+                                commercial_status="research-only")  # fmt: skip
+    assert sum(stats["durations_s"].values()) == pytest.approx(6.0)
+    assert stats["durations_s"]["other_view"] == pytest.approx(1.0)
+    assert stats["durations_s"]["team_a"] > 0 and stats["durations_s"]["team_b"] > 0
+    quality = exports.quality_report(poss, ball, stage_key="k", commercial_status="r")
+    assert quality["shots"] == {"total": 3, "live": 2, "cuts": 2}
+    # Control is back-dated to each live shot's first frame: no unknown time after a cut.
+    assert quality["unknown_after_cuts"]["seconds"] == 0.0

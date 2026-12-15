@@ -82,6 +82,7 @@ ENGINE_CORE = (
     "bfcv.engine.bench_assembly",
     "bfcv.engine.bench_pipeline",
     "bfcv.engine.possession",
+    "bfcv.engine.exports",
     "bfcv.engine.possession_eval",
     "bfcv.engine.bench_possession_g",
 )

@@ -137,6 +137,9 @@ POSSESSION_REASONS = (
     "stoppage_restart",
     "no_candidate",
 )
+# How a possession span ends (``possession_spans``, step 2.4): the reason code of the next
+# frame of its shot, or the end of its shot (a cut) or of the run.
+SPAN_END_REASONS = (*POSSESSION_REASONS, "shot_end", "run_end")
 # Why a tracklet has its team (``tracklet_teams``): by kit, as a referee (detector class or
 # referee kit), as a keeper by the side vote; or why it has none.
 TEAM_REASONS = (
@@ -423,6 +426,35 @@ POSSESSION = Table(
     key=("frame",),
 )
 
+# Analyst export (step 2.4, ``docs/possession.md`` section 8), written as CSV beside
+# ``run.json``: one row per maximal run of frames of one shot with one team possession
+# value, so the spans partition the run and their ``dur_s`` sum to the source duration.
+# ``end_t_s`` is exclusive (the next frame's ``t_s``, or one frame period after the last).
+# The shares are of the span's time: decided in spatial or image mode, ball observed.
+POSSESSION_SPANS = Table(
+    "possession_spans",
+    (
+        Column("run_id", "str"),
+        Column("span_id", "int", min_value=0),
+        Column("shot_id", "int", min_value=0),
+        Column("view_state", "str", choices=VIEW_STATES),
+        Column("team_possession", "str", choices=TEAM_POSSESSION),
+        Column("first_frame", "int", min_value=1),
+        Column("last_frame", "int", min_value=1),
+        Column("n_frames", "int", min_value=1),
+        Column("start_t_s", "float", min_value=0.0),
+        Column("end_t_s", "float", min_value=0.0),
+        Column("dur_s", "float", min_value=0.0),
+        Column("start_reason", "str", choices=POSSESSION_REASONS),
+        Column("end_reason", "str", choices=SPAN_END_REASONS),
+        Column("spatial_share", "float", min_value=0.0),
+        Column("image_share", "float", min_value=0.0),
+        Column("ball_observed_share", "float", min_value=0.0),
+        Column("n_controllers", "int", min_value=0),
+    ),
+    key=("span_id",),
+)
+
 TABLES: dict[str, Table] = {
     t.name: t
     for t in (
@@ -437,6 +469,7 @@ TABLES: dict[str, Table] = {
         BALL,
         CALIBRATION,
         POSSESSION,
+        POSSESSION_SPANS,
     )
 }
 
@@ -609,6 +642,8 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
                 raise SchemaError("calibration: a key_frame outside the row's shot")
     if name == "possession":
         _check_possession(df)
+    if name == "possession_spans":
+        _check_spans(df)
 
 
 def _check_possession(df: pd.DataFrame) -> None:
@@ -648,6 +683,32 @@ def _check_possession(df: pd.DataFrame) -> None:
     contested = df["team_possession"] == "contested"
     if (contested != (df["ball_control"] == "contested")).any():
         raise SchemaError("possession: team contested exactly on contested ball control")
+
+
+def _check_spans(df: pd.DataFrame) -> None:
+    """Spans partition the run: numbered in frame order, each starting on the frame after
+    the previous one ends, never two adjacent spans of one shot with one value."""
+    s = df.sort_values("span_id")
+    if (s["span_id"].to_numpy() != range(len(s))).any():
+        raise SchemaError("possession_spans: span_id must run 0, 1, 2, ...")
+    if (s["last_frame"] < s["first_frame"]).any():
+        raise SchemaError("possession_spans: last_frame before first_frame")
+    if (s["n_frames"] != s["last_frame"] - s["first_frame"] + 1).any():
+        raise SchemaError("possession_spans: n_frames is not last_frame - first_frame + 1")
+    if (s["dur_s"] <= 0).any() or (s["end_t_s"] <= s["start_t_s"]).any():
+        raise SchemaError("possession_spans: a span lasts no time")
+    shares = s[["spatial_share", "image_share", "ball_observed_share"]]
+    if (shares > 1 + 1e-9).any().any() or (s["spatial_share"] + s["image_share"] > 1 + 1e-9).any():
+        raise SchemaError("possession_spans: a share over 1")
+    nxt = s.iloc[1:]
+    prev = s.iloc[:-1]
+    if (nxt["first_frame"].to_numpy() != prev["last_frame"].to_numpy() + 1).any():
+        raise SchemaError("possession_spans: spans must follow each other frame by frame")
+    same = (nxt["shot_id"].to_numpy() == prev["shot_id"].to_numpy()) & (
+        nxt["team_possession"].to_numpy() == prev["team_possession"].to_numpy()
+    )
+    if same.any():
+        raise SchemaError("possession_spans: two adjacent spans of one shot with one value")
 
 
 def to_arrow(name: str, df: pd.DataFrame) -> pa.Table:

@@ -4,6 +4,7 @@ registry gate, content-addressed cache, resume after an interrupted stage, run.j
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from collections import Counter
 from collections.abc import Mapping
@@ -17,7 +18,7 @@ import pytest
 
 from bfcv import registry
 from bfcv.engine import __main__ as engine_main
-from bfcv.engine import schema
+from bfcv.engine import exports, schema
 from bfcv.engine.run import (
     RUN_FILE,
     SOURCE_FILE,
@@ -477,3 +478,73 @@ def test_main_reports_a_missing_config(
     _env(ws, monkeypatch)
     assert engine_main.main(["run", "nothing"]) == 2
     assert "config not found" in capsys.readouterr().err
+
+
+def run_ball(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
+    """A stand-in for the assembly stage's ``ball``: missing on every frame of shot 0."""
+    calls["ball"] += 1
+    poss = run_possession(ctx)["possession"]
+    n = len(poss)
+    return {
+        "ball": pd.DataFrame(
+            {
+                **{c: poss[c] for c in ("run_id", "frame", "source_frame", "t_s", "shot_id")},
+                **{
+                    c: [np.nan] * n
+                    for c in (
+                        "x_px",
+                        "y_px",
+                        "diameter_px",
+                        "score_raw",
+                        "pitch_x_m",
+                        "pitch_y_m",
+                        "vx_mps",
+                        "vy_mps",
+                        "speed_mps",
+                        "size_ratio",
+                    )
+                },  # fmt: skip
+                "ball_state": ["missing"] * n,
+                "det_id": pd.array([None] * n, dtype="Int64"),
+                "calib_valid": [False] * n,
+                "ground_assumed": [False] * n,
+                "projection_reliable": [False] * n,
+            }
+        )
+    }
+
+
+BALL_STAGE = Stage("ball_standin", "1", ("ball",), run_ball, needs=("shots",))
+WITH_BALL = {**STAGES, "ball_standin": BALL_STAGE}
+
+
+def test_a_run_with_possession_and_ball_writes_the_exports(ws: dict[str, Path]) -> None:
+    cfg = config(stages={"shots": {}, "ball_standin": {}, "possession": {"r": 1.5}})
+    result = run(ws, cfg, WITH_BALL)
+    card = json.loads((result.run_dir / RUN_FILE).read_text())
+    assert card["exports"]["export_version"] == exports.EXPORT_VERSION
+    assert card["exports"]["schema_version"] == schema.SCHEMA_VERSION
+    assert set(card["exports"]["files"]) == set(exports.FILES)
+    for name, sha in card["exports"]["files"].items():
+        assert hashlib.sha256((result.run_dir / name).read_bytes()).hexdigest() == sha
+    for name in exports.FILES:
+        assert (result.run_dir / name).is_file()
+    stats = json.loads((result.run_dir / exports.STATS_FILE).read_text())
+    assert stats["thresholds"] == {"r": 1.5}
+    assert stats["possession_stage_key"] == card["stages"][2]["key"]
+    assert stats["commercial_status"] == card["commercial_status"]
+    assert stats["derived_s"]["source"] == pytest.approx(N_FRAMES / 25)
+    spans = exports.read_spans(result.run_dir / exports.SPANS_FILE)
+    assert spans["n_frames"].sum() == N_FRAMES
+
+
+def test_a_run_without_ball_writes_no_exports_and_removes_old_ones(
+    ws: dict[str, Path],
+) -> None:
+    cfg = config(stages={"shots": {}, "ball_standin": {}, "possession": {}})
+    first = run(ws, cfg, WITH_BALL)
+    assert (first.run_dir / exports.STATS_FILE).is_file()
+    result = run(ws, config(), WITH_BALL)
+    card = json.loads((result.run_dir / RUN_FILE).read_text())
+    assert card["exports"] == {}
+    assert not any((result.run_dir / name).exists() for name in exports.FILES)

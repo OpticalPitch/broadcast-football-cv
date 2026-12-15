@@ -496,8 +496,10 @@ Reason codes: `non_live_view`, `after_cut`, `control_established`, `control_held
 `ball_missing_expired`, `ball_rejected`, `controller_team_unknown`, `calibration_invalid`,
 `stoppage_out_of_line`, `stoppage_restart`, `no_candidate`.
 
-Exports (step 2.4): `possession_spans.csv` (one row per maximal interval of one team
-possession value, with start and end `t_s`, end reason and evidence shares),
+Exports (step 2.4, `src/bfcv/engine/exports.py`; its interpretations in
+`docs/plans/ACTIVE.md`, section 5.13): `possession_spans.csv` (one row per maximal
+interval of one team possession value within one shot, with start and end `t_s`, end
+reason and evidence shares),
 `match_stats.json` (section 6, every duration and share with its denominator and the
 thresholds used) and `quality_report.json` (section 6.2's coverages, reason-code
 durations, rejected balls, unknown after cuts).

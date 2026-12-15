@@ -7,7 +7,11 @@ A run lives in ``<workspace>/<output_dir>/<run_id>/``:
 - ``<stage>/``: one folder per stage with its tables (``bfcv.engine.schema``) and a
   ``stage.json`` card.
 - ``run.json``: code revision, config and its hash, registry rows, per-stage key, cache
-  hit, seconds and peak memory, and the run's ``commercial_status``.
+  hit, seconds and peak memory, the run's ``commercial_status`` and the exports written.
+- ``possession_spans.csv``, ``match_stats.json``, ``quality_report.json``: the analyst
+  exports (``bfcv.engine.exports``, step 2.4), written after every run whose stages write
+  both ``possession`` and ``ball``, from those tables only; removed from a run that no
+  longer writes them, so a stale export never sits beside a new ``run.json``.
 
 Caching is content-addressed: a stage's key hashes its name and version, the engine and
 schema versions, its parameters, the video fingerprint, the SHA-256 of the weights it
@@ -38,7 +42,7 @@ from typing import Any
 import pandas as pd
 
 from bfcv import registry
-from bfcv.engine import schema
+from bfcv.engine import exports, schema
 from bfcv.eval.results import Revision, machine_id
 from bfcv.video import probe, video_fingerprint
 
@@ -443,6 +447,42 @@ def _run_stage(
     return StageRecord(stage.name, key, False, seconds, round(peak_rss_mib(), 1))
 
 
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_exports(
+    run_dir: Path,
+    planned: Sequence[tuple[Stage, Mapping[str, Any]]],
+    table_dirs: Mapping[str, Path],
+    keys: Mapping[str, str],
+    source: SourceInfo,
+    status: str,
+) -> dict[str, Any]:
+    """The analyst exports of a run that wrote ``possession`` and ``ball``: their export
+    and schema versions (the CSV cannot carry them) and each file's SHA-256; an empty
+    mapping (and no export files left) otherwise."""
+    if not {"possession", "ball"} <= set(table_dirs):
+        for name in exports.FILES:
+            (run_dir / name).unlink(missing_ok=True)
+        return {}
+    stage, params = next((s, p) for s, p in planned if "possession" in s.outputs)
+    paths = exports.write_exports(
+        run_dir,
+        schema.read_table("possession", table_dirs["possession"]),
+        schema.read_table("ball", table_dirs["ball"]),
+        params=params,
+        source=asdict(source),
+        stage_key=keys[stage.name],
+        commercial_status=status,
+    )
+    return {
+        "export_version": exports.EXPORT_VERSION,
+        "schema_version": schema.SCHEMA_VERSION,
+        "files": {name: _sha256_file(path) for name, path in paths.items()},
+    }
+
+
 def run_engine(
     cfg: EngineConfig,
     workspace: Path,
@@ -498,6 +538,7 @@ def run_engine(
 
     provenance = registry.provenance([row], list(weight_rows.values()))
     status = str(provenance["commercial_status"])
+    written = _write_exports(run_dir, planned, table_dirs, keys, source, status)
     run_card = {
         "run_id": cfg.name,
         "engine_version": ENGINE_VERSION,
@@ -513,6 +554,7 @@ def run_engine(
         "registry": provenance,
         "commercial_status": status,
         "stages": [asdict(r) for r in records],
+        "exports": written,
         "seconds_total": round(time.perf_counter() - start, 3),
         "peak_rss_mib": round(peak_rss_mib(), 1),
     }

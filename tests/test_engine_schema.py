@@ -210,6 +210,32 @@ def possession() -> pd.DataFrame:
     )
 
 
+def possession_spans() -> pd.DataFrame:
+    """The spans of ``possession()``: A for two frames, a stoppage, then a cut to a
+    close-up."""
+    return pd.DataFrame(
+        {
+            "run_id": ["r"] * 3,
+            "span_id": [0, 1, 2],
+            "shot_id": [0, 0, 1],
+            "view_state": ["live", "live", "other_view"],
+            "team_possession": ["A", "none", "none"],
+            "first_frame": [1, 3, 4],
+            "last_frame": [2, 3, 4],
+            "n_frames": [2, 1, 1],
+            "start_t_s": [0.0, 0.08, 0.12],
+            "end_t_s": [0.08, 0.12, 0.16],
+            "dur_s": [0.08, 0.04, 0.04],
+            "start_reason": ["control_held", "stoppage_out_of_line", "non_live_view"],
+            "end_reason": ["stoppage_out_of_line", "shot_end", "run_end"],
+            "spatial_share": [1.0, 0.0, 0.0],
+            "image_share": [0.0, 0.0, 0.0],
+            "ball_observed_share": [1.0, 1.0, 0.0],
+            "n_controllers": [1, 0, 0],
+        }
+    )
+
+
 def tracklet_teams() -> pd.DataFrame:
     return pd.DataFrame(
         {
@@ -240,6 +266,7 @@ BUILDERS = {
     "ball": ball,
     "calibration": calibration,
     "possession": possession,
+    "possession_spans": possession_spans,
 }
 
 
@@ -609,3 +636,23 @@ def test_ball_rows_follow_the_assembly_rules() -> None:
         schema.validate("ball", ball().assign(diameter_px=[10.0, 3.0, 10.0]))
     with pytest.raises(SchemaError, match="size ratio without"):
         schema.validate("ball", ball().assign(size_ratio=[1.0, None, 1.0]))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"span_id": [0, 2, 3]}, "span_id must run"),
+        ({"last_frame": [2, 3, 3], "first_frame": [1, 3, 4]}, "last_frame before"),
+        ({"n_frames": [2, 1, 2]}, "n_frames"),
+        ({"end_t_s": [0.0, 0.12, 0.16]}, "lasts no time"),
+        ({"spatial_share": [0.7, 0.0, 0.0], "image_share": [0.5, 0.0, 0.0]}, "share over 1"),
+        ({"first_frame": [1, 4, 5], "last_frame": [2, 4, 5]}, "frame by frame"),
+        ({"team_possession": ["A", "A", "none"]}, "adjacent spans"),
+    ],
+)
+def test_possession_spans_rules(change: dict, message: str) -> None:
+    df = possession_spans()
+    for col, values in change.items():
+        df[col] = values
+    with pytest.raises(SchemaError, match=message):
+        schema.validate("possession_spans", df)

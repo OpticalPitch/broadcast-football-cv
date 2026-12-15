@@ -182,16 +182,30 @@ def calibration() -> pd.DataFrame:
 
 
 def possession() -> pd.DataFrame:
+    """Four frames: A in control, then a pass in flight, a stoppage, a close-up."""
     return pd.DataFrame(
         {
-            **frame_cols(3),
-            "ball_control": ["player", "in_flight", "unknown"],
-            "controller_track_id": pd.array([3, None, None], dtype="Int64"),
-            "team_possession": ["A", "A", "unknown"],
-            "dist": [0.8, None, None],
-            "dist_unit": ["m", "none", "none"],
-            "rel_speed": [1.0, None, None],
-            "conf_raw": [0.9, None, None],
+            **frame_cols(4),
+            "dur_s": [0.04] * 4,
+            "view_state": ["live", "live", "live", "other_view"],
+            "play_state": ["in_play", "in_play", "stopped", "unknown"],
+            "ball_obs": ["observed", "observed", "observed", "missing"],
+            "ball_height": ["ground", "in_flight", "ground", "unknown"],
+            "ball_control": ["player", "loose", "unknown", "unknown"],
+            "controller_track_id": pd.array([3, None, None, None], dtype="Int64"),
+            "team_possession": ["A", "A", "none", "none"],
+            "evidence_mode": ["spatial", "spatial", "none", "none"],
+            "reason": [
+                "control_held",
+                "pass_or_flight",
+                "stoppage_out_of_line",
+                "non_live_view",
+            ],
+            "dist": [0.8, None, None, None],
+            "dist_unit": ["m", "none", "none", "none"],
+            "second_dist": [3.5, None, None, None],
+            "rel_speed": [1.0, None, None, None],
+            "conf_raw": [np.nan] * 4,
         }
     )
 
@@ -383,14 +397,75 @@ def test_partial_homography_is_refused() -> None:
 
 
 def test_player_control_needs_a_controller() -> None:
-    df = possession().assign(controller_track_id=pd.array([None, None, None], dtype="Int64"))
+    df = possession().assign(controller_track_id=pd.array([None] * 4, dtype="Int64"))
+    with pytest.raises(SchemaError, match="controller_track_id"):
+        schema.validate("possession", df)
+
+
+def test_a_controller_needs_player_control() -> None:
+    df = possession().assign(controller_track_id=pd.array([3, 3, None, None], dtype="Int64"))
     with pytest.raises(SchemaError, match="controller_track_id"):
         schema.validate("possession", df)
 
 
 def test_dist_unit_follows_dist() -> None:
-    df = possession().assign(dist_unit=["none", "none", "none"])
+    df = possession().assign(dist_unit=["none"] * 4)
     with pytest.raises(SchemaError, match="dist_unit"):
+        schema.validate("possession", df)
+
+
+def test_no_margin_or_speed_without_a_distance_unit() -> None:
+    df = possession()
+    df.loc[1, "second_dist"] = 2.0
+    with pytest.raises(SchemaError, match="second_dist"):
+        schema.validate("possession", df)
+
+
+def test_a_frame_lasts_some_time() -> None:
+    df = possession().assign(dur_s=[0.04, 0.0, 0.04, 0.04])
+    with pytest.raises(SchemaError, match="dur_s"):
+        schema.validate("possession", df)
+
+
+def test_a_non_live_frame_carries_no_possession() -> None:
+    df = possession()
+    df.loc[3, ["team_possession", "evidence_mode", "reason"]] = ["A", "spatial", "control_held"]
+    with pytest.raises(SchemaError, match="non-live"):
+        schema.validate("possession", df)
+
+
+def test_a_non_live_frame_judges_no_ball() -> None:
+    df = possession()
+    df.loc[3, "ball_obs"] = "rejected"
+    with pytest.raises(SchemaError, match="non-live"):
+        schema.validate("possession", df)
+
+
+def test_team_none_on_a_live_frame_exactly_when_stopped() -> None:
+    df = possession()
+    df.loc[0, ["team_possession", "evidence_mode"]] = ["none", "none"]
+    with pytest.raises(SchemaError, match="stopped"):
+        schema.validate("possession", df)
+
+
+def test_evidence_mode_none_exactly_without_a_decision() -> None:
+    df = possession()
+    df.loc[1, "evidence_mode"] = "none"
+    with pytest.raises(SchemaError, match="evidence_mode"):
+        schema.validate("possession", df)
+
+
+def test_ball_height_needs_an_observed_ball() -> None:
+    df = possession()
+    df.loc[1, "ball_obs"] = "missing"
+    with pytest.raises(SchemaError, match="ball_height"):
+        schema.validate("possession", df)
+
+
+def test_contested_team_exactly_on_contested_ball_control() -> None:
+    df = possession()
+    df.loc[1, "ball_control"] = "contested"
+    with pytest.raises(SchemaError, match="contested"):
         schema.validate("possession", df)
 
 

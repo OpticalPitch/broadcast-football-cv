@@ -67,6 +67,7 @@ STAGE_MODULES: dict[str, str] = {
     "teams": "bfcv.engine.teams:TEAMS",
     "calibrate": "bfcv.engine.calibrate:CALIBRATE",
     "assemble": "bfcv.engine.assemble:ASSEMBLE",
+    "possession": "bfcv.engine.possession:POSSESSION",
 }
 
 

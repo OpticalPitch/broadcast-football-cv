@@ -1,6 +1,6 @@
 # Possession reference annotation (owner instructions)
 
-Status: proposal of 2026-12-15, awaiting owner review with `docs/possession.md`. These
+Status: approved by the owner on 2026-12-15 (decision 2.1-6), with `docs/possession.md`. These
 labels are the independent reference for steps 2.3 (development) and 2.6 (final
 evaluation). No annotation tool is built: a video player that shows time and a
 spreadsheet are enough.

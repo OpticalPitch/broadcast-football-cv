@@ -1,0 +1,59 @@
+# Step 2.3, part 1 (docs/plans/ACTIVE.md, section 5.12): possession condition G on
+# SoccerTrack v2, ground-truth inputs, by the possession stage's own code
+# (bfcv.engine.possession). Inputs, reference readings, arms, grid and the selection rule
+# were fixed in section 5.12 (commit b8da474) before any accuracy was computed.
+#
+#   uv run python -m bfcv.engine bench bench_possession_soccertrack
+#
+# SoccerTrack v2 is CC BY 4.0 (registry rows soccertrack_v2_*). 128057 is held out
+# (registry split test; the run refuses it) and is read once at step 2.6; so is 132831. 118578 set
+# set-piece thresholds earlier (optimistic). The ball is interpolated between the events
+# the reference comes from: every number is optimistic (docs/possession.md 7.1).
+engine_bench_possession_g:
+  match_dir: soccertrack_v2  # under VIDEO_LOCAL_DIR
+  # 132831 is left out: its registry split is test (Project 1's detector test match). Found
+  # when the gate refused it, before any result; section 5.12 records the deviation.
+  matches: ["117092", "117093", "118575", "118576", "118577", "118578", "128058", "132877"]
+  registry_dir: data/registry
+  out_dir: outputs/bench_possession_soccertrack
+  results_dir: outputs/eval
+  fps: 25.0
+  workers: 14
+  extract_workers: 3  # about 6 GB each while a 2.7 GB GSR file is read
+  inputs:
+    # The assembly stage's estimator at the frozen engine windows (engine configs, f6a8455).
+    velocity: {window_s: 1.0, min_samples: 3, max_speed_mps: 12.0}
+    ball_velocity: {window_s: 0.12, min_samples: 3, max_speed_mps: 40.0}
+    v_flight_mps: 25.0  # the only height signal: the ball's position is its own
+    px_per_m: 100.0  # the static test's stand-in image: metres times 100
+    diameter_m: 0.22
+  reference:
+    t_ref_max_s: 2.0  # docs/possession.md 7.1, the same as t_loose_max
+  p1:  # the reel's rule, literally: 45 px for 40 frames, pixels at a 1,080 px frame height
+    radius_px: 45.0
+    frames: 40
+    frame_height_px: 1080.0
+  start:  # docs/possession.md, starting candidates (as tests/test_engine_possession.py)
+    r_enter: 1.2
+    r_exit: 2.0
+    r_contest: 1.2
+    v_rel: 3.0
+    t_enter: 0.2
+    t_exit: 0.2
+    t_loose_max: 2.0
+    t_flight_max: 4.0
+    t_gap_max: 0.5
+    v_reject: 40.0
+    t_static: 2.0
+    m_out: 1.0
+    t_out: 0.4
+    v_moving: 1.0
+  grid:  # 90 points, the starting candidates first; r_contest = r_enter
+    r_enter: [1.2, 1.6, 2.0, 2.5, 3.0]
+    r_exit_margin: [0.8, 1.6]  # r_exit - r_enter
+    v_rel: [3.0, 5.0, 8.0]
+    t_enter: [0.2, 0.12, 0.4]
+  selection:
+    tie: 0.0005  # all-interval accuracy; then lower wrong confident attribution, then grid order
+  boundary_s: 0.2
+  transition_max_s: 3.0

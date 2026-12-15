@@ -4,7 +4,7 @@ Last updated: 2026-12-15. Approved by the owner on 2026-12-11. Baseline: tag
 `v0.1.0-setpiece-baseline` (`6225afc`). Working branch: `refactor/match-intelligence`.
 Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and runtime
 targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
-(section 5.10). Current work: Phase 2, step 2.2 (section 5.11).
+(section 5.10). Current work: Phase 2, step 2.4 (section 5.13).
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -3215,7 +3215,7 @@ showed its test split; no possession output exists for it.
    whose `status` takes 0 to 3: 132831 carries 4 throughout (seen in the survey), so it
    has no D1 reading; 128057's `status` has not been read.
 
-**Reading at step 2.6, proposed (2.3-4, for the owner to confirm before step 2.6).**
+**Reading at step 2.6 (2.3-4, approved by the owner on 2026-12-15 as proposed).**
 Section 8's condition G rows are read on the two matches pooled, time-weighted, as the
 GSR test rows were read pooled, and each match is reported beside it. Conditional accuracy
 and the margin over P1 are pooled on the frames where both decide; the transition median
@@ -3302,7 +3302,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; the two-match reading (2.3-4) proposed. Part 2, condition E, after annotation |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Planned (S) |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Planned (M) |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |

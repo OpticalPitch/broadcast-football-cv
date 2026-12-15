@@ -4,7 +4,8 @@ Status: approved by the owner on 2026-12-15 (decisions 2.1-1 to 2.1-5 of section
 document replaces section 6 of `docs/plans/ACTIVE.md` as the definition the possession
 engine (step 2.2, `src/bfcv/engine/possession.py`) and its benchmark (step 2.3) follow.
 Step 2.2 implements spatial mode (arm P2); the interpretations it had to make where this
-text is silent or loose are listed in `docs/plans/ACTIVE.md`, section 5.11. Every
+text is silent or loose are listed in `docs/plans/ACTIVE.md`, section 5.11 (approved by
+the owner on 2026-12-15). Every
 threshold named here is a starting candidate to be set on development data, not a
 validated football definition.
 

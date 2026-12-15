@@ -2896,8 +2896,9 @@ contract replaced before its first producer, without a version bump; evaluation)
 
 ### 5.11 Possession engine (step 2.2, 2026-12-15)
 
-Status: proposal on `phase2/possession-engine` (off `refactor/match-intelligence` at
-`72be825`, which is `main` after PRs 230 to 232). Awaiting the owner.
+Status: done. PR 233 (`phase2/possession-engine`, off `refactor/match-intelligence` at
+`72be825`) merged by the owner on 2026-12-15; the ten interpretations below approved as
+written.
 
 **What changed.** A `possession` stage (`src/bfcv/engine/possession.py`, version 1) reads
 `frames`, `shots`, `tracks` and `ball` and writes `possession`, one row per processed
@@ -2998,6 +2999,107 @@ condition G on SoccerTrack v2 first (the event conversion of 7.1, ground-truth i
 arms P0 to P2, leave one match out over nine matches, 128057 untouched), then condition E
 once the owner's two annotation passes exist (replay leakage from pass 1 first).
 
+### 5.12 Possession evaluation, condition G on SoccerTrack v2 (step 2.3, part 1, 2026-12-15)
+
+Status: plan, written and committed before any possession accuracy was computed. Rules
+below are fixed for this part; results follow in this section once the run exists.
+
+**What was looked at before this plan.** (1) The ball arrays' `status` field (below,
+diagnostic D1) on the nine development matches. (2) On 117092's first half only: the
+stage at its starting candidates was run once to time it (16.5 s for 67,375 frames) and
+to check that the inputs build; its state shares were seen (57% `unattributed`,
+`loose_expired`), no accuracy. (3) On the same half, the distance from the ball to the
+acting side's nearest player at the frames of touch events: median 1.25 m, within 1.2 m
+on 45% of events, within 2 m on 78%, within 3 m on 94%. Both inputs are rounded to a 1.05
+m by 0.68 m grid (release notes v1.2), which explains part of it. Finding (3) set the range of the
+`r_enter` grid below.
+
+**Data.** SoccerTrack v2 v1.2, nine matches (117092, 117093, 118575, 118576, 118577,
+118578, 128058, 132831, 132877), both halves: 18 runs, about 1.2 million frames at 25 fps.
+128057 is not read; the code refuses any match whose registry row has split `test`. 118578
+set set-piece thresholds earlier (optimistic, reported apart). CC BY 4.0, registry rows
+`soccertrack_v2_*`. Nothing from the dataset is committed.
+
+**Inputs (condition G).** Per half, one run with one `main_wide` shot over the whole half
+(fixed camera, no cuts, no replays): every frame `live`.
+
+- `tracks`: GSR objects of role `player` and `goalkeeper` (the files hold no referees),
+  GSR `track_id`, pitch metres from `bbox_pitch` (bottom middle, moved to the corner
+  origin), team A for side `left`, B for `right`, per half. Velocities by the assembly
+  stage's estimator at the frozen windows (players 1.0 s, ball 0.12 s).
+- `ball`: the ball arrays' positions, `observed` where finite, `missing` where NaN. The
+  ball's position is its true ground-plane position, so `projection_reliable` uses speed
+  only (`v_flight` 25 m/s); there is no size signal. For the static test (4.5), image
+  pixels are metres times 100 and the diameter 22 px (0.22 m): on a fixed camera a ball
+  static in the image is static on the pitch.
+- Extraction: the 2.7 GB GSR files are read once per half into a cache keyed by the
+  files' fingerprints and the extractor's version.
+
+**Reference: the event conversion of `docs/possession.md` 7.1**, with these readings where
+7.1 is silent: an event's frame is its `frame` field; exact duplicates are dropped; the
+reference starts at the half's first touch and ends at its last event, frames outside are
+unreferenced and not scored; a touch followed by `OUT` or `GOAL` before any other touch
+counts as a change (the side up to `t_ref_max`, then `unattributed`, until the stoppage
+event); `BALL PLAYER BLOCK` is skipped entirely; the stoppage runs from the `OUT` or
+`GOAL` frame to the frame before the next touch. Sides map to A (`left`) and B (`right`)
+as the tracks do. Circularity (7.1): the ball is interpolated between the same events.
+
+**Arms.** All read the same inputs and are scored by the same code.
+
+- P0: per frame with an observed ball, the team of the nearest field player in metres.
+- P1, the reel's rule, literally: a player gains possession on the 40th consecutive frame
+  with the ball within 45 px of their foot point; the team holds until another player
+  qualifies (the nearest, if several qualify on one frame); `unknown` before the first.
+  Pixels: the ball's and the player's pitch positions through the match's released
+  calibration (`soccertrack_calibration.to_video`), scaled to a frame height of 1,080 px
+  (heights 1,080 to 1,906 px). The reel's resolution and frame rate are unknown: an
+  assumption.
+- P2, the stage (`possession_table`), spatial mode, at the starting candidates (P2-start)
+  and tuned (P2-lomo).
+
+**Grid (P2), fixed now.** `r_enter` in {1.2, 1.6, 2.0, 2.5, 3.0} m with `r_contest` =
+`r_enter` (the definition); `r_exit - r_enter` in {0.8, 1.6} m; `v_rel` in {3, 5, 8} m/s;
+`t_enter` in {0.12, 0.2, 0.4} s: 90 points, the starting candidates first. Fixed:
+`t_loose_max` 2 s and `t_flight_max` 4 s (definitions; the reference's loose limit is
+`t_loose_max` itself, so tuning them on it would be circular), `t_exit` 0.2, `t_gap_max`
+0.5, `v_reject` 40, `t_static` 2, `m_out` 1.0, `t_out` 0.4, `v_moving` 1.0. Velocity
+windows and `air_ratio` are not tuned here: their effect is a broadcast question, for
+condition E.
+
+**Selection rule, fixed now.** Leave one match out over the nine: for each held-out match,
+the grid point with the highest pooled all-interval accuracy on the other eight; ties
+within 0.0005 go to the lower wrong confident attribution, then to the earlier grid
+point. P2-lomo is each match scored at its fold's point. The same rule on all nine gives
+condition G's frozen setting, read once on 128057 at step 2.6 (section 8). It does not set
+condition E's thresholds: those are tuned on the broadcast windows (7.2). All-interval
+accuracy is the objective because abstention cannot raise it.
+
+**Metrics** (`docs/possession.md` 7.3), time-weighted, per half, per match and pooled,
+with and without frames within 0.2 s of a reference boundary: conditional accuracy,
+all-interval accuracy, known-team coverage, wrong confident attribution, state accuracy
+with its confusion matrix (P2's `none` on a live frame is `stopped`), team A share error
+(each on its own coverage, and on the time both cover), transition timing (one-to-one
+within 3 s, same direction; median and p90 offset; missed and spurious per minute of
+referenced in-play time) and the `contested`, `unattributed` and `unknown` shares beside
+the reference's. Section 8's comparison with P1 is on the frames where both decide.
+Replay leakage does not apply (no replays). The breakdown by evidence mode and
+calibration band is trivial here (all spatial, all valid) and is not reported.
+
+**Diagnostic D1: the ball arrays' `status`** (not documented by the dataset; read from the
+data). On M1 to M8 it takes 0, 1, 2 and 3 on every frame; on 132831 and 132877 it is 4
+throughout. Read against the touch events: 0 after every `OUT` and before every restart,
+1 and 2 follow one club each (the club, not the side: they swap at half time), 3 rare
+(about 6% of frames). It looks like the data provider's own possession and dead-ball
+flag. It is not the approved reference and selects nothing. Reported: the event
+reference's agreement with it on reference A or B time, and the arms' accuracy against it
+(1 and 2 mapped to A and B per half by the majority at touch events, 0 as `stopped`, 3 as
+`unattributed`), labelled as an inferred reading.
+
+**Planned outputs.** `src/bfcv/engine/possession_eval.py` (metrics, arms P0 and P1; reused
+by condition E), `src/bfcv/engine/bench_possession_g.py` (inputs, event conversion,
+grid, selection), config `bench_possession_soccertrack`, tests on synthetic events and
+frames. Outputs under `outputs/bench_possession_soccertrack/` (not in git).
+
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
 The text below is the plan of 2026-12-11, kept as written. Its thresholds are the starting
@@ -3073,8 +3175,8 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | Step | Change | Validation | Status |
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
-| 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Proposal 2026-12-15 (section 5.11): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Planned (M) |
+| 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | In progress: part 1, condition G on SoccerTrack v2 (section 5.12); part 2, condition E, after annotation |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Planned (S) |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Planned (M) |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |

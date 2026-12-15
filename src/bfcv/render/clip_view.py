@@ -404,7 +404,7 @@ def _label(ov: FrameOverlay) -> tuple[str, str, str]:
         mid = f"{ov.view_state}: no possession"
     else:
         team = {"A": "Team A", "B": "Team B"}.get(ov.team_possession, ov.team_possession)
-        mid = f"{team}   {ov.reason}"
+        mid = team if ov.reason == ov.team_possession else f"{team}   {ov.reason}"
     ball = ov.ball_obs or ov.ball_state or "n/a"
     calib = "n/a" if ov.calib_valid is None else ("ok" if ov.calib_valid else "invalid")
     right = f"ball {ball}   calib {calib}   evidence {ov.evidence or 'n/a'}"
@@ -419,17 +419,19 @@ def draw_frame(image: np.ndarray, ov: FrameOverlay, width_px: int, theme: Theme)
     s = w / src_w
     pic = cv2.resize(image, (w, h), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
     thick = max(1, round(w / 640))
-    font = max(0.35, w / 2400)
     for p in ov.people:
         c = (round(p.foot_x * s), round(p.foot_y * s))
         axes = (max(4, round(p.box_w * s * 0.55)), max(2, round(p.box_w * s * 0.18)))
         colour = team_bgr(p.team, theme)
+        line = 1 if p.box_h * s < 40 else 2  # thin on small people (wide or far views)
         if p.interpolated:
-            _dashed_ellipse(pic, c, axes, colour, thick)
+            _dashed_ellipse(pic, c, axes, colour, line)
         else:
-            cv2.ellipse(pic, c, axes, 0, 0, 360, colour, thick, cv2.LINE_AA)
-        cv2.putText(pic, f"#{p.track_id}", (c[0] - axes[0], c[1] + axes[1] + round(12 * font * 2)),
-                    cv2.FONT_HERSHEY_SIMPLEX, font, colour, 1, cv2.LINE_AA)  # fmt: skip
+            cv2.ellipse(pic, c, axes, 0, 0, 360, colour, line, cv2.LINE_AA)
+        font = min(0.5, max(0.3, p.box_h * s / 90))
+        label = (c[0] - axes[0], c[1] + axes[1] + round(24 * font))
+        cv2.putText(pic, f"#{p.track_id}", label, cv2.FONT_HERSHEY_SIMPLEX, font, colour, 1,
+                    cv2.LINE_AA)  # fmt: skip
         if ov.controller == p.track_id:
             top = round((p.foot_y - p.box_h) * s) - 4
             a = max(5, round(6 * w / 1280))
@@ -451,22 +453,27 @@ def draw_frame(image: np.ndarray, ov: FrameOverlay, width_px: int, theme: Theme)
     sh = strip_height(width_px)
     strip = np.empty((sh, w, 3), np.uint8)
     strip[:] = bgr(theme.background)
-    left, mid, right = _label(ov)
     text = bgr(theme.text)
-    f = sh / 50
-    base = round(sh * 0.68)
-    cv2.putText(strip, left, (round(sh * 0.4), base), cv2.FONT_HERSHEY_SIMPLEX, f, text, 1,
-                cv2.LINE_AA)  # fmt: skip
-    mx = round(w * 0.40)
+    left, mid, right = _label(ov)
+    chip = None
     if ov.team_possession in ("A", "B") and ov.view_state == "live":
         chip = team_bgr(ov.team_possession, theme)
-        cv2.rectangle(strip, (mx, round(sh * 0.25)), (mx + round(sh * 0.5), round(sh * 0.75)),
-                      chip, -1)  # fmt: skip
-    cv2.putText(strip, mid, (mx + round(sh * 0.7), base), cv2.FONT_HERSHEY_SIMPLEX, f, text, 1,
-                cv2.LINE_AA)  # fmt: skip
-    (tw, _), _ = cv2.getTextSize(right, cv2.FONT_HERSHEY_SIMPLEX, f, 1)
-    cv2.putText(strip, right, (w - tw - round(sh * 0.4), base), cv2.FONT_HERSHEY_SIMPLEX, f,
-                text, 1, cv2.LINE_AA)  # fmt: skip
+    font, margin, gap, box = cv2.FONT_HERSHEY_SIMPLEX, round(sh * 0.4), round(sh * 0.9), sh // 2
+    f = sh / 64
+    widths = [cv2.getTextSize(x, font, f, 1)[0][0] for x in (left, mid, right)]
+    room = w - 2 * margin - 2 * gap - box - gap // 3
+    if sum(widths) > room:  # shrink the text to fit the strip
+        f *= room / sum(widths)
+        widths = [cv2.getTextSize(x, font, f, 1)[0][0] for x in (left, mid, right)]
+    base = round(sh / 2 + cv2.getTextSize("0", font, f, 1)[0][1] / 2)
+    x = margin
+    cv2.putText(strip, left, (x, base), font, f, text, 1, cv2.LINE_AA)
+    x += widths[0] + gap
+    if chip is not None:
+        cv2.rectangle(strip, (x, (sh - box) // 2), (x + box, (sh + box) // 2), chip, -1)
+    x += box + gap // 3
+    cv2.putText(strip, mid, (x, base), font, f, text, 1, cv2.LINE_AA)
+    cv2.putText(strip, right, (w - margin - widths[2], base), font, f, text, 1, cv2.LINE_AA)
     return np.vstack([strip, pic])
 
 

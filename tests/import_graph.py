@@ -85,6 +85,8 @@ ENGINE_CORE = (
     "bfcv.engine.exports",
     "bfcv.engine.possession_eval",
     "bfcv.engine.bench_possession_g",
+    "bfcv.render.clip_view",
+    "bfcv.render.clip_page",
 )
 
 # The product: entry point, runs and the module families CLAUDE.md names. Their own

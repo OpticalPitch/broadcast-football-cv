@@ -18,7 +18,7 @@ The active roadmap is `docs/plans/ACTIVE.md`. The evidence behind it is
 | **Implemented and measured (Phase 1, closed 2026-12-15)** | Broadcast engine (`python -m bfcv.engine`): ingest, shots, detection, player tracking, camera motion, ball, teams, calibration and assembly into versioned tables, with pitch metres where the calibration is valid. Configuration frozen at `f6a8455`; measured on SoccerNet GSR test (49 clips, three games, read once) and for runtime on ten 60 s stream windows (below) |
 | **Implemented and measured (v0.1, frozen)** | Set-piece application on SoccerTrack v2 with the analyst's check (below) |
 | **Experimental** | Ball height (an interim box-size flag); ball speed; goalkeeper teams (no rule; about half right on GSR test); tracking identity beyond one tracklet; the research line's touch detection, first contact, passes and pressure |
-| **In progress (v0.2, Phase 2)** | Possession definitions (`docs/possession.md`, approved) and the possession stage (`bfcv.engine.possession`, spatial mode, experimental): measured on SoccerTrack v2 ground-truth inputs only (condition G, development matches; `docs/plans/ACTIVE.md` 5.12), not yet on broadcast. Then broadcast evaluation on annotated windows, an annotated video, a synchronised top view, structured exports and a quality report |
+| **In progress (v0.2, Phase 2)** | Possession definitions (`docs/possession.md`, approved) and the possession stage (`bfcv.engine.possession`, spatial mode, experimental): measured on SoccerTrack v2 ground-truth inputs only (condition G, development matches; `docs/plans/ACTIVE.md` 5.12), not yet on broadcast. Experimental and implemented: exports and a quality report (`bfcv.engine.exports`), and a run viewer (`python -m bfcv.engine view`: annotated video, synchronised top view, timeline). Then broadcast evaluation on annotated windows |
 | **Planned** | Full matches (v0.3), football events (v0.4), tactical analytics (v0.5), model optimisation on authorised footage (v0.6) |
 
 Phase 1 is accepted at the level of its pooled component and runtime targets. That is not
@@ -59,7 +59,13 @@ Contracts: `docs/plans/ACTIVE.md`, section 4, and `bfcv.engine.schema`.
 ```bash
 uv sync --all-groups
 uv run python -m bfcv.engine run engine_venezuela_01542   # a 60 s stream window
+uv run python -m bfcv.engine view outputs/engine/engine_venezuela_01542   # annotated MP4 and page
 ```
+
+`view` (Phase 2, experimental) renders a run folder into `<run>/view/`: an MP4 with the
+tracks, ball and possession call drawn on every processed frame, an HTML page with a top
+view, timeline and quality strip in step with it, and `view.json` (inputs and outputs by
+SHA-256). It reads tables only.
 
 The video must have a row in the footage registry (`data/registry/footage.csv`, local) and
 every weight file a row in the weights registry; unregistered inputs are refused. Most 30

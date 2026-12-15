@@ -3,7 +3,8 @@
 Last updated: 2026-12-15. Approved by the owner on 2026-12-11. Baseline: tag
 `v0.1.0-setpiece-baseline` (`6225afc`). Working branch: `refactor/match-intelligence`.
 Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and runtime
-targets, engine configuration frozen at `f6a8455`. Current work: Phase 2, step 2.1.
+targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
+(section 5.10). Current work: Phase 2, step 2.2 (section 5.11).
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -101,7 +102,7 @@ CSV and JSON for analyst exports.
 | `ball_image.parquet` | written by the ball stage (step 1.5): `x_px`, `y_px`, `diameter_px`, `ball_state` observed, bridged or missing, `det_id` and `score_raw` set exactly on observed rows; position null exactly when missing |
 | `ball.parquet` | written by the assembly stage (step 1.7a, no model) from `ball_image` and the calibration: pixels, `diameter_px`, observed, bridged or missing, `det_id` (exactly on observed rows), calibration valid, nullable pitch metres on the ground-plane assumption (only where valid), velocity, `size_ratio`, projection reliable (false without metres) |
 | `calibration.parquet` | image-to-pitch homography, key frame or propagated, valid, reason, loss, jump |
-| `possession.parquet` | ball control state, controller, team possession state, evidence (distance and its unit), raw confidence |
+| `possession.parquet` | written by the possession stage (step 2.2, no model), one row per processed frame, replacing the unproduced v1 columns (owner decision 2.1-4, no version bump): `dur_s`; view state; play state, ball observation, ball height, ball control; nullable `controller_track_id`; team possession; evidence mode; one reason code; `dist`, `dist_unit`, `second_dist`, `rel_speed`; nullable `conf_raw` (`docs/possession.md`, section 8) |
 | `possession_spans.csv`, `match_stats.json`, `quality_report.json` | analyst exports |
 
 Pitch coordinates: metres, corner origin, x along the touchline 0 to 105, y across 0 to 68
@@ -2850,9 +2851,10 @@ Soccana, trained on SoccerNet, so GSR numbers are optimistic for S2 as for S0.
 
 ### 5.10 Possession definitions and the development benchmark (step 2.1, 2026-12-15)
 
-Status: proposal on `phase2/possession-definitions` (stacked on `phase1/closure`),
-written before any possession code or output exists. Awaiting the owner. The definitions
-are `docs/possession.md`; the annotation instructions `docs/possession-annotation.md`.
+Status: approved by the owner on 2026-12-15 (decisions 2.1-1 to 2.1-7 below, as
+proposed); merged as PR 232. Written before any possession code or output existed. The
+definitions are `docs/possession.md`; the annotation instructions
+`docs/possession-annotation.md`.
 
 **What it settles.** Section 6's clarification of 2026-12-11 (four states, the
 denominator, replays). `docs/possession.md` separates three dimensions: what the video
@@ -2881,7 +2883,7 @@ unknown); one duration partition that sums to the source duration; and the evalu
   (reference replay and other-view time called `main_wide`). Under 2% of live-view time:
   no replay detector is proposed.
 
-**Owner decisions requested (step 2.1).** 2.1-1 to 2.1-5 at the end of
+**Owner decisions (step 2.1), approved 2026-12-15.** 2.1-1 to 2.1-5 at the end of
 `docs/possession.md` (video states; possession rules; denominators; the `possession`
 contract replaced before its first producer, without a version bump; evaluation), and:
 
@@ -2892,7 +2894,111 @@ contract replaced before its first producer, without a version bump; evaluation)
    confident attribution added so abstention cannot raise the score, replay leakage added,
    and the unknown share defined on the reference's live-view time.
 
-## 6. Possession definitions (superseded by `docs/possession.md` once the owner approves it)
+### 5.11 Possession engine (step 2.2, 2026-12-15)
+
+Status: proposal on `phase2/possession-engine` (off `refactor/match-intelligence` at
+`72be825`, which is `main` after PRs 230 to 232). Awaiting the owner.
+
+**What changed.** A `possession` stage (`src/bfcv/engine/possession.py`, version 1) reads
+`frames`, `shots`, `tracks` and `ball` and writes `possession`, one row per processed
+frame, as `docs/possession.md` defines it, in spatial mode (arm P2). It runs no model; its
+cache key covers its 14 thresholds, so a new threshold reruns it alone. The contract's
+`possession` table is replaced by section 8 of `docs/possession.md` (decision 2.1-4), with
+cross-column rules: non-live frames carry no possession, play or ball state; team `none`
+on a live frame exactly when play is stopped; evidence mode `none` exactly when no team
+value is decided; a controller exactly on player control; contested team exactly on
+contested ball control; `dur_s` over 0.
+
+Each live shot runs on its own (4.7), in three passes: false balls (4.5), control and
+contest intervals with hysteresis and back-dating (4.1, 4.4, 4.8), then team possession,
+play state and evidence (4.2, 4.6, 4.9). The module docstring states the rules as coded.
+
+**Files.** `src/bfcv/engine/possession.py` (new), `src/bfcv/engine/schema.py` (contract),
+`src/bfcv/engine/run.py` (stage registered), `tests/test_engine_possession.py` (new),
+`tests/test_engine_schema.py`, `tests/test_engine_run.py` (the stand-in stage's columns),
+`tests/import_graph.py` (the stage is engine core: core dependencies only).
+
+**Reused.** The stage runner and its cache, the contract tables, the assembly stage's
+`projection_reliable` (so `air_ratio` 2.0 and `v_flight` 25 m/s stay in one place).
+
+**Tests (fixtures, synthetic).** 36 scenario tests build contract tables from positions in
+pitch metres over time and run the stage's function: dribble; back-dated control; a fast
+ball passing a player; referees; an airborne ball near a player; completed pass;
+interception; loose ball beyond its limit; clearance in the air within and beyond its
+limit; a 50-50 contest; a challenge on a player in control; a contest that leaves both;
+a cut with a loose ball and with control; short and long ball gaps; invalid calibration;
+a new track on the controller; controllers of unknown team; a ball beyond the touchline
+and a throw-in; a short excursion beyond the line; static and jumping false balls; play
+state without evidence; durations; views; parameters; the stage through the runner's
+context. Eight rules were broken one at a time (back-dating, gap hold, flight limit,
+contest only without control, track handover, static rejection, relative speed,
+stoppage): each broke at least one test. 11 new contract tests. Full fast suite: 2,188
+passed, 24 skipped.
+
+**Real footage, invariants only.** The ten runtime windows' existing tables (step 1.8 Part
+C, `outputs/bench_runtime/runs`) went through the stage's function in memory: every table
+valid, 1,500 rows each, durations summing to the source duration exactly; 2.7 s for 600 s
+of video. No possession value was printed, saved or looked at, and none is reported here:
+all ten are annotation development windows, and section 1 of
+`docs/possession-annotation.md` keeps possession output away from them until the owner has
+labelled them. For the same reason the two engine configs (`engine_npl_vic_03469`,
+`engine_venezuela_01542`) get no `possession` stage in this step; step 2.3 adds it after
+annotation pass 2.
+
+**Interpretations (where `docs/possession.md` is silent or loose), for the owner to confirm
+or overrule.** Each is one place in the code.
+
+1. An invalid calibration on a frame with a ball holds every state for `t_gap_max`, like a
+   missing ball, then turns possession `unknown` (`calibration_invalid`). Section 4.2 can
+   be read as `unknown` at once; holding avoids a reset on a one-frame flicker.
+2. A frame with a ground ball in metres but no player in metres is evidence-free like a
+   missing ball (`no_candidate`).
+3. The loose limit runs from the end of the last control or contest (4.4 says possession
+   "continues under the loose limit" after a contest, not from when). Once the ball has
+   been in the air since the last control, the flight limit (4 s) covers the whole phase,
+   landing included; otherwise a 3 s flight that lands would be `unattributed` at once.
+4. A contest is established only while nobody controls the ball ("neither has established
+   control alone", 4.4): an opponent challenging a player in control does not make the
+   ball contested; possession changes when the ball leaves the controller (`r_exit`,
+   `t_exit`) and the opponent establishes control, or the opponent wins it outright while
+   the controller is beyond `r_contest`. A contest ends when the ball is beyond `r_exit`
+   from both teams for `t_exit`, or someone establishes control.
+5. "Moving" in 4.6 is a ball speed of at least `v_moving` (new threshold, 1.0 m/s), with
+   the ball's metres inside the pitch.
+6. A controller whose track vanishes without a successor (4.8) keeps control for
+   `t_gap_max`, then loses it from the frame after it was last seen.
+7. False balls: the static test measures one diameter of the run's first box and needs no
+   player within `r_exit` in metres on any frame of the run; the speed test compares ground
+   balls only (an airborne projection is not a position), from the last accepted one with
+   no time limit, so a false first ball stops blocking once the elapsed time makes the
+   true one reachable.
+8. Ball height: an observed ball without metres is `unknown`, not `in_flight` as 3.2's last
+   clause reads; spatial mode treats such frames as evidence-free either way, so no
+   possession value changes. Non-live frames keep the raw observation (`observed` or
+   `missing`, never `rejected`): `ball_obs` has no `unknown` value.
+9. A gap frame's reason is its gap code (`ball_missing_hold`, `ball_rejected`,
+   `calibration_invalid`, `no_candidate`) even inside a held control or contest; the team
+   value shows what was held.
+10. `conf_raw` is null throughout: no rule score is defined yet.
+
+**Deviations.** The module is `src/bfcv/engine/possession.py`, a stage, not
+`src/bfcv/possession.py` (section 3): it gets the runner's content-addressed cache and
+stays out of the wheel with the engine. Not in this step: the image fallback (P3; step
+2.3 measures its bar), arms P0 and P1 (step 2.3), restart rule 2 of 4.6 (allowed by 4.6),
+exports (step 2.4).
+
+**Remaining limitations.** No replay is ever `replay` (risk 5). The interim `air_ratio`
+misses most airborne balls (4.3), so headers and long balls will often look like ground
+balls passing players; fast ones fail `v_rel`. Keepers holding the ball in their hands
+(4.10). Two teammates alternating as the nearest can delay control, as each frame's
+winner starts its own streak. All thresholds are starting candidates.
+
+**Recommended next step.** Step 2.3, in two parts so annotation does not block it:
+condition G on SoccerTrack v2 first (the event conversion of 7.1, ground-truth inputs,
+arms P0 to P2, leave one match out over nine matches, 128057 untouched), then condition E
+once the owner's two annotation passes exist (replay leakage from pass 1 first).
+
+## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
 The text below is the plan of 2026-12-11, kept as written. Its thresholds are the starting
 candidates of `docs/possession.md`; its states are replaced there.
@@ -2966,8 +3072,8 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 
 | Step | Change | Validation | Status |
 |---|---|---|---|
-| 2.1 | `docs/possession.md` | owner review | Proposal 2026-12-15 (section 5.10, `docs/possession.md`, `docs/possession-annotation.md`), awaiting the owner |
-| 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Planned (M) |
+| 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
+| 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Proposal 2026-12-15 (section 5.11): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
 | 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Planned (M) |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Planned (S) |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Planned (M) |
@@ -2995,12 +3101,12 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | Calibration position error median and p90; valid coverage; over 5 m among valid frames | GSR test | at most 1.0 m and 2.5 m; at least 85% of live main-camera frames; at most 2% (final for GSR) | valid 0.61 m, 1.52 m, 99.8%, 0.6%. Test 0.59 m, 1.47 m, 99.0%, 1.5%: met |
 | U_pt (players: position within 2 m and team) | GSR test | reported, no target | valid 0.616. Test 0.580 |
 | Possession state accuracy, time-weighted where both sides are known (conditional accuracy, `docs/possession.md` 7.3) | SoccerTrack 128057 (condition G), final segment (condition E) | at least 0.80, and 10 points above the reel's rule (P1) on the same frames | none. On 128057 optimistic: its ball is interpolated between the events the reference comes from |
-| All-interval accuracy (abstention counts as wrong) | final segment | at least 0.60 (proposed 2026-12-15) | 0.80 at 75% coverage |
-| Wrong confident attribution | final segment | at most 10% of reference A or B time (proposed 2026-12-15) | |
+| All-interval accuracy (abstention counts as wrong) | final segment | at least 0.60 (owner 2026-12-15) | 0.80 at 75% coverage |
+| Wrong confident attribution | final segment | at most 10% of reference A or B time (owner 2026-12-15) | |
 | Team possession share, absolute error | final segment, SoccerTrack 128057 | at most 5 points | |
 | Transition timing error, median | same | at most 1.0 s | |
 | Unknown share | final segment | at most 25% of the reference's live-view time, always reported | |
-| Replay leakage | final segment | at most 5% of reference replay and other-view time attributed (proposed 2026-12-15) | |
+| Replay leakage | final segment | at most 5% of reference replay and other-view time attributed (owner 2026-12-15) | |
 | Runtime for 10 min, cold and warm; peak memory | M5 Pro, MPS | at most 3 h and 10 min; at most 16 GB | 0.25 s per forward pass. Ten 60 s windows summed (step 1.8): 1 h 28 min cold, 9 s warm, 2.1 GB |
 
 Every phase keeps the set-piece goldens, the firewall and the wheel test green. Expected

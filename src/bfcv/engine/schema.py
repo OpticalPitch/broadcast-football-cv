@@ -105,9 +105,38 @@ CALIBRATION_REASONS = (
 )
 # What became of a key frame's own TVCalib fit.
 KEY_STATUSES = ("accepted", "failed", "loss_guard", "consistency_guard")
-BALL_CONTROL = ("player", "contested", "loose", "in_flight", "out_of_play", "unknown")
-TEAM_POSSESSION = ("A", "B", "contested", "unattributed", "dead", "unknown")
+# Possession (``docs/possession.md``, step 2.1): three dimensions kept apart. A: what the
+# video shows; B: what the match and the ball do; C: who has the ball.
+VIEW_STATES = ("live", "replay", "other_view", "unknown")
+PLAY_STATES = ("in_play", "stopped", "unknown")
+BALL_OBS = ("observed", "missing", "rejected")
+BALL_HEIGHTS = ("ground", "in_flight", "unknown")
+BALL_CONTROL = ("player", "contested", "loose", "unknown")
+TEAM_POSSESSION = ("A", "B", "contested", "unattributed", "unknown", "none")
+EVIDENCE_MODES = ("spatial", "image", "none")
 DIST_UNITS = ("m", "px_norm", "none")
+POSSESSION_REASONS = (
+    "non_live_view",
+    "after_cut",
+    "control_established",
+    "control_held",
+    "teammate_control",
+    "opponent_control",
+    "controller_track_changed",
+    "pass_or_flight",
+    "loose_within_limit",
+    "loose_expired",
+    "flight_expired",
+    "contested",
+    "ball_missing_hold",
+    "ball_missing_expired",
+    "ball_rejected",
+    "controller_team_unknown",
+    "calibration_invalid",
+    "stoppage_out_of_line",
+    "stoppage_restart",
+    "no_candidate",
+)
 # Why a tracklet has its team (``tracklet_teams``): by kit, as a referee (detector class or
 # referee kit), as a keeper by the side vote; or why it has none.
 TEAM_REASONS = (
@@ -365,15 +394,29 @@ CALIBRATION = Table(
     pairs=(("key_frame", "carry_s"),),
 )
 
+# Written by the possession stage (step 2.2, ``docs/possession.md`` section 8): one row per
+# processed frame. ``dur_s`` is the frame's share of source time, so durations of any
+# column's values sum to the source duration. Distances are to the controller, or else to
+# the nearest candidate (``dist``), and to the nearest opponent (``second_dist``), in
+# ``dist_unit``; never metres for a ball in the air. ``conf_raw`` is a raw rule score,
+# never a probability.
 POSSESSION = Table(
     "possession",
     (
         *_frame_columns(),
+        Column("dur_s", "float", min_value=0.0),
+        Column("view_state", "str", choices=VIEW_STATES),
+        Column("play_state", "str", choices=PLAY_STATES),
+        Column("ball_obs", "str", choices=BALL_OBS),
+        Column("ball_height", "str", choices=BALL_HEIGHTS),
         Column("ball_control", "str", choices=BALL_CONTROL),
         Column("controller_track_id", "int", nullable=True, min_value=0),
         Column("team_possession", "str", choices=TEAM_POSSESSION),
+        Column("evidence_mode", "str", choices=EVIDENCE_MODES),
+        Column("reason", "str", choices=POSSESSION_REASONS),
         Column("dist", "float", nullable=True, min_value=0.0),
         Column("dist_unit", "str", choices=DIST_UNITS),
+        Column("second_dist", "float", nullable=True, min_value=0.0),
         Column("rel_speed", "float", nullable=True, min_value=0.0),
         Column("conf_raw", "float", nullable=True),
     ),
@@ -565,11 +608,46 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
             if any(shot_of.get(int(k)) != s for k, s in pairs):
                 raise SchemaError("calibration: a key_frame outside the row's shot")
     if name == "possession":
-        player = df["ball_control"] == "player"
-        if (player & df["controller_track_id"].isna()).any():
-            raise SchemaError("possession: player control without a controller_track_id")
-        if (df["dist"].isna() != (df["dist_unit"] == "none")).any():
-            raise SchemaError("possession: dist_unit must be 'none' exactly when dist is null")
+        _check_possession(df)
+
+
+def _check_possession(df: pd.DataFrame) -> None:
+    """The possession table's dimensions stay consistent (``docs/possession.md``)."""
+    player = df["ball_control"] == "player"
+    if (player == df["controller_track_id"].isna()).any():
+        raise SchemaError("possession: controller_track_id set exactly on player control")
+    no_unit = df["dist_unit"] == "none"
+    if (df["dist"].isna() != no_unit).any():
+        raise SchemaError("possession: dist_unit must be 'none' exactly when dist is null")
+    for col in ("second_dist", "rel_speed"):
+        if (no_unit & df[col].notna()).any():
+            raise SchemaError(f"possession: {col} without a distance unit")
+    if (df["dur_s"] <= 0).any():
+        raise SchemaError("possession: dur_s must be over 0")
+    live = df["view_state"] == "live"
+    non_live = df[~live]
+    if (
+        (non_live["team_possession"] != "none").any()
+        or (non_live["play_state"] != "unknown").any()
+        or (non_live["ball_height"] != "unknown").any()
+        or (non_live["ball_control"] != "unknown").any()
+        or (non_live["reason"] != "non_live_view").any()
+        or (non_live["ball_obs"] == "rejected").any()
+    ):
+        raise SchemaError("possession: a non-live frame with a possession, play or ball state")
+    if (live & (df["reason"] == "non_live_view")).any():
+        raise SchemaError("possession: reason non_live_view on a live frame")
+    stopped = df["play_state"] == "stopped"
+    if (live & ((df["team_possession"] == "none") != stopped)).any():
+        raise SchemaError("possession: team none on a live frame exactly when play is stopped")
+    undecided = df["team_possession"].isin(["unknown", "none"])
+    if (undecided != (df["evidence_mode"] == "none")).any():
+        raise SchemaError("possession: evidence_mode none exactly when no team value is decided")
+    if ((df["ball_height"] != "unknown") & (df["ball_obs"] != "observed")).any():
+        raise SchemaError("possession: ball_height known for a ball not observed")
+    contested = df["team_possession"] == "contested"
+    if (contested != (df["ball_control"] == "contested")).any():
+        raise SchemaError("possession: team contested exactly on contested ball control")
 
 
 def to_arrow(name: str, df: pd.DataFrame) -> pa.Table:

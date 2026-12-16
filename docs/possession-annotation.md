@@ -99,8 +99,10 @@ air), `unsure`.
 
 ## 4. Files and schema
 
-Three CSV files for the development set and three for the final segment. UTF-8, comma,
-header row, one row per interval or cut.
+Three CSV files for the development set and three for the final segment. UTF-8, comma
+or semicolon between fields (semicolon accepted 2026-12-16, as Numbers exports under a
+decimal-comma region), a point in decimals (`12.4`), header row, one row per interval or
+cut.
 
 `windows.csv`
 

@@ -3,18 +3,20 @@ step 2.3a, section 5.15; ``docs/possession-annotation.md``).
 
 The owner labels each window with a video player and a spreadsheet: three CSV files,
 ``windows.csv``, ``views.csv`` and ``possession.csv`` (section 4 of the annotation
-instructions). ``check`` reads them, the videos' frame timestamps and the footage
-registry, and returns every issue with its file, line and window, plus a summary per
-window. ``load`` returns the three tables, typed and sorted, or raises
-``AnnotationError`` listing every error; condition E (step 2.3 part 2) calls it. Nothing
-here reads an engine output, renders a frame or computes a score.
+instructions), comma-separated or, as a spreadsheet exports them under a decimal-comma
+region, semicolon-separated (decided per file from its header line). ``check`` reads
+them, the videos' frame timestamps and the footage registry, and returns every issue
+with its file, line and window, plus a summary per window. ``load`` returns the three
+tables, typed and sorted, or raises ``AnnotationError`` listing every error; condition E
+(step 2.3 part 2) calls it. Nothing here reads an engine output, renders a frame or
+computes a score.
 
 Errors make the check fail; warnings do not. Completeness (no gap to the end of the
 video, every ``live`` second covered by possession rows) is required only once the
 pass's date is set in ``windows.csv``; before that the summary gives how far the window
 is labelled. The playable end of a video is its last decoded frame's presentation time
 plus one frame (``bfcv.engine.ingest.decoded_timestamps_ms``), not the container header,
-which some NPL Victoria files overstate.
+which the stream windows overstate (61 to 64 s for 60 s that play).
 
 The final segment: development entry points refuse any folder with a path part named
 ``final``. ``final=True`` (step 2.6 only) applies the same rules without the 17-window
@@ -291,10 +293,15 @@ def _read(folder: Path, name: str, issues: _Issues) -> _Table:
     except UnicodeDecodeError as err:
         issues.error(name, None, None, f"not UTF-8: {err}")
         return table
-    reader = csv.reader(io.StringIO(text, newline=""))
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=_delimiter(text))
     header = [h.strip() for h in next(reader, [])]
     if not header:
         issues.error(name, 1, None, "no header row")
+        return table
+    if len(header) == 1:
+        issues.error(
+            name, 1, None, "the header is one field: separate the fields with commas or semicolons"
+        )
         return table
     columns = COLUMNS[name]
     missing = [c for c in columns if c not in header]
@@ -320,6 +327,13 @@ def _read(folder: Path, name: str, issues: _Issues) -> _Table:
         else:
             table.rows.append((line, {}))
     return table
+
+
+def _delimiter(text: str) -> str:
+    """``;`` if the header line has a semicolon and no comma (a spreadsheet exporting
+    under a decimal-comma region), else ``,``."""
+    first = text.split("\n", 1)[0]
+    return ";" if ";" in first and "," not in first else ","
 
 
 def _seconds(text: str) -> float | None:

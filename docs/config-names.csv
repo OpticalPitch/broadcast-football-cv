@@ -84,6 +84,7 @@ e1_fit_attr,touch_fit_attr_final,"E1, full-match plan"
 e1_fit_touch,touch_fit_classifier_final,"E1, full-match plan"
 engine_npl_vic_03469,engine_npl_vic_03469,research engine (ACTIVE.md)
 engine_venezuela_01542,engine_venezuela_01542,research engine (ACTIVE.md)
+engine_venezuela_02930,engine_venezuela_02930,research engine (ACTIVE.md)
 explore_wyscout_setpieces,explore_wyscout_setpieces,exploration
 h1_heldout,heldout_gsr,"H1, held-out test on labelled GSR clips (Project 1 plan)"
 h1c_loss_guard,heldout_gsr_loss_guard,"H1c, calibration loss guard (Project 1 plan)"

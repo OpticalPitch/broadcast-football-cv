@@ -4,7 +4,7 @@ Last updated: 2026-12-15. Approved by the owner on 2026-12-11. Baseline: tag
 `v0.1.0-setpiece-baseline` (`6225afc`). Working branch: `refactor/match-intelligence`.
 Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and runtime
 targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
-(section 5.10). Current work: Phase 2, step 2.4 (section 5.13).
+(section 5.10). Current work: Phase 2, step 2.5 (section 5.14).
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -3228,8 +3228,8 @@ windows; replay leakage first, from pass 1 alone (7.4).
 
 ### 5.13 Possession exports and quality report (step 2.4, 2026-12-15)
 
-Status: done, for the owner to review (PR on `phase2/exports`). Interpretations 1 to 9
-below are for the owner to confirm or overrule.
+Status: done, PR 236 merged. Interpretations 1 to 9 below approved by the owner on
+2026-12-15 as proposed.
 
 **What changed.** `src/bfcv/engine/exports.py` computes the three analyst exports of
 `docs/possession.md` section 8 from the `possession` table and the `ball` table's
@@ -3298,8 +3298,8 @@ all), outside the stage. The stream windows were not used: no engine config has 
 `possession` stage before annotation pass 2 (section 5.11), so no export exists for them.
 The script (`check_exports_g.py`) stays outside the repository.
 
-**Interpretations (where section 8 or 6 is silent), for the owner to confirm or
-overrule.**
+**Interpretations (where section 8 or 6 is silent), approved by the owner on
+2026-12-15.**
 
 1. **Spans end at every cut**, even when the value is the same on both sides: a cut
    resets every state (4.7). `none` spans cover both non-live views and stoppages; their
@@ -3340,6 +3340,186 @@ The viewer (step 2.5) will read these files and the tables; nothing reads them y
 with synced top view, timeline and quality strip), developed on SoccerTrack condition G
 development halves or synthetic tables until annotation pass 2 lifts the restriction on
 the stream windows. Condition E (step 2.3 part 2) still waits for the annotation passes.
+
+### 5.14 Clip viewer (step 2.5, 2026-12-15)
+
+Status: done, for the owner to review (results below). The plan was committed (`6ac6bb6`)
+before anything was rendered from real footage.
+
+**Owner decision 2.5-1 (2026-12-15).** The viewer's real-footage check uses one condition
+G development half and one stream window outside the 17 annotation windows, Venezuela
+`02930`, run with a `possession` stage. The annotation rules (`docs/possession-annotation.md`,
+section 1) bind per window, so the 17 windows stay unrendered; the owner accepted seeing
+engine output for a match whose other windows are still to be labelled.
+
+**Purpose.** Show, frame by frame, what the engine decided and on what evidence, before
+step 2.6: people, ball and the possession call on the picture, the pitch from above, and
+where along the clip possession, ball and calibration were known. The viewer reads
+tables only; it runs no model and changes no value.
+
+**Inputs.** A run folder (section 4). `run.json` and the stage cards (`stage.json`, its
+`tables`) locate each table. Required: `frames`, `shots`. Drawn when present: `tracks`,
+`ball`, `calibration` (validity), `possession`, the three exports. The video is resolved
+under `VIDEO_LOCAL_DIR` from `source.json`; it must have the recorded fingerprint and a
+registry row that allows analysis. An export whose SHA-256 differs from `run.json` is
+refused as stale.
+
+**Outputs**, in `<run>/view/`:
+
+- `clip.mp4`: H.264 at the processed frame rate, one video frame per processed frame of the
+  chosen range, in frame order. Each picture is that frame's `source_frame`, scaled to a
+  set width, under a strip with time, frame, shot and shot type, view state, team
+  possession and reason code, ball observation, calibration validity and evidence mode. On
+  the picture: each `tracks` row as a foot ellipse in its team colour with its track id
+  (an id, never a player), interpolated rows dashed; the controller marked; the ball as a
+  ring when observed, dashed when bridged, a cross when the possession stage rejected it,
+  nothing when missing.
+- `index.html`: one file, fonts embedded, no network request. The MP4; a whole-pitch top
+  view (players where they have pitch metres, the ball only where its projection is
+  reliable, "no calibration" otherwise); a timeline of the possession spans with cuts and
+  non-live views; a quality strip (ball observation, calibration validity, evidence
+  mode); a click on the timeline seeks. Totals from `match_stats.json` and
+  `quality_report.json`, labelled as whole-run figures. The run's `commercial_status` and
+  the footage's redistribution permission are printed on the page.
+- `view.json`: the range, the code revision, the SHA-256 of every table and export read,
+  the video fingerprint and the SHA-256 of both outputs.
+
+**Command.** `python -m bfcv.engine view <run folder> [--from S] [--to S] [--width PX]`,
+apart from `run` because rendering decodes and encodes the video; not cached. Code:
+`src/bfcv/render/clip_view.py` (loading, checks, MP4) and `src/bfcv/render/clip_page.py`
+(the page), core dependencies only and outside the wheel, like the engine.
+
+**Sync rule.** The MP4's k-th frame (from 0) is processed frame `first + k`. The page maps
+the video's media time t to k = floor(t × fps + 1e-6), by `requestVideoFrameCallback`
+where the browser has it, and draws the payload's k-th row.
+
+**Validation, fixed now.**
+
+1. Fixtures: a synthetic 60 fps video whose pixels encode each decoded frame's index,
+   processed at 25 fps over three shots (one cut, one non-live shot), with missing
+   balls, invalid calibration and a rejected ball. Decoded again, the MP4 has exactly one
+   frame per table frame of the range; each frame's encoded index equals its row's
+   `source_frame`; the ball marker sits at the row's pixels. The page's payload has one
+   row per MP4 frame, with the same frame numbers. Refusals: a changed video, a stale
+   export, a range outside the run, a missing required table.
+2. Real footage, by eye (Claude, then the owner):
+   - Venezuela `02930`: the frozen engine (`engine_venezuela_01542`'s stages, `f6a8455`)
+     plus `possession` at condition G's frozen point 70 (`r_enter` 2.5, `r_exit` 4.1,
+     `r_contest` 2.5, `v_rel` 8, `t_enter` 0.12, the other values at their starting
+     candidates). New config `engine_venezuela_02930`.
+   - Condition G development half 118575 1st, 600 to 1,200 s (chosen before looking): the
+     stage's table at point 70 on the GSR inputs, with GSR's image boxes, packed as a run
+     folder by a script outside the repository.
+
+   Checked: frame numbers continuous; a cut resets the overlays; ellipses and ball marks
+   sit on the people and the ball; top view and timeline follow the video; frames without
+   calibration show no top-view positions.
+
+No accuracy is reported. Venezuela `02930` has no reference and point 70 is not tuned for
+broadcast: its possession output is looked at, not scored, and never used to choose a
+parameter.
+
+**Not in this step.** Editing labels, a server, overlays switched in the browser (they are
+burned into the MP4), whole-match viewing.
+
+**Results (2026-12-15, at `33a9354`).** Done, for the owner to review (PR on
+`phase2/viewer`). Interpretations 1 to 8 below are for the owner to confirm or overrule.
+
+*What changed.* `src/bfcv/render/clip_view.py` loads and checks a run folder
+(`load_run`), picks frames by time (`frame_range`), builds one overlay per processed frame
+(`overlays`), draws it (`draw_frame`), writes the MP4 (`render_mp4`) and the three outputs
+(`write_view`). `src/bfcv/render/clip_page.py` writes the page from the same overlays.
+`python -m bfcv.engine view` is the command. Both modules are in `ENGINE_CORE` (core
+dependencies only) and outside the wheel. New config `engine_venezuela_02930`.
+
+*Reused.* The contracts and their validation (`schema`), the runner's stage cards and
+`run.json` export hashes, the exports' span reader, the detection stage's frame reader
+(`read_frames`, seek with the sequential fallback), the registry gate, the brand theme.
+
+*Tests (fixtures, synthetic).* 40 new tests on a run made by `run_engine` with the real
+ingest and possession stages: a 60 fps video whose pixels encode each decoded frame's
+index, three shots (two cuts, one close-up), 0.6 s without calibration, missing and
+bridged balls. Decoded again, the MP4 has one frame per table frame and each frame's
+encoded index equals its row's `source_frame`, over the whole run and over a range across
+both cuts; a ball that jumps sides every frame shows each frame's overlay sits on its own
+picture; the page's payload has one row per MP4 frame; its possession runs equal the spans
+export; refusals of a folder that is not a run, a changed video, a stale export, a
+missing table, an unregistered video and an empty range; the command end to end. Ten
+rules were broken one at a time (source frame off by one, overlay drawn on the next frame,
+ball projection without its reliability flag, stale export accepted, changed video
+accepted, timeline runs across cuts, people without metres on the top view, interpolation
+not flagged, calibration ignored, redistribution notice dropped): each broke at least one
+test (the overlay one only after the jumping-ball test was added). Full fast suite: 2,286
+passed, 25 skipped.
+
+*Real footage, by eye.* Both runs rendered at `33a9354`, clean tree; outputs stay under
+`outputs/` (not committed).
+
+- Venezuela `02930`, full engine cold: 650 s (detection 473 s, teams 70 s, calibration
+  73 s, possession 0.1 s). Six shots (three main camera, three close-ups; cuts before
+  frames 474, 515, 781, 838 and 1,140); calibration valid on 1,002 of 1,500 frames.
+  View: 1,500 frames at 1,280 px in 9 s; MP4 22.5 MB, page 0.6 MB.
+- Condition G 118575 1st, 600 to 1,200 s: 15,000 frames (15,001 to 30,000) at 1,920 px in
+  80 s; MP4 84 MB, page 7.3 MB.
+
+Checked: the decoded frame count equals the range on both; stills at MP4 frames 100,
+4,000 and 9,000 (G) and 250, 472, 473, 1,200 and 1,450 (Venezuela) carry frames
+`first + k` in the strip; the cut between frames 473 and 474 starts new track ids and
+turns possession to `other_view`; ellipses sit at the players' feet on the broadcast
+stills; frames without calibration show no top-view positions and the notice; in
+headless Chrome, the page opened at frames 474, 1,201 and 24,001 shows the same frame in
+its readout as in the picture's strip. Continuous playback (`requestVideoFrameCallback`)
+was not checked by a test: the owner should play both pages.
+
+*Findings (looked at, not scored).*
+
+1. SoccerTrack v2's image boxes (GSR `bbox_image`) on the 118575 panorama sit below and
+   behind the players: on frame 15,101, one running player checked at offsets of -12 to
+   +25 frames fits best 1 to 2 frames earlier in the video, and the box covers the lower
+   body with its bottom about 10 px below the feet. The pitch positions projected through
+   the released calibration land at the box bottoms too. Condition G reads metres and
+   events on one clock, so it is not affected; arm P1 used these projected pixels
+   (40-frame rule). Not investigated further. The viewer draws what the table holds.
+2. Venezuela `02930` is a night match: for much of the first shot the ball stage follows
+   a floodlight above the stand, which the possession stage's static test then rejects.
+   The exports give 44.0 s of live view, a team decided on 16.4% of it, 36.6 s of unknown
+   after cuts. One window at a setting not tuned for broadcast: a description, not a
+   measurement.
+3. Shot types are per shot: shot 5 opens as a close view and zooms out, labelled main
+   camera throughout. Its first frames have no valid calibration, so possession is
+   `unknown` (`calibration_invalid`) there, not wrong.
+
+*Interpretations, for the owner to confirm or overrule.*
+
+1. Overlays are burned into the MP4, as planned; nothing is switched in the browser.
+2. Calibration validity comes from the `calibration` table when the run has one, else from
+   `ball.calib_valid` (the flag the possession stage reads).
+3. Timeline runs end at every cut, as spans do; the possession row equals the spans
+   export clipped to the range.
+4. The top view uses stored coordinates (x along the touchline, y across), not turned to
+   an attacking direction (section 4); the ball appears only where its projection is
+   reliable.
+5. Totals are the run's exports, labelled "whole run", not recomputed for the range
+   shown.
+6. An end time past the run is clipped to its end; only a range with no frame is refused.
+7. Not cached: each `view` rewrites `<run>/view/`; `view.json` records the SHA-256 of every
+   input and output, so a stale view can be detected.
+8. Default width 1,280 px; the strip shrinks its text to fit any width.
+
+*Deviations.* Additions: a `#frame=N` link that opens the page at one frame (used for the
+browser check), frame-step buttons and arrow keys. The G pack is a script outside the
+repository, as planned (`pack_g_half.py`).
+
+*Remaining limitations.* Chrome only (Safari and Firefox not opened). H.264 comes from
+OpenCV's writer (AVFoundation on macOS); where only MPEG-4 is available, browsers may not
+play the MP4. The page holds every frame's top-view positions: 7.3 MB for 10 min, so
+whole-match viewing would need paging (out of scope). Track ids are shown, never
+identities.
+
+**Next.** The owner plays both pages (`outputs/engine/engine_venezuela_02930/view/` and
+`outputs/view_g/118575_1st/view/`, `index.html`) and rules on interpretations 1 to 8.
+Condition E (step 2.3 part 2) and step 2.6 wait for the annotation passes and the final
+segment.
 
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
@@ -3418,8 +3598,8 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
 | 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation |
-| 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; nine interpretations for the owner |
-| 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Planned (M) |
+| 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
+| 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); eight interpretations for the owner |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |
 
 ### Later milestones (not started)

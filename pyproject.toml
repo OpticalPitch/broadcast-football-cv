@@ -81,6 +81,9 @@ source-exclude = [
     # packaging is reconsidered; the wheel stays the set-piece application
     "src/bfcv/engine",
     "src/bfcv/registry.py",
+    # the engine's run viewer (step 2.5) reads engine tables: outside the wheel with it
+    "src/bfcv/render/clip_view.py",
+    "src/bfcv/render/clip_page.py",
 ]
 
 [tool.uv]

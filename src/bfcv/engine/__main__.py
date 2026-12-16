@@ -1,5 +1,7 @@
 """``python -m bfcv.engine run <config>``: run an ``engine_run`` config.
 ``python -m bfcv.engine bench <config> [--arm NAME ...]``: run a benchmark config.
+``python -m bfcv.engine view <run folder> [--from S] [--to S] [--width PX]``: render a run
+(``bfcv.render.clip_view``): annotated MP4, HTML page and ``view.json`` in ``<run>/view/``.
 
 A config is ``<config dir>/<name>.yaml`` or a path to a YAML file, with exactly one
 top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``),
@@ -58,6 +60,8 @@ from bfcv.engine.run import (
 )
 from bfcv.engine.schema import SchemaError
 from bfcv.registry import RegistryError
+from bfcv.render import clip_view
+from bfcv.render.clip_view import DEFAULT_WIDTH_PX, ViewError
 from bfcv.video import video_root
 from bfcv.workspace import code_revision, config_path, workspace_root
 
@@ -81,7 +85,42 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Predict only this arm (repeatable); one arm per process gives its own peak memory.",
     )
+    view = sub.add_parser(
+        "view", help="Render a run folder: annotated MP4, HTML page and view.json."
+    )
+    view.add_argument(
+        "run", help="The run folder, absolute or relative to the workspace (outputs/engine/<id>)."
+    )
+    view.add_argument("--from", dest="start", type=float, help="First second (default: start).")
+    view.add_argument("--to", dest="end", type=float, help="End second, exclusive (default: end).")
+    view.add_argument(
+        "--width", type=int, default=DEFAULT_WIDTH_PX, help="Picture width in pixels."
+    )
     return parser
+
+
+def _view(args: argparse.Namespace, workspace: Path) -> int:
+    run_dir = Path(args.run).expanduser()
+    if not run_dir.is_absolute():
+        run_dir = workspace / run_dir
+    if args.width < 64:
+        raise EngineError(f"--width must be at least 64 pixels, got {args.width}")
+    card = run_dir / "run.json"
+    if not card.is_file():
+        raise EngineError(f"{run_dir}: no run.json; not an engine run folder")
+    reg = json.loads(card.read_text()).get("config", {}).get("registry_dir", "data/registry")
+    try:
+        root = video_root(workspace / ".env")
+    except RuntimeError as err:
+        raise EngineError(str(err)) from err
+    view = clip_view.load_run(run_dir, root, workspace / reg)
+    first, last = clip_view.frame_range(view, args.start, args.end)
+    out = run_dir / clip_view.VIEW_DIR
+    card_path = clip_view.write_view(view, first, last, out, args.width, code_revision())
+    print(f"frames {first} to {last}: {out / clip_view.CLIP_FILE}")
+    print(f"page: {out / clip_view.PAGE_FILE}")
+    print(f"card: {card_path}")
+    return 0
 
 
 def _load(config: str, workspace: Path, kind: str | Sequence[str]) -> tuple[str, Any]:
@@ -372,13 +411,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "bench":
             return _bench(args, workspace)
+        if args.command == "view":
+            return _view(args, workspace)
         cfg = load_engine_config(args.config, workspace)
         try:
             root = video_root(workspace / ".env")
         except RuntimeError as err:
             raise EngineError(str(err)) from err
         result = run_engine(cfg, workspace, root, available_stages(), code_revision())
-    except (EngineError, RegistryError, SchemaError) as err:
+    except (EngineError, RegistryError, SchemaError, ViewError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
     print(summary(result))

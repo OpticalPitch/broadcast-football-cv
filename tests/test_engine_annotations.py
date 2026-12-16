@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from clip_fixture import write_registry, write_video
 
@@ -442,6 +443,50 @@ def test_a_missing_video_fails(tmp_path: Path, media) -> None:
         write_folder(tmp_path / "dev", *complete()), video_root=tmp_path, registry_dir=reg
     )
     assert any("video not found" in m for m in messages(report))
+
+
+def _as_semicolons(path: Path) -> None:
+    """Rewrite a CSV as Numbers exports it under a decimal-comma region: semicolons, CRLF."""
+    with path.open(newline="", encoding="utf8") as f:
+        rows = list(csv.reader(f))
+    with path.open("w", newline="", encoding="utf8") as f:
+        csv.writer(f, delimiter=";", lineterminator="\r\n").writerows(rows)
+
+
+def test_semicolon_files_pass_and_load_as_comma_files_do(tmp_path: Path, media) -> None:
+    videos, reg = media
+    windows, views, possession = complete()
+    for row in views:
+        row["notes"] = "wide, then close"  # a comma inside a field of a semicolon file
+    commas = write_folder(tmp_path / "commas", windows, views, possession)
+    semis = write_folder(tmp_path / "semis", windows, views, possession)
+    for name in ("views.csv", "possession.csv"):
+        _as_semicolons(semis / name)
+    assert ";" in (semis / "views.csv").read_text().splitlines()[0]
+    report = check(semis, media)
+    assert report.issues == ()
+    a = ann.load(commas, video_root=videos, registry_dir=reg)
+    b = ann.load(semis, video_root=videos, registry_dir=reg)
+    for name in ("windows", "views", "possession"):
+        pd.testing.assert_frame_equal(getattr(a, name), getattr(b, name))
+    assert set(b.views["notes"]) == {"wide, then close"}
+
+
+def test_a_semicolon_file_with_a_decimal_comma_fails(tmp_path: Path, media) -> None:
+    windows, views, possession = complete()
+    folder = write_folder(tmp_path / "dev", windows, views, possession)
+    _as_semicolons(folder / "views.csv")
+    text = (folder / "views.csv").read_text().replace(";1.5;", ";1,5;")
+    (folder / "views.csv").write_text(text)
+    assert any("'1,5' is not a number" in m for m in messages(check(folder, media)))
+
+
+def test_a_header_of_one_field_names_the_separators(tmp_path: Path, media) -> None:
+    folder = write_folder(tmp_path / "dev", *complete())
+    text = (folder / "views.csv").read_text().replace(",", "\t")
+    (folder / "views.csv").write_text(text)
+    errors = messages(check(folder, media))
+    assert any("one field" in m and "commas or semicolons" in m for m in errors), errors
 
 
 def test_a_missing_file_fails(tmp_path: Path, media) -> None:

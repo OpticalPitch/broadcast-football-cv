@@ -3554,7 +3554,7 @@ no engine output, renders no frame and computes no score.
 in seconds; two boundaries are equal within 1e-6 s. Line numbers count the header as
 line 1.
 
-*All three files.* UTF-8, comma, header row. The exact column set of section 4 (order
+*All three files.* UTF-8, comma (or semicolon: changed 2026-12-16, see below), header row. The exact column set of section 4 (order
 free); a missing or unknown column is an error. Cells read as text (`NA` stays `NA`), then
 typed.
 
@@ -3686,6 +3686,16 @@ labelling interface.
   container headers of 63.4, 61.0, 61.9 and 64.0 s; 1.2 to 2.0 s of decoding per window.
   So the header overstates the duration on Venezuela and Belarus too, not only NPL
   Victoria: labelling to the header's end would fail the check, as intended.
+
+**Change, 2026-12-16 (owner): semicolons accepted.** The owner's first export from
+Numbers (German region, decimal comma) wrote `views.csv` with semicolons, and the check
+read its header as one unknown column. A file whose header line has a semicolon and no
+comma is now read as semicolon-separated, each file on its own; everything else is read
+as comma-separated, as before. Decimals stay points: `12,4` is still "not a number". A
+header of one field now says to separate the fields with commas or semicolons. Three new
+tests (a semicolon folder passes and loads to the same tables as the comma one, a comma
+inside a field included; a decimal comma fails; the one-field message). No labels are
+affected: none had been read before the change.
 
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 

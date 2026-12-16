@@ -3343,8 +3343,9 @@ the stream windows. Condition E (step 2.3 part 2) still waits for the annotation
 
 ### 5.14 Clip viewer (step 2.5, 2026-12-15)
 
-Status: done, for the owner to review (results below). The plan was committed (`6ac6bb6`)
-before anything was rendered from real footage.
+Status: done, PR 237 merged. Interpretations 1 to 8 below approved by the owner on
+2026-12-16 as proposed. The plan was committed (`6ac6bb6`) before anything was rendered
+from real footage.
 
 **Owner decision 2.5-1 (2026-12-15).** The viewer's real-footage check uses one condition
 G development half and one stream window outside the 17 annotation windows, Venezuela
@@ -3489,7 +3490,7 @@ was not checked by a test: the owner should play both pages.
    camera throughout. Its first frames have no valid calibration, so possession is
    `unknown` (`calibration_invalid`) there, not wrong.
 
-*Interpretations, for the owner to confirm or overrule.*
+*Interpretations, approved by the owner on 2026-12-16 as proposed.*
 
 1. Overlays are burned into the MP4, as planned; nothing is switched in the browser.
 2. Calibration validity comes from the `calibration` table when the run has one, else from
@@ -3516,10 +3517,8 @@ play the MP4. The page holds every frame's top-view positions: 7.3 MB for 10 min
 whole-match viewing would need paging (out of scope). Track ids are shown, never
 identities.
 
-**Next.** The owner plays both pages (`outputs/engine/engine_venezuela_02930/view/` and
-`outputs/view_g/118575_1st/view/`, `index.html`) and rules on interpretations 1 to 8.
-Condition E (step 2.3 part 2) and step 2.6 wait for the annotation passes and the final
-segment.
+**Next.** Condition E (step 2.3 part 2) and step 2.6 wait for the annotation passes and
+the final segment.
 
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
@@ -3599,7 +3598,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
 | 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
-| 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); eight interpretations for the owner |
+| 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |
 
 ### Later milestones (not started)

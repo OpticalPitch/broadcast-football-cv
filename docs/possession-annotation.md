@@ -60,8 +60,9 @@ folder.
 Times are the video player's presentation time in seconds from the start of the file,
 to 0.1 s (to 0.04 s where a frame matters). Intervals are half-open: `start_s` included,
 `end_s` excluded; consecutive intervals share the boundary. Each file of section 4 covers
-its window from 0 to the end without gaps or overlaps. Some NPL Victoria files report a
-longer duration than they play (an edit list): label up to the last frame that plays.
+its window from 0 to the end without gaps or overlaps. The stream files report a longer
+duration than they play (an edit list; NPL Victoria, Venezuela and Belarus measured): label
+up to the last frame that plays.
 
 Work in two passes per window.
 
@@ -159,8 +160,18 @@ In the workspace, not in git (`data/` is ignored):
   complete, its SHA-256 per file is recorded in ACTIVE.md before the final run. Step 2.3's
   loader refuses any path under `final/`; only step 2.6's configuration reads it.
 
-A small validator (step 2.3) checks the schema: known values, no gaps or overlaps, every
-`live` interval tiled by possession rows, times inside the video.
+A small validator (step 2.3a, `docs/plans/ACTIVE.md` section 5.15) checks the schema:
+known values, no gaps or overlaps, every `live` interval tiled by possession rows, times
+inside the video. Run it after each window:
+
+```bash
+uv run python -m bfcv.engine annotations --init    # once: the three files, 17 windows listed
+uv run python -m bfcv.engine annotations           # check data/annotations/possession/dev
+uv run python -m bfcv.engine annotations --final   # the final segment: issues and hashes only
+```
+
+It exits with status 1 on any error and lists each with its file and line (the header is
+line 1). Completeness is required only once a pass's date is set in `windows.csv`.
 
 ## 6. Ambiguous situations (conventions)
 

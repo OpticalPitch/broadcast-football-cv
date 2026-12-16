@@ -2,6 +2,8 @@
 ``python -m bfcv.engine bench <config> [--arm NAME ...]``: run a benchmark config.
 ``python -m bfcv.engine view <run folder> [--from S] [--to S] [--width PX]``: render a run
 (``bfcv.render.clip_view``): annotated MP4, HTML page and ``view.json`` in ``<run>/view/``.
+``python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]``: check the
+owner's possession labels (``bfcv.engine.annotations``); exit status 1 on any error.
 
 A config is ``<config dir>/<name>.yaml`` or a path to a YAML file, with exactly one
 top-level key: ``engine_run`` (``bfcv.engine.run.EngineConfig``),
@@ -39,6 +41,7 @@ import yaml
 from dotenv import load_dotenv
 
 from bfcv.engine import (
+    annotations,
     bench_assembly,
     bench_ball,
     bench_ball_gaps,
@@ -59,7 +62,7 @@ from bfcv.engine.run import (
     run_engine,
 )
 from bfcv.engine.schema import SchemaError
-from bfcv.registry import RegistryError
+from bfcv.registry import REGISTRY_DIR, RegistryError
 from bfcv.render import clip_view
 from bfcv.render.clip_view import DEFAULT_WIDTH_PX, ViewError
 from bfcv.video import video_root
@@ -96,7 +99,53 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument(
         "--width", type=int, default=DEFAULT_WIDTH_PX, help="Picture width in pixels."
     )
+    notes = sub.add_parser(
+        "annotations",
+        help="Check the possession labels of docs/possession-annotation.md.",
+    )
+    notes.add_argument(
+        "folder",
+        nargs="?",
+        help=f"The labels' folder, absolute or relative to the workspace (default: "
+        f"{annotations.DEV_FOLDER}, with --final {annotations.FINAL_FOLDER}).",
+    )
+    notes.add_argument(
+        "--final",
+        action="store_true",
+        help="The final segment (step 2.6): prints issues, row counts and SHA-256 only.",
+    )
+    notes.add_argument(
+        "--no-video",
+        action="store_true",
+        help="Skip the video files, their registry rows and the playable end.",
+    )
+    notes.add_argument(
+        "--init",
+        action="store_true",
+        help="Write the three files with their header rows; refuses if any exists.",
+    )
     return parser
+
+
+def _annotations(args: argparse.Namespace, workspace: Path) -> int:
+    default = annotations.FINAL_FOLDER if args.final else annotations.DEV_FOLDER
+    folder = Path(args.folder or default).expanduser()
+    if not folder.is_absolute():
+        folder = workspace / folder
+    if args.init:
+        for path in annotations.init_folder(folder, final=args.final):
+            print(f"wrote {path}")
+        return 0
+    videos = reg = None
+    if not args.no_video:
+        try:
+            videos = video_root(workspace / ".env")
+        except RuntimeError as err:
+            raise EngineError(f"{err}; or pass --no-video") from err
+        reg = workspace / REGISTRY_DIR
+    report = annotations.check(folder, videos, reg, final=args.final)
+    print(annotations.format_report(report))
+    return 0 if report.ok else 1
 
 
 def _view(args: argparse.Namespace, workspace: Path) -> int:
@@ -413,6 +462,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _bench(args, workspace)
         if args.command == "view":
             return _view(args, workspace)
+        if args.command == "annotations":
+            return _annotations(args, workspace)
         cfg = load_engine_config(args.config, workspace)
         try:
             root = video_root(workspace / ".env")

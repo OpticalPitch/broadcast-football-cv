@@ -1,10 +1,11 @@
 # OpticalPitch: active roadmap
 
-Last updated: 2026-12-15. Approved by the owner on 2026-12-11. Baseline: tag
+Last updated: 2026-12-16. Approved by the owner on 2026-12-11. Baseline: tag
 `v0.1.0-setpiece-baseline` (`6225afc`). Working branch: `refactor/match-intelligence`.
 Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and runtime
 targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
-(section 5.10). Current work: Phase 2, step 2.5 (section 5.14).
+(section 5.10). Current work: Phase 2, annotation of the development windows (pass 1),
+checked by step 2.3a (section 5.15).
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -3520,6 +3521,172 @@ identities.
 **Next.** Condition E (step 2.3 part 2) and step 2.6 wait for the annotation passes and
 the final segment.
 
+### 5.15 Annotation loader and validator (step 2.3a, 2026-12-16)
+
+Status: done 2026-12-16; interpretations 1 to 7 approved by the owner as proposed
+(2026-12-16); results at the end of this section. Written before any annotation exists
+(`data/annotations/possession/` is absent on 2026-12-16).
+
+**Purpose.** Condition E (step 2.3 part 2) and step 2.6 read the owner's labels
+(`docs/possession-annotation.md`); its section 5 already names "a small validator (step
+2.3)". Built now, before pass 1 starts, it lets the owner check each window as soon as it
+is labelled, so a slip (a gap, an overlap, a misspelt state, a row past the end of the
+video) is fixed while the window is fresh, not found weeks later when scoring. It is a
+checker, not an annotation tool: the owner still labels with a video player and a
+spreadsheet. It reads the labels, the videos' frame timestamps and the registry; it reads
+no engine output, renders no frame and computes no score.
+
+**What it adds.**
+
+- `src/bfcv/engine/annotations.py` (`ENGINE_CORE`, core dependencies only):
+  `DEV_WINDOWS` (the 17 `window_id`s and files of `docs/possession-annotation.md`
+  section 2), `check(folder, ...) -> Report` (every issue with its file, line, window and
+  message, plus a summary per window) and `load(folder, ...) -> Annotations` (the three
+  tables, typed and sorted; raises `AnnotationError` listing every error if the check
+  finds one). Condition E will call `load`.
+- `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`: prints the
+  report, exit status 1 on any error. `FOLDER` defaults to
+  `<workspace>/data/annotations/possession/dev` (`bfcv.workspace`, never `REPO_ROOT`).
+  `--init` writes the three files with their header rows, and `windows.csv` with the 17
+  `window_id`s and `video` paths filled in; it refuses if any of the three files exists.
+
+**Checks.** Errors make the check fail; warnings are printed and do not. Times are floats
+in seconds; two boundaries are equal within 1e-6 s. Line numbers count the header as
+line 1.
+
+*All three files.* UTF-8, comma, header row. The exact column set of section 4 (order
+free); a missing or unknown column is an error. Cells read as text (`NA` stays `NA`), then
+typed.
+
+*`windows.csv`.*
+
+- Errors: duplicate `window_id`; in the development folder, a `window_id` outside the 17,
+  or a `video` that differs from its row in section 2; a video missing under
+  `VIDEO_LOCAL_DIR`, or without a registry row that allows analysis; `left_to_right` not
+  `A`, `B` or empty; a date not `YYYY-MM-DD`; `pass2_done` without `pass1_done`;
+  `minutes_spent` not empty or a number of at least 0; `team_a` or `team_b` empty once
+  `pass2_done` is set (A and B are undefined without them).
+- Warnings: one of the 17 windows absent (listed as not started); `team_a` equal to
+  `team_b`.
+
+*`views.csv`*, per window, rows sorted by `start_s`.
+
+- Errors: a `window_id` not in `windows.csv`; `view` or `cut_at_start` outside its values;
+  `start_s` not below `end_s`, or negative; overlap; gap between consecutive rows; the
+  first row not starting at 0 or its `cut_at_start` not `none`; a row ending after the
+  playable end plus 0.1 s; once `pass1_done` is set, the last row ending more than 0.1 s
+  before the playable end.
+- Warnings: two consecutive rows with the same `view` and `cut_at_start` `none` (a
+  needless split); a `replay` row with `cut_at_start` `none`.
+- Playable end: the last decoded frame's presentation time plus one frame, from ingest's
+  `decoded_timestamps_ms` (the frames that play, not the container header; the NPL
+  Victoria edit lists of section 3). `--no-video` skips it and the video file checks, and
+  the report says they were not checked.
+
+*`possession.csv`*, per window, rows sorted by `start_s`.
+
+- Errors: a `window_id` not in `windows.csv`; rows for a window whose `pass1_done` is
+  empty; `state` outside its six values; a flag outside `keeper`, `set_piece`,
+  `in_flight`, `unsure`, or repeated; `keeper` on a state other than `A` or `B`; times as
+  for views; overlap; a row not inside one `live` row of `views.csv` (outside live time,
+  or across a view boundary, which is a cut or a change of view); once `pass2_done` is
+  set, any `live` time not covered.
+- Warnings: two consecutive rows in one `live` row with the same `state` and flags.
+
+*In progress.* Before a pass's date is set, its rows are checked for values, order,
+overlaps and gaps, and the report gives how far the window is labelled (seconds of the
+playable end, or of `live` time). Completeness is required only once the date is set.
+
+**Report.** Per window: pass 1 and pass 2 dates, seconds labelled out of the playable
+end, `live`, `replay`, `other_view` and `unknown` seconds, cuts by kind, possession
+seconds by state, `unsure` seconds. Then every issue, errors first.
+
+**Final segment.** The development entry points refuse any folder with a path part named
+`final`. `--final` checks `data/annotations/possession/final/` with the same rules (the
+17-window list does not apply) and prints only the issues, the number of rows per file
+and each file's SHA-256 for this document (section 5 of the annotation instructions); no
+seconds by state or view, so nothing about the final labels' content reaches development.
+`load(..., final=True)` is for step 2.6's code only.
+
+**Validation, fixed now.**
+
+1. Synthetic, in `tmp_path`: a complete valid folder for two windows (one with a cut, a
+   replay, a non-live view and every possession state and flag) passes with no issue and
+   loads to the expected tables; the same folder in progress (pass dates empty, rows up to
+   the middle of the window) passes with progress reported. The playable end comes from
+   a short synthetic video (`tests/clip_fixture.write_video`) and its registry row
+   (`write_registry`).
+2. Rules broken one at a time, each must fail with its own message: a gap, an overlap, a
+   misspelt state, a possession row across a view boundary, a possession row on replay
+   time, live time left uncovered after `pass2_done`, a row past the playable end, a
+   view list that stops short after `pass1_done`, an unknown column, a duplicate
+   `window_id`, `keeper` on `contested`, a window outside the 17, an unregistered video,
+   a `final` path without `--final`.
+3. `DEV_WINDOWS` equals the table of `docs/possession-annotation.md` section 2, parsed
+   from the document, so the two cannot drift.
+4. `--init` writes files that pass the check as "not started", and refuses to overwrite.
+5. `--final` output holds no state or view seconds (asserted on the printed text).
+6. The import firewall (`tests/test_import_firewall.py`) covers the new module.
+
+No real labels exist, so there is no real-data check in this step. The first real use is
+the owner's first window of pass 1; any rule that proves wrong on real labels is changed
+with its date in this section, not silently.
+
+**Effort.** S.
+
+**Interpretations, approved by the owner on 2026-12-16 as proposed.**
+
+1. Strict columns: an unknown or missing column is an error, as for configs.
+2. Completeness (no gap to the end, live time covered) is required only once the pass's
+   date is set; before that the check reports progress.
+3. The playable end comes from decoding the frame timestamps (some seconds per window),
+   not from the container header; the end may differ from it by up to 0.1 s (the
+   labelling precision).
+4. No rule on decimals: section 3's 0.1 s and 0.04 s are guidance for the annotator, not
+   checked.
+5. A view change without a cut (`cut_at_start` `none`) is allowed; only a needless split
+   of one view and a replay that starts without a cut are warned about.
+6. `--final` prints issues, row counts and hashes only, never label content.
+7. `--init` writes templates; it is the only thing the command writes, and only into an
+   empty folder.
+
+**Not in this step.** Per-frame reference states and any score (condition E); the replay
+leakage measurement of `docs/possession.md` 7.4 (it needs the shots stage on the windows
+after pass 1); agreement between two annotators; editing or merging labels; any
+labelling interface.
+
+**Results (2026-12-16).** Built as planned: `src/bfcv/engine/annotations.py` (in
+`ENGINE_CORE`), `python -m bfcv.engine annotations`, and 51 tests in
+`tests/test_engine_annotations.py`.
+
+- Validation 1 to 6 hold: the complete two-window folder passes with no issue and loads
+  sorted and typed; the folder in progress passes and reports its progress; 31 slips, each
+  on its own, fail with their own message and file: every error rule above, the plan's
+  list included (an unregistered video, a missing video, a missing file and a `final`
+  path in tests of their own); `DEV_WINDOWS` equals section 2's table parsed from the
+  document; `--init` writes files that pass as not started and refuses a second time;
+  `--final` prints no state or view name and no seconds; the import firewall covers the
+  module. Seven mutations of the code (the `final` refusal, live coverage, replay time,
+  the end past the video, the playable end's last frame, the final hashes, the final
+  summaries) each fail a test.
+- Details fixed while building, within the plan: a missing or repeated column stops that
+  file's rows from being read (an unknown column is an error, but the rows are still
+  read); the cross-file checks that need such a file are skipped, so one slip gives one
+  message. Likewise a window that loses a row to invalid times (not a number, negative,
+  empty interval) is not judged for its first row, gaps, end or possession coverage,
+  which would only repeat that error. Gaps are an error in `views.csv` only; in
+  `possession.csv` gaps are allowed until `pass2_done`, when uncovered `live` time is the
+  error. A UTF-8 byte order mark (as some spreadsheets write) is accepted. Rows whose
+  cells are all empty are skipped. The playable end is decoded only for a window that has
+  view rows or `pass1_done`.
+- Real footage, no labels (2026-12-16): `--init` into a scratch folder, then the check
+  with videos: the 17 videos exist under `VIDEO_LOCAL_DIR` and have registry rows that
+  allow analysis; 0 errors, 0 warnings. Playable end on four windows: 60.000 s each
+  (NPL Victoria `03469` and `01825`, Venezuela `01542`, Belarus `01348`), against
+  container headers of 63.4, 61.0, 61.9 and 64.0 s; 1.2 to 2.0 s of decoding per window.
+  So the header overstates the duration on Venezuela and Belarus too, not only NPL
+  Victoria: labelling to the header's end would fail the check, as intended.
+
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
 The text below is the plan of 2026-12-11, kept as written. Its thresholds are the starting
@@ -3597,6 +3764,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
 | 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation |
+| 2.3a | `engine/annotations.py`: loader and validator of the owner's possession labels, `python -m bfcv.engine annotations` | synthetic folders, rules broken one at a time; the window list equals the annotation instructions | Done 2026-12-16 (section 5.15): `engine/annotations.py`, `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`; 51 tests (31 slips, each with its own message); the 17 real videos found and registered; playable end 60.0 s on four windows whose headers say 61 to 64 s; seven interpretations approved by the owner |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |
 | 2.6 | One run on the unseen segment; report; tag `v0.2.0` (owner) | section 8 | Planned (S) |

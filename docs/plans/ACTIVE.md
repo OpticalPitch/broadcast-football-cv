@@ -6,8 +6,8 @@ Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and
 targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
 (section 5.10). Current work: Phase 2. Both annotation passes of the development windows are
 done and the labels are frozen (sections 5.16 and 5.17); the plan for
-condition E (step 2.3 part 2) is approved, its code is written and its inputs are complete
-(section 5.18); the owner's confirmation of the team mapping is next.
+condition E (step 2.3 part 2) is approved, its code is written, its inputs are complete
+and the team mapping is confirmed (section 5.18); the first score (E1) is next.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -4107,6 +4107,17 @@ The six missing runs took 8.4 to 9.1 min each on MPS (52 min in all). Input tabl
 4. Lithuania `02267` has no A or B time: it enters the state accuracy and the false
    attribution on non-live time, not the possession accuracy.
 5. Naming the dominant team scores 0.81 per window and 0.74 per match, as in finding 4.
+
+**Order of work, step 4 (2026-12-19): team mapping confirmed by the owner, before any score.**
+From the crop sheets (12 per cluster, seed 42), kits only. The engine's A is the labels' A in
+nine windows (both Azerbaijan, both Belarus, both Kazakhstan, NPL Victoria `02647`, Serbia 2
+`01609`, Venezuela `02236`) and the labels' B in the other eight. It is in
+`configs/bench_possession_broadcast.yaml`, SHA-256 `d3043d2f69d5`.
+
+Two clusters are mixed, both the engine's A. NPL Victoria `01825`: 5 blue, 3 red, 4 other or
+unclear; the engine's B has 10 red of 12. Estonia `02505`: 5 red and black, 5 people in bibs
+beside the pitch, 2 yellow; the engine's B is all yellow. Both take the kit of most of their
+player crops; team errors are to be expected there.
 
 **Owner decisions (2026-12-19).** All five approved as recommended.
 

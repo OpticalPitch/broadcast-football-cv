@@ -40,6 +40,14 @@ the two team prototypes and the reason for the label.
    ``side_min_share`` of the votes, else none.
 6. Names: A is the cluster of the fitted tracklet with the smallest ``track_id``. A and B
    hold within a run only.
+7. Cut (``split``, off by default; section 5.18). Every player tracklet gets a crop every
+   ``every_s`` seconds. Each unoccluded crop's place on the line between the two teams' mean
+   features (+1 at A's, -1 at B's, limited to that range) is evidence worth ``every_s``
+   seconds; the tracklet is cut where its kit changes and both sides carry at least
+   ``evidence_s``. The parts are placed in the same fit (nothing is fitted again) and get
+   steps 4 to 6 on their own crops; every other tracklet keeps its label exactly.
+   ``tracklet_teams`` then holds one row per part, with the tracklet's ``track_id`` and
+   the part's frames.
 
 The margin is ``(d_far - d_near) / (d_far + d_near)`` in the clustering space, in [0, 1]:
 a raw score, not a probability. Module-level imports are core dependencies only;
@@ -113,6 +121,7 @@ KEYS = frozenset(
         "model",
         "batch_size",
         "reader",
+        "split",
     }
 )
 REQUIRED = frozenset({"feature", "kmeans"})
@@ -139,6 +148,25 @@ class ModelRef:
         folder = Path(expanded)
         registry.pinned_weights(folder / MODEL_FILE, self.sha256)
         return folder
+
+
+@dataclass(frozen=True)
+class SplitParams:
+    """``evidence_s``: seconds of clear evidence both sides of a cut need; ``every_s``: one
+    crop per this many seconds."""
+
+    evidence_s: float
+    every_s: float = 0.4
+
+    def __post_init__(self) -> None:
+        if not 0 < self.every_s <= self.evidence_s:
+            raise EngineError("teams: split needs 0 < every_s <= evidence_s")
+
+    @classmethod
+    def from_dict(cls, d: Any) -> SplitParams:
+        if not isinstance(d, Mapping) or not {"evidence_s"} <= set(d) <= {"evidence_s", "every_s"}:
+            raise EngineError("teams: split needs evidence_s and at most every_s beside it")
+        return cls(**{k: float(v) for k, v in d.items()})
 
 
 @dataclass(frozen=True)
@@ -170,6 +198,7 @@ class TeamParams:
     model: ModelRef | None = None
     batch_size: int = 32
     reader: str = "seek"
+    split: SplitParams | None = None
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -237,6 +266,7 @@ class TeamParams:
             model=model,
             batch_size=int(d.get("batch_size", 32)),
             reader=str(d.get("reader", "seek")),
+            split=SplitParams.from_dict(d["split"]) if d.get("split") is not None else None,
         )
         p.check()
         return p
@@ -264,6 +294,10 @@ class TeamParams:
             raise EngineError("teams: a keeper rule needs outlier_quantile")
         if not 0.5 <= self.side_min_share <= 1 or self.side_min_players < 1:
             raise EngineError("teams: side_min_share in [0.5, 1], side_min_players at least 1")
+        if self.split is not None and (
+            self.scope != "run" or self.keeper != "none" or self.referee_kit
+        ):
+            raise EngineError("teams: split needs scope run, keeper none and no referee_kit")
         bad = set(self.fit_shot_types) - set(schema.SHOT_TYPES)
         if bad:
             raise EngineError(f"teams: unknown shot types {sorted(bad)}")
@@ -318,17 +352,25 @@ def occluded_share(rows: pd.DataFrame, picked: NDArray[np.intp], band: CropBand)
     return out
 
 
-def candidates(rows: pd.DataFrame, params: TeamParams) -> pd.DataFrame:
+def candidates(
+    rows: pd.DataFrame, params: TeamParams, counts: Mapping[int, int] | None = None
+) -> pd.DataFrame:
     """The sampler's candidates of ``rows`` (``frame``, ``track_id``, box; frames unique
     within the rows given): ``track_id``, ``frame``, box, ``usable``, ``occluded``, in
-    track then frame order. ``row`` is the candidate's index in ``rows``."""
+    track then frame order. ``row`` is the candidate's index in ``rows``. ``counts`` gives
+    the number per tracklet instead of ``params.candidates``; one it does not name gets
+    none."""
     rows = rows.reset_index(drop=True)
     order = np.lexsort((rows["frame"].to_numpy(), rows["track_id"].to_numpy()))
     tid = rows["track_id"].to_numpy()[order]
     starts = np.flatnonzero(np.r_[True, tid[1:] != tid[:-1]])
     ends = np.r_[starts[1:], len(tid)]
     spans = zip(starts, ends, strict=True)
-    parts = [order[sample_rows(np.arange(s, e), params.candidates)] for s, e in spans]
+    if counts is None:
+        wanted = [(s, e, params.candidates) for s, e in spans]
+    else:
+        wanted = [(s, e, counts[int(tid[s])]) for s, e in spans if int(tid[s]) in counts]
+    parts = [order[sample_rows(np.arange(s, e), n)] for s, e, n in wanted]
     picked = np.concatenate(parts) if parts else np.zeros(0, dtype=np.intp)
     out = rows.loc[picked, ["track_id", "frame", *BOX]].reset_index(drop=True)
     out.insert(0, "row", picked)
@@ -479,6 +521,8 @@ class Fit:
         d_ref: distance to the mean of the run's referee tracklets (NaN for none).
         fitted: in the fit set.
         names: cluster to team name (A, B).
+        means: (2, D) mean feature of the fit set's tracklets per cluster; none without a fit.
+        space: the run's fitted space, to place more features in it.
     """
 
     track_id: NDArray[np.int64]
@@ -489,6 +533,8 @@ class Fit:
     d_ref: NDArray[np.float64]
     fitted: NDArray[np.bool_]
     names: dict[int, str]
+    means: NDArray[np.float64] | None = None
+    space: Any = None
 
 
 class _Space:
@@ -559,7 +605,7 @@ def fit_teams(
         return Fit(track_id, cluster, d_near, d_far, rank, d_ref, fit_mask, {})
     place = assignable | (has & ~player)
 
-    def fill(sel: NDArray[np.bool_], fit_sel: NDArray[np.bool_], order: Sequence[int]) -> None:
+    def fill(sel: NDArray[np.bool_], fit_sel: NDArray[np.bool_], order: Sequence[int]) -> _Space:
         """Fit a space on ``fit_sel``, place ``sel``; clusters renumbered by ``order``."""
         space = _Space(x[fit_sel], params)
         idx = np.flatnonzero(sel)
@@ -579,8 +625,9 @@ def fit_teams(
         if ref.any():
             ref_coords = coords[np.isin(idx, np.flatnonzero(ref))]
             d_ref[idx] = np.linalg.norm(coords - ref_coords.mean(axis=0), axis=1)
+        return space
 
-    fill(place, fit_mask, (0, 1))
+    run_space = fill(place, fit_mask, (0, 1))
     run_cluster = cluster.copy()
     if params.scope == "shot":
         for shot in np.unique(shot_id):
@@ -601,7 +648,8 @@ def fit_teams(
     first = np.flatnonzero(fit_mask)[np.argmin(track_id[fit_mask])]
     a = int(run_cluster[first])
     names = {a: TEAM_NAMES[0], 1 - a: TEAM_NAMES[1]}
-    return Fit(track_id, cluster, d_near, d_far, rank, d_ref, fit_mask, names)
+    means = np.stack([x[fit_mask & (run_cluster == c)].mean(axis=0) for c in (0, 1)])
+    return Fit(track_id, cluster, d_near, d_far, rank, d_ref, fit_mask, names, means, run_space)
 
 
 # ---------------------------------------------------------------------------------------
@@ -726,6 +774,195 @@ def label(
 
 
 # ---------------------------------------------------------------------------------------
+# Cutting a tracklet where its kit changes team (module docstring, step 7)
+
+
+def split_candidates(
+    rows: pd.DataFrame, params: TeamParams, split: SplitParams, fps: float
+) -> pd.DataFrame:
+    """``candidates`` every ``every_s`` seconds of the tracklets long enough to be cut."""
+    g = rows.groupby("track_id")["frame"]
+    seconds = (g.max() - g.min()) / fps
+    long = seconds[seconds >= 2 * split.evidence_s]
+    counts = {int(t): round(s / split.every_s) + 1 for t, s in long.items()}
+    return candidates(rows, params, counts)
+
+
+def crop_vectors(
+    feats: Mapping[str, NDArray[np.float64]], params: TeamParams
+) -> NDArray[np.float64]:
+    """Each crop's feature in the space of ``tracklet_features``."""
+    parts = [feats[k] for k in params.kinds]
+    return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1) / np.sqrt(len(parts))
+
+
+def kit_scores(fit: Fit, x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Each feature's place on the line between the two teams' mean features: +1 at A's,
+    -1 at B's."""
+    if fit.means is None:
+        raise EngineError("teams: no fit to score crops against")
+    a = next(c for c, name in fit.names.items() if name == TEAM_NAMES[0])
+    half = (fit.means[a] - fit.means[1 - a]) / 2
+    return (x - fit.means.mean(axis=0)) @ half / (half @ half)
+
+
+def change_points(scores: NDArray[np.float64], split: SplitParams) -> list[int]:
+    """Where the kit changes: the first crop of every later stretch.
+
+    The division of the crops into stretches of team A (+) and team B (-) with the most
+    evidence, each crop worth its score, limited to [-1, 1], times ``every_s``, each change
+    costing ``2 * evidence_s``. So one change needs ``evidence_s`` on both its sides.
+    """
+    gain = np.clip(scores, -1.0, 1.0) * split.every_s
+    cost = 2 * split.evidence_s - 1e-9
+    best = np.zeros(2)  # evidence up to here, ending in team A, in team B
+    came = np.zeros((len(gain), 2), dtype=np.int64)
+    for i, v in enumerate(gain):
+        for_state = best.copy()
+        for k in (0, 1):
+            switch = best[1 - k] - cost > best[k]
+            came[i, k] = 1 - k if switch else k
+            for_state[k] = max(best[k], best[1 - k] - cost) + (v if k == 0 else -v)
+        best = for_state
+    out: list[int] = []
+    k = int(best[1] > best[0])
+    for i in range(len(gain) - 1, 0, -1):
+        if came[i, k] != k:
+            out.append(i)
+            k = int(came[i, k])
+    return out[::-1]
+
+
+def cut_frames(frames: NDArray[np.int64], points: Sequence[int]) -> list[int]:
+    """The first frame of every later part, midway between the crops around the change."""
+    return [int(frames[i - 1] + frames[i]) // 2 + 1 for i in points]
+
+
+def cut_ids(
+    track_id: Iterable[int], frame: Iterable[int], cuts: Mapping[int, Sequence[int]], next_id: int
+) -> tuple[NDArray[np.int64], dict[int, int]]:
+    """Every row's id after the cuts (the first part keeps its tracklet's id, later parts
+    count up from ``next_id``) and the new ids' tracklets."""
+    tid = np.array(track_id, dtype=np.int64)
+    at = np.asarray(frame, dtype=np.int64)
+    out = tid.copy()
+    parent: dict[int, int] = {}
+    for t in sorted(cuts):
+        own = np.flatnonzero(tid == t)
+        for first in sorted(cuts[t]):
+            out[own[at[own] >= first]] = next_id
+            parent[next_id] = int(t)
+            next_id += 1
+    return out, parent
+
+
+def place_parts(fit: Fit, part_id: NDArray[np.int64], x: NDArray[np.float64]) -> Fit:
+    """``fit`` with the parts of cut tracklets placed in its space: a part whose id it knows
+    replaces that tracklet, the others follow at the end. Nothing is fitted again and no
+    other tracklet moves."""
+    if fit.space is None:
+        raise EngineError("teams: no fit to place parts in")
+    has = ~np.isnan(x).any(axis=1)
+    cluster = np.full(len(x), -1, dtype=np.int64)
+    near, far, rank = (np.full(len(x), np.nan) for _ in range(3))
+    if has.any():
+        d = _distances(fit.space.place(x[has]), fit.space.centres)
+        own = np.sort(_distances(fit.space.fit_coords, fit.space.centres).min(axis=1))
+        cluster[has], near[has], far[has] = d.argmin(axis=1), d.min(axis=1), d.max(axis=1)
+        rank[has] = np.searchsorted(own, near[has], side="right") / len(own)
+    at = {int(t): i for i, t in enumerate(fit.track_id)}
+    known = np.array([int(t) in at for t in part_id], dtype=bool)
+    to = np.array([at[int(t)] for t in part_id[known]], dtype=np.int64)
+
+    def merged(old: NDArray, new: NDArray) -> NDArray:
+        out = old.copy()
+        out[to] = new[known]
+        return np.concatenate([out, new[~known]])
+
+    return Fit(
+        merged(fit.track_id, np.asarray(part_id, dtype=np.int64)),
+        merged(fit.cluster, cluster),
+        merged(fit.d_near, near),
+        merged(fit.d_far, far),
+        merged(fit.rank, rank),
+        merged(fit.d_ref, np.full(len(x), np.nan)),
+        merged(fit.fitted, np.zeros(len(x), dtype=bool)),
+        fit.names,
+        fit.means,
+        fit.space,
+    )
+
+
+@dataclass(frozen=True)
+class Cut:
+    """``track_id``: every row's id after the cuts; ``labels``: ``label``'s table of
+    tracklets and parts; ``cuts``: per cut tracklet the first frames of its later parts;
+    ``parent``: each new id's tracklet."""
+
+    track_id: NDArray
+    labels: pd.DataFrame
+    cuts: dict[int, list[int]]
+    parent: dict[int, int]
+
+
+def split_tracklets(
+    rows: pd.DataFrame,
+    cands: pd.DataFrame,
+    feats: Mapping[str, NDArray],
+    fit: Fit,
+    info: pd.DataFrame,
+    n_crops: NDArray,
+    params: TeamParams,
+    split: SplitParams,
+    next_id: int,
+) -> Cut:
+    """Cut one run's tracklets (module docstring, step 7).
+
+    Args:
+        rows: ``track_id``, ``frame``; a tracklet's frames are unique.
+        cands, feats: the dense crops (``split_candidates``) and their features.
+        info: ``track_id``, ``role``, in the fit's order, with ``n_crops`` of the fit.
+    """
+    role = dict(zip(info["track_id"].astype(int), info["role"], strict=True))
+    x = crop_vectors(feats, params)
+    clear = cands["usable"].to_numpy(bool) & ~cands["occluded"].to_numpy(bool)
+    clear &= ~np.isnan(x).any(axis=1)
+    frames = cands["frame"].to_numpy(np.int64)
+    cuts: dict[int, list[int]] = {}
+    for t, idx in cands.groupby("track_id", sort=True).indices.items():
+        if role[int(t)] in ("referee", "goalkeeper"):
+            continue
+        own = idx[clear[idx]]
+        if len(own) < 2:
+            continue
+        own = own[np.argsort(frames[own])]
+        points = change_points(kit_scores(fit, x[own]), split)
+        if points:
+            cuts[int(t)] = cut_frames(frames[own], points)
+    ids, parent = cut_ids(rows["track_id"], rows["frame"], cuts, next_id)
+    roles = info["role"].tolist()
+    if not cuts:
+        return Cut(ids, label(fit, roles, n_crops, params), cuts, parent)
+    mine = cands["track_id"].isin(cuts).to_numpy()
+    part = cands[mine].reset_index(drop=True)
+    part["track_id"], _ = cut_ids(part["track_id"], part["frame"], cuts, next_id)
+    part_id, part_x, part_n = tracklet_features(
+        part, {k: v[mine] for k, v in feats.items()}, params
+    )
+    placed = place_parts(fit, part_id, part_x)
+    n_of = {**dict(zip(info["track_id"].astype(int), n_crops, strict=True)),
+            **dict(zip(part_id.tolist(), part_n, strict=True))}  # fmt: skip
+    all_ids = placed.track_id.tolist()
+    labels = label(
+        placed,
+        [role[parent.get(t, t)] for t in all_ids],
+        np.array([n_of[t] for t in all_ids], dtype=np.int64),
+        params,
+    )
+    return Cut(ids, labels, cuts, parent)
+
+
+# ---------------------------------------------------------------------------------------
 # The stage
 
 
@@ -755,15 +992,11 @@ def fittable_of(info: pd.DataFrame, n_crops: NDArray[np.int64], params: TeamPara
     )
 
 
-def assign(
-    info: pd.DataFrame,
-    x: NDArray[np.float64],
-    n_crops: NDArray[np.int64],
-    rows: pd.DataFrame,
-    params: TeamParams,
-) -> pd.DataFrame:
-    """Fit and label one run's tracklets (``info`` and ``x`` in the same order)."""
-    fit = fit_teams(
+def fit_info(
+    info: pd.DataFrame, x: NDArray[np.float64], n_crops: NDArray[np.int64], params: TeamParams
+) -> Fit:
+    """One run's fit (``info`` and ``x`` in the same order)."""
+    return fit_teams(
         info["track_id"].to_numpy(np.int64),
         x,
         info["role"].tolist(),
@@ -771,6 +1004,16 @@ def assign(
         info["shot_id"].to_numpy(np.int64),
         params,
     )
+
+
+def label_info(
+    fit: Fit,
+    info: pd.DataFrame,
+    n_crops: NDArray[np.int64],
+    rows: pd.DataFrame,
+    params: TeamParams,
+) -> pd.DataFrame:
+    """The labels of one run's tracklets."""
 
     def vote(kit: Mapping[int, str], targets: Sequence[int]) -> Mapping[int, str | None]:
         return side_vote(rows, kit, targets, params.side_min_players, params.side_min_share)
@@ -800,26 +1043,53 @@ def teams_table(run_id: str, info: pd.DataFrame, labels: pd.DataFrame) -> pd.Dat
     return out[cols]
 
 
+def part_info(tracklets: pd.DataFrame, cut: Cut) -> pd.DataFrame:
+    """Ids, shots and frames of every tracklet, a row per part of a cut one."""
+    g = tracklets.groupby(cut.track_id, sort=True)
+    return (
+        pd.DataFrame(
+            {
+                "shot_id": g["shot_id"].first(),
+                "first_frame": g["frame"].min(),
+                "last_frame": g["frame"].max(),
+            }
+        )
+        .rename_axis("track_id")
+        .reset_index()
+    )
+
+
 def run(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
     params = TeamParams.from_dict(ctx.params)
     tracklets = ctx.table("tracklets")
     if tracklets.empty:
         return {"tracklet_teams": schema.empty_table("tracklet_teams")}
     info = tracklet_info(tracklets, ctx.table("shots"))
-    cands = candidates(tracklets, params)
     embedder = Embedder(params)
-    images = frame_images(
-        ctx.video,
-        ctx.table("frames"),
-        cands.loc[cands["usable"], "frame"].unique().tolist(),
-        params.reader,
-    )
-    feats = crop_features(cands, images, params.kinds, params, embedder)
+
+    def features(cands: pd.DataFrame) -> dict[str, NDArray[np.float64]]:
+        wanted = cands.loc[cands["usable"], "frame"].unique().tolist()
+        images = frame_images(ctx.video, ctx.table("frames"), wanted, params.reader)
+        return crop_features(cands, images, params.kinds, params, embedder)
+
+    cands = candidates(tracklets, params)
+    feats = features(cands)
     ids, x, n_crops = tracklet_features(cands, feats, params)
     if not np.array_equal(ids, info["track_id"].to_numpy()):
         raise EngineError("teams: candidates do not cover every tracklet")
-    labels = assign(info, x, n_crops, tracklets, params)
-    return {"tracklet_teams": teams_table(ctx.run_id, info, labels)}
+    fit = fit_info(info, x, n_crops, params)
+    if params.split is None or fit.means is None:
+        labels = label_info(fit, info, n_crops, tracklets, params)
+        return {"tracklet_teams": teams_table(ctx.run_id, info, labels)}
+    # A pass of its own, so the fit's crops and their features stay as they are without it.
+    dense = split_candidates(tracklets, params, params.split, float(ctx.source.processed_fps))
+    next_id = int(tracklets["track_id"].max()) + 1
+    cut = split_tracklets(
+        tracklets, dense, features(dense), fit, info, n_crops, params, params.split, next_id
+    )
+    table = teams_table(ctx.run_id, part_info(tracklets, cut), cut.labels)
+    table["track_id"] = [cut.parent.get(int(t), int(t)) for t in table["track_id"]]
+    return {"tracklet_teams": table.sort_values(["track_id", "first_frame"], ignore_index=True)}
 
 
 TEAMS = Stage(

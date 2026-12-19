@@ -1,0 +1,15 @@
+# Condition E, the one follow-up (docs/plans/ACTIVE.md, section 5.18): cut a tracklet where
+# its kit changes from one team's to the other's, on SoccerNet GSR valid. Baseline: S2 and
+# K0b at the engine configs' settings, as bench_pipeline_frozen scores them.
+#
+#   uv run python -m bfcv.engine bench bench_team_split
+#
+# GSR is research-only under the NDA (registry row soccernet_gsr_valid). Development split:
+# the grid is read leave one game out. The test split is not read.
+engine_bench_team_split:
+  pipeline: bench_pipeline_frozen  # its one detector, one tracker point and upstreams
+  out_dir: outputs/bench_team_split
+  every_s: 0.4  # one crop per this many seconds, fixed
+  evidence_s: [6.0, 4.0, 3.0, 2.0, 1.0]  # fewest cuts first: a tie goes to the larger value
+  feature_processes: 3  # one game each
+  feature_threads: 5

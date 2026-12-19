@@ -233,6 +233,43 @@ def test_pitch_linking_uses_the_ends_with_metres() -> None:
     assert assemble.link_shot(rows, p, FPS) == {1: 1, 2: 2}
 
 
+def test_the_parts_of_a_cut_tracklet_are_tracks_of_their_own() -> None:
+    # One tracklet runs right and, where the teams stage cut it, jumps and runs left.
+    x = [500, 502, 504, 506, 900, 898, 896, 894]
+    t = pd.concat(
+        [box_rows(1, list(range(1, 9)), x, [500] * 8),
+         box_rows(2, list(range(1, 9)), [100] * 8, [500] * 8)],
+        ignore_index=True,
+    )  # fmt: skip
+    teams = team_rows({1: "A", 2: "B"}).assign(first_frame=[1, 1], last_frame=[4, 8])
+    part = teams.iloc[:1].assign(team="B", first_frame=5, last_frame=8)
+    teams = pd.concat([teams, part], ignore_index=True)
+    cal, shot = calibration(list(range(1, 9))), {0: "main_wide"}
+    p = params(gap_fill_max_s=1.0)
+    out = assemble.assemble_people(t, teams, cal, shot, p, FPS, (105, 68))
+    assert out.groupby("assembled")["frame"].agg(["min", "max"]).to_dict("index") == {
+        1: {"min": 1, "max": 4}, 2: {"min": 1, "max": 8}, 3: {"min": 5, "max": 8},
+    }  # fmt: skip
+    assert out.groupby("assembled")["team"].first().to_dict() == {1: "A", 2: "B", 3: "B"}
+    v = out.groupby("assembled")["vx_mps"]
+    assert v.min()[1] > 0 and v.max()[3] < 0  # no velocity across the cut
+    frames = pd.DataFrame(
+        {"frame": range(1, 9), "source_frame": range(8), "t_s": np.arange(8) / FPS}
+    )
+    tracks = assemble.tracks_table("r", out, frames)
+    assert tracks.groupby("track_id")["tracklet_id"].first().to_dict() == {1: 1, 2: 2, 3: 1}
+
+
+def test_a_tracklet_row_outside_every_part_is_refused() -> None:
+    t = box_rows(1, list(range(1, 9)), [500] * 8, [500] * 8)
+    teams = team_rows({1: "A"}).assign(first_frame=1, last_frame=4)
+    teams = pd.concat([teams, teams.assign(first_frame=6, last_frame=8)], ignore_index=True)
+    with pytest.raises(EngineError, match="outside"):
+        assemble.assemble_people(
+            t, teams, calibration(list(range(1, 9))), {0: "main_wide"}, params(), FPS, (105, 68)
+        )
+
+
 def test_an_unknown_tracklet_inherits_only_with_inherit_on() -> None:
     t = pd.concat(
         [box_rows(1, [1, 2, 3, 4, 5], [500] * 5, [500] * 5),

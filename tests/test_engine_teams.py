@@ -82,6 +82,14 @@ def test_parameters_parse_with_defaults() -> None:
         ({"margin_min": 1.0}, "margin_min"),
         ({"crops": 20}, "crops"),
         ({"fit_shot_types": ["wide"]}, "unknown shot types"),
+        ({"split": {"evidence_s": 1.0, "typo": 1}}, "split"),
+        ({"split": {"every_s": 0.4}}, "split"),
+        ({"split": {"evidence_s": 1.0}, "scope": "shot"}, "split"),
+        ({"split": {"evidence_s": 1.0}, "referee_kit": True}, "split"),
+        (
+            {"split": {"evidence_s": 1.0}, "keeper": "unknown", "outlier_quantile": 0.9},
+            "split",
+        ),
     ],
 )
 def test_bad_parameters_are_refused(change: dict[str, Any], message: str) -> None:
@@ -312,6 +320,21 @@ def test_the_contract_ties_team_role_and_reason() -> None:
         schema.validate("tracklet_teams", dup)
 
 
+def test_the_contract_allows_parts_of_a_cut_tracklet_that_do_not_overlap() -> None:
+    ids, x = two_teams()
+    f, p = fit(x, ids)
+    whole = table_of(teams.label(f, ["player"] * 12, np.full(12, 8), p))
+    part = whole.iloc[:1].assign(first_frame=4, last_frame=5)
+    cut = pd.concat([whole, part], ignore_index=True)
+    with pytest.raises(schema.SchemaError, match="overlap"):
+        schema.validate("tracklet_teams", cut)
+    cut.loc[0, "last_frame"] = 3
+    schema.validate("tracklet_teams", cut)
+    cut.loc[len(cut) - 1, "shot_id"] = 1
+    with pytest.raises(schema.SchemaError, match="two shots"):
+        schema.validate("tracklet_teams", cut)
+
+
 # The stage in a run --------------------------------------------------------------------
 
 # Three shots at 50 fps (green, red, green background: two cuts), five people standing
@@ -327,15 +350,20 @@ SHOT_FRAMES = (40, 30, 50)
 BACKGROUNDS = ((0, 200, 0), (0, 0, 200), (0, 200, 0))
 
 
-def write_kit_video(path: Path) -> None:
+def write_kit_video(path: Path, change: tuple[int, int, int] | None = None) -> None:
+    """``change``: from frame ``change[2]`` of shot ``change[0]`` on, the person at place
+    ``change[1]`` wears the other team's kit."""
     path.parent.mkdir(parents=True, exist_ok=True)
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 50.0, (200, 120))
-    for kits, n, bg in zip(SHOT_KITS, SHOT_FRAMES, BACKGROUNDS, strict=True):
+    for shot, (kits, n, bg) in enumerate(zip(SHOT_KITS, SHOT_FRAMES, BACKGROUNDS, strict=True)):
         image = np.zeros((120, 200, 3), dtype=np.uint8)
         image[:] = bg
         for x1, colour in zip(POSITIONS, kits, strict=True):
             image[20:80, int(x1) : int(x1) + 20] = colour
-        for _ in range(n):
+        for i in range(n):
+            if change is not None and (shot, i) == (change[0], change[2]):
+                x1 = int(POSITIONS[change[1]])
+                image[20:80, x1 : x1 + 20] = BLUE if kits[change[1]] == WHITE else WHITE
             writer.write(image)
     writer.release()
 
@@ -396,3 +424,105 @@ def test_the_stage_keeps_a_and_b_across_cuts(ws: dict[str, Any], feature: str) -
     # Cached on a second run.
     again = engine_run(ws, {**PARAMS, "feature": feature})
     assert [s.cache_hit for s in again.stages if s.name == "teams"] == [True]
+
+
+def test_the_stage_cuts_a_track_that_changes_kit_only_with_split_set(
+    ws: dict[str, Any],
+) -> None:
+    # In the third shot the person at the first place changes from white to blue half way.
+    write_kit_video(ws["videos"] / VIDEO, change=(2, 0, 25))
+    split = {"evidence_s": 0.2, "every_s": 0.05}
+    off = engine_run(ws, PARAMS)
+    whole = schema.read_table("tracklet_teams", off.run_dir / "teams")
+    assert whole["track_id"].is_unique
+    on = engine_run(ws, {**PARAMS, "split": split})
+    out = schema.read_table("tracklet_teams", on.run_dir / "teams")
+    tracklets = schema.read_table("tracklets", on.run_dir / "track")
+    parts = out[out["track_id"].duplicated(keep=False)].sort_values("first_frame")
+    assert len(parts) == 2 and set(parts["shot_id"]) == {2}
+    own = tracklets[tracklets["track_id"] == parts["track_id"].iloc[0]]
+    assert set(own["x1_px"].round()) == {POSITIONS[0]}
+    assert set(parts["team"]) == {"A", "B"}
+    first, second = parts.iloc[0], parts.iloc[1]
+    assert first["first_frame"] == own["frame"].min()
+    assert second["last_frame"] == own["frame"].max()
+    start = own.loc[own["t_s"] >= (40 + 30 + 25) / 50 - 1e-6, "frame"].min()
+    assert second["first_frame"] - first["last_frame"] == 1
+    assert abs(second["first_frame"] - start) <= 2
+    # Every other tracklet is exactly as without the cut.
+    cols = [c for c in out.columns if c != "run_id"]
+    other = out[~out["track_id"].isin(parts["track_id"])][cols].reset_index(drop=True)
+    same = whole[~whole["track_id"].isin(parts["track_id"])][cols].reset_index(drop=True)
+    pd.testing.assert_frame_equal(other, same)
+
+
+# Cutting a tracklet where its kit changes ------------------------------------------------
+
+
+def cuts(scores: list[float], evidence_s: float = 1.0, every_s: float = 0.4) -> list[int]:
+    return teams.change_points(np.array(scores), teams.SplitParams(evidence_s, every_s))
+
+
+def test_a_kit_that_changes_and_stays_is_cut_at_the_change() -> None:
+    assert cuts([1.0] * 5 + [-1.0] * 4) == [5]
+    assert cuts([-0.8] * 6 + [0.9] * 6) == [6]
+    assert cuts([1.0] * 5 + [-1.0] * 10 + [1.0] * 5) == [5, 15]
+
+
+def test_one_odd_crop_or_a_short_change_is_not_cut() -> None:
+    assert cuts([]) == []
+    assert cuts([1.0] * 10) == []
+    assert cuts([1.0] * 5 + [-50.0] + [1.0] * 5) == []  # however far off it lies
+    assert cuts([1.0] * 5 + [-50.0]) == []
+    assert cuts([1.0] * 5 + [-1.0] * 2) == []  # 0.8 s of 1 s
+    assert cuts([1.0] * 5 + [-1.0] * 4, evidence_s=2.0) == []  # 1.6 s of 2 s
+
+
+def test_weak_evidence_needs_a_longer_stretch() -> None:
+    assert cuts([1.0] * 5 + [-0.5] * 4) == []  # 0.8 s of clear evidence
+    assert cuts([1.0] * 5 + [-0.5] * 6) == [5]  # 1.2 s
+
+
+def test_crops_score_plus_one_at_team_a_and_minus_one_at_team_b() -> None:
+    ids, x = two_teams()
+    f, _ = fit(x, ids)
+    a, b = x[:6].mean(axis=0), x[6:].mean(axis=0)
+    s = teams.kit_scores(f, np.vstack([a, b, (a + b) / 2]))
+    assert s == pytest.approx([1.0, -1.0, 0.0])
+
+
+def test_parts_are_placed_in_the_same_fit_without_moving_the_others() -> None:
+    ids, x = two_teams()
+    f, p = fit(x, ids)
+    before = teams.label(f, ["player"] * 12, np.full(12, 8), p)
+    # Tracklet 3 (team A) is cut: its second part wears team B's kit.
+    g = teams.place_parts(f, np.array([3, 100]), np.vstack([x[0], x[7]]))
+    after = teams.label(g, ["player"] * 13, np.full(13, 8), p).set_index("track_id")
+    assert after.loc[3, "team"] == "A" and after.loc[100, "team"] == "B"
+    assert not after.loc[100, "fitted"]
+    same = [t for t in ids if t != 3]
+    pd.testing.assert_frame_equal(after.loc[same], before.set_index("track_id").loc[same])
+
+
+def test_the_cut_lies_midway_between_the_two_crops_and_gives_new_ids() -> None:
+    frames = np.array([0, 10, 20, 30, 40, 50])
+    assert teams.cut_frames(frames, [3]) == [26]
+    rows = pd.DataFrame({"track_id": [1, 1, 1, 2, 1, 1], "frame": [24, 25, 26, 26, 27, 60]})
+    ids, parent = teams.cut_ids(rows["track_id"], rows["frame"], {1: [26, 60]}, 7)
+    assert ids.tolist() == [1, 1, 7, 2, 7, 8]
+    assert parent == {7: 1, 8: 1}
+
+
+def test_sampling_every_few_tenths_of_a_second_skips_tracklets_too_short_to_cut() -> None:
+    rows = rows_of([(f, 0, 10.0, 10.0, 60.0) for f in range(101)])
+    short = rows_of([(f, 1, 100.0, 10.0, 60.0) for f in range(20)])
+    both = pd.concat([rows, short], ignore_index=True)
+    c = teams.split_candidates(both, params(), teams.SplitParams(1.0, 0.4), fps=25.0)
+    assert set(c["track_id"]) == {0}
+    assert c["frame"].tolist() == list(range(0, 101, 10))
+
+
+@pytest.mark.parametrize("bad", [(0.0, 0.4), (1.0, 0.0), (0.3, 0.4)])
+def test_bad_split_parameters_are_refused(bad: tuple[float, float]) -> None:
+    with pytest.raises(EngineError, match="split"):
+        teams.SplitParams(*bad)

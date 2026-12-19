@@ -11,7 +11,8 @@ and the team mapping is confirmed; the first score (E1) misses four of its seven
 mostly for want of calibration. The image fallback (E2) ran once and passes its bar on all
 eight matches, though not without Belarus; with it P3 misses three of the seven targets, wrong
 attribution now among them. The error analysis is done; its one proposal, cutting tracks where
-the kit changes team, waits for the owner (section 5.18).
+the kit changes team, passes its rule on GSR valid and is built in, off by default. The one
+run on the 17 windows with it waits for the owner (section 5.18).
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -1113,7 +1114,8 @@ determinism (as H1g).
    B are consistent within a run only; naming them after clubs (from `source.json` kits)
    is later work.
 
-**Contract: `tracklet_teams`**, one row per tracklet of `tracklets`, keyed by `track_id`,
+**Contract: `tracklet_teams`**, one row per tracklet of `tracklets`, keyed by `track_id` (since
+section 5.18 by `track_id` and `first_frame`: one row per part of a cut tracklet),
 like `shots` a table of entities with frame ranges, not of frames:
 
 | Column | Content |
@@ -4333,6 +4335,72 @@ change; each part gets its own team.
   over P1 or the share error, so missed rows of section 8 are likely to remain. This is the
   one follow-up round of decision 2.3-9.
 
+**The cut, fixed before any result (2026-12-19; the owner approved building and testing it on
+GSR valid the same day).** Branch `phase2/team-change-split`.
+
+*Rule.* After the run's fit (section 5.5) and before the labels:
+
+1. Crops. A player tracklet gets a crop every 0.4 s over its whole life (the fit and the
+   labels keep their 16 candidates and 8 crops). Crops that are too small or occluded by
+   the sampler's own flags carry no evidence: in a duel the torso shows the opponent.
+2. Evidence. Each crop's feature is put on the line between the mean features of the two
+   fitted teams: +1 at team A's mean, -1 at team B's, limited to that range. One crop is
+   worth at most 0.4 s of evidence, so a single odd crop can never cause a cut.
+3. Cut. Of all ways to divide the tracklet into stretches of team A and team B, take the one
+   with the most evidence, where every cut costs `2 * evidence_s`. A tracklet is then cut
+   once only when both sides carry at least `evidence_s` seconds of clear evidence. The cut
+   lies midway between the last crop of one stretch and the first of the next.
+4. Labels. Each part is a tracklet of its own from there on (new id, no velocity or gap fill
+   across the cut). The run is not fitted again: the parts are placed in the same fit with
+   the same label rules, and every tracklet that is not cut keeps its team exactly.
+
+*Grid.* `evidence_s` 6, 4, 3, 2, 1 s, one parameter. Leave one game out, by team U pooled over
+the other two games; a tie goes to the larger value (fewer cuts). 0.4 s is fixed.
+
+*Judged* by the rule above on the held-out readings: impurity falls pooled, team U and U_pt
+rise in each of the three games, against S2 and K0b as it is. Impurity can only fall when a
+tracklet is cut, so the two U's decide. Also reported, not judged: number of cuts, the share
+of cuts that separate two teams in GSR's truth, coverage, IDF1, cross-team transfers.
+
+*Build order.* The rule is library code in `engine/teams.py`, the test
+`engine/bench_team_split.py` with `configs/bench_team_split.yaml`. The stage, the
+`tracklet_teams` contract and the engine configs change only if it is adopted.
+
+**Result on GSR valid (2026-12-19, one run at `f16e259`): adopted.** Held out, leave one game
+out; every fold picks `evidence_s` 1 s.
+
+| | Game 2 | Game 3 | Game 5 | Pooled |
+|---|---|---|---|---|
+| Impurity ceiling | 3.3% to 1.0% | 3.9% to 0.7% | 4.1% to 0.9% | 3.8% to 0.9% |
+| Team U | 0.889 to 0.963 | 0.867 to 0.975 | 0.867 to 0.961 | 0.873 to 0.967 |
+| U_pt | 0.473 to 0.529 | 0.688 to 0.786 | 0.648 to 0.734 | 0.616 to 0.699 |
+| Team accuracy | 0.965 to 0.989 | 0.956 to 0.992 | 0.967 to 0.989 | 0.962 to 0.990 |
+| Cuts (right, same team, no truth) | 47 (45, 2, 0) | 88 (79, 5, 4) | 73 (68, 5, 0) | 208 (192, 12, 4) |
+
+- 195 of 3,909 tracklets are cut. Of the 204 cuts with a truth on both sides, 192 (94%)
+  separate two teams. Coverage rises from 0.985 to 0.996, cross-team transfers fall from 2.21 to
+  1.98 per person-minute, IDF1 stays at 0.630; in-view switches rise from 7.00 to 7.20, because
+  a cut inside one player's track is one.
+- *Pooled over the grid* (6, 4, 3, 2, 1 s): team U 0.903, 0.920, 0.933, 0.950, 0.967; U_pt
+  0.642, 0.658, 0.669, 0.684, 0.699. Better at every step down, so the choice sits at the edge
+  of the grid. Shorter values were not in the grid and were not tried.
+- *Checks.* The baseline equals the stored S2 and K0b result exactly (108 values); the impurity
+  of all five points was counted again from the saved cuts by a separate script; after the
+  rule moved into the stage, a second run from the caches (`131c065`) gives the same 852 values
+  and the same cuts.
+- *Limits.* Three games, and the detector, tracker and teams stage were chosen on them too. The
+  gain in team U does not say how much possession gains: a change shorter than 1 s of clear
+  evidence, or one between two players of a team, is still not seen.
+
+Built in after that: `teams.split` (`evidence_s`, `every_s`) in the teams stage,
+`tracklet_teams` with one row per part (key `track_id`, `first_frame`; parts disjoint; every
+table written before stays valid, so `schema_version` stays 1), and assembly, which makes each
+part a track of its own with the tracklet's `tracklet_id`. No config sets `split` yet: without
+it the stage's output is unchanged.
+
+**Next (waits for the owner).** The one run on the 17 windows with `split: {evidence_s: 1.0}`,
+everything else as it is. It is the last round these windows allow (decision 2.3-9).
+
 **Owner decisions (2026-12-19).** All five approved as recommended.
 
 1. **2.3-5 Selection rule.** Highest all-interval accuracy among points with at most 10% wrong
@@ -4421,7 +4489,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); plan approved 2026-12-19, code and synthetic tests done, inputs of all 17 windows complete, E1 run: P2 leave one match out: conditional 0.860, all-interval 0.519, coverage 0.604, wrong 0.085, 8.2 points above P1; E2 run: the image fallback passes its bar on the pooled eight (not without Belarus); P3 leave one match out: conditional 0.849, all-interval 0.691, coverage 0.814, wrong 0.123; error analysis done, ball and tracking level as largest causes; one proposal waits for the owner (section 5.18) |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); plan approved 2026-12-19, code and synthetic tests done, inputs of all 17 windows complete, E1 run: P2 leave one match out: conditional 0.860, all-interval 0.519, coverage 0.604, wrong 0.085, 8.2 points above P1; E2 run: the image fallback passes its bar on the pooled eight (not without Belarus); P3 leave one match out: conditional 0.849, all-interval 0.691, coverage 0.814, wrong 0.123; error analysis done, ball and tracking level as largest causes; the one proposal, cutting tracks at a kit change, adopted on GSR valid (team U 0.873 to 0.967, impurity 3.8% to 0.9%), the run on the windows waits for the owner (section 5.18) |
 | 2.3a | `engine/annotations.py`: loader and validator of the owner's possession labels, `python -m bfcv.engine annotations` | synthetic folders, rules broken one at a time; the window list equals the annotation instructions | Done 2026-12-16 (section 5.15): `engine/annotations.py`, `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`; 51 tests (31 slips, each with its own message); the 17 real videos found and registered; playable end 60.0 s on four windows whose headers say 61 to 64 s; seven interpretations approved by the owner |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |

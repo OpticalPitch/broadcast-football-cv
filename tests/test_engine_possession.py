@@ -326,7 +326,7 @@ def test_the_stage_is_registered_and_reads_the_assembled_tables() -> None:
     stage = available_stages()["possession"]
     assert stage.outputs == ("possession",)
     assert set(stage.needs) == {"ingest", "shots", "assemble"}
-    assert stage.keys == frozenset(PARAMS)
+    assert stage.keys == frozenset(PARAMS) | {"image"}
 
 
 def _source() -> SourceInfo:
@@ -798,6 +798,233 @@ def test_play_state_is_unknown_without_evidence() -> None:
     out = scene.run()
     assert (out["play_state"] == "unknown").all()
     assert (out["team_possession"] == "unknown").all()
+
+
+# ---------------------------------------------------------------------------------------
+# Image fallback (arm P3, ``docs/possession.md`` 5.2). The scenes draw 10 px per metre and
+# boxes 60 px tall: 0.67 box heights are 4.02 m, 1.1 are 6.6 m, 1.7 per second are 10.2 m/s.
+
+IMAGE = {"r_enter": 0.67, "r_exit": 1.1, "r_contest": 0.67, "v_rel": 1.7, "window_s": 0.12}
+
+
+def run_image(
+    scene: Scene, pan_px_s: float = 0.0, heights: dict[int, float] | None = None, **change: Any
+) -> pd.DataFrame:
+    """The stage with the fallback on; ``pan_px_s`` moves the whole picture, ``heights``
+    redraws players' boxes."""
+    tracks, ball = scene.tracks_table(), scene.ball_table()
+    for col in ("x1_px", "x2_px", "foot_x_px"):
+        tracks[col] += pan_px_s * tracks["t_s"]
+    ball["x_px"] += pan_px_s * ball["t_s"]
+    for track, height in (heights or {}).items():
+        of = tracks["track_id"] == track
+        tracks.loc[of, "y1_px"] = tracks.loc[of, "y2_px"] - height
+    image = {**IMAGE, **change.pop("image", {})}
+    out = possession.possession_table(
+        "r", scene.frames_table(), scene.shots_table(), tracks, ball,
+        params(image=image, **change), pitch=(105.0, 68.0), fps=FPS,
+    )  # fmt: skip
+    schema.validate("possession", out)
+    return out
+
+
+@pytest.mark.parametrize(
+    ("image", "message"),
+    [
+        ({k: v for k, v in IMAGE.items() if k != "v_rel"}, "image: missing keys.*v_rel"),
+        ({**IMAGE, "t_enter": 0.2}, "image: .*unknown keys.*t_enter"),
+        ({**IMAGE, "r_exit": 0.5}, "image: r_exit"),
+        ({**IMAGE, "r_enter": 0.0}, "image: .*over 0"),
+        (None, "image: parameters must be a mapping"),
+    ],
+)
+def test_image_parameters_are_complete_known_and_positive(image: Any, message: str) -> None:
+    with pytest.raises(EngineError, match=message):
+        params(image=image)
+
+
+def test_with_a_valid_calibration_the_fallback_changes_nothing() -> None:
+    scene = Scene(4.0)
+    scene.player(1, "A", (40.0, 30.0))
+    scene.player(2, "B", (51.0, 30.0))
+    scene.ball(path((0.0, (40.5, 30.0)), (1.0, moving((40.5, 30.0), (10.0, 0.0), 1.0)),
+                    (2.0, (50.5, 30.0))))  # fmt: skip
+    scene.no_ball((2.5, 2.8))
+    pd.testing.assert_frame_equal(run_image(scene), scene.run())
+
+
+def test_without_calibration_distances_are_box_heights() -> None:
+    scene = Scene(2.0)
+    scene.player(1, "A", (40.0, 30.0))
+    scene.player(2, "B", (60.0, 30.0))
+    scene.ball((43.0, 30.0))  # 30 px: half a box height; 3 m would be beyond r_enter
+    scene.invalid_calibration((0.0, 2.0))
+    out = run_image(scene)
+    assert (out["team_possession"] == "A").all()
+    assert (out["controller_track_id"] == 1).all()
+    assert (out["evidence_mode"] == "image").all()
+    assert (out["dist_unit"] == "px_norm").all()
+    assert out["dist"].to_numpy() == pytest.approx(0.5)
+    assert out["second_dist"].to_numpy() == pytest.approx(170 / 60)
+    assert out["rel_speed"].to_numpy() == pytest.approx(0.0, abs=1e-9)
+    assert (out["ball_height"] == "unknown").all()
+    # The same scene without the fallback stays undecided.
+    assert (scene.run()["team_possession"] == "unknown").all()
+
+
+def test_each_player_is_measured_in_their_own_box_height() -> None:
+    scene = Scene(1.0)
+    scene.player(1, "A", (40.0, 30.0))
+    scene.player(2, "B", (44.0, 30.0))
+    scene.ball((41.5, 30.0))  # 15 px from A, 25 px from B
+    scene.invalid_calibration((0.0, 1.0))
+    out = run_image(scene, heights={2: 200.0}, image={"r_contest": 0.1})
+    assert (out["team_possession"] == "B").all()  # 0.125 of B's height, 0.25 of A's
+    assert out["dist"].to_numpy() == pytest.approx(0.125)
+
+
+def test_a_moving_camera_does_not_change_the_relative_speed() -> None:
+    scene = Scene(2.0)
+    dribble(scene, 1, "A")
+    scene.invalid_calibration((0.0, 2.0))
+    out = run_image(scene, pan_px_s=600.0)  # 10 box heights per second
+    assert (out["team_possession"] == "A").all()
+    assert out["rel_speed"].to_numpy() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_fast_ball_is_not_controlled_in_the_image() -> None:
+    scene = Scene(1.0)
+    scene.player(1, "A", (40.0, 30.0))
+    scene.ball(moving((30.0, 30.0), (20.0, 0.0)))  # 200 px/s: 3.3 box heights per second
+    scene.invalid_calibration((0.0, 1.0))
+    out = run_image(scene)
+    assert at(out, 0.5)["rel_speed"] == pytest.approx(200 / 60)
+    assert not (out["ball_control"] == "player").any()
+    assert (run_image(scene, image={"v_rel": 3.4})["ball_control"] == "player").any()
+
+
+def test_control_in_the_image_ends_beyond_its_exit_distance() -> None:
+    scene = Scene(6.0)
+    scene.player(1, "A", (40.0, 30.0))
+    # Away at 4 m/s from t = 1 s: past 1.1 box heights (6.6 m) at t = 2.65 s.
+    scene.ball(path((0.0, (40.0, 30.0)), (1.0, moving((40.0, 30.0), (4.0, 0.0), 1.0))))
+    scene.invalid_calibration((0.0, 6.0))
+    out = run_image(scene)
+    held = out[out["ball_control"] == "player"]
+    assert held["t_s"].max() == pytest.approx(2.64)
+    assert at(out, 4.0)["team_possession"] == "A"  # loose, within t_loose_max
+    assert at(out, 5.0)["team_possession"] == "unattributed"
+
+
+def test_opponents_at_the_ball_contest_it_in_the_image() -> None:
+    scene = Scene(1.0)
+    scene.player(1, "A", (40.0, 30.0))
+    scene.player(2, "B", (43.0, 30.0))
+    scene.ball((41.5, 30.0))
+    scene.invalid_calibration((0.0, 1.0))
+    assert (run_image(scene)["team_possession"] == "contested").all()
+
+
+def test_a_change_of_mode_resets_nothing() -> None:
+    scene = Scene(6.0)
+    dribble(scene, 1, "A")
+    scene.invalid_calibration((2.0, 4.0))
+    out = run_image(scene)
+    assert (out["team_possession"] == "A").all()
+    assert (out["controller_track_id"] == 1).all()
+    assert (out["reason"] == "control_established").sum() == 5  # once, at the start
+    modes = [set(between(out, a, b)["evidence_mode"]) for a, b in ((0, 2), (2, 4), (4, 6))]
+    assert modes == [{"spatial"}, {"image"}, {"spatial"}]
+
+
+def test_a_held_gap_keeps_the_mode_of_the_last_evidence() -> None:
+    scene = Scene(3.0)
+    dribble(scene, 1, "A")
+    scene.no_ball((1.0, 1.4))
+    scene.invalid_calibration((0.0, 1.2))
+    out = run_image(scene)
+    gap = between(out, 1.0, 1.4)
+    assert set(gap["evidence_mode"]) == {"image"}
+    assert set(gap["reason"]) == {"ball_missing_hold"}
+    assert set(between(out, 1.4, 3.0)["evidence_mode"]) == {"spatial"}
+
+
+def test_without_a_player_row_an_image_frame_has_no_candidate() -> None:
+    scene = Scene(2.0)
+    scene.player(1, "A", (40.0, 30.0), (0.0, 1.0))
+    scene.player(3, "referee", (40.5, 30.0))
+    scene.ball((40.5, 30.0))
+    scene.invalid_calibration((0.0, 2.0))
+    out = run_image(scene)
+    assert set(between(out, 1.0, 2.0)["reason"]) == {"no_candidate"}
+    assert at(out, 1.9)["team_possession"] == "unknown"
+
+
+def test_the_image_decides_nothing_about_the_lines() -> None:
+    scene = Scene(3.0)
+    scene.player(1, "A", (40.0, 60.0))
+    scene.ball((40.0, 72.0))  # 4 m beyond the touchline, nobody near
+    scene.invalid_calibration((0.0, 3.0))
+    assert not (run_image(scene, t_static=5.0)["play_state"] == "stopped").any()
+    # Beyond the line in metres for 0.2 s on each side of 0.2 s in the image: 0.4 s in all.
+    scene.no_calib = set(scene.frames_in(0.2, 0.4)) | set(scene.frames_in(0.6, 3.0))
+    out = run_image(scene, t_static=5.0)
+    assert (out["play_state"] == "stopped").all()
+
+
+def test_a_still_ball_at_a_players_feet_is_no_false_ball_in_the_image() -> None:
+    scene = Scene(3.0)
+    scene.player(1, "A", (40.0, 30.0))
+    scene.ball((41.0, 30.0))
+    scene.invalid_calibration((0.0, 3.0))
+    assert (run_image(scene)["ball_obs"] == "observed").all()
+    far = Scene(3.0)
+    far.player(1, "A", (40.0, 30.0))
+    far.ball((60.0, 30.0))
+    far.invalid_calibration((0.0, 3.0))
+    assert (run_image(far)["ball_obs"] == "rejected").all()
+
+
+def test_control_is_handed_over_between_tracks_only_in_metres() -> None:
+    scene = Scene(3.0)
+    scene.player(1, "A", (40.0, 30.0), (0.0, 1.0))
+    scene.player(2, "A", (40.2, 30.0), (1.0, 3.0))
+    scene.ball((40.4, 30.0))
+    assert "controller_track_changed" in set(run_image(scene)["reason"])
+    scene.invalid_calibration((0.0, 3.0))
+    out = run_image(scene)
+    assert "controller_track_changed" not in set(out["reason"])
+    assert (out["team_possession"] == "A").all()
+    assert at(out, 2.0)["controller_track_id"] == 2
+
+
+def test_places_in_the_image_are_never_compared_with_metres() -> None:
+    """At the corner of the pitch, box heights from the ball and metres are numbers of the
+    same size; the new track is 3 m from the old one, so it is no successor."""
+    scene = Scene(3.0)
+    scene.player(1, "A", (0.5, 4.0), (0.0, 1.0))
+    scene.player(2, "A", (0.5, 1.0), (1.0, 3.0))
+    scene.ball((0.5, 3.9))
+    scene.invalid_calibration((0.0, 1.0))
+    assert "controller_track_changed" not in set(run_image(scene)["reason"])
+
+
+def test_a_track_first_seen_without_metres_is_not_a_new_track_later() -> None:
+    """Track 2 stands beside the controller throughout; its first row with metres comes
+    just after the controller vanishes. It is no successor."""
+    scene = Scene(3.0)
+    scene.player(1, "A", (40.0, 30.0), (0.0, 1.0))
+    scene.player(2, "A", (41.5, 30.0))
+    scene.ball((40.1, 30.0))
+    scene.invalid_calibration((0.0, 0.9))
+    tracks = scene.tracks_table()
+    late = (tracks["track_id"] == 2) & tracks["t_s"].between(0.9, 1.01)
+    tracks.loc[late, ["pitch_x_m", "pitch_y_m", "vx_mps", "vy_mps", "speed_mps"]] = np.nan
+    out = possession.possession_table(
+        "r", scene.frames_table(), scene.shots_table(), tracks, scene.ball_table(),
+        params(image=IMAGE), pitch=(105.0, 68.0), fps=FPS,
+    )  # fmt: skip
+    assert "controller_track_changed" not in set(out["reason"])
 
 
 # ---------------------------------------------------------------------------------------

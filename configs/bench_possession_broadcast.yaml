@@ -42,8 +42,25 @@ engine_bench_possession_e:
     venezuela_02236: outputs/bench_possession_broadcast/runs/venezuela__SKFKw65sr-k__02236
   without_match: belarus  # its camera is outside the supported conditions (section 5.9)
   team_mapping:  # the labels' team the engine's A is, from kits alone; step 4 of the plan
-    sha256: null  # set once the owner has confirmed engine_a; no score before
-    engine_a: {}
+    sha256: d3043d2f69d5f9a0cecab3782841a240e354becee1334e16aef6873385884a75  # confirmed by the owner on 2026-12-19, before any score
+    engine_a:
+      azerbaijan_01527: A
+      azerbaijan_02214: A
+      belarus_01348: A
+      belarus_01954: A
+      estonia_01728: B
+      estonia_02505: B
+      kazakhstan_01565: A
+      kazakhstan_02269: A
+      lithuania_01563: B
+      lithuania_02267: B
+      npl_vic_01825: B
+      npl_vic_02647: A
+      npl_vic_03469: B
+      serbia2_01609: A
+      serbia2_02333: B
+      venezuela_01542: B
+      venezuela_02236: A
   sheet: {crops: 12, seed: 42}
   input_gaps_s: [0.5, 1.0, 2.0]
   p1:  # the reel's rule, literally: 45 px for 40 processed frames at 1080p

@@ -7,7 +7,8 @@ targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-
 (section 5.10). Current work: Phase 2. Both annotation passes of the development windows are
 done and the labels are frozen (sections 5.16 and 5.17); the plan for
 condition E (step 2.3 part 2) is approved, its code is written, its inputs are complete
-and the team mapping is confirmed (section 5.18); the first score (E1) is next.
+and the team mapping is confirmed; the first score (E1) misses four of its seven targets,
+mostly for want of calibration (section 5.18). The image fallback (E2) is next.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -4119,6 +4120,62 @@ unclear; the engine's B has 10 red of 12. Estonia `02505`: 5 red and black, 5 pe
 beside the pitch, 2 yellow; the engine's B is all yellow. Both take the kit of most of their
 player crops; team errors are to be expected there.
 
+**Order of work, step 5 (2026-12-19): E1, one run at `e7c35d4`.** P2-lomo against section 8,
+a development reading:
+
+| Metric, pooled eight | P2-lomo | 90% interval | Without Belarus | Target | |
+|---|---|---|---|---|---|
+| All-interval accuracy | 0.519 | 0.347 to 0.701 | 0.605 | at least 0.60 | missed |
+| Wrong confident attribution | 8.5% | 4.7 to 12.8% | 10.1% | at most 10% | met |
+| Conditional accuracy | 0.860 | 0.815 to 0.906 | 0.857 | at least 0.80 | met |
+| Above P1 on the same frames (162 s) | 8.2 points | 3.0 to 15.9 | 8.4 points | at least 10 | missed |
+| Share error, mean over matches | 12.3 points | | 11.4 points | at most 5 | missed |
+| Unknown share of live time | 40.7% | | 32.4% | at most 25% | missed |
+| Replay time given to a team | 0.1% | | | at most 5% | met |
+
+| Arm, pooled eight | Conditional | All-interval | Coverage | Wrong | Team changes (reference 40) |
+|---|---|---|---|---|---|
+| P0, nearest player | 0.759 | 0.645 | 0.850 | 20.5% | 604 |
+| P1, the reel's rule | 0.801 | 0.305 | 0.381 | 7.6% | 3 |
+| P2-start | 0.885 | 0.424 | 0.479 | 5.5% | |
+| **P2-lomo** | **0.860** | **0.519** | **0.604** | **8.5%** | 41 (13 matched) |
+| P2-all, in-sample | 0.876 | 0.528 | 0.602 | 7.5% | 39 (13 matched) |
+
+| Match | A or B time | Conditional | All-interval | Wrong | Mean of A and B time, all-interval |
+|---|---|---|---|---|---|
+| Azerbaijan | 47.7 s | 0.916 | 0.709 | 6.5% | 0.692 |
+| Belarus | 96.8 s | 1.000 | 0.064 | 0.0% | 0.039 |
+| Estonia | 69.9 s | 0.856 | 0.395 | 6.7% | 0.283 |
+| Kazakhstan | 102.2 s | 0.926 | 0.863 | 6.9% | 0.572 |
+| Lithuania | 27.1 s | 0.906 | 0.886 | 9.2% | 0.903 |
+| NPL Victoria | 110.4 s | 0.864 | 0.293 | 4.6% | 0.245 |
+| Serbia 2 | 89.5 s | 0.796 | 0.705 | 18.1% | 0.705 |
+| Venezuela | 64.3 s | 0.757 | 0.625 | 20.1% | 0.567 |
+
+1. The loss is abstention, not error. Of 608 s of A or B time 315.5 s are right, 51.5 s wrong
+   and 241 s undecided, 144 s of these for invalid calibration and 53 s for a ball missing too
+   long. Where the stage works in metres, all-interval accuracy is 0.835.
+2. The choice is stable: six of eight folds and all eight together take point 70 (`r_enter`
+   2.0, `r_exit` 3.6, `v_rel` 12, `t_enter` 0.12). Without Estonia it is point 58, without
+   Serbia 2 point 31. `v_rel` and `t_enter` lie at an edge of the grid, which is not extended.
+3. P0 passes the all-interval target because it decides almost always, with 20.5% wrong and
+   604 team changes for 40. All-interval accuracy alone does not show a usable output.
+4. Stoppages are hardly recognised: of 193 s labelled `stopped` 9.5 s are called so and 65 s
+   go to a team. This enters the share error, not the accuracy on A or B time.
+5. The estimate says little about the weaker team: on Kazakhstan B (5% of its A or B time)
+   conditional accuracy is 0.24, on Estonia A 0.00.
+6. Names swapped, Azerbaijan `02214` alone would score better (2.7 s of A or B time). As the plan
+   asks, its sheet was read again: engine A 12 of 12 purple, B 8 white, 2 green keeper, 2
+   purple. The mapping stays.
+7. Keeper spells, P2-lomo: right on both of Serbia 2 `01609` (1.6 and 0.6 s); no team on Belarus
+   `01954` (0.2 s), Estonia `02505` (1.4 s) and NPL Victoria `03469` (0.9 s); wrong on Venezuela
+   `01542` (5.5 s), part of the longest wrong span (7.0 s).
+8. `t_loose_max` 1, 3 and 4 s give 0.505, 0.520 and 0.520: not sensitive.
+
+By the table above ("What follows"), this is the row "one of them missed": no new grid. The
+proposal for the largest cause waits for E2, which aims at that cause (calibration), and for
+the error analysis.
+
 **Owner decisions (2026-12-19).** All five approved as recommended.
 
 1. **2.3-5 Selection rule.** Highest all-interval accuracy among points with at most 10% wrong
@@ -4207,7 +4264,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); plan approved 2026-12-19, code and synthetic tests done, inputs of all 17 windows complete, no score yet (section 5.18) |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); plan approved 2026-12-19, code and synthetic tests done, inputs of all 17 windows complete, E1 run: P2 leave one match out: conditional 0.860, all-interval 0.519, coverage 0.604, wrong 0.085, 8.2 points above P1; E2 and the error analysis are open (section 5.18) |
 | 2.3a | `engine/annotations.py`: loader and validator of the owner's possession labels, `python -m bfcv.engine annotations` | synthetic folders, rules broken one at a time; the window list equals the annotation instructions | Done 2026-12-16 (section 5.15): `engine/annotations.py`, `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`; 51 tests (31 slips, each with its own message); the 17 real videos found and registered; playable end 60.0 s on four windows whose headers say 61 to 64 s; seven interpretations approved by the owner |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |

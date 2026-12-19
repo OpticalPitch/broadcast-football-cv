@@ -7,7 +7,8 @@ carried across a cut: linking, gap fill and velocity work inside one shot, and
 ``match_track_id`` stays null.
 
 1. People. Each tracklet row's foot point (box bottom middle) through its frame's
-   homography; no metres where the calibration is invalid (``calib_valid`` false).
+   homography; no metres where the calibration is invalid (``calib_valid`` false). A
+   tracklet the teams stage cut (several ``tracklet_teams`` rows) is one tracklet per part.
 2. Keepers (``keeper.rule: position``, G3). A tracklet of stage role player or unknown in
    a shot of ``shot_types``, with metres on at least ``min_calib_share`` of its rows, is
    a keeper when, on at least ``keeper_share`` of those rows, it is the non-referee person
@@ -344,6 +345,33 @@ def track_velocities(
 # People
 
 
+def cut_parts(tracklets: pd.DataFrame, teams: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Both tables with every part of a tracklet the teams stage cut as a tracklet of its
+    own: the first part keeps the id, later ones count up from the highest. ``tracklet_id``
+    keeps the tracklet's."""
+    rows = tracklets.assign(tracklet_id=tracklets["track_id"])
+    if teams["track_id"].is_unique:
+        return rows, teams
+    teams = teams.sort_values(["track_id", "first_frame"], ignore_index=True)
+    part = teams.groupby("track_id").cumcount().to_numpy()
+    own = teams["track_id"].to_numpy(np.int64)
+    ids = own.copy()
+    ids[part > 0] = int(tracklets["track_id"].max()) + 1 + np.arange(int((part > 0).sum()))
+    new = rows["track_id"].to_numpy(np.int64).copy()
+    frame = rows["frame"].to_numpy(np.int64)
+    cut = np.unique(own[part > 0])
+    inside = ~np.isin(new, cut)
+    for i in np.flatnonzero(np.isin(own, cut)):
+        at = (rows["tracklet_id"].to_numpy() == own[i]) & (
+            (frame >= teams["first_frame"].iloc[i]) & (frame <= teams["last_frame"].iloc[i])
+        )
+        new[at] = ids[i]
+        inside |= at
+    if not inside.all():
+        raise EngineError("assemble: a tracklet row outside every part of its tracklet")
+    return rows.assign(track_id=new), teams.assign(track_id=ids)
+
+
 def people_rows(
     tracklets: pd.DataFrame, teams: pd.DataFrame, calibration: pd.DataFrame
 ) -> pd.DataFrame:
@@ -563,8 +591,10 @@ def assemble_people(
     pitch: tuple[float, float],
 ) -> pd.DataFrame:
     """Every person row after keepers, linking, inheritance and gap fill, with velocity:
-    ``track_id`` (the tracklet), ``assembled`` (the track), ``pos_source`` and
-    ``vx_mps``, ``vy_mps`` (NaN without one)."""
+    ``track_id`` (the tracklet, or its part where the teams stage cut it), ``tracklet_id``
+    (the tracklet), ``assembled`` (the track), ``pos_source`` and ``vx_mps``, ``vy_mps`` (NaN
+    without one)."""
+    tracklets, teams = cut_parts(tracklets, teams)
     rows = people_rows(tracklets, teams, calibration)
     keepers = keeper_labels(rows, shot_type, params.keeper, params.shot_types, pitch)
     rows = apply_keepers(rows, keepers)
@@ -577,7 +607,7 @@ def assemble_people(
     rows = rows.assign(pos_source="observed")
     filled = fill_gaps(rows, calibration, params.gap_fill_max_s, fps)
     if len(filled):
-        filled = filled.assign(pos_source="interpolated", track_id=-1, det_id=-1)
+        filled = filled.assign(pos_source="interpolated", track_id=-1, tracklet_id=-1, det_id=-1)
         rows = pd.concat([rows, filled], ignore_index=True)
     rows = rows.sort_values(["frame", "assembled"], ignore_index=True)
     v = track_velocities(rows, "assembled", fps, params.velocity)
@@ -601,7 +631,7 @@ def tracks_table(run_id: str, people: pd.DataFrame, frames: pd.DataFrame) -> pd.
             "shot_id": p["shot_id"].astype(np.int64),
             "track_id": p["assembled"].astype(np.int64),
             "match_track_id": pd.array([None] * len(p), dtype="Int64"),
-            "tracklet_id": pd.array(np.where(observed, p["track_id"], -1), dtype="Int64"),
+            "tracklet_id": pd.array(np.where(observed, p["tracklet_id"], -1), dtype="Int64"),
             "det_id": pd.array(np.where(observed, p["det_id"], -1), dtype="Int64"),
             "role": p["role"].astype(str),
             **{c: p[c].astype(np.float64) for c in BOX},

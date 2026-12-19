@@ -69,7 +69,7 @@ def game(referee: bool = False) -> dict[str, Any]:
 
 def test_only_the_tracklet_that_changes_kit_is_cut_and_each_part_gets_its_team() -> None:
     g = game()
-    cut = bs.split_game(**g, split=teams.SplitParams(1.0, 0.4), next_id=50)
+    cut = teams.split_tracklets(**g, split=teams.SplitParams(1.0, 0.4), next_id=50)
     assert cut.parent == {50: 12} and cut.cuts == {12: [56]}
     lab = cut.labels.set_index("track_id")
     assert lab.loc[12, "team"] == "A" and lab.loc[50, "team"] == "B"
@@ -83,7 +83,7 @@ def test_only_the_tracklet_that_changes_kit_is_cut_and_each_part_gets_its_team()
 
 def test_without_a_cut_every_label_is_the_stages_own() -> None:
     g = game()
-    cut = bs.split_game(**g, split=teams.SplitParams(6.0, 0.4), next_id=50)
+    cut = teams.split_tracklets(**g, split=teams.SplitParams(6.0, 0.4), next_id=50)
     assert not cut.cuts
     before = teams.label(g["fit"], g["info"]["role"].tolist(), g["n_crops"], g["params"])
     pd.testing.assert_frame_equal(cut.labels, before)
@@ -93,9 +93,9 @@ def test_without_a_cut_every_label_is_the_stages_own() -> None:
 def test_occluded_crops_carry_no_evidence_and_referees_are_never_cut() -> None:
     g = game()
     g["cands"].loc[(g["cands"]["track_id"] == 12) & (g["cands"]["frame"] > 60), "occluded"] = True
-    assert not bs.split_game(**g, split=teams.SplitParams(1.0, 0.4), next_id=50).cuts
+    assert not teams.split_tracklets(**g, split=teams.SplitParams(1.0, 0.4), next_id=50).cuts
     ref = game(referee=True)
-    assert not bs.split_game(**ref, split=teams.SplitParams(1.0, 0.4), next_id=50).cuts
+    assert not teams.split_tracklets(**ref, split=teams.SplitParams(1.0, 0.4), next_id=50).cuts
 
 
 def test_a_cut_is_right_when_it_separates_two_teams_in_the_truth() -> None:

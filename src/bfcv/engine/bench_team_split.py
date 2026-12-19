@@ -93,75 +93,6 @@ class BenchConfig:
 # One game
 
 
-@dataclass(frozen=True)
-class Cut:
-    """``track_id``: every row's id after the cuts; ``labels``: ``teams.label``'s table of
-    tracklets and parts; ``cuts``: per cut tracklet the first frames of its later parts;
-    ``parent``: each new id's tracklet."""
-
-    track_id: np.ndarray
-    labels: pd.DataFrame
-    cuts: dict[int, list[int]]
-    parent: dict[int, int]
-
-
-def split_game(
-    rows: pd.DataFrame,
-    cands: pd.DataFrame,
-    feats: Mapping[str, np.ndarray],
-    fit: teams.Fit,
-    info: pd.DataFrame,
-    n_crops: np.ndarray,
-    params: teams.TeamParams,
-    split: teams.SplitParams,
-    next_id: int,
-) -> Cut:
-    """Cut one run's tracklets (module docstring).
-
-    Args:
-        rows: ``track_id``, ``frame``; a tracklet's frames are unique.
-        cands, feats: the dense crops (``teams.split_candidates``) and their features.
-        info: ``track_id``, ``role``, in the fit's order, with ``n_crops`` of the fit.
-    """
-    role = dict(zip(info["track_id"].astype(int), info["role"], strict=True))
-    x = teams.crop_vectors(feats, params)
-    clear = cands["usable"].to_numpy(bool) & ~cands["occluded"].to_numpy(bool)
-    clear &= ~np.isnan(x).any(axis=1)
-    frames = cands["frame"].to_numpy(np.int64)
-    cuts: dict[int, list[int]] = {}
-    for t, idx in cands.groupby("track_id", sort=True).indices.items():
-        if role[int(t)] in ("referee", "goalkeeper"):
-            continue
-        own = idx[clear[idx]]
-        if len(own) < 2:
-            continue
-        own = own[np.argsort(frames[own])]
-        points = teams.change_points(teams.kit_scores(fit, x[own]), split)
-        if points:
-            cuts[int(t)] = teams.cut_frames(frames[own], points)
-    ids, parent = teams.cut_ids(rows["track_id"], rows["frame"], cuts, next_id)
-    roles = info["role"].tolist()
-    if not cuts:
-        return Cut(ids, teams.label(fit, roles, n_crops, params), cuts, parent)
-    mine = cands["track_id"].isin(cuts).to_numpy()
-    part = cands[mine].reset_index(drop=True)
-    part["track_id"], _ = teams.cut_ids(part["track_id"], part["frame"], cuts, next_id)
-    part_id, part_x, part_n = teams.tracklet_features(
-        part, {k: v[mine] for k, v in feats.items()}, params
-    )
-    placed = teams.place_parts(fit, part_id, part_x)
-    n_of = {**dict(zip(info["track_id"].astype(int), n_crops, strict=True)),
-            **dict(zip(part_id.tolist(), part_n, strict=True))}  # fmt: skip
-    all_ids = placed.track_id.tolist()
-    labels = teams.label(
-        placed,
-        [role[parent.get(t, t)] for t in all_ids],
-        np.array([n_of[t] for t in all_ids], dtype=np.int64),
-        params,
-    )
-    return Cut(ids, labels, cuts, parent)
-
-
 def cut_truth(rows: pd.DataFrame, cuts: Mapping[int, Sequence[int]]) -> Counter:
     """Per cut, the truth's majority team in the part before it and the part after it:
     ``right`` when they differ, ``same_team`` when they agree, ``unmatched`` when a part has
@@ -279,7 +210,7 @@ def run_bench(
             fit, (info, n) = bench_teams.fit_run(data, game, params)
             cands, feats, _ = crops[game]
             for i, sp in enumerate(points):
-                cut = split_game(g.rows, cands, feats, fit, info, n, params, sp, next_id)
+                cut = teams.split_tracklets(g.rows, cands, feats, fit, info, n, params, sp, next_id)
                 h = dataclasses.replace(
                     g,
                     rows=g.rows.assign(track_id=cut.track_id),

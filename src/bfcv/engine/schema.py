@@ -252,8 +252,10 @@ TRACKLETS = Table(
 )
 
 # Written by the teams stage (step 1.6, section 5.5): one row per tracklet, like ``shots``
-# a table of entities with frame ranges. ``role`` is the stage's (a keeper found by the
-# keeper rule); ``tracklets.role`` keeps the detector's vote. A and B hold within a run.
+# a table of entities with frame ranges; with the stage's ``split`` (section 5.18) one row per
+# part of a tracklet cut where its kit changes, the parts' frames disjoint. ``role`` is the
+# stage's (a keeper found by the keeper rule); ``tracklets.role`` keeps the detector's vote.
+# A and B hold within a run.
 TRACKLET_TEAMS = Table(
     "tracklet_teams",
     (
@@ -270,7 +272,7 @@ TRACKLET_TEAMS = Table(
         Column("n_crops", "int", min_value=0),
         Column("fitted", "bool"),
     ),
-    key=("track_id",),
+    key=("track_id", "first_frame"),
 )
 
 TRACKS = Table(
@@ -555,6 +557,14 @@ def _check_rules(name: str, df: pd.DataFrame) -> None:
     if name == "tracklet_teams":
         if (df["last_frame"] < df["first_frame"]).any():
             raise SchemaError("tracklet_teams: last_frame before first_frame")
+        parts = df.sort_values(["track_id", "first_frame"])
+        same = parts["track_id"].to_numpy()[1:] == parts["track_id"].to_numpy()[:-1]
+        if (
+            same & (parts["first_frame"].to_numpy()[1:] <= parts["last_frame"].to_numpy()[:-1])
+        ).any():
+            raise SchemaError("tracklet_teams: parts of a track_id overlap")
+        if (same & (parts["shot_id"].to_numpy()[1:] != parts["shot_id"].to_numpy()[:-1])).any():
+            raise SchemaError("tracklet_teams: a track_id in two shots")
         if ((df["team"] == "referee") != (df["role"] == "referee")).any():
             raise SchemaError("tracklet_teams: team referee exactly when role referee")
         unknown_reason = df["reason"].isin(TEAM_UNKNOWN_REASONS)

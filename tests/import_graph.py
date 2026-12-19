@@ -85,6 +85,8 @@ ENGINE_CORE = (
     "bfcv.engine.exports",
     "bfcv.engine.possession_eval",
     "bfcv.engine.bench_possession_g",
+    "bfcv.engine.possession_windows",
+    "bfcv.engine.bench_possession_e",
     "bfcv.engine.annotations",
     "bfcv.render.clip_view",
     "bfcv.render.clip_page",

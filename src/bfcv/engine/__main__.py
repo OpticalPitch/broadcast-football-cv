@@ -1,5 +1,5 @@
 """``python -m bfcv.engine run <config>``: run an ``engine_run`` config.
-``python -m bfcv.engine bench <config> [--arm NAME ...]``: run a benchmark config.
+``python -m bfcv.engine bench <config> [--arm NAME ...] [--step NAME]``: run a benchmark config.
 ``python -m bfcv.engine view <run folder> [--from S] [--to S] [--width PX]``: render a run
 (``bfcv.render.clip_view``): annotated MP4, HTML page and ``view.json`` in ``<run>/view/``.
 ``python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]``: check the
@@ -21,7 +21,9 @@ every stage end to end) or ``engine_bench_frozen`` (``bfcv.engine.bench_frozen.B
 one pipeline arm on one split against section 8's targets) or ``engine_bench_runtime``
 (``bfcv.engine.bench_runtime.BenchConfig``; the whole engine on stream windows, cold and
 warm) or ``engine_bench_possession_g`` (``bfcv.engine.bench_possession_g.BenchConfig``;
-possession condition G on SoccerTrack v2 annotations). A
+possession condition G on SoccerTrack v2 annotations) or ``engine_bench_possession_e``
+(``bfcv.engine.bench_possession_e.BenchConfig``; possession condition E on the broadcast
+windows, one ``--step`` at a time: ``runs``, ``inputs``, ``sheets``, ``score``). A
 video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -49,6 +51,7 @@ from bfcv.engine import (
     bench_detection,
     bench_frozen,
     bench_pipeline,
+    bench_possession_e,
     bench_possession_g,
     bench_runtime,
     bench_teams,
@@ -87,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--arm",
         action="append",
         help="Predict only this arm (repeatable); one arm per process gives its own peak memory.",
+    )
+    bench.add_argument(
+        "--step",
+        choices=bench_possession_e.STEPS,
+        help="Possession condition E only: which of its steps to run.",
     )
     view = sub.add_parser(
         "view", help="Render a run folder: annotated MP4, HTML page and view.json."
@@ -199,6 +207,7 @@ def bench_kind(config: str, workspace: Path) -> str:
         bench_frozen.KIND,
         bench_runtime.KIND,
         bench_possession_g.KIND,
+        bench_possession_e.KIND,
     )
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
@@ -410,8 +419,45 @@ def _bench_possession_g(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_possession_e(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_possession_e scores all arms together: --arm does not apply")
+    if args.step is None:
+        raise EngineError(f"needs --step, one of {list(bench_possession_e.STEPS)}, in that order")
+    name, raw = _load(args.config, workspace, bench_possession_e.KIND)
+    cfg = bench_possession_e.BenchConfig.from_dict(name, raw[bench_possession_e.KIND])
+    result = bench_possession_e.run_step(
+        args.step,
+        cfg,
+        workspace,
+        video_root(workspace / ".env"),
+        lambda c: config_path(c, workspace),
+        code_revision(),
+        available_stages(),
+    )
+    with pd.option_context("display.width", 250, "display.max_columns", 40):
+        if args.step == "runs":
+            print(f"engine runs made: {list(result.ran) or 'none, all windows hold'}")
+        elif result.table is not None:
+            print(result.table.round(3))
+        elif result.folder is not None:
+            print(f"sheets: {result.folder}")
+        elif result.decisions is not None:
+            print(bench_possession_e.summary_table(result.rows).round(3))
+            for metric, row in result.decisions["section_8"].items():
+                print(f"{metric}: {row['value']:.4f}: {'met' if row['met'] else 'MISSED'}")
+            print(f"next: {result.decisions['next']}")
+    if result.results is not None:
+        print(f"results: {result.results}")
+    return 0
+
+
 def _bench(args: argparse.Namespace, workspace: Path) -> int:
     kind = bench_kind(args.config, workspace)
+    if kind == bench_possession_e.KIND:
+        return _bench_possession_e(args, workspace)
+    if args.step:
+        raise EngineError(f"{kind} runs in one go: --step does not apply")
     if kind == bench_possession_g.KIND:
         return _bench_possession_g(args, workspace)
     if kind == bench_runtime.KIND:

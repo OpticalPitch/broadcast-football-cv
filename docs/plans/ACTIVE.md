@@ -8,7 +8,8 @@ targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-
 done and the labels are frozen (sections 5.16 and 5.17); the plan for
 condition E (step 2.3 part 2) is approved, its code is written, its inputs are complete
 and the team mapping is confirmed; the first score (E1) misses four of its seven targets,
-mostly for want of calibration (section 5.18). The image fallback (E2) is next.
+mostly for want of calibration (section 5.18). The image fallback (E2) is written and waits
+for the owner's word on its interpretations before its one run.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -4175,6 +4176,38 @@ a development reading:
 By the table above ("What follows"), this is the row "one of them missed": no new grid. The
 proposal for the largest cause waits for E2, which aims at that cause (calibration), and for
 the error analysis.
+
+**Order of work, step 6 (2026-12-19): E2's code done, not run on any real window.**
+The fallback is in the stage (`engine/possession.py`) behind the optional parameters `image`;
+no engine config sets them. `engine/bench_possession_e2.py` is the benchmark step
+`--step image`: grid, selection, arms, bar. P2's points are fixed in the config as E1 chose
+them.
+
+- P2 is unchanged: at five grid points on all 17 windows every column of the table is
+  identical, and E1 recomputed with the new code gives all 28,448 values and the decisions
+  again.
+- Tests on constructed scenes only. Of 23 deliberate faults the first tests missed four (one
+  of them in a guard that did nothing, now removed); the rest are caught now.
+
+Interpretations where the plan and `docs/possession.md` 5.2 are silent, **open for the
+owner**, to be fixed before the one run:
+
+1. Relative speed: the slope of ball minus foot point over 0.12 s (the assembly's window for
+   the ball), at least three positions, in the player's own box heights. A moving camera
+   shifts both and cancels. Unknown speed disqualifies nobody, as in spatial mode.
+2. Ball height is not judged: `size_ratio` needs a calibration. A ball in the air over a
+   player's feet counts as a ball on the ground there.
+3. Image mode takes no line decision, does not test a ball's jump (40 m/s is in metres) and
+   hands no control from one track to the next (4.8 compares places, which the camera
+   shifts). The test for a still, false ball does use box heights.
+4. A frame's mode is its own; a held gap takes the mode of the last frame with evidence.
+5. "Image mode alone" reads the window as if no frame had a valid calibration.
+6. The bar's accuracy is conditional accuracy; its wrong attribution is a share of the
+   reference A or B time on the frames compared. The spatial side is P2-lomo: on the frames
+   it decides (first condition) and on calibrated frames (second).
+7. Each fold takes its times from its own P2 point (0.12 s in all of them).
+8. The bar is read on the pooled eight matches. The reading without Belarus stands beside it
+   and decides nothing.
 
 **Owner decisions (2026-12-19).** All five approved as recommended.
 

@@ -23,7 +23,7 @@ one pipeline arm on one split against section 8's targets) or ``engine_bench_run
 warm) or ``engine_bench_possession_g`` (``bfcv.engine.bench_possession_g.BenchConfig``;
 possession condition G on SoccerTrack v2 annotations) or ``engine_bench_possession_e``
 (``bfcv.engine.bench_possession_e.BenchConfig``; possession condition E on the broadcast
-windows, one ``--step`` at a time: ``runs``, ``inputs``, ``sheets``, ``score``). A
+windows, one ``--step`` at a time: ``runs``, ``inputs``, ``sheets``, ``score``, ``image``). A
 video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
 the workspace); each must have a footage registry row.
 """
@@ -446,6 +446,10 @@ def _bench_possession_e(args: argparse.Namespace, workspace: Path) -> int:
             print(bench_possession_e.summary_table(result.rows).round(3))
             for metric, row in result.decisions["section_8"].items():
                 print(f"{metric}: {row['value']:.4f}: {'met' if row['met'] else 'MISSED'}")
+            if args.step == "image":
+                from bfcv.engine.bench_possession_e2 import bar_lines
+
+                print("\n".join(bar_lines(result.decisions)))
             print(f"next: {result.decisions['next']}")
     if result.results is not None:
         print(f"results: {result.results}")

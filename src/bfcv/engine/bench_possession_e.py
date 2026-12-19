@@ -2,7 +2,7 @@
 development windows against the owner's labels (``docs/plans/ACTIVE.md``, section 5.18;
 ``docs/possession.md``, section 7).
 
-Four steps, in the plan's order; each refuses to run before what it needs exists:
+Five steps, in the plan's order; each refuses to run before what it needs exists:
 
 1. ``runs``: the frozen engine up to ``assemble`` on every window without a valid run.
    Only run folders under ``out_dir`` are written; a run elsewhere is reused while its
@@ -12,6 +12,9 @@ Four steps, in the plan's order; each refuses to run before what it needs exists
    possession.
 4. ``score`` (E1): arms P0, P1 and P2 (grid, selection by leaving one match out, scores).
    Needs the confirmed team mapping and its hash in the config.
+
+5. ``image`` (E2): the image fallback (P3) at P2's frozen points, its selection and its
+   bar, in ``bfcv.engine.bench_possession_e2``.
 
 Every step checks the registry, the label files' hashes (the freeze of section 5.17) and,
 from ``inputs`` on, that every window's run holds under the frozen configuration.
@@ -64,7 +67,7 @@ from bfcv.eval.results import Revision, machine_id, results_table, write_results
 
 KIND = "engine_bench_possession_e"
 RUN_KIND = "engine_run"
-STEPS = ("runs", "inputs", "sheets", "score")
+STEPS = ("runs", "inputs", "sheets", "score", "image")
 GRID_KEYS = ("r_enter", "r_exit_margin", "v_rel", "t_enter")
 BENCH_KEYS = frozenset(
     {
@@ -89,6 +92,7 @@ BENCH_KEYS = frozenset(
         "targets",
         "boundary_s",
         "transition_max_s",
+        "image",
     }
 )
 LABEL_KEYS = frozenset({"folder", "sha256"})
@@ -98,6 +102,10 @@ P1_KEYS = frozenset({"radius_px", "frames", "frame_height_px"})
 SELECTION_KEYS = frozenset({"max_wrong", "tie"})
 BAND_KEYS = frozenset({"calib_valid", "ball_observed"})
 BOOTSTRAP_KEYS = frozenset({"draws", "seed", "level"})
+IMAGE_KEYS = frozenset({"p2_points", "window_s", "grid", "bar"})
+IMAGE_GRID_KEYS = ("r_enter", "r_exit_margin", "v_rel")
+BAR_KEYS = frozenset({"accuracy_below", "wrong_above"})
+ALL = "all"
 # Section 8's rows: the metric each limits and the side of the limit that meets it.
 TARGETS = {
     "all_interval_accuracy": "min",
@@ -152,6 +160,13 @@ class BenchConfig:
         targets: section 8's limits (``TARGETS``).
         boundary_s: frames this close to a reference change are also reported without.
         transition_max_s: transitions further apart do not match.
+        p2_points: P2's grid points as E1 chose them, per held-out match and for ``all``:
+            frozen before E2, so nothing in E2 can move them.
+        image_window_s: the span of the fallback's relative speed.
+        image_grid: lists for the fallback's ``r_enter``, ``r_exit_margin`` and ``v_rel``
+            in box heights; ``r_contest`` follows ``r_enter``.
+        bar_accuracy_below, bar_wrong_above: how far image mode may lie below spatial
+            mode's conditional accuracy and above its wrong confident attribution.
     """
 
     name: str
@@ -184,6 +199,11 @@ class BenchConfig:
     targets: Mapping[str, float]
     boundary_s: float
     transition_max_s: float
+    p2_points: Mapping[str, int]
+    image_window_s: float
+    image_grid: Mapping[str, tuple[float, ...]]
+    bar_accuracy_below: float
+    bar_wrong_above: float
 
     @classmethod
     def from_dict(cls, name: str, d: Any) -> BenchConfig:
@@ -198,6 +218,9 @@ class BenchConfig:
         bands = _exact(f"{KIND}.bands", d["bands"], BAND_KEYS)
         boot = _exact(f"{KIND}.bootstrap", d["bootstrap"], BOOTSTRAP_KEYS)
         targets = _exact(f"{KIND}.targets", d["targets"], frozenset(TARGETS))
+        image = _exact(f"{KIND}.image", d["image"], IMAGE_KEYS)
+        image_grid = _exact(f"{KIND}.image.grid", image["grid"], frozenset(IMAGE_GRID_KEYS))
+        bar = _exact(f"{KIND}.image.bar", image["bar"], BAR_KEYS)
         sha = mapping["sha256"]
         cfg = cls(
             name=name,
@@ -232,6 +255,11 @@ class BenchConfig:
             targets={k: float(targets[k]) for k in TARGETS},
             boundary_s=float(d["boundary_s"]),
             transition_max_s=float(d["transition_max_s"]),
+            p2_points={str(k): int(v) for k, v in dict(image["p2_points"]).items()},
+            image_window_s=float(image["window_s"]),
+            image_grid={k: tuple(float(v) for v in image_grid[k]) for k in IMAGE_GRID_KEYS},
+            bar_accuracy_below=float(bar["accuracy_below"]),
+            bar_wrong_above=float(bar["wrong_above"]),
         )
         cfg._check()
         return cfg
@@ -266,6 +294,17 @@ class BenchConfig:
         first = self.grid_points()[0]
         if any(abs(first[k] - self.start[k]) > 1e-9 for k in first):
             raise EngineError(f"{KIND}.grid: the starting candidates must be the first point")
+        points = range(len(self.grid_points()))
+        if set(self.p2_points) != {*self.matches, ALL} or any(
+            i not in points for i in self.p2_points.values()
+        ):
+            raise EngineError(
+                f"{KIND}.image.p2_points: a grid point for every match and {ALL!r}, no others"
+            )
+        for point in self.image_points():
+            self.params({"image": point})
+        if min(self.bar_accuracy_below, self.bar_wrong_above) < 0:
+            raise EngineError(f"{KIND}.image.bar: both margins are at least 0")
 
     @property
     def matches(self) -> list[str]:
@@ -285,7 +324,20 @@ class BenchConfig:
             for r, margin, v, t in itertools.product(*(self.grid[k] for k in GRID_KEYS))
         ]
 
-    def params(self, point: Mapping[str, float] | None = None) -> possession.PossessionParams:
+    def image_points(self) -> list[dict[str, float]]:
+        """Every point of the fallback's grid as the stage's ``image`` parameters."""
+        return [
+            {
+                "r_enter": r,
+                "r_contest": r,
+                "r_exit": round(r + margin, 6),
+                "v_rel": v,
+                "window_s": self.image_window_s,
+            }
+            for r, margin, v in itertools.product(*(self.image_grid[k] for k in IMAGE_GRID_KEYS))
+        ]
+
+    def params(self, point: Mapping[str, Any] | None = None) -> possession.PossessionParams:
         return possession.PossessionParams.from_dict({**self.start, **(point or {})})
 
 
@@ -784,36 +836,86 @@ def _sums(matches: Mapping[str, pe.Score]) -> dict[str, list[float]]:
     }
 
 
-def intervals(results: Sequence[WindowResult], cfg: BenchConfig) -> dict[str, dict[str, float]]:
-    """Intervals from resampling the matches, per arm, and for P2-lomo minus P1: on all
-    reference team time, and on the frames where both decide. The selection is not repeated
-    inside a draw."""
+def intervals(
+    results: Sequence[WindowResult],
+    cfg: BenchConfig,
+    arms: Sequence[str] = ("P0", "P1", *P2_ARMS),
+    pairs: Sequence[tuple[str, str]] = (("P2-lomo", "P1"),),
+) -> dict[str, dict[str, float]]:
+    """Intervals from resampling the matches, per arm, and per pair of arms for the first
+    minus the second: on all reference team time, and on the frames where both decide. The
+    selection is not repeated inside a draw."""
 
     def bounds(num: Sequence[float], den: Sequence[float], name: str) -> dict[str, float]:
         lo, hi = pe.bootstrap_ratio(num, den, cfg.draws, cfg.seed, cfg.level)
         return {f"{name}_lo": lo, f"{name}_hi": hi}
 
-    sums = {
-        arm: _sums(per_match((r.match, r.scores[arm]) for r in results))
-        for arm in ("P0", "P1", *P2_ARMS)
-    }
+    sums = {arm: _sums(per_match((r.match, r.scores[arm]) for r in results)) for arm in arms}
     out: dict[str, dict[str, float]] = {}
     for arm, s in sums.items():
         out[arm] = {}
         for name, (num, den) in INTERVAL_METRICS.items():
             out[arm].update(bounds(s[num], s[den], name))
-    a, b = sums["P2-lomo"], sums["P1"]
-    same: dict[str, NDArray[np.float64]] = {}
-    for r in results:
-        same[r.match] = same.get(r.match, np.zeros(3)) + np.array(r.same_frames["P2-lomo|P1"])
-    gain = [x - y for x, y in zip(a["match"], b["match"], strict=True)]
-    out["P2-lomo-P1"] = {
-        "all_interval_accuracy": sum(gain) / sum(a["ref_ab"]),
-        **bounds(gain, a["ref_ab"], "all_interval_accuracy"),
-        **bounds([v[0] - v[1] for v in same.values()], [v[2] for v in same.values()],
-                 "same_frames_margin"),
-    }  # fmt: skip
+    for one, other in pairs:
+        a, b = sums[one], sums[other]
+        same: dict[str, NDArray[np.float64]] = {}
+        for r in results:
+            same[r.match] = same.get(r.match, np.zeros(3)) + np.array(
+                r.same_frames[f"{one}|{other}"]
+            )
+        gain = [x - y for x, y in zip(a["match"], b["match"], strict=True)]
+        out[f"{one}-{other}"] = {
+            "all_interval_accuracy": sum(gain) / sum(a["ref_ab"]),
+            **bounds(gain, a["ref_ab"], "all_interval_accuracy"),
+            **bounds([v[0] - v[1] for v in same.values()], [v[2] for v in same.values()],
+                     "same_frames_margin"),
+        }  # fmt: skip
     return out
+
+
+def scopes_of(results: Sequence[WindowResult], cfg: BenchConfig) -> dict[str, list[WindowResult]]:
+    """The windows of every reporting scope: each window, each match, all, all without one
+    match, and the coverage bands."""
+    scopes: dict[str, list[WindowResult]] = {r.window_id: [r] for r in results}
+    for m in cfg.matches:
+        scopes[m] = [r for r in results if r.match == m]
+    scopes[POOLED] = list(results)
+    scopes[f"{POOLED}_without_{cfg.without_match}"] = [
+        r for r in results if r.match != cfg.without_match
+    ]
+    for name, edges in cfg.bands.items():
+        for r in results:
+            live = r.inputs["ref_live_s"]
+            share = r.inputs[f"{name}_live_s"] / live if live > 0 else 0.0
+            scopes.setdefault(f"{name} {band(share, edges)}", []).append(r)
+    return scopes
+
+
+ByScope = dict[tuple[str, str], dict[str, float]]
+
+
+def scope_rows(
+    scopes: Mapping[str, Sequence[WindowResult]],
+) -> tuple[list[dict[str, Any]], ByScope, ByScope]:
+    """The result rows of every arm, and of every pair on the frames both decide, in every
+    scope; and the same values keyed by (arm or pair, scope)."""
+    rows: list[dict[str, Any]] = []
+    metrics: ByScope = {}
+    same: ByScope = {}
+    for scope, rs in scopes.items():
+        for arm in rs[0].scores:
+            metrics[arm, scope] = scope_metrics([(r.match, r.scores[arm]) for r in rs])
+            rows += _rows(f"{arm}/{scope}", metrics[arm, scope])
+        for key in rs[0].same_frames:
+            a, b, total = (sum(r.same_frames[key][i] for r in rs) for i in range(3))
+            same[key, scope] = {
+                "arm_accuracy": a / total if total else math.nan,
+                "p1_accuracy": b / total if total else math.nan,
+                "margin": (a - b) / total if total else math.nan,
+                "seconds": total,
+            }
+            rows += _rows(f"{key}/{scope}", same[key, scope])
+    return rows, metrics, same
 
 
 def run_bench(
@@ -839,33 +941,8 @@ def run_bench(
     results: list[WindowResult] = _map(_final_task, tasks, cfg.workers)
 
     without = f"{POOLED}_without_{cfg.without_match}"
-    scopes: dict[str, list[WindowResult]] = {r.window_id: [r] for r in results}
-    for m in cfg.matches:
-        scopes[m] = [r for r in results if r.match == m]
-    scopes[POOLED] = results
-    scopes[without] = [r for r in results if r.match != cfg.without_match]
-    for name, edges in cfg.bands.items():
-        for r in results:
-            live = r.inputs["ref_live_s"]
-            share = r.inputs[f"{name}_live_s"] / live if live > 0 else 0.0
-            scopes.setdefault(f"{name} {band(share, edges)}", []).append(r)
-
-    rows: list[dict[str, Any]] = []
-    metrics: dict[tuple[str, str], dict[str, float]] = {}
-    same: dict[tuple[str, str], dict[str, float]] = {}
-    for scope, rs in scopes.items():
-        for arm in rs[0].scores:
-            metrics[arm, scope] = scope_metrics([(r.match, r.scores[arm]) for r in rs])
-            rows += _rows(f"{arm}/{scope}", metrics[arm, scope])
-        for key in rs[0].same_frames:
-            a, b, total = (sum(r.same_frames[key][i] for r in rs) for i in range(3))
-            same[key, scope] = {
-                "arm_accuracy": a / total if total else math.nan,
-                "p1_accuracy": b / total if total else math.nan,
-                "margin": (a - b) / total if total else math.nan,
-                "seconds": total,
-            }
-            rows += _rows(f"{key}/{scope}", same[key, scope])
+    scopes = scopes_of(results, cfg)
+    rows, metrics, same = scope_rows(scopes)
     bounds = {
         POOLED: intervals(results, cfg),
         without: intervals(scopes[without], cfg),
@@ -1003,7 +1080,7 @@ def run_step(
     engine = yaml.safe_load(config_path(cfg.engine_config).read_text())[RUN_KIND]
     site = Site(workspace, videos, engine, available)
     provenance = gate(cfg, site)
-    if step == "score":
+    if step in ("score", "image"):
         require_mapping(cfg)
     if step == "runs":
         return StepResult(ran=run_windows(cfg, site, revision, log))
@@ -1012,6 +1089,10 @@ def run_step(
         return _inputs(cfg, site, revision)
     if step == "sheets":
         return StepResult(folder=write_sheets(cfg, site, log))
+    if step == "image":
+        from bfcv.engine import bench_possession_e2
+
+        return bench_possession_e2.run_image(cfg, site, provenance, revision, log)
     return run_bench(cfg, site, provenance, revision, log)
 
 

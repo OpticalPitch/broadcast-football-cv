@@ -3775,7 +3775,8 @@ The corrected rows carry the date in `notes`; the first version is kept beside t
 Status: pass 2 (possession) is complete on all 17 development windows; the owner closed it
 on 2026-12-19 (`pass2_done`). The check of section 5.15 reports 0 errors and 0 warnings. The
 labels are frozen as hashed below, before any possession output of the engine exists for
-these windows.
+these windows. Refrozen the same day after the keeper flags were added (see "Keeper flags"
+below); the figures here are those of the refrozen files.
 
 **Frozen files** (`data/annotations/possession/dev/`, not committed).
 
@@ -3783,24 +3784,27 @@ these windows.
 |---|---|
 | `windows.csv` | `7ca8a5b4073cb94c7d088e0a6c582397ea8d7a730f8e50ce181607328cf53445` |
 | `views.csv` | `6bcc18045aad199dfa77b560edc0ad0eea7b80890fa4f51217002a8ba3cfe97b` |
-| `possession.csv` | `077524e7f8f263d99ee75a465074ed6abae49cdd4456d3b85c0a8b4b1831aa22` |
+| `possession.csv` | `b5cdf7ca1710e93dff9cdc0e6af00e01c616a148d43c20d52ea080bc97764b9a` |
+
+`possession.csv` was first frozen as
+`077524e7f8f263d99ee75a465074ed6abae49cdd4456d3b85c0a8b4b1831aa22`.
 
 **Freeze rule.** Once condition E has produced a result, a label changes only for an error
 visible in the video, never because the engine disagrees. Each change is recorded here with
 its date, reason and new hash, and the scores are given before and after it.
 
-**What the labels hold.** 111 rows over 833.5 s of `live` time:
+**What the labels hold.** 122 rows over 833.5 s of `live` time:
 
 | State | Seconds | Share |
 |---|---|---|
-| `A` | 292.6 | 35.1% |
+| `A` | 291.1 | 34.9% |
 | `B` | 315.3 | 37.8% |
-| `stopped` | 192.8 | 23.1% |
+| `stopped` | 193.6 | 23.2% |
 | `contested` | 30.0 | 3.6% |
-| `loose` | 2.9 | 0.3% |
+| `loose` | 3.6 | 0.4% |
 | `unknown` | 0.03 | 0.0% |
 
-A or B time, the base of the accuracy metrics, is 607.8 s. Per match it runs from 29.1 s
+A or B time, the base of the accuracy metrics, is 606.3 s. Per match it runs from 27.1 s
 (Lithuania) to 108.9 s (NPL Victoria); Lithuania `02267` has none, all its live time is
 `stopped`.
 
@@ -3824,24 +3828,51 @@ one replaced:
 | Venezuela `01542` | 8.8 to 9.6 | `B` | `contested` |
 
 From the earliest saved copy that covers all 17 windows to the frozen version, the state
-changed on 66.0 s (7.9% of live time), 26.1 s of it between `A` and `B`. Claude also filled
+changed on 68.4 s (8.2% of live time), 26.1 s of it between `A` and `B`. Claude also filled
 in the kit columns of `windows.csv`. No possession output of the engine was used in the
 labelling or the review: none exists for these windows.
+
+**Keeper flags (2026-12-19, after the first freeze).** No keeper possession had been flagged,
+so keepers could not have been scored apart, as `docs/possession.md` 4.10 intends. The owner
+went through the windows again and flagged eight spells. Claude compared them with raw frames,
+looked through the other windows (one frame every 2 s, denser near the goals) and found no
+missed spell. The owner approved the corrections below, which Claude entered. The result is
+six spells, 10.1 s:
+
+| Window | Seconds | Team |
+|---|---|---|
+| Belarus `01954` | 25.5 to 25.65 | `B` |
+| Estonia `02505` | 23.5 to 24.867 | `B` |
+| NPL Victoria `03469` | 27.4 to 28.25 | `A` |
+| Serbia 2 `01609` | 25.683 to 27.317 | `A` |
+| Serbia 2 `01609` | 41.45 to 42.067 | `A` |
+| Venezuela `01542` | 46.45 to 51.95 | `B` |
+
+- Two conventions were missing and are now in `docs/possession-annotation.md`, section 6: the
+  flag ends when the ball leaves the keeper, and a single touch is not flagged. By them the
+  Belarus spell ends at 25.65, not 26.317, and two flags were removed (the goal kick in
+  Serbia 2 `01609` at 16.1 s and a first-time clearance in NPL Victoria `01825` at 44.25 s).
+- The state changed on 2.4 s, none of it between `A` and `B`. Serbia 2 `01609`: `A` starts at
+  the goal kick, 16.083 s, not 16.533 s (owner). Lithuania `01563`: after the keeper's parry
+  `loose` from 27.1 to 27.8 s, then `stopped`, where it had been `A` until 29.05 s (the owner
+  changed it to `loose` from 27.75 s; Claude proposed the times now used).
 
 **Limits.**
 
 - The reference is not fully independent. The final labels are partly Claude's reading of the
   frames, approved by the owner, and the owner's own later corrections followed Claude's
-  hints. The 7.9% is not an agreement figure between two annotators. None exists; a second
+  hints. The 8.2% is not an agreement figure between two annotators. None exists; a second
   annotator on two windows (`docs/possession-annotation.md`, section 7) would give one.
 - The `live` intervals under the labels were corrected after the shots stage's disagreements
   were known (section 5.16).
 - Open doubt: in NPL Victoria `02647`, 24.1 to 26.2 s, it is not clear who played the ball
   out of the scrum. It is labelled `contested`; if the red team did, it is `A`.
-- Flags are nearly absent: `set_piece` on two rows; `keeper`, `in_flight` and `unsure` on
-  none. An empty flag is therefore not evidence that the case did not occur, and keeper
-  possessions cannot be scored apart, as `docs/possession.md` 4.10 intends, until they are
-  flagged.
+- In Lithuania `01563` the moment the ball crosses the goal line (27.8 s) is an estimate: the
+  ball is small and in the air.
+- The other flags are nearly absent: `set_piece` on two rows, `in_flight` and `unsure` on
+  none. An empty flag there is not evidence that the case did not occur.
+- Six keeper spells, 5.5 of the 10.1 s in one of them, are too few for an accuracy figure on
+  keepers. They can only be reported case by case.
 - Labelling time was not recorded (`minutes_spent` is empty).
 - The cuts probably missing from `views.csv` (section 5.16) are still open. Adding them
   changes that file's hash, not the possession labels.

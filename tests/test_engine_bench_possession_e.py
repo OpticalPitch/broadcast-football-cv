@@ -323,6 +323,7 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, dict[str
     r["grid"] = {"r_enter": [1.2, 0.3], "r_exit_margin": [0.8], "v_rel": [3.0], "t_enter": [0.2]}
     r["team_mapping"] = {"sha256": pw.mapping_sha256(MAPPING), "engine_a": MAPPING}
     r["bootstrap"]["draws"] = 200
+    r["sensitivity"] = {"t_loose_max": [1.0], "r_enter": [0.3]}
     return ws, videos, r
 
 
@@ -385,13 +386,23 @@ def test_the_whole_order_of_work(site: Any) -> None:
             assert (f"{arm}/{scope}", "all_interval_accuracy") in t.index, (arm, scope)
     assert ("P2-lomo/calib_valid 0.9-1", "ref_ab_s") in t.index
     assert t["P2-lomo|P1/pooled", "seconds"] > 0
+    assert t["P2-start/pooled_without_serbia2", "ref_ab_s"] == pytest.approx(15.0, abs=0.05)
+    # A sensitivity runs at its own value: at r_enter 0.3 m nothing is decided.
+    assert t["P2-lomo/pooled", "known_team_coverage"] == pytest.approx(1.0)
+    assert t["P2-lomo@r_enter=0.3/pooled", "known_team_coverage"] == 0.0
+    # Every frame is decided in spatial mode here.
+    assert t["P2-lomo~spatial/pooled", "ref_ab_s"] == pytest.approx(21.0, abs=0.05)
+    assert t["P2-lomo~none/pooled", "ref_ab_s"] == 0.0
     assert (
         t["P2-lomo/pooled", "all_interval_accuracy_lo"]
         <= t["P2-lomo/pooled", "all_interval_accuracy"]
     )
 
     d = json.loads((out / "decisions.json").read_text())
+    # Estonia's point is judged on the other matches, which the engine gets all right.
     assert d["folds"]["estonia"]["tuning"]["within_bound"]
+    assert d["folds"]["estonia"]["tuning"]["all_interval_accuracy"] == pytest.approx(1.0)
+    assert d["all"]["tuning"]["all_interval_accuracy"] == pytest.approx(20 / 21, abs=0.003)
     assert d["better_with_teams_swapped"] == []
     (spell,) = d["keeper_spells"]
     assert (spell["window_id"], spell["team"]) == (EST1, "B")

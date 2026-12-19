@@ -3776,8 +3776,8 @@ The corrected rows carry the date in `notes`; the first version is kept beside t
 Status: pass 2 (possession) is complete on all 17 development windows; the owner closed it
 on 2026-12-19 (`pass2_done`). The check of section 5.15 reports 0 errors and 0 warnings. The
 labels are frozen as hashed below, before any possession output of the engine exists for
-these windows. Refrozen the same day after the keeper flags were added (see "Keeper flags"
-below); the figures here are those of the refrozen files.
+these windows. Refrozen twice the same day, after the keeper flags (see "Keeper flags" below)
+and after the last open scene was settled; the figures here are those of the latest files.
 
 **Frozen files** (`data/annotations/possession/dev/`, not committed).
 
@@ -3785,28 +3785,29 @@ below); the figures here are those of the refrozen files.
 |---|---|
 | `windows.csv` | `7ca8a5b4073cb94c7d088e0a6c582397ea8d7a730f8e50ce181607328cf53445` |
 | `views.csv` | `6bcc18045aad199dfa77b560edc0ad0eea7b80890fa4f51217002a8ba3cfe97b` |
-| `possession.csv` | `b5cdf7ca1710e93dff9cdc0e6af00e01c616a148d43c20d52ea080bc97764b9a` |
+| `possession.csv` | `2385bb93b23c9e11e268129ec9faea92158fd827cbea6acd676f7e53217928d0` |
 
-`possession.csv` was first frozen as
-`077524e7f8f263d99ee75a465074ed6abae49cdd4456d3b85c0a8b4b1831aa22`.
+Earlier freezes of `possession.csv`: first
+`077524e7f8f263d99ee75a465074ed6abae49cdd4456d3b85c0a8b4b1831aa22`, with keeper flags
+`b5cdf7ca1710e93dff9cdc0e6af00e01c616a148d43c20d52ea080bc97764b9a`.
 
 **Freeze rule.** Once condition E has produced a result, a label changes only for an error
 visible in the video, never because the engine disagrees. Each change is recorded here with
 its date, reason and new hash, and the scores are given before and after it.
 
-**What the labels hold.** 122 rows over 833.5 s of `live` time:
+**What the labels hold.** 124 rows over 833.5 s of `live` time:
 
 | State | Seconds | Share |
 |---|---|---|
-| `A` | 291.1 | 34.9% |
+| `A` | 292.5 | 35.1% |
 | `B` | 315.3 | 37.8% |
 | `stopped` | 193.6 | 23.2% |
-| `contested` | 30.0 | 3.6% |
-| `loose` | 3.6 | 0.4% |
+| `contested` | 27.8 | 3.3% |
+| `loose` | 4.4 | 0.5% |
 | `unknown` | 0.03 | 0.0% |
 
-A or B time, the base of the accuracy metrics, is 606.3 s. Per match it runs from 27.1 s
-(Lithuania) to 108.9 s (NPL Victoria); Lithuania `02267` has none, all its live time is
+A or B time, the base of the accuracy metrics, is 607.7 s. Per match it runs from 27.1 s
+(Lithuania) to 110.3 s (NPL Victoria); Lithuania `02267` has none, all its live time is
 `stopped`.
 
 **How the labels came about.** The owner labelled all 17 windows. Claude then reviewed them
@@ -3829,7 +3830,7 @@ one replaced:
 | Venezuela `01542` | 8.8 to 9.6 | `B` | `contested` |
 
 From the earliest saved copy that covers all 17 windows to the frozen version, the state
-changed on 68.4 s (8.2% of live time), 26.1 s of it between `A` and `B`. Claude also filled
+changed on 67.0 s (8.0% of live time), 26.1 s of it between `A` and `B`. Claude also filled
 in the kit columns of `windows.csv`. No possession output of the engine was used in the
 labelling or the review: none exists for these windows.
 
@@ -3858,16 +3859,19 @@ six spells, 10.1 s:
   `loose` from 27.1 to 27.8 s, then `stopped`, where it had been `A` until 29.05 s (the owner
   changed it to `loose` from 27.75 s; Claude proposed the times now used).
 
+**Last open scene (2026-12-19, after the keeper flags).** In NPL Victoria `02647` it was not
+clear who played the ball out of the scrum, and 22.267 to 26.2 s was `contested`. The owner
+settled it: `contested` to 24.0 s, `A` to 25.417 s, `loose` to 26.2 s. The state changed on
+2.2 s, none of it between `A` and `B`. No possession output of the engine existed yet.
+
 **Limits.**
 
 - The reference is not fully independent. The final labels are partly Claude's reading of the
   frames, approved by the owner, and the owner's own later corrections followed Claude's
-  hints. The 8.2% is not an agreement figure between two annotators. None exists; a second
+  hints. The 8.0% is not an agreement figure between two annotators. None exists; a second
   annotator on two windows (`docs/possession-annotation.md`, section 7) would give one.
 - The `live` intervals under the labels were corrected after the shots stage's disagreements
   were known (section 5.16).
-- Open doubt: in NPL Victoria `02647`, 24.1 to 26.2 s, it is not clear who played the ball
-  out of the scrum. It is labelled `contested`; if the red team did, it is `A`.
 - In Lithuania `01563` the moment the ball crosses the goal line (27.8 s) is an estimate: the
   ball is small and in the air.
 - The other flags are nearly absent: `set_piece` on two rows, `in_flight` and `unsure` on
@@ -3912,7 +3916,7 @@ engine tables (`outputs/bench_runtime/runs`), on reference A or B time (399 s):
 4. The windows are one-sided. Naming the team that has more of the ball in each window, for
    the whole window, would score 0.81 conditional and all-interval accuracy (0.74 with one
    team per match). It needs the labels, so it is no arm, but 0.80 alone proves little here.
-5. The labels hold only 36 changes between A and B inside one live interval, 11 of them in
+5. The labels hold only 40 changes between A and B inside one live interval, 13 of them in
    NPL Victoria: too few for a firm statement on transition timing.
 
 **Inputs.** All 17 windows through the frozen engine (configuration of `bench_runtime`,
@@ -3961,7 +3965,7 @@ a control from a ball passing by. G's frozen point is in the grid without specia
 Fixed: `t_loose_max` 2 s and `t_flight_max` 4 s (approved definitions, 2.1-2), `t_gap_max` 0.5
 (finding 3), and the other parameters as in condition G. After the selection, `t_loose_max`
 {1, 3, 4} is reported as a sensitivity and selects nothing: the owner labelled "short" by
-football judgement, with only 3.6 s of `loose` in all. The grid is not extended after a
+football judgement, with only 4.4 s of `loose` in all. The grid is not extended after a
 result, also if the choice lies at an edge.
 
 **Selection.** Leave one match out over the eight matches: both or all three windows of a
@@ -3969,7 +3973,7 @@ match are always on the same side. For each held-out match, on the other seven:
 
 1. keep the points with wrong confident attribution of at most 10% (section 8's bound);
 2. take the highest pooled all-interval accuracy;
-3. points within 0.005 of it count as tied (3 s of 606 s, less than one misjudged spell):
+3. points within 0.005 of it count as tied (3 s of 608 s, less than one misjudged spell):
    the lower wrong confident attribution wins, then the earlier grid point.
 
 If no point passes 1, the one with the lowest wrong attribution is taken and reported as such.
@@ -4022,7 +4026,7 @@ the numbers more optimistic. The final segment is not touched in either case.
 
 **Limits known in advance.**
 
-- Small: 17 min, eight matches, 606 s of A or B time.
+- Small: 17 min, eight matches, 608 s of A or B time.
 - Optimistic: S2 (the detector) saw frames of all eight matches in training, so these
   inputs are better than on an unseen match. Only the final segment can show by how much.
 - The reference was revised with Claude's help (section 5.17) and has no second annotator.

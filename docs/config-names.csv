@@ -80,6 +80,7 @@ bench_teams,bench_teams,research engine benchmark (ACTIVE.md)
 bench_tracking,bench_tracking,research engine benchmark (ACTIVE.md)
 bench_possession_soccertrack,bench_possession_soccertrack,research engine benchmark (ACTIVE.md)
 bench_possession_broadcast,bench_possession_broadcast,research engine benchmark (ACTIVE.md)
+bench_team_split,bench_team_split,research engine benchmark (ACTIVE.md)
 demo,touch_demo,Project 2 Streamlit demo
 e1_fit_attr,touch_fit_attr_final,"E1, full-match plan"
 e1_fit_touch,touch_fit_classifier_final,"E1, full-match plan"

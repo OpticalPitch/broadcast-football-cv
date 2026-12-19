@@ -1,11 +1,12 @@
 """Possession evaluation (``docs/possession.md``, section 7; ``docs/plans/ACTIVE.md``,
-section 5.12): the metrics of 7.3 and the baseline arms P0 and P1 of 7.5.
+sections 5.12 and 5.18): the metrics of 7.3 and the baseline arms P0 and P1 of 7.5.
 
 Condition-independent: per-frame states, durations and times in, additive sums out, so
-runs pool by adding. A reference state is one of ``A``, ``B``, ``unattributed``,
-``stopped``, a non-live state, or ``unreferenced`` (not scored). A predicted state is one
-of ``A``, ``B``, ``contested``, ``unattributed``, ``unknown``, ``stopped`` or a non-live
-state; :func:`pred_states` turns the stage's ``team_possession`` into it.
+runs pool by adding. A reference state is one of ``A``, ``B``, ``contested``,
+``unattributed``, ``stopped``, a non-live state, or ``unreferenced`` (not scored). A
+predicted state is one of ``A``, ``B``, ``contested``, ``unattributed``, ``unknown``,
+``stopped`` or a non-live state; :func:`pred_states` turns the stage's
+``team_possession`` into it.
 
 Units: seconds of source time, metres or pixels as the caller gives them.
 """
@@ -13,8 +14,8 @@ Units: seconds of source time, metres or pixels as the caller gives them.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -22,7 +23,10 @@ from numpy.typing import NDArray
 
 TEAMS = ("A", "B")
 UNREFERENCED = "unreferenced"
-IN_PLAY_REF = ("A", "B", "unattributed")
+IN_PLAY_REF = ("A", "B", "contested", "unattributed")
+# Condition E scores replays and other views as one state: the engine writes no ``replay``.
+NON_LIVE = "non_live"
+NON_LIVE_VIEWS = ("replay", "other_view")
 EPS = 1e-9
 
 
@@ -34,6 +38,12 @@ def pred_states(team_possession: Sequence[str], view_state: Sequence[str]) -> ND
     view = np.asarray(view_state, dtype=object)
     out = np.where(team == "none", "stopped", team)
     return np.where(view == "live", out, view).astype(str)
+
+
+def merge_non_live(states: Sequence[str]) -> NDArray[np.str_]:
+    """``states`` with ``replay`` and ``other_view`` as ``non_live``."""
+    s = np.asarray(states, dtype=object)
+    return np.where(np.isin(s, NON_LIVE_VIEWS), NON_LIVE, s).astype(str)
 
 
 # ---------------------------------------------------------------------------------------
@@ -156,10 +166,39 @@ def pool(scores: Iterable[Score]) -> Score:
     return out
 
 
+def share_from_sums(s: Score) -> Score:
+    """``s`` with the share errors of its summed seconds in place of its runs' own: a
+    match's share error over all its windows (empty without A or B time on either side)."""
+
+    def share(side: int, both: bool) -> float:
+        team = Counter[str]()
+        for pair, v in s.confusion.items():
+            if pair[side] in TEAMS and (not both or pair[1 - side] in TEAMS):
+                team[pair[side]] += v
+        return _ratio(team["A"], team["A"] + team["B"])
+
+    errors = [100.0 * (share(1, both) - share(0, both)) for both in (False, True)]
+    own, on_both = ([e] if np.isfinite(e) else [] for e in errors)
+    return replace(s, share_errors=own, share_errors_both=on_both)
+
+
 def _a_share(state: NDArray[np.object_], dur: NDArray[np.float64]) -> float:
     a = float(dur[state == "A"].sum())
     b = float(dur[state == "B"].sum())
     return a / (a + b) if a + b > 0 else float("nan")
+
+
+def _transition_sums(
+    ref: NDArray[np.object_], pred: NDArray[np.object_], t: NDArray[np.float64], max_s: float
+) -> tuple[int, int, list[float]]:
+    """Reference and predicted transitions of consecutive frames, and the matched offsets.
+    Predicted changes outside the referenced span are not counted as spurious."""
+    rt, pt = transitions(ref, t), transitions(pred, t)
+    span = np.flatnonzero(ref != UNREFERENCED)
+    if len(span):
+        lo, hi = t[span[0]], t[span[-1]]
+        pt = [x for x in pt if lo - EPS <= x.t <= hi + EPS]
+    return len(rt), len(pt), match_transitions(rt, pt, max_s)
 
 
 def score_run(
@@ -170,12 +209,14 @@ def score_run(
     keep: Sequence[bool] | None = None,
     reason: Sequence[str] | None = None,
     max_transition_s: float = 3.0,
+    segment: Sequence[int] | None = None,
 ) -> Score:
     """The sums of one run: frames with ``keep`` false and ``unreferenced`` frames are not
     scored. Transitions come from all frames (they are moments, not frames) and are left
     out when ``keep`` is given, so a boundary-filtered score carries none. ``reason``
     (the stage's reason codes) splits reference A or B time into ``match``, ``wrong``
-    and ``abstain`` by reason."""
+    and ``abstain`` by reason. With ``segment`` (an id per frame, negative for none),
+    transitions are counted and matched inside each segment only, never across two."""
     r = np.asarray(ref, dtype=object)
     p = np.asarray(pred, dtype=object)
     d = np.asarray(dur, dtype=np.float64)
@@ -208,16 +249,16 @@ def score_run(
         for (k, rc), v in sub.groupby(["k", "reason"], sort=True)["d"].sum().items():
             s.reasons[(str(k), str(rc))] += float(v)
     if keep is None:
-        rt = transitions(np.asarray(ref, dtype=object), tt)
-        pt = transitions(np.asarray(pred, dtype=object), tt)
-        # Predicted changes outside the referenced span are not counted as spurious.
-        span = np.asarray(ref, dtype=object) != UNREFERENCED
-        if span.any():
-            lo = tt[np.argmax(span)]
-            hi = tt[len(span) - 1 - np.argmax(span[::-1])]
-            pt = [x for x in pt if lo - EPS <= x.t <= hi + EPS]
-        s.n_ref_tr, s.n_pred_tr = len(rt), len(pt)
-        s.offsets = match_transitions(rt, pt, max_transition_s)
+        all_r, all_p = np.asarray(ref, dtype=object), np.asarray(pred, dtype=object)
+        seg = np.zeros(len(tt), np.int64) if segment is None else np.asarray(segment)
+        if len(seg) != len(tt):
+            raise ValueError("score_run: segment differs in length")
+        for k in np.unique(seg[seg >= 0]):
+            on = seg == k
+            n_ref, n_pred, off = _transition_sums(all_r[on], all_p[on], tt[on], max_transition_s)
+            s.n_ref_tr += n_ref
+            s.n_pred_tr += n_pred
+            s.offsets += off
     share_r, share_p = _a_share(r, d), _a_share(p, d)
     if np.isfinite(share_r) and np.isfinite(share_p):
         s.share_errors.append(100.0 * (share_p - share_r))
@@ -291,6 +332,74 @@ def same_frames_hits(
     )
 
 
+def wrong_spans(
+    ref: Sequence[str],
+    pred: Sequence[str],
+    dur: Sequence[float],
+    t: Sequence[float],
+    reason: Sequence[str],
+) -> pd.DataFrame:
+    """The maximal runs of frames where the reference names one team and the prediction
+    the other, in time order: ``ref``, ``pred``, ``first`` and ``last`` (frame positions),
+    ``start_s``, ``seconds`` and the ``reason`` that holds longest in the run."""
+    r, p = np.asarray(ref, dtype=object), np.asarray(pred, dtype=object)
+    d, tt = np.asarray(dur, dtype=np.float64), np.asarray(t, dtype=np.float64)
+    rs = np.asarray(reason, dtype=object)
+    wrong = np.flatnonzero(np.isin(r, TEAMS) & np.isin(p, TEAMS) & (r != p))
+    new = np.ones(len(wrong), bool)
+    new[1:] = (np.diff(wrong) != 1) | (r[wrong[1:]] != r[wrong[:-1]])
+    rows = []
+    for run in np.split(wrong, np.flatnonzero(new)[1:]) if len(wrong) else ():
+        held = Counter[str]()
+        for i in run:
+            held[str(rs[i])] += float(d[i])
+        a, b = int(run[0]), int(run[-1])
+        rows.append((str(r[a]), str(p[a]), a, b, float(tt[a]), float(d[run].sum()),
+                     held.most_common(1)[0][0]))  # fmt: skip
+    columns = ["ref", "pred", "first", "last", "start_s", "seconds", "reason"]
+    return pd.DataFrame(rows, columns=columns)
+
+
+# ---------------------------------------------------------------------------------------
+# Selection and uncertainty over matches
+
+
+def leave_one_match_out(
+    scores: Mapping[str, Mapping[int, Score]],
+    match_of: Mapping[str, str],
+    choose: Callable[[Mapping[int, Score]], int],
+) -> tuple[dict[str, int], int]:
+    """``choose`` applied to the pooled scores per grid point (``scores``: run, then grid
+    point): per held-out match on the other matches' runs, and once on all runs."""
+    points = sorted(next(iter(scores.values())))
+
+    def pooled(runs: Iterable[str]) -> dict[int, Score]:
+        names = list(runs)
+        return {i: pool(scores[r][i] for r in names) for i in points}
+
+    folds = {
+        m: choose(pooled(r for r in scores if match_of[r] != m))
+        for m in sorted(set(match_of.values()))
+    }
+    return folds, choose(pooled(scores))
+
+
+def bootstrap_ratio(
+    num: Sequence[float], den: Sequence[float], draws: int, seed: int, level: float
+) -> tuple[float, float]:
+    """The central ``level`` interval of ``sum(num) / sum(den)`` under resampling the
+    matches (one entry each) with replacement; draws without any ``den`` are left out, NaN
+    if that is all of them. The same seed gives the same draws for every quantity."""
+    n, d = np.asarray(num, dtype=np.float64), np.asarray(den, dtype=np.float64)
+    pick = np.random.default_rng(seed).integers(0, len(n), size=(draws, len(n)))
+    top, bottom = n[pick].sum(axis=1), d[pick].sum(axis=1)
+    ok = bottom > 0
+    if not ok.any():
+        return float("nan"), float("nan")
+    lo, hi = np.quantile(top[ok] / bottom[ok], [(1 - level) / 2, (1 + level) / 2])
+    return float(lo), float(hi)
+
+
 # ---------------------------------------------------------------------------------------
 # Baseline arms
 
@@ -298,12 +407,16 @@ def same_frames_hits(
 def nearest_player(people: pd.DataFrame, ball: pd.DataFrame) -> pd.DataFrame:
     """Per frame of ``ball`` (``frame``, ``x``, ``y``; NaN where there is no ball), the
     nearest of ``people`` (``frame``, ``track_id``, ``team``, ``x``, ``y``): ``frame``,
-    ``track_id``, ``team``, ``dist``; no row where the frame has no ball or no person."""
+    ``track_id``, ``team``, ``dist``; no row where the frame has no ball or no person.
+    With a column ``unit`` in ``people`` each distance is divided by that player's unit
+    (the box height, for distances in box heights)."""
     b = ball.dropna(subset=["x", "y"])
     m = people.merge(b[["frame", "x", "y"]], on="frame", suffixes=("", "_ball"))
     if m.empty:
         return pd.DataFrame({"frame": [], "track_id": [], "team": [], "dist": []})
     m["dist"] = np.hypot(m["x"] - m["x_ball"], m["y"] - m["y_ball"])
+    if "unit" in m.columns:
+        m["dist"] /= m["unit"]
     m = m.sort_values(["frame", "dist", "track_id"], kind="stable")
     first = m.drop_duplicates("frame", keep="first")
     return first[["frame", "track_id", "team", "dist"]].reset_index(drop=True)

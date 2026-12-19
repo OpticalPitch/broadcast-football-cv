@@ -358,6 +358,36 @@ def plan_stages(
     return planned
 
 
+def plan_keys(
+    planned: Sequence[tuple[Stage, Mapping[str, Any]]], fingerprint: str, processed_fps: float
+) -> dict[str, str]:
+    """Each planned stage's key, by stage name; a stage's key holds those it reads."""
+    keys: dict[str, str] = {}
+    for stage, params in planned:
+        inputs = {need: keys[need] for need in stage.needs}
+        weights = tuple(stage.weights(params))
+        keys[stage.name] = stage_key(stage, params, fingerprint, processed_fps, weights, inputs)
+    return keys
+
+
+def uncached_stages(
+    cfg: EngineConfig, workspace: Path, video_root: Path, available: Mapping[str, Stage]
+) -> list[str]:
+    """The stages ``run_engine`` would compute for ``cfg``, in order; empty when its run
+    folder already holds all of them under their current keys. Runs and writes nothing.
+
+    Raises:
+        EngineError: on a bad config, an unknown stage or a missing video.
+    """
+    planned = plan_stages(cfg, available)
+    video = video_root / cfg.video
+    if not video.is_file():
+        raise EngineError(f"video not found: {video}")
+    keys = plan_keys(planned, video_fingerprint(video), cfg.fps)
+    run_dir = workspace / cfg.output_dir / cfg.name
+    return [s.name for s, _ in planned if not _cached(run_dir / s.name, keys[s.name], s.outputs)]
+
+
 def _source_info(cfg: EngineConfig, video: Path, row: registry.FootageSource) -> SourceInfo:
     try:
         info = probe(video)
@@ -514,7 +544,7 @@ def run_engine(
     run_dir = workspace / cfg.output_dir / cfg.name
     _write_json(run_dir / SOURCE_FILE, asdict(source))
 
-    keys: dict[str, str] = {}
+    keys = plan_keys(planned, source.fingerprint, source.processed_fps)
     table_dirs: dict[str, Path] = {}
     records: list[StageRecord] = []
     start = time.perf_counter()
@@ -522,17 +552,9 @@ def run_engine(
         inputs = {
             table: table_dirs[table] for need in stage.needs for table in available[need].outputs
         }
-        key = stage_key(
-            stage,
-            params,
-            source.fingerprint,
-            source.processed_fps,
-            stage_weights[stage.name],
-            {need: keys[need] for need in stage.needs},
-        )
+        key = keys[stage.name]
         ctx = StageContext(cfg.name, video, source, params, cfg.device, inputs, run_dir)
         records.append(_run_stage(stage, params, key, run_dir, ctx, stage_weights[stage.name]))
-        keys[stage.name] = key
         for table in stage.outputs:
             table_dirs[table] = run_dir / stage.name
 

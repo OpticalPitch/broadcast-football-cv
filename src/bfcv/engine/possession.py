@@ -2,9 +2,11 @@
 the definitions are ``docs/possession.md``, approved by the owner on 2026-12-15).
 
 The stage reads ``frames``, ``shots``, ``tracks`` and ``ball`` and writes ``possession``.
-It runs no model: changing a threshold reruns this stage alone, in seconds. Spatial mode
-only (arm P2): a frame without metres is evidence-free. The image fallback (arm P3) waits
-for step 2.3, which decides whether it passes its bar (``docs/possession.md``, 5.2).
+It runs no model: changing a threshold reruns this stage alone, in seconds. Without the
+optional ``image`` parameters it runs in spatial mode only (arm P2): a frame without metres
+is evidence-free. With them, the image fallback (arm P3) judges the frames without a valid
+calibration; step 2.3 decides whether it passes its bar (``docs/possession.md``, 5.2), and
+until then no config of the engine sets them.
 
 Per processed frame, three dimensions are kept apart (``docs/possession.md``, section 3):
 
@@ -55,7 +57,21 @@ since the last control, the flight limit applies to the whole phase; "moving" (4
 speed of at least ``v_moving``; a frame with no player in metres is a gap
 (``no_candidate``); non-live frames keep the raw ball observation (observed or missing).
 
-Units: metres and seconds; every duration is a sum of frame durations (section 2).
+The image fallback (5.2; interpretations in section 5.18 of the plan). A frame with an
+observed ball and no valid calibration is judged in the image: each player's distance is
+from the ball's centre to the foot point in that player's own box heights, the relative
+speed is the slope of ball minus foot point over ``window_s`` (so a moving camera cancels)
+in box heights per second, and the four image thresholds replace the spatial ones on that
+frame. Everything else is one state machine: a change of mode resets nothing, and times are
+shared. Image mode makes no out-of-play decision (such a frame neither starts nor breaks a
+run beyond a line), judges no ball height (``size_ratio`` needs a calibration), does not
+test a ball's jump (``v_reject`` is in metres) and hands no control over between tracks
+(4.8 compares places, which a moving camera shifts); the static test does use it. A frame's
+``evidence_mode`` is its own mode or, while a gap is held, that of the last frame with
+evidence.
+
+Units: metres and seconds, or box heights where ``dist_unit`` is ``px_norm``; every duration
+is a sum of frame durations (section 2).
 """
 
 from __future__ import annotations
@@ -70,6 +86,7 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from bfcv.engine import schema
+from bfcv.engine.assemble import window_velocity
 from bfcv.engine.run import EngineError, Stage, StageContext
 
 KEYS = frozenset(
@@ -90,6 +107,10 @@ KEYS = frozenset(
         "v_moving",
     }
 )
+# The optional image fallback: box heights, box heights per second, seconds.
+IMAGE = "image"
+IMAGE_KEYS = frozenset({"r_enter", "r_exit", "r_contest", "v_rel", "window_s"})
+IMAGE_MIN_SAMPLES = 3  # positions behind a relative speed, as the assembly's ball velocity
 # ``docs/possession.md`` 4.1: control only of a ball inside the pitch or within 1 m of it.
 CONTROL_MARGIN_M = 1.0
 FIELD_ROLES = ("player", "goalkeeper")
@@ -114,10 +135,41 @@ GAP_REASONS = {
 }
 
 
+def _numbers(where: str, d: Any, keys: frozenset[str]) -> dict[str, float]:
+    """Exactly ``keys``, each a finite number over 0; ``EngineError`` otherwise."""
+    if not isinstance(d, Mapping):
+        raise EngineError(f"{where}: parameters must be a mapping")
+    missing, unknown = sorted(keys - set(d)), sorted(set(d) - keys)
+    if missing or unknown:
+        raise EngineError(f"{where}: missing keys {missing}, unknown keys {unknown}")
+    try:
+        out = {k: float(d[k]) for k in keys}
+    except (TypeError, ValueError) as err:
+        raise EngineError(f"{where}: every parameter is a number: {err}") from err
+    if not all(math.isfinite(v) and v > 0 for v in out.values()):
+        raise EngineError(f"{where}: every parameter must be finite and over 0")
+    if out["r_exit"] < out["r_enter"]:
+        raise EngineError(f"{where}: r_exit must be at least r_enter (hysteresis)")
+    return out
+
+
+@dataclass(frozen=True)
+class ImageParams:
+    """Thresholds of the image fallback (``docs/possession.md`` 5.2) in box heights of the
+    candidate player (``v_rel``: per second); ``window_s`` is the span of the relative
+    speed's fit."""
+
+    r_enter: float
+    r_exit: float
+    r_contest: float
+    v_rel: float
+    window_s: float
+
+
 @dataclass(frozen=True)
 class PossessionParams:
     """Thresholds of ``docs/possession.md``, metres and seconds; starting candidates until
-    step 2.3 sets them on development data."""
+    step 2.3 sets them on development data. ``image`` switches the fallback on."""
 
     r_enter: float
     r_exit: float
@@ -133,24 +185,23 @@ class PossessionParams:
     m_out: float
     t_out: float
     v_moving: float
+    image: ImageParams | None = None
 
     @classmethod
     def from_dict(cls, d: Any) -> PossessionParams:
         """Raises ``EngineError`` on a missing or unknown key or a bad value."""
-        if not isinstance(d, Mapping):
-            raise EngineError("possession: parameters must be a mapping")
-        missing, unknown = sorted(KEYS - set(d)), sorted(set(d) - KEYS)
-        if missing or unknown:
-            raise EngineError(f"possession: missing keys {missing}, unknown keys {unknown}")
-        try:
-            p = cls(**{k: float(d[k]) for k in KEYS})
-        except (TypeError, ValueError) as err:
-            raise EngineError(f"possession: every parameter is a number: {err}") from err
-        if not all(math.isfinite(v) and v > 0 for v in (getattr(p, k) for k in KEYS)):
-            raise EngineError("possession: every parameter must be finite and over 0")
-        if p.r_exit < p.r_enter:
-            raise EngineError("possession: r_exit must be at least r_enter (hysteresis)")
-        return p
+        image = None
+        if isinstance(d, Mapping) and IMAGE in d:
+            image = ImageParams(**_numbers("possession.image", d[IMAGE], IMAGE_KEYS))
+            d = {k: v for k, v in d.items() if k != IMAGE}
+        return cls(**_numbers("possession", d, KEYS), image=image)
+
+    def radii(self, image: bool) -> PossessionParams | ImageParams:
+        """Whose ``r_enter``, ``r_exit``, ``r_contest`` and ``v_rel`` judge a frame."""
+        if not image:
+            return self
+        assert self.image is not None
+        return self.image
 
 
 def check_params(params: Mapping[str, Any]) -> None:
@@ -184,8 +235,9 @@ def _shot_of_frames(frames: NDArray[np.int64], shots: pd.DataFrame) -> NDArray[n
 
 @dataclass(frozen=True)
 class Candidates:
-    """The players of one frame that can control the ball: field roles, not referees,
-    with pitch metres."""
+    """The players of one frame that can control the ball: field roles, not referees, with
+    pitch metres (``xy``, ``v``). On a frame judged in the image, ``xy`` and ``v`` are the
+    foot point's place and speed relative to the ball, in the player's box heights."""
 
     track: NDArray[np.int64]
     team: NDArray[np.str_]
@@ -193,21 +245,20 @@ class Candidates:
     v: NDArray[np.float64]
 
 
-def _candidates(tracks: pd.DataFrame) -> dict[int, Candidates]:
-    keep = (
-        tracks["role"].isin(FIELD_ROLES)
-        & (tracks["team"] != "referee")
-        & tracks["pitch_x_m"].notna()
-    )
-    df = tracks[keep]
+def _field_players(tracks: pd.DataFrame) -> pd.Series:
+    return tracks["role"].isin(FIELD_ROLES) & (tracks["team"] != "referee")
+
+
+def _by_frame(
+    df: pd.DataFrame, xy: NDArray[np.float64], v: NDArray[np.float64]
+) -> dict[int, Candidates]:
     frame = df["frame"].to_numpy(np.int64)
     # A stable sort keeps each frame's rows in table order, as a groupby would.
     order = np.argsort(frame, kind="stable")
     f = frame[order]
     track = df["track_id"].to_numpy(np.int64)[order]
     team = df["team"].to_numpy(str)[order]
-    xy = df[["pitch_x_m", "pitch_y_m"]].to_numpy(float)[order]
-    v = df[["vx_mps", "vy_mps"]].to_numpy(float)[order]
+    xy, v = xy[order], v[order]
     if not len(f):
         return {}
     starts = np.flatnonzero(np.r_[True, f[1:] != f[:-1]])
@@ -216,6 +267,33 @@ def _candidates(tracks: pd.DataFrame) -> dict[int, Candidates]:
         int(f[a]): Candidates(track[a:b], team[a:b], xy[a:b], v[a:b])
         for a, b in zip(starts, ends, strict=True)
     }
+
+
+def _candidates(tracks: pd.DataFrame) -> dict[int, Candidates]:
+    df = tracks[_field_players(tracks) & tracks["pitch_x_m"].notna()]
+    return _by_frame(
+        df, df[["pitch_x_m", "pitch_y_m"]].to_numpy(float), df[["vx_mps", "vy_mps"]].to_numpy(float)
+    )
+
+
+def image_candidates(
+    tracks: pd.DataFrame, ball: pd.DataFrame, window_s: float, fps: float
+) -> dict[int, Candidates]:
+    """Every frame with an observed ball: the candidate players relative to it, in box
+    heights. The speed is a least-squares slope over the frames within ``window_s`` on
+    which the player has a row and the ball is observed; NaN with fewer than three."""
+    seen = ball[ball["ball_state"] == "observed"].set_index("frame")[["x_px", "y_px"]]
+    df = tracks[_field_players(tracks) & tracks["frame"].isin(seen.index)]
+    height = (df["y2_px"] - df["y1_px"]).to_numpy(float)
+    df, height = df[height > 0], height[height > 0]
+    at_ball = seen.loc[df["frame"]].to_numpy(float)
+    px = df[["foot_x_px", "foot_y_px"]].to_numpy(float) - at_ball
+    frame = df["frame"].to_numpy(np.int64)
+    half = max(1, round(window_s * fps / 2))
+    v = np.full_like(px, np.nan)
+    for idx in df.groupby(["shot_id", "track_id"], sort=False).indices.values():
+        v[idx] = window_velocity(frame[idx], px[idx], fps, half, IMAGE_MIN_SAMPLES, math.inf)
+    return _by_frame(df, px / height[:, None], v / height[:, None])
 
 
 # ---------------------------------------------------------------------------------------
@@ -252,18 +330,26 @@ class _Shot:
     speed: NDArray[np.float64]
     reliable: NDArray[np.bool_]
     cands: list[Candidates | None]
+    image: NDArray[np.bool_]  # frames judged in the image
     first_seen: dict[int, tuple[int, NDArray[np.float64]]] = field(default_factory=dict)
 
     def dist(self, j: int) -> NDArray[np.float64]:
+        """Each candidate's distance to the ball, metres or box heights."""
         c = self.cands[j]
         assert c is not None
-        return np.hypot(*(c.xy - self.ball_m[j]).T)
+        return np.hypot(*(c.xy if self.image[j] else c.xy - self.ball_m[j]).T)
+
+    def rel_speed(self, j: int) -> NDArray[np.float64]:
+        c = self.cands[j]
+        assert c is not None
+        return np.hypot(*(c.v if self.image[j] else c.v - self.ball_v[j]).T)
 
 
-def _near_player(shot: _Shot, j: int, radius: float) -> bool:
-    if shot.cands[j] is None or not np.isfinite(shot.ball_m[j]).all():
+def _near_player(shot: _Shot, j: int, p: PossessionParams) -> bool:
+    image = bool(shot.image[j])
+    if shot.cands[j] is None or not (image or np.isfinite(shot.ball_m[j]).all()):
         return False
-    return bool((shot.dist(j) <= radius + EPS).any())
+    return bool((shot.dist(j) <= p.radii(image).r_exit + EPS).any())
 
 
 def reject_balls(shot: _Shot, p: PossessionParams) -> NDArray[np.bool_]:
@@ -273,7 +359,7 @@ def reject_balls(shot: _Shot, p: PossessionParams) -> NDArray[np.bool_]:
 
     def close_run(run: list[int]) -> None:
         span = shot.t[run[-1]] + shot.dur[run[-1]] - shot.t[run[0]]
-        if span > p.t_static + EPS and not any(_near_player(shot, j, p.r_exit) for j in run):
+        if span > p.t_static + EPS and not any(_near_player(shot, j, p) for j in run):
             rejected[run] = True
 
     run: list[int] = []
@@ -320,6 +406,10 @@ def classify(shot: _Shot, rejected: NDArray[np.bool_], pitch: tuple[float, float
     for j in range(n):
         if not accepted[j]:
             gap[j] = "rejected" if rejected[j] else "missing"
+        elif shot.image[j] and shot.cands[j] is not None:
+            kind[j] = JUDGE
+        elif shot.image[j]:
+            gap[j] = "no_candidate"
         elif not metres[j]:
             gap[j] = "calibration"
         elif not shot.reliable[j]:
@@ -346,16 +436,16 @@ class _Judged:
 def judge(shot: _Shot, j: int, p: PossessionParams) -> _Judged:
     c = shot.cands[j]
     assert c is not None
+    r = p.radii(bool(shot.image[j]))
     d = shot.dist(j)
-    rel = np.hypot(*(c.v - shot.ball_v[j]).T)
-    slow = ~(rel > p.v_rel + EPS)  # an unknown relative speed does not disqualify
-    close = (d <= p.r_enter + EPS) & slow
-    in_contest = d <= p.r_contest + EPS
+    slow = ~(shot.rel_speed(j) > r.v_rel + EPS)  # an unknown speed does not disqualify
+    close = (d <= r.r_enter + EPS) & slow
+    in_contest = d <= r.r_contest + EPS
     contest = all((in_contest & (c.team == team)).any() for team in TEAMS)
     winner = None
     if close.any():
         winner = int(c.track[np.flatnonzero(close)[np.argmin(d[close])]])
-    near = frozenset(str(team) for team in c.team[d <= p.r_exit + EPS] if team in TEAMS)
+    near = frozenset(str(team) for team in c.team[d <= r.r_exit + EPS] if team in TEAMS)
     return _Judged(winner, contest, near)
 
 
@@ -381,9 +471,11 @@ def _dist_to(shot: _Shot, j: int, track: int) -> float | None:
 
 def _successor(shot: _Shot, j: int, cur: _Interval, p: PossessionParams) -> int | None:
     """A new track of the controller's team that starts within ``t_gap_max`` and
-    ``r_exit`` of the controller's last row (section 4.8)."""
+    ``r_exit`` of the controller's last row (section 4.8); only between places in metres."""
     c = shot.cands[j]
     if c is None or cur.team not in TEAMS or cur.last_seen < 0:
+        return None
+    if shot.image[j] or shot.image[cur.last_seen]:
         return None
     last = shot.cands[cur.last_seen]
     assert last is not None
@@ -486,7 +578,7 @@ def control(
             leaving = False
         elif cur.kind == "player":
             d = _dist_to(shot, j, cur.track)
-            leaving = d is not None and d > p.r_exit + EPS
+            leaving = d is not None and d > p.radii(bool(shot.image[j])).r_exit + EPS
         else:
             leaving = not judged.near_exit
         if not leaving:
@@ -520,7 +612,7 @@ def stoppages(
     starts: list[int] = []
     run: tuple[int, float] | None = None
     for j in range(n):
-        if fr.kind[j] == GAP:
+        if fr.kind[j] == GAP or shot.image[j]:
             continue
         if not beyond[j]:
             run = None
@@ -561,6 +653,7 @@ class _Out:
     dist: list[float]
     second: list[float]
     rel: list[float]
+    mode: list[str]
 
 
 def attribute(
@@ -576,7 +669,7 @@ def attribute(
     """Pass 3: team possession, play state and the evidence columns of every frame."""
     n = len(shot.t)
     nan = float("nan")
-    out = _Out([], [], [], [], [], [], [], [], [], [])
+    out = _Out([], [], [], [], [], [], [], [], [], [], [])
     of_frame = np.full(n, -1)
     for k, iv in enumerate(intervals):
         of_frame[iv.start : iv.end] = k
@@ -587,9 +680,12 @@ def attribute(
     base = ("unknown", "after_cut")
     last_controller = -1
     last_moving = -math.inf
+    mode = "spatial"
 
     for j in range(n):
         kind, k = fr.kind[j], int(of_frame[j])
+        if kind != GAP:
+            mode = "image" if shot.image[j] else "spatial"
         iv = intervals[k] if k >= 0 else None
         if moving[j]:
             last_moving = shot.t[j]
@@ -660,14 +756,16 @@ def attribute(
             )
 
         dist = second = rel = nan
-        if fr.metres[j] and shot.reliable[j] and shot.cands[j] is not None:
+        in_metres = fr.metres[j] and shot.reliable[j]
+        in_image = shot.image[j] and fr.accepted[j]
+        if (in_metres or in_image) and shot.cands[j] is not None:
             c = shot.cands[j]
             assert c is not None
             d = shot.dist(j)
             here = np.flatnonzero(c.track == int(controller)) if not math.isnan(controller) else []
             ref = int(here[0]) if len(here) else int(np.argmin(d))
             dist = float(d[ref])
-            rel = float(np.hypot(*(c.v[ref] - shot.ball_v[j])))
+            rel = float(shot.rel_speed(j)[ref])
             if c.team[ref] in TEAMS:
                 opp = (c.team != c.team[ref]) & np.isin(c.team, TEAMS)
                 second = float(d[opp].min()) if opp.any() else nan
@@ -682,6 +780,7 @@ def attribute(
         out.dist.append(dist)
         out.second.append(second)
         out.rel.append(rel)
+        out.mode.append("none" if team in ("unknown", "none") else mode)
     return out
 
 
@@ -743,9 +842,18 @@ def possession_table(
         "rel_speed": [nan] * n,
     }
     cands = _candidates(tracks)
+    in_image = np.zeros(n, bool)
+    # With the fallback on, a track's first row counts with or without metres.
+    placed = tracks["pitch_x_m"].notna() | (p.image is not None)
+    if p.image is not None:
+        in_image = observed & ~b["calib_valid"].fillna(False).to_numpy(bool)
+        seen = image_candidates(tracks, ball, p.image.window_s, fps)
+        for f in fnum[in_image]:
+            cands.pop(int(f), None)
+            if int(f) in seen:
+                cands[int(f)] = seen[int(f)]
     first_rows = tracks.loc[
-        tracks["track_id"].isin({int(t) for c in cands.values() for t in c.track})
-        & tracks["pitch_x_m"].notna()
+        tracks["track_id"].isin({int(t) for c in cands.values() for t in c.track}) & placed
     ].sort_values("frame")
     first_rows = first_rows.groupby("track_id").head(1)
     index_of = {int(f): i for i, f in enumerate(fnum)}
@@ -766,6 +874,7 @@ def possession_table(
             speed=b["speed_mps"].to_numpy(float)[idx],
             reliable=b["projection_reliable"].fillna(False).to_numpy(bool)[idx],
             cands=[cands.get(int(f)) for f in sf],
+            image=in_image[idx],
         )
         first = int(idx[0])
         for row in first_rows[first_rows["shot_id"] == sid].itertuples():
@@ -785,16 +894,15 @@ def possession_table(
             ("dist", res.dist),
             ("second_dist", res.second),
             ("rel_speed", res.rel),
+            ("evidence_mode", res.mode),
         ):
             for i, v in zip(idx, values, strict=True):
                 cols[name][i] = v
-        for i, team in zip(idx, res.team, strict=True):
-            cols["evidence_mode"][i] = "none" if team in ("unknown", "none") else "spatial"
     out = pd.DataFrame(cols)
     out["controller_track_id"] = pd.array(
         [None if math.isnan(v) else int(v) for v in out["controller_track_id"]], dtype="Int64"
     )
-    out["dist_unit"] = np.where(out["dist"].isna(), "none", "m")
+    out["dist_unit"] = np.where(out["dist"].isna(), "none", np.where(in_image, "px_norm", "m"))
     out["conf_raw"] = nan
     return out[schema.POSSESSION.names]
 
@@ -820,6 +928,6 @@ POSSESSION = Stage(
     outputs=("possession",),
     run=run,
     needs=("ingest", "shots", "assemble"),
-    keys=KEYS,
+    keys=KEYS | {IMAGE},
     check=check_params,
 )

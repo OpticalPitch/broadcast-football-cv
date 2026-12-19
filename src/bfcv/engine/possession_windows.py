@@ -24,7 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
@@ -177,6 +177,23 @@ def load_window(window_id: str, run_dir: Path, labels: Annotations) -> Window:
         pitch=(float(source["pitch_length_m"]), float(source["pitch_width_m"])),
         height_px=float(source["height_px"]),
     )
+
+
+NEEDS_CALIBRATION = {
+    "tracks": ("pitch_x_m", "pitch_y_m", "vx_mps", "vy_mps", "speed_mps"),
+    "ball": ("pitch_x_m", "pitch_y_m", "vx_mps", "vy_mps", "speed_mps", "size_ratio"),
+}
+
+
+def without_calibration(w: Window) -> Window:
+    """The window as if no frame had a valid calibration: what the image fallback would
+    work from everywhere. Pixels, teams and labels stay."""
+    tracks, ball = w.tracks.copy(), w.ball.copy()
+    tracks[list(NEEDS_CALIBRATION["tracks"])] = np.nan
+    ball[list(NEEDS_CALIBRATION["ball"])] = np.nan
+    tracks["calib_valid"] = False
+    ball[["calib_valid", "ground_assumed", "projection_reliable"]] = False
+    return replace(w, tracks=tracks, ball=ball)
 
 
 # ---------------------------------------------------------------------------------------

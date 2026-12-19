@@ -56,6 +56,21 @@ def test_the_config_holds_the_approved_plan() -> None:
     assert cfg.start["t_gap_max"] == 0.5 and cfg.start["t_loose_max"] == 2.0
 
 
+def test_the_config_holds_the_approved_image_protocol() -> None:
+    cfg = e.BenchConfig.from_dict("bench_possession_broadcast", raw())
+    image = cfg.image_points()
+    assert len(image) == 32
+    first = {"r_enter": 0.67, "r_contest": 0.67, "r_exit": 1.1, "v_rel": 1.7, "window_s": 0.12}
+    assert image[0] == pytest.approx(first)
+    assert all(p["r_contest"] == p["r_enter"] for p in image)
+    assert (cfg.bar_accuracy_below, cfg.bar_wrong_above) == (0.05, 0.03)
+    # P2 is frozen at E1's choices (section 5.18, step 5).
+    grid = cfg.grid_points()
+    chosen = {"r_enter": 2.0, "r_contest": 2.0, "r_exit": 3.6, "v_rel": 12.0, "t_enter": 0.12}
+    assert grid[cfg.p2_points["all"]] == chosen
+    assert [m for m, i in cfg.p2_points.items() if i != 70] == ["estonia", "serbia2"]
+
+
 def test_the_config_names_the_frozen_label_files() -> None:
     plan = (REPO / "docs" / "plans" / "ACTIVE.md").read_text()
     section = plan.split("### 5.17 ")[1].split("### 5.18 ")[0]
@@ -74,6 +89,10 @@ def test_the_config_names_the_frozen_label_files() -> None:
         (lambda r: r["team_mapping"].update(engine_a={"belarus_01348": "C"}), "A or B"),
         (lambda r: r["sensitivity"].update(t_lose_max=[1.0]), "t_lose_max"),
         (lambda r: r.update(without_match="peru"), "peru"),
+        (lambda r: r["image"]["p2_points"].pop("belarus"), "every match"),
+        (lambda r: r["image"]["p2_points"].update(belarus=120), "every match"),
+        (lambda r: r["image"]["grid"].update(r_enter=[0.0]), "possession.image"),
+        (lambda r: r["image"]["bar"].update(wrong_above=-0.01), "at least 0"),
     ],
 )
 def test_the_config_refuses(change: Any, message: str) -> None:
@@ -250,30 +269,34 @@ POSSESSION = {
 }
 
 
-def _scene(ctx: StageContext) -> Scene:
-    by_video = {ann.DEV_WINDOWS[w]: s for w, s in SCENES.items()}
-    return by_video[ctx.source.path]
+def stages_of(scenes: Mapping[str, Scene]) -> dict[str, Stage]:
+    """Stand-in engine stages that write the scenes' tables."""
+    by_video = {ann.DEV_WINDOWS[w]: s for w, s in scenes.items()}
+
+    def stage(name: str, outputs: tuple[str, ...], needs: tuple[str, ...] = ()) -> Stage:
+        def run(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
+            scene = by_video[ctx.source.path]
+            return {t: getattr(scene, f"{t}_table")().assign(run_id=ctx.run_id) for t in outputs}
+
+        return Stage(name, "1", outputs, run, needs=needs)
+
+    return {
+        "ingest": stage("ingest", ("frames",)),
+        "shots": stage("shots", ("shots",), ("ingest",)),
+        "assemble": stage("assemble", ("tracks", "ball"), ("ingest", "shots")),
+    }
 
 
-def _stage(name: str, outputs: tuple[str, ...], needs: tuple[str, ...] = ()) -> Stage:
-    def run(ctx: StageContext) -> Mapping[str, pd.DataFrame]:
-        scene = _scene(ctx)
-        return {t: getattr(scene, f"{t}_table")().assign(run_id=ctx.run_id) for t in outputs}
-
-    return Stage(name, "1", outputs, run, needs=needs)
-
-
-STAGES = {
-    "ingest": _stage("ingest", ("frames",)),
-    "shots": _stage("shots", ("shots",), ("ingest",)),
-    "assemble": _stage("assemble", ("tracks", "ball"), ("ingest", "shots")),
-}
+STAGES = stages_of(SCENES)
 
 
 @pytest.fixture(scope="module")
 def site(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, dict[str, Any]]:
+    return build_site(tmp_path_factory.mktemp("cond_e"))
+
+
+def build_site(base: Path) -> tuple[Path, Path, dict[str, Any]]:
     """A workspace with labels, registry and engine config, the videos, and the config."""
-    base = tmp_path_factory.mktemp("cond_e")
     ws, videos = base / "ws", base / "videos"
     write_video(base / "clip.mp4")
     for w in SCENES:
@@ -324,13 +347,19 @@ def site(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, dict[str
     r["team_mapping"] = {"sha256": pw.mapping_sha256(MAPPING), "engine_a": MAPPING}
     r["bootstrap"]["draws"] = 200
     r["sensitivity"] = {"t_loose_max": [1.0], "r_enter": [0.3]}
+    r["image"]["p2_points"] = {"estonia": 0, "serbia2": 0, "venezuela": 0, "all": 0}
     return ws, videos, r
 
 
-def call(step: str, site: tuple[Path, Path, dict[str, Any]], r: dict[str, Any] | None = None):
+def call(
+    step: str,
+    site: tuple[Path, Path, dict[str, Any]],
+    r: dict[str, Any] | None = None,
+    stages: Mapping[str, Stage] = STAGES,
+) -> e.StepResult:
     ws, videos, default = site
     cfg = e.BenchConfig.from_dict("bench_e", r or default)
-    return e.run_step(step, cfg, ws, videos, lambda n: ws / "configs" / f"{n}.yaml", REV, STAGES,
+    return e.run_step(step, cfg, ws, videos, lambda n: ws / "configs" / f"{n}.yaml", REV, stages,
                       log=lambda _: None)  # fmt: skip
 
 

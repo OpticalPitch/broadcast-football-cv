@@ -7,6 +7,7 @@
 #   uv run python -m bfcv.engine bench bench_possession_broadcast --step inputs
 #   uv run python -m bfcv.engine bench bench_possession_broadcast --step sheets
 #   uv run python -m bfcv.engine bench bench_possession_broadcast --step score    # E1
+#   uv run python -m bfcv.engine bench bench_possession_broadcast --step image    # E2
 #
 # Research-only footage (owner decision 4); every window has a registry row. The detector saw
 # frames of all eight matches in training: every number is optimistic (section 5.18).
@@ -106,3 +107,22 @@ engine_bench_possession_e:
     replay_leakage: 0.05
   boundary_s: 0.2
   transition_max_s: 3.0
+  image:  # E2, the image fallback (docs/possession.md 5.2); distances in box heights
+    p2_points:  # frozen: E1's choices at e7c35d4, grid order, per held-out match
+      azerbaijan: 70
+      belarus: 70
+      estonia: 58
+      kazakhstan: 70
+      lithuania: 70
+      npl_vic: 70
+      serbia2: 31
+      venezuela: 70
+      all: 70
+    window_s: 0.12  # the relative speed's span, as the assembly's ball velocity
+    grid:  # 32 points, the starting candidates first; r_contest = r_enter; never extended
+      r_enter: [0.67, 0.5, 0.9, 1.2]
+      r_exit_margin: [0.43, 0.9]
+      v_rel: [1.7, 2.8, 4.5, 6.7]  # box heights per second
+    bar:  # against spatial mode, in both conditions
+      accuracy_below: 0.05
+      wrong_above: 0.03

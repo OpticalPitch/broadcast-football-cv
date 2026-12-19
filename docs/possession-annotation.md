@@ -186,6 +186,8 @@ line 1). Completeness is required only once a pass's date is set in `windows.csv
 | A header or chest control to a teammate | The header's team keeps possession |
 | An interception in the air (a header by an opponent) | The interceptor's team from the header only if it directs the ball to a teammate or to itself; otherwise `contested` or `loose` |
 | Keeper catches or holds the ball | Keeper's team, flag `keeper` |
+| Where a `keeper` interval starts and ends (added 2026-12-19) | From the keeper's first controlling touch until the ball leaves the hand or foot; the team's possession then continues without the flag |
+| Keeper plays the ball with a single touch, goal kicks included (added 2026-12-19) | Keeper's team, no `keeper` flag: the touch is shorter than the labels' precision |
 | Keeper parries a shot | No control: `loose` until someone controls it |
 | Ball hits the referee | No change; `loose` if it runs free |
 | Ball hits the post or crossbar and stays in play | `loose` until controlled |

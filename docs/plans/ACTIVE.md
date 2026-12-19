@@ -4189,8 +4189,8 @@ them.
 - Tests on constructed scenes only. Of 23 deliberate faults the first tests missed four (one
   of them in a guard that did nothing, now removed); the rest are caught now.
 
-Interpretations where the plan and `docs/possession.md` 5.2 are silent, **open for the
-owner**, to be fixed before the one run:
+Interpretations where the plan and `docs/possession.md` 5.2 are silent, approved by the
+owner on 2026-12-19 as proposed, before the one run:
 
 1. Relative speed: the slope of ball minus foot point over 0.12 s (the assembly's window for
    the ball), at least three positions, in the player's own box heights. A moving camera

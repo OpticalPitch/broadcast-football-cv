@@ -296,7 +296,9 @@ no out-of-play decision and judges no ball height beyond `size_ratio`.
 development windows held out by match, its time-weighted accuracy on the frames it decides
 is no more than 5 points below spatial mode's on the frames spatial mode decides, and its
 wrong confident attribution (section 7.3) is no higher than spatial mode's plus 3 points.
-Otherwise those frames stay `unknown`. Image-mode coverage and accuracy are always
+Otherwise those frames stay `unknown`. Since 2026-12-19 (owner decision 2.3-7) the same two
+conditions must also hold for image mode alone against spatial mode on calibrated frames
+(ACTIVE.md, section 5.18). Image-mode coverage and accuracy are always
 reported apart from spatial mode, never pooled into one number.
 
 ### 5.3 Unknown

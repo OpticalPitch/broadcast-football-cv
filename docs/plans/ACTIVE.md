@@ -5,7 +5,8 @@ Last updated: 2026-12-19. Approved by the owner on 2026-12-11. Baseline: tag
 Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and runtime
 targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
 (section 5.10). Current work: Phase 2. Both annotation passes of the development windows are
-done and the labels are frozen (sections 5.16 and 5.17); condition E (step 2.3 part 2) is next.
+done and the labels are frozen (sections 5.16 and 5.17); the plan for
+condition E (step 2.3 part 2) is approved (section 5.18), its code is next.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -3775,8 +3776,8 @@ The corrected rows carry the date in `notes`; the first version is kept beside t
 Status: pass 2 (possession) is complete on all 17 development windows; the owner closed it
 on 2026-12-19 (`pass2_done`). The check of section 5.15 reports 0 errors and 0 warnings. The
 labels are frozen as hashed below, before any possession output of the engine exists for
-these windows. Refrozen the same day after the keeper flags were added (see "Keeper flags"
-below); the figures here are those of the refrozen files.
+these windows. Refrozen twice the same day, after the keeper flags (see "Keeper flags" below)
+and after the last open scene was settled; the figures here are those of the latest files.
 
 **Frozen files** (`data/annotations/possession/dev/`, not committed).
 
@@ -3784,28 +3785,29 @@ below); the figures here are those of the refrozen files.
 |---|---|
 | `windows.csv` | `7ca8a5b4073cb94c7d088e0a6c582397ea8d7a730f8e50ce181607328cf53445` |
 | `views.csv` | `6bcc18045aad199dfa77b560edc0ad0eea7b80890fa4f51217002a8ba3cfe97b` |
-| `possession.csv` | `b5cdf7ca1710e93dff9cdc0e6af00e01c616a148d43c20d52ea080bc97764b9a` |
+| `possession.csv` | `2385bb93b23c9e11e268129ec9faea92158fd827cbea6acd676f7e53217928d0` |
 
-`possession.csv` was first frozen as
-`077524e7f8f263d99ee75a465074ed6abae49cdd4456d3b85c0a8b4b1831aa22`.
+Earlier freezes of `possession.csv`: first
+`077524e7f8f263d99ee75a465074ed6abae49cdd4456d3b85c0a8b4b1831aa22`, with keeper flags
+`b5cdf7ca1710e93dff9cdc0e6af00e01c616a148d43c20d52ea080bc97764b9a`.
 
 **Freeze rule.** Once condition E has produced a result, a label changes only for an error
 visible in the video, never because the engine disagrees. Each change is recorded here with
 its date, reason and new hash, and the scores are given before and after it.
 
-**What the labels hold.** 122 rows over 833.5 s of `live` time:
+**What the labels hold.** 124 rows over 833.5 s of `live` time:
 
 | State | Seconds | Share |
 |---|---|---|
-| `A` | 291.1 | 34.9% |
+| `A` | 292.5 | 35.1% |
 | `B` | 315.3 | 37.8% |
 | `stopped` | 193.6 | 23.2% |
-| `contested` | 30.0 | 3.6% |
-| `loose` | 3.6 | 0.4% |
+| `contested` | 27.8 | 3.3% |
+| `loose` | 4.4 | 0.5% |
 | `unknown` | 0.03 | 0.0% |
 
-A or B time, the base of the accuracy metrics, is 606.3 s. Per match it runs from 27.1 s
-(Lithuania) to 108.9 s (NPL Victoria); Lithuania `02267` has none, all its live time is
+A or B time, the base of the accuracy metrics, is 607.7 s. Per match it runs from 27.1 s
+(Lithuania) to 110.3 s (NPL Victoria); Lithuania `02267` has none, all its live time is
 `stopped`.
 
 **How the labels came about.** The owner labelled all 17 windows. Claude then reviewed them
@@ -3828,7 +3830,7 @@ one replaced:
 | Venezuela `01542` | 8.8 to 9.6 | `B` | `contested` |
 
 From the earliest saved copy that covers all 17 windows to the frozen version, the state
-changed on 68.4 s (8.2% of live time), 26.1 s of it between `A` and `B`. Claude also filled
+changed on 67.0 s (8.0% of live time), 26.1 s of it between `A` and `B`. Claude also filled
 in the kit columns of `windows.csv`. No possession output of the engine was used in the
 labelling or the review: none exists for these windows.
 
@@ -3857,16 +3859,19 @@ six spells, 10.1 s:
   `loose` from 27.1 to 27.8 s, then `stopped`, where it had been `A` until 29.05 s (the owner
   changed it to `loose` from 27.75 s; Claude proposed the times now used).
 
+**Last open scene (2026-12-19, after the keeper flags).** In NPL Victoria `02647` it was not
+clear who played the ball out of the scrum, and 22.267 to 26.2 s was `contested`. The owner
+settled it: `contested` to 24.0 s, `A` to 25.417 s, `loose` to 26.2 s. The state changed on
+2.2 s, none of it between `A` and `B`. No possession output of the engine existed yet.
+
 **Limits.**
 
 - The reference is not fully independent. The final labels are partly Claude's reading of the
   frames, approved by the owner, and the owner's own later corrections followed Claude's
-  hints. The 8.2% is not an agreement figure between two annotators. None exists; a second
+  hints. The 8.0% is not an agreement figure between two annotators. None exists; a second
   annotator on two windows (`docs/possession-annotation.md`, section 7) would give one.
 - The `live` intervals under the labels were corrected after the shots stage's disagreements
   were known (section 5.16).
-- Open doubt: in NPL Victoria `02647`, 24.1 to 26.2 s, it is not clear who played the ball
-  out of the scrum. It is labelled `contested`; if the red team did, it is `A`.
 - In Lithuania `01563` the moment the ball crosses the goal line (27.8 s) is an estimate: the
   ball is small and in the air.
 - The other flags are nearly absent: `set_piece` on two rows, `in_flight` and `unsure` on
@@ -3880,6 +3885,175 @@ six spells, 10.1 s:
 **Next.** A written protocol for condition E, for the owner's approval before the first run:
 above all, how thresholds are set by leaving one match out, so that no match is both tuned on
 and scored (`docs/possession.md` 7.2).
+
+### 5.18 Possession evaluation, condition E on the broadcast windows (step 2.3, part 2): plan (2026-12-19)
+
+Status: plan approved by the owner on 2026-12-19, with decisions 2.3-5 to 2.3-9 (end of this
+section) as recommended. No possession value of the engine existed for the 17 windows at
+approval. Definitions: `docs/possession.md` section 7; labels: section 5.17.
+
+**Question.** How well does the possession stage work on broadcast video, with the frozen
+engine's own tracking, ball, teams and calibration as inputs, and which thresholds does it
+carry into the one reading of the final segment (step 2.6)? This is a development result:
+thresholds are set on these windows.
+
+**What was looked at before this plan.** Only inputs and labels, on the ten windows with full
+engine tables (`outputs/bench_runtime/runs`), on reference A or B time (399 s):
+
+| Input | All ten | Without Belarus |
+|---|---|---|
+| Shot is `main_wide` | 100% | 100% |
+| Ball observed | 87.2% | 87.3% |
+| Calibration valid | 71.0% | 90.0% |
+| Ball observed in metres on this frame, or at most 0.5 s before | 71.5% | 90.7% |
+
+1. The last row is a ceiling on what spatial mode can decide, before any possession logic:
+   beyond `t_gap_max` it must say `unknown`. Belarus (5.5% and 19.9%) makes 75% of the loss;
+   its camera is outside the supported conditions (section 5.9).
+2. With a 71.5% ceiling, section 8's all-interval target (0.60) would need 84% of the
+   decidable time right. The image fallback (P3) is therefore material on these windows.
+3. A longer `t_gap_max` would not help: 1.0 s gives 72.9%, 2.0 s 74.4%.
+4. The windows are one-sided. Naming the team that has more of the ball in each window, for
+   the whole window, would score 0.81 conditional and all-interval accuracy (0.74 with one
+   team per match). It needs the labels, so it is no arm, but 0.80 alone proves little here.
+5. The labels hold only 40 changes between A and B inside one live interval, 13 of them in
+   NPL Victoria: too few for a firm statement on transition timing.
+
+**Inputs.** All 17 windows through the frozen engine (configuration of `bench_runtime`,
+section 5.9) at one commit, up to `assemble`. Eleven have a full run (the ten above and NPL
+Victoria `03469`), reused where the cache keys still hold. Six have none (Estonia `02505`,
+Kazakhstan `02269`, Lithuania `02267`, NPL Victoria `02647`, Serbia 2 `02333`, Venezuela
+`02236`): about 9 min each on MPS, about 1 h, under `caffeinate`. The table above is then computed for all 17 and
+committed before any possession is run. The registry gate applies (research use).
+
+**Team names.** The engine's A and B are arbitrary in every run (A is the cluster with the
+smallest `track_id`), the labels' A and B are kits. One mapping per window is fixed from kits
+alone: a sheet of 12 random player crops (seed 42) per engine cluster, no possession and no
+ball shown. Claude proposes the mapping, the owner confirms it, and it is hashed before the
+first score. A mixed cluster takes the kit of most of its crops, and the mix is reported. The
+mapping is never chosen by score. If a window scores better with the names swapped, that is
+reported and the kits are looked at again; only the kits can change the mapping.
+
+**Reference per frame.** The label at the processed frame's time `t_s` (25 fps, half-open
+intervals), weighted by the frame's duration.
+
+- `loose` is scored as `unattributed`; `unknown` (0.03 s) is not scored. `contested` is a
+  state of its own and counts as in-play time.
+- `replay` and `other_view` are one state, non-live, in the state accuracy, as the engine
+  never writes `replay`. Live time the engine calls non-live counts as abstention.
+- Transitions are counted inside one live interval of the labels, never across a cut or a
+  replay; a change across a stoppage counts, as in condition G.
+- The share error is taken per match, from the summed seconds of its windows.
+
+`possession_eval.py` gains these options; condition G's numbers must not change (its tests,
+and its stored result recomputed on one half).
+
+**Arms** (`docs/possession.md` 7.5), same tables, same frames:
+
+- P0, nearest player: metres where calibrated, box heights elsewhere.
+- P1, the reel's rule: 45 px for 40 processed frames at 1080p, literal. It starts again at
+  every shot, as all arms read the same shots.
+- P2, the stage in spatial mode: P2-start (starting candidates) and P2-lomo (tuned).
+- P3, P2 with the image fallback on frames without valid calibration (below).
+
+**Grid (P2), 120 points.** `r_enter` {1.2, 1.6, 2.0, 2.5, 3.0} m with `r_contest` equal to it;
+`r_exit - r_enter` {0.8, 1.6} m; `v_rel` {3, 5, 8, 12} m/s; `t_enter` {0.2, 0.12, 0.4} s;
+starting candidates first. It is condition G's grid plus `v_rel` 12, because G's choice sat at
+its largest `v_rel`. `t_enter` does not go below 0.12 s: three frames are the least that tells
+a control from a ball passing by. G's frozen point is in the grid without special status.
+
+Fixed: `t_loose_max` 2 s and `t_flight_max` 4 s (approved definitions, 2.1-2), `t_gap_max` 0.5
+(finding 3), and the other parameters as in condition G. After the selection, `t_loose_max`
+{1, 3, 4} is reported as a sensitivity and selects nothing: the owner labelled "short" by
+football judgement, with only 4.4 s of `loose` in all. The grid is not extended after a
+result, also if the choice lies at an edge.
+
+**Selection.** Leave one match out over the eight matches: both or all three windows of a
+match are always on the same side. For each held-out match, on the other seven:
+
+1. keep the points with wrong confident attribution of at most 10% (section 8's bound);
+2. take the highest pooled all-interval accuracy;
+3. points within 0.005 of it count as tied (3 s of 608 s, less than one misjudged spell):
+   the lower wrong confident attribution wins, then the earlier grid point.
+
+If no point passes 1, the one with the lowest wrong attribution is taken and reported as such.
+Each match is scored at the point chosen without it; the pooled eight are **P2-lomo, the only
+headline number**. The same rule on all eight gives the setting frozen for step 2.6; its own
+score on these windows is in-sample and is labelled so. The spread of the eight choices is
+reported: if they disagree, the data do not determine the thresholds.
+
+**Image fallback (P3).** Step E2, after P2 is frozen, with a protocol fixed here so that P2's
+result cannot shape it. Distances in box heights (`docs/possession.md` 5.2), each frame judged
+in its own mode; a change of mode resets nothing.
+
+- Grid, 32 points: `r_enter_img` {0.67, 0.5, 0.9, 1.2}; `r_exit_img - r_enter_img` {0.43,
+  0.9}; `v_rel_img` {1.7, 2.8, 4.5, 6.7} box heights per second; times as P2's choice.
+- Tuning: image mode alone on all live frames of the other seven matches, calibrated or not,
+  with the selection rule above. Uncalibrated frames alone would be almost only Belarus.
+- Bar: 5.2's two conditions (accuracy at most 5 points below spatial mode, wrong attribution
+  at most 3 points above) must hold twice: on the frames the fallback decides inside P3, as
+  5.2 says, and, as these are mostly one match, for image mode alone against spatial mode on
+  calibrated frames. If either fails, P3 stays off and those frames stay `unknown`.
+
+**Reported.** All metrics of 7.3, per window, per match and pooled, with and without the
+0.2 s around label boundaries, by evidence mode, calibration band and ball observation band;
+P2 against P1 on the frames where both decide. In addition:
+
+- *Without Belarus*, beside every pooled number. The pooled eight stay the headline.
+- *Accuracy on A time and on B time of each match, and their mean*, beside finding 4's 0.81
+  and 0.74: a score earned by naming the dominant team shows up here.
+- *Uncertainty:* a 90% interval from resampling the eight matches (10,000 draws, seed 42),
+  also for P2 minus P1. With eight matches it is rough and is called so.
+- *Keeper spells:* the six of section 5.17, one by one, no rate.
+- *Replay leakage*, the attributed part: at most 5% (section 8).
+- *Transitions:* counts and offsets, no pass or fail (finding 5).
+
+**Error analysis.** Wrong and abstained seconds by reason code. Then the 20 longest wrong
+spans by eye, each put down to one cause: ball, team, tracking, calibration, possession
+logic, view, or label. A label error follows the freeze rule of section 5.17: visible in the
+video, recorded, scored before and after.
+
+**What follows from the result, fixed now.** P2-lomo (and P3, if it passes) beside section 8's
+rows, each met or missed, as a development reading.
+
+| Result on the pooled eight | Next |
+|---|---|
+| All-interval at least 0.60, wrong at most 10%, conditional at least 0.80 and 10 points above P1 | Freeze the setting; step 2.6 can be proposed |
+| One of them missed | No new grid. One proposal for the largest cause of error, from 7.5's list (ball, keeper rule, restart rule, calibration guard, replay detector), for the owner's decision |
+
+One such follow-up round is planned at most: every further look at the same 17 minutes makes
+the numbers more optimistic. The final segment is not touched in either case.
+
+**Limits known in advance.**
+
+- Small: 17 min, eight matches, 608 s of A or B time.
+- Optimistic: S2 (the detector) saw frames of all eight matches in training, so these
+  inputs are better than on an unseen match. Only the final segment can show by how much.
+- The reference was revised with Claude's help (section 5.17) and has no second annotator.
+- The gap between G and E mixes camera domain and input quality (7.2).
+
+**Order of work.** Each step ends in a commit, so the order can be checked afterwards.
+
+1. This plan, merged.
+2. Code and synthetic tests: `bench_possession_e.py`, a config (name by `configs/README.md`),
+   the options in `possession_eval.py`. No real window in the tests.
+3. The missing engine runs; the input table for all 17 windows.
+4. The team mapping: sheets, owner confirmation, hash.
+5. E1: one run of P0, P1 and P2 (grid, selection, scores). Results in this section.
+6. E2: the image fallback in the stage, with tests; one run of P3; its bar.
+7. Error analysis and the recommendation.
+
+**Owner decisions (2026-12-19).** All five approved as recommended.
+
+1. **2.3-5 Selection rule.** Highest all-interval accuracy among points with at most 10% wrong
+   attribution, tie 0.005; not condition G's rule without the bound. Section 8 asks for
+   both, and G's choice ended at 10.5% wrong.
+2. **2.3-6 Image fallback.** Built and tested as E2: it is the only way to decide anything on
+   a camera like Belarus. If it fails its bar, those frames stay `unknown`.
+3. **2.3-7 Second condition for the bar.** Image mode must also hold against spatial mode on
+   calibrated frames. This is stricter than `docs/possession.md` 5.2.
+4. **2.3-8 Headline.** All eight matches, with the reading without Belarus beside it.
+5. **2.3-9 Follow-ups.** At most one round on these windows before step 2.6.
 
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
@@ -3957,7 +4131,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); protocol next |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); plan approved 2026-12-19 (section 5.18) |
 | 2.3a | `engine/annotations.py`: loader and validator of the owner's possession labels, `python -m bfcv.engine annotations` | synthetic folders, rules broken one at a time; the window list equals the annotation instructions | Done 2026-12-16 (section 5.15): `engine/annotations.py`, `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`; 51 tests (31 slips, each with its own message); the 17 real videos found and registered; playable end 60.0 s on four windows whose headers say 61 to 64 s; seven interpretations approved by the owner |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |

@@ -4160,9 +4160,9 @@ a development reading:
    Serbia 2 point 31. `v_rel` and `t_enter` lie at an edge of the grid, which is not extended.
 3. P0 passes the all-interval target because it decides almost always, with 20.5% wrong and
    604 team changes for 40. All-interval accuracy alone does not show a usable output.
-4. Stoppages are hardly recognised: of 193 s labelled `stopped` 9.5 s are called so and 65 s
+4. Stoppages are hardly recognised: of 194 s labelled `stopped` 9.5 s are called so and 65 s
    go to a team. This enters the share error, not the accuracy on A or B time.
-5. The estimate says little about the weaker team: on Kazakhstan B (5% of its A or B time)
+5. The estimate says little about the weaker team: on Kazakhstan B (6% of its A or B time)
    conditional accuracy is 0.24, on Estonia A 0.00.
 6. Names swapped, Azerbaijan `02214` alone would score better (2.7 s of A or B time). As the plan
    asks, its sheet was read again: engine A 12 of 12 purple, B 8 white, 2 green keeper, 2

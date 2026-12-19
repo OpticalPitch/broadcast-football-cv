@@ -4061,8 +4061,8 @@ hashed team mapping, which is still empty, and every step the label hashes of se
 - The input table, on the ten windows this plan looked at, gives the numbers above. Valid
   calibration is 70.9%, not 71.0%: the code weights frames by duration, the plan counted them.
 
-Interpretations where this section is silent, fixed before any score and open for the
-owner's approval:
+Interpretations where this section is silent, fixed before any score and approved by the
+owner on 2026-12-19:
 
 1. Label times are written to the millisecond. A frame less than 1 ms before a boundary
    belongs to what follows it.

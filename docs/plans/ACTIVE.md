@@ -4,8 +4,8 @@ Last updated: 2026-12-19. Approved by the owner on 2026-12-11. Baseline: tag
 `v0.1.0-setpiece-baseline` (`6225afc`). Working branch: `refactor/match-intelligence`.
 Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and runtime
 targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
-(section 5.10). Current work: Phase 2, annotation of the development windows. Pass 1 (views)
-is done and corrected, replay leakage is measured (section 5.16); pass 2 (possession) is next.
+(section 5.10). Current work: Phase 2. Both annotation passes of the development windows are
+done and the labels are frozen (sections 5.16 and 5.17); condition E (step 2.3 part 2) is next.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -3767,7 +3767,88 @@ The corrected rows carry the date in `notes`; the first version is kept beside t
   `02214` between 39.4 and 42.3 s, Venezuela `02236` inside the replay). They do not change
   this result. They must be added before cut precision and recall are scored.
 
-**Next.** Pass 2 on the 17 windows (834 s of live time), then condition E (step 2.3 part 2).
+**Next.** Pass 2 on the 17 windows (834 s of live time; done, section 5.17), then condition E
+(step 2.3 part 2).
+
+### 5.17 Annotation pass 2 and the label freeze (2026-12-19)
+
+Status: pass 2 (possession) is complete on all 17 development windows; the owner closed it
+on 2026-12-19 (`pass2_done`). The check of section 5.15 reports 0 errors and 0 warnings. The
+labels are frozen as hashed below, before any possession output of the engine exists for
+these windows.
+
+**Frozen files** (`data/annotations/possession/dev/`, not committed).
+
+| File | SHA-256 |
+|---|---|
+| `windows.csv` | `7ca8a5b4073cb94c7d088e0a6c582397ea8d7a730f8e50ce181607328cf53445` |
+| `views.csv` | `6bcc18045aad199dfa77b560edc0ad0eea7b80890fa4f51217002a8ba3cfe97b` |
+| `possession.csv` | `077524e7f8f263d99ee75a465074ed6abae49cdd4456d3b85c0a8b4b1831aa22` |
+
+**Freeze rule.** Once condition E has produced a result, a label changes only for an error
+visible in the video, never because the engine disagrees. Each change is recorded here with
+its date, reason and new hash, and the scores are given before and after it.
+
+**What the labels hold.** 111 rows over 833.5 s of `live` time:
+
+| State | Seconds | Share |
+|---|---|---|
+| `A` | 292.6 | 35.1% |
+| `B` | 315.3 | 37.8% |
+| `stopped` | 192.8 | 23.1% |
+| `contested` | 30.0 | 3.6% |
+| `loose` | 2.9 | 0.3% |
+| `unknown` | 0.03 | 0.0% |
+
+A or B time, the base of the accuracy metrics, is 607.8 s. Per match it runs from 29.1 s
+(Lithuania) to 108.9 s (NPL Victoria); Lithuania `02267` has none, all its live time is
+`stopped`.
+
+**How the labels came about.** The owner labelled all 17 windows. Claude then reviewed them
+against raw frames in three rounds and reported scenes that looked wrong. The owner corrected
+some of them; ten corrections were proposed and entered by Claude after the owner approved
+them. They cover 36.8 s (4.4% of live time) and are marked in `notes`. "Before" is the label each
+one replaced:
+
+| Window | Seconds | Before | Now |
+|---|---|---|---|
+| Azerbaijan `01527` | 17.6 to 20.9 | `B` | `stopped` |
+| Azerbaijan `01527` | 34.25 to 35.817 | `contested`, `unknown` | `B` |
+| Azerbaijan `01527` | 51.617 to 53.4 | `loose` | `B` |
+| Belarus `01954` | 0 to 7.9 | `A` | `stopped` |
+| Estonia `02505` | 0 to 2.7 | `B` | `stopped` |
+| Estonia `02505` | 12.7 to 16.6 | `A` | `stopped` |
+| Kazakhstan `01565` | 26.4 to 36.0 | `B` | `A` |
+| NPL Victoria `02647` | 22.267 to 26.2 | `B` | `contested` |
+| Venezuela `01542` | 7.5 to 8.8 | `A` | `B` |
+| Venezuela `01542` | 8.8 to 9.6 | `B` | `contested` |
+
+From the earliest saved copy that covers all 17 windows to the frozen version, the state
+changed on 66.0 s (7.9% of live time), 26.1 s of it between `A` and `B`. Claude also filled
+in the kit columns of `windows.csv`. No possession output of the engine was used in the
+labelling or the review: none exists for these windows.
+
+**Limits.**
+
+- The reference is not fully independent. The final labels are partly Claude's reading of the
+  frames, approved by the owner, and the owner's own later corrections followed Claude's
+  hints. The 7.9% is not an agreement figure between two annotators. None exists; a second
+  annotator on two windows (`docs/possession-annotation.md`, section 7) would give one.
+- The `live` intervals under the labels were corrected after the shots stage's disagreements
+  were known (section 5.16).
+- Open doubt: in NPL Victoria `02647`, 24.1 to 26.2 s, it is not clear who played the ball
+  out of the scrum. It is labelled `contested`; if the red team did, it is `A`.
+- Flags are nearly absent: `set_piece` on two rows; `keeper`, `in_flight` and `unsure` on
+  none. An empty flag is therefore not evidence that the case did not occur, and keeper
+  possessions cannot be scored apart, as `docs/possession.md` 4.10 intends, until they are
+  flagged.
+- Labelling time was not recorded (`minutes_spent` is empty).
+- The cuts probably missing from `views.csv` (section 5.16) are still open. Adding them
+  changes that file's hash, not the possession labels.
+
+**Next.** A written protocol for condition E, for the owner's approval before the first run:
+above all, how thresholds are set by leaving one match out, so that no match is both tuned on
+and scored (`docs/possession.md` 7.2).
 
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
@@ -3845,7 +3926,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation; replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16) |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); protocol next |
 | 2.3a | `engine/annotations.py`: loader and validator of the owner's possession labels, `python -m bfcv.engine annotations` | synthetic folders, rules broken one at a time; the window list equals the annotation instructions | Done 2026-12-16 (section 5.15): `engine/annotations.py`, `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`; 51 tests (31 slips, each with its own message); the 17 real videos found and registered; playable end 60.0 s on four windows whose headers say 61 to 64 s; seven interpretations approved by the owner |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |

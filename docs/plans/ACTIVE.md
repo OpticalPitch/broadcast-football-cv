@@ -4333,6 +4333,37 @@ change; each part gets its own team.
   over P1 or the share error, so missed rows of section 8 are likely to remain. This is the
   one follow-up round of decision 2.3-9.
 
+**The cut, fixed before any result (2026-12-19; the owner approved building and testing it on
+GSR valid the same day).** Branch `phase2/team-change-split`.
+
+*Rule.* After the run's fit (section 5.5) and before the labels:
+
+1. Crops. A player tracklet gets a crop every 0.4 s over its whole life (the fit and the
+   labels keep their 16 candidates and 8 crops). Crops that are too small or occluded by
+   the sampler's own flags carry no evidence: in a duel the torso shows the opponent.
+2. Evidence. Each crop's feature is put on the line between the mean features of the two
+   fitted teams: +1 at team A's mean, -1 at team B's, limited to that range. One crop is
+   worth at most 0.4 s of evidence, so a single odd crop can never cause a cut.
+3. Cut. Of all ways to divide the tracklet into stretches of team A and team B, take the one
+   with the most evidence, where every cut costs `2 * evidence_s`. A tracklet is then cut
+   once only when both sides carry at least `evidence_s` seconds of clear evidence. The cut
+   lies midway between the last crop of one stretch and the first of the next.
+4. Labels. Each part is a tracklet of its own from there on (new id, no velocity or gap fill
+   across the cut). The run is not fitted again: the parts are placed in the same fit with
+   the same label rules, and every tracklet that is not cut keeps its team exactly.
+
+*Grid.* `evidence_s` 6, 4, 3, 2, 1 s, one parameter. Leave one game out, by team U pooled over
+the other two games; a tie goes to the larger value (fewer cuts). 0.4 s is fixed.
+
+*Judged* by the rule above on the held-out readings: impurity falls pooled, team U and U_pt
+rise in each of the three games, against S2 and K0b as it is. Impurity can only fall when a
+tracklet is cut, so the two U's decide. Also reported, not judged: number of cuts, the share
+of cuts that separate two teams in GSR's truth, coverage, IDF1, cross-team transfers.
+
+*Build order.* The rule is library code in `engine/teams.py`, the test
+`engine/bench_team_split.py` with `configs/bench_team_split.yaml`. The stage, the
+`tracklet_teams` contract and the engine configs change only if it is adopted.
+
 **Owner decisions (2026-12-19).** All five approved as recommended.
 
 1. **2.3-5 Selection rule.** Highest all-interval accuracy among points with at most 10% wrong

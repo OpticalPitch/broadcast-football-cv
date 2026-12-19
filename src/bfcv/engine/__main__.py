@@ -23,9 +23,11 @@ one pipeline arm on one split against section 8's targets) or ``engine_bench_run
 warm) or ``engine_bench_possession_g`` (``bfcv.engine.bench_possession_g.BenchConfig``;
 possession condition G on SoccerTrack v2 annotations) or ``engine_bench_possession_e``
 (``bfcv.engine.bench_possession_e.BenchConfig``; possession condition E on the broadcast
-windows, one ``--step`` at a time: ``runs``, ``inputs``, ``sheets``, ``score``, ``image``). A
-video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split under ``SOCCERNET_LOCAL_DIR`` (``.env`` in
-the workspace); each must have a footage registry row.
+windows, one ``--step`` at a time: ``runs``, ``inputs``, ``sheets``, ``score``, ``image``)
+or ``engine_bench_team_split`` (``bfcv.engine.bench_team_split.BenchConfig``; tracklets cut
+where their kit changes team). A video is resolved under ``VIDEO_LOCAL_DIR``, a GSR split
+under ``SOCCERNET_LOCAL_DIR`` (``.env`` in the workspace); each must have a footage registry
+row.
 """
 
 from __future__ import annotations
@@ -54,6 +56,7 @@ from bfcv.engine import (
     bench_possession_e,
     bench_possession_g,
     bench_runtime,
+    bench_team_split,
     bench_teams,
     bench_tracking,
 )
@@ -208,6 +211,7 @@ def bench_kind(config: str, workspace: Path) -> str:
         bench_runtime.KIND,
         bench_possession_g.KIND,
         bench_possession_e.KIND,
+        bench_team_split.KIND,
     )
     _, raw = _load(config, workspace, kinds)
     return str(next(iter(raw)))
@@ -377,6 +381,21 @@ def _bench_pipeline(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
+def _bench_team_split(args: argparse.Namespace, workspace: Path) -> int:
+    if args.arm:
+        raise EngineError("bench_team_split runs its whole grid: --arm does not apply")
+    name, raw = _load(args.config, workspace, bench_team_split.KIND)
+    cfg = bench_team_split.BenchConfig.from_dict(name, raw[bench_team_split.KIND])
+    result = bench_team_split.run_bench(
+        cfg, workspace, gsr_dir(workspace / ".env"), code_revision()
+    )
+    with pd.option_context("display.width", 250, "display.max_columns", 30, "display.max_rows", 60):
+        print(bench_team_split.summary_table(result.rows).round(4))
+    print(f"decisions: {result.decisions}")
+    print(f"results: {result.results}")
+    return 0
+
+
 def _bench_frozen(args: argparse.Namespace, workspace: Path) -> int:
     if args.arm:
         raise EngineError("bench_frozen runs one fixed arm: --arm does not apply")
@@ -466,6 +485,8 @@ def _bench(args: argparse.Namespace, workspace: Path) -> int:
         return _bench_possession_g(args, workspace)
     if kind == bench_runtime.KIND:
         return _bench_runtime(args, workspace)
+    if kind == bench_team_split.KIND:
+        return _bench_team_split(args, workspace)
     if kind == bench_frozen.KIND:
         return _bench_frozen(args, workspace)
     if kind == bench_pipeline.KIND:

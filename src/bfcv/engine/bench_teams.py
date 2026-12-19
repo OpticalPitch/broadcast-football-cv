@@ -556,6 +556,7 @@ def compute_features(
     params: teams.TeamParams,
     kinds: Sequence[str],
     log: Callable[[str], None],
+    sampler: Callable[[pd.DataFrame, teams.TeamParams], pd.DataFrame] = teams.candidates,
 ) -> tuple[pd.DataFrame, dict[str, np.ndarray], dict[str, float]]:
     """Candidates of every clip and their features, decoding each needed frame once."""
     embedder = teams.Embedder(params)
@@ -564,7 +565,7 @@ def compute_features(
     clips = sorted(rows["clip"].unique())
     for i, clip in enumerate(clips):
         r = rows[rows["clip"] == clip]
-        cands = teams.candidates(r[["frame", "track_id", *BOX]], params)
+        cands = sampler(r[["frame", "track_id", *BOX]], params)
         wanted = sorted(cands.loc[cands["usable"], "frame"].unique().tolist())
 
         def images(clip: str = clip, wanted: list[int] = wanted) -> Any:
@@ -605,6 +606,7 @@ def cached_features(
     key: str,
     out_dir: Path,
     log: Callable[[str], None],
+    sampler: Callable[[pd.DataFrame, teams.TeamParams], pd.DataFrame] = teams.candidates,
 ) -> tuple[pd.DataFrame, dict[str, np.ndarray], dict[str, float]]:
     """``compute_features`` from the cache under ``out_dir`` when its key matches."""
     stem = out_dir / f"features__{key[:16]}"
@@ -620,7 +622,7 @@ def cached_features(
             {k: data[k] for k in kinds},
             json.loads(card.read_text())["seconds"],
         )
-    cands, feats, seconds = compute_features(rows, split_dir, params, kinds, log)
+    cands, feats, seconds = compute_features(rows, split_dir, params, kinds, log, sampler)
     out_dir.mkdir(parents=True, exist_ok=True)
     cands.to_parquet(path, index=False)
     np.savez(npz, **feats)

@@ -318,17 +318,25 @@ def occluded_share(rows: pd.DataFrame, picked: NDArray[np.intp], band: CropBand)
     return out
 
 
-def candidates(rows: pd.DataFrame, params: TeamParams) -> pd.DataFrame:
+def candidates(
+    rows: pd.DataFrame, params: TeamParams, counts: Mapping[int, int] | None = None
+) -> pd.DataFrame:
     """The sampler's candidates of ``rows`` (``frame``, ``track_id``, box; frames unique
     within the rows given): ``track_id``, ``frame``, box, ``usable``, ``occluded``, in
-    track then frame order. ``row`` is the candidate's index in ``rows``."""
+    track then frame order. ``row`` is the candidate's index in ``rows``. ``counts`` gives
+    the number per tracklet instead of ``params.candidates``; one it does not name gets
+    none."""
     rows = rows.reset_index(drop=True)
     order = np.lexsort((rows["frame"].to_numpy(), rows["track_id"].to_numpy()))
     tid = rows["track_id"].to_numpy()[order]
     starts = np.flatnonzero(np.r_[True, tid[1:] != tid[:-1]])
     ends = np.r_[starts[1:], len(tid)]
     spans = zip(starts, ends, strict=True)
-    parts = [order[sample_rows(np.arange(s, e), params.candidates)] for s, e in spans]
+    if counts is None:
+        wanted = [(s, e, params.candidates) for s, e in spans]
+    else:
+        wanted = [(s, e, counts[int(tid[s])]) for s, e in spans if int(tid[s]) in counts]
+    parts = [order[sample_rows(np.arange(s, e), n)] for s, e, n in wanted]
     picked = np.concatenate(parts) if parts else np.zeros(0, dtype=np.intp)
     out = rows.loc[picked, ["track_id", "frame", *BOX]].reset_index(drop=True)
     out.insert(0, "row", picked)
@@ -479,6 +487,8 @@ class Fit:
         d_ref: distance to the mean of the run's referee tracklets (NaN for none).
         fitted: in the fit set.
         names: cluster to team name (A, B).
+        means: (2, D) mean feature of the fit set's tracklets per cluster; none without a fit.
+        space: the run's fitted space, to place more features in it.
     """
 
     track_id: NDArray[np.int64]
@@ -489,6 +499,8 @@ class Fit:
     d_ref: NDArray[np.float64]
     fitted: NDArray[np.bool_]
     names: dict[int, str]
+    means: NDArray[np.float64] | None = None
+    space: Any = None
 
 
 class _Space:
@@ -559,7 +571,7 @@ def fit_teams(
         return Fit(track_id, cluster, d_near, d_far, rank, d_ref, fit_mask, {})
     place = assignable | (has & ~player)
 
-    def fill(sel: NDArray[np.bool_], fit_sel: NDArray[np.bool_], order: Sequence[int]) -> None:
+    def fill(sel: NDArray[np.bool_], fit_sel: NDArray[np.bool_], order: Sequence[int]) -> _Space:
         """Fit a space on ``fit_sel``, place ``sel``; clusters renumbered by ``order``."""
         space = _Space(x[fit_sel], params)
         idx = np.flatnonzero(sel)
@@ -579,8 +591,9 @@ def fit_teams(
         if ref.any():
             ref_coords = coords[np.isin(idx, np.flatnonzero(ref))]
             d_ref[idx] = np.linalg.norm(coords - ref_coords.mean(axis=0), axis=1)
+        return space
 
-    fill(place, fit_mask, (0, 1))
+    run_space = fill(place, fit_mask, (0, 1))
     run_cluster = cluster.copy()
     if params.scope == "shot":
         for shot in np.unique(shot_id):
@@ -601,7 +614,8 @@ def fit_teams(
     first = np.flatnonzero(fit_mask)[np.argmin(track_id[fit_mask])]
     a = int(run_cluster[first])
     names = {a: TEAM_NAMES[0], 1 - a: TEAM_NAMES[1]}
-    return Fit(track_id, cluster, d_near, d_far, rank, d_ref, fit_mask, names)
+    means = np.stack([x[fit_mask & (run_cluster == c)].mean(axis=0) for c in (0, 1)])
+    return Fit(track_id, cluster, d_near, d_far, rank, d_ref, fit_mask, names, means, run_space)
 
 
 # ---------------------------------------------------------------------------------------
@@ -722,6 +736,140 @@ def label(
             "n_crops": n_crops.astype(np.int64),
             "fitted": fit.fitted.astype(bool),
         }
+    )
+
+
+# ---------------------------------------------------------------------------------------
+# Cutting a tracklet where its kit changes team (``docs/plans/ACTIVE.md``, section 5.18;
+# experimental: the stage does not use it)
+
+
+@dataclass(frozen=True)
+class SplitParams:
+    """``evidence_s``: seconds of clear evidence both sides of a cut need; ``every_s``: one
+    crop per this many seconds."""
+
+    evidence_s: float
+    every_s: float = 0.4
+
+    def __post_init__(self) -> None:
+        if not 0 < self.every_s <= self.evidence_s:
+            raise EngineError("teams: split needs 0 < every_s <= evidence_s")
+
+
+def split_candidates(
+    rows: pd.DataFrame, params: TeamParams, split: SplitParams, fps: float
+) -> pd.DataFrame:
+    """``candidates`` every ``every_s`` seconds of the tracklets long enough to be cut."""
+    g = rows.groupby("track_id")["frame"]
+    seconds = (g.max() - g.min()) / fps
+    long = seconds[seconds >= 2 * split.evidence_s]
+    counts = {int(t): round(s / split.every_s) + 1 for t, s in long.items()}
+    return candidates(rows, params, counts)
+
+
+def crop_vectors(
+    feats: Mapping[str, NDArray[np.float64]], params: TeamParams
+) -> NDArray[np.float64]:
+    """Each crop's feature in the space of ``tracklet_features``."""
+    parts = [feats[k] for k in params.kinds]
+    return parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1) / np.sqrt(len(parts))
+
+
+def kit_scores(fit: Fit, x: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Each feature's place on the line between the two teams' mean features: +1 at A's,
+    -1 at B's."""
+    if fit.means is None:
+        raise EngineError("teams: no fit to score crops against")
+    a = next(c for c, name in fit.names.items() if name == TEAM_NAMES[0])
+    half = (fit.means[a] - fit.means[1 - a]) / 2
+    return (x - fit.means.mean(axis=0)) @ half / (half @ half)
+
+
+def change_points(scores: NDArray[np.float64], split: SplitParams) -> list[int]:
+    """Where the kit changes: the first crop of every later stretch.
+
+    The division of the crops into stretches of team A (+) and team B (-) with the most
+    evidence, each crop worth its score, limited to [-1, 1], times ``every_s``, each change
+    costing ``2 * evidence_s``. So one change needs ``evidence_s`` on both its sides.
+    """
+    gain = np.clip(scores, -1.0, 1.0) * split.every_s
+    cost = 2 * split.evidence_s - 1e-9
+    best = np.zeros(2)  # evidence up to here, ending in team A, in team B
+    came = np.zeros((len(gain), 2), dtype=np.int64)
+    for i, v in enumerate(gain):
+        for_state = best.copy()
+        for k in (0, 1):
+            switch = best[1 - k] - cost > best[k]
+            came[i, k] = 1 - k if switch else k
+            for_state[k] = max(best[k], best[1 - k] - cost) + (v if k == 0 else -v)
+        best = for_state
+    out: list[int] = []
+    k = int(best[1] > best[0])
+    for i in range(len(gain) - 1, 0, -1):
+        if came[i, k] != k:
+            out.append(i)
+            k = int(came[i, k])
+    return out[::-1]
+
+
+def cut_frames(frames: NDArray[np.int64], points: Sequence[int]) -> list[int]:
+    """The first frame of every later part, midway between the crops around the change."""
+    return [int(frames[i - 1] + frames[i]) // 2 + 1 for i in points]
+
+
+def cut_ids(
+    track_id: Iterable[int], frame: Iterable[int], cuts: Mapping[int, Sequence[int]], next_id: int
+) -> tuple[NDArray[np.int64], dict[int, int]]:
+    """Every row's id after the cuts (the first part keeps its tracklet's id, later parts
+    count up from ``next_id``) and the new ids' tracklets."""
+    tid = np.array(track_id, dtype=np.int64)
+    at = np.asarray(frame, dtype=np.int64)
+    out = tid.copy()
+    parent: dict[int, int] = {}
+    for t in sorted(cuts):
+        own = np.flatnonzero(tid == t)
+        for first in sorted(cuts[t]):
+            out[own[at[own] >= first]] = next_id
+            parent[next_id] = int(t)
+            next_id += 1
+    return out, parent
+
+
+def place_parts(fit: Fit, part_id: NDArray[np.int64], x: NDArray[np.float64]) -> Fit:
+    """``fit`` with the parts of cut tracklets placed in its space: a part whose id it knows
+    replaces that tracklet, the others follow at the end. Nothing is fitted again and no
+    other tracklet moves."""
+    if fit.space is None:
+        raise EngineError("teams: no fit to place parts in")
+    has = ~np.isnan(x).any(axis=1)
+    cluster = np.full(len(x), -1, dtype=np.int64)
+    near, far, rank = (np.full(len(x), np.nan) for _ in range(3))
+    if has.any():
+        d = _distances(fit.space.place(x[has]), fit.space.centres)
+        own = np.sort(_distances(fit.space.fit_coords, fit.space.centres).min(axis=1))
+        cluster[has], near[has], far[has] = d.argmin(axis=1), d.min(axis=1), d.max(axis=1)
+        rank[has] = np.searchsorted(own, near[has], side="right") / len(own)
+    at = {int(t): i for i, t in enumerate(fit.track_id)}
+    known = np.array([int(t) in at for t in part_id], dtype=bool)
+    to = np.array([at[int(t)] for t in part_id[known]], dtype=np.int64)
+
+    def merged(old: NDArray, new: NDArray) -> NDArray:
+        out = old.copy()
+        out[to] = new[known]
+        return np.concatenate([out, new[~known]])
+
+    return Fit(
+        merged(fit.track_id, np.asarray(part_id, dtype=np.int64)),
+        merged(fit.cluster, cluster),
+        merged(fit.d_near, near),
+        merged(fit.d_far, far),
+        merged(fit.rank, rank),
+        merged(fit.d_ref, np.full(len(x), np.nan)),
+        merged(fit.fitted, np.zeros(len(x), dtype=bool)),
+        fit.names,
+        fit.means,
+        fit.space,
     )
 
 

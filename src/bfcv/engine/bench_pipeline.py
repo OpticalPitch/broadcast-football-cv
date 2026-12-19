@@ -585,6 +585,35 @@ def _game_input(
     return bench_assembly.Game(game, clips, rows, tl, lab, cal, bi, gp, gb)
 
 
+def score_game(
+    cfg: BenchConfig,
+    sh: Shared,
+    di: DetectorInput,
+    g: bench_assembly.Game,
+    params: assemble.AssembleParams,
+    tc: bench_teams._TrackCfg,
+    pool: Any,
+    ball_metres: bool = False,
+) -> Score:
+    """One game assembled and scored, without seconds. ``ball_metres``: score the ball in
+    metres too, which needs GSR's balls (Part B; Part A ran without them)."""
+    s = Score()
+    a, ppl = bench_assembly.run_game(g, params, sh.acfg, ball_metres)
+    a.ident = bench_assembly.identity_scores(g, ppl, sh.labels, tc, pool, False)
+    s.assembly = a
+    s.impurity = bench_teams.impurity(g.rows)
+    shots = bench_teams.score_run(g.rows, bench_assembly.tracklet_labels(ppl)).shots
+    s.purity = [x["purity"] for x in shots if x["n"] >= sh.tcfg.min_shot_rows]
+    valid = set(g.calibration.loc[g.calibration["valid"], "frame"].astype(int))
+    gt = sh.people[sh.people["clip"].isin(g.clips) & sh.people["gframe"].isin(valid)]
+    own = ppl[ppl["pitch_x_m"].notna()].rename(columns={"frame": "gframe"})
+    s.pt = score_pt(gt, own, cfg.match_iou, cfg.good_m)
+    balls = sh.gsr.balls[sh.gsr.balls["clip"].isin(g.clips)]
+    balls = balls.assign(gframe=_gframe(sh, balls["clip"], balls["frame"]))
+    s.ball = score_ball(di.ball[di.ball["clip"].isin(g.clips)], balls)
+    return s
+
+
 def run_arm(
     cfg: BenchConfig,
     sh: Shared,
@@ -609,26 +638,12 @@ def run_arm(
     params = assemble.AssembleParams.from_dict(sh.stages["assemble"])
     tc = bench_teams._TrackCfg(cfg.fps, sh.tcfg.nominal_height_m, cfg.match_iou,
                                sh.tcfg.ignore_min_share)  # fmt: skip
-    gb = sh.gsr.balls.assign(gframe=_gframe(sh, sh.gsr.balls["clip"], sh.gsr.balls["frame"]))
     feat_s = sum(v for k, v in data.seconds.items() if k not in ("tracklets", "frames"))
     out: dict[str, Score] = {}
     frames_all = float(len(sh.labels.frames))
     for game in sh.games:
         g = _game_input(sh, data, di, game, mc, cfg.fps, balls)
-        s = Score()
-        # The ball in metres only with GSR's balls (Part B); Part A ran without them.
-        a, ppl = bench_assembly.run_game(g, params, sh.acfg, balls is not None)
-        a.ident = bench_assembly.identity_scores(g, ppl, sh.labels, tc, pool, False)
-        s.assembly = a
-        s.impurity = bench_teams.impurity(g.rows)
-        shots = bench_teams.score_run(g.rows, bench_assembly.tracklet_labels(ppl)).shots
-        s.purity = [x["purity"] for x in shots if x["n"] >= sh.tcfg.min_shot_rows]
-        valid = set(g.calibration.loc[g.calibration["valid"], "frame"].astype(int))
-        gt = sh.people[sh.people["clip"].isin(g.clips) & sh.people["gframe"].isin(valid)]
-        own = ppl[ppl["pitch_x_m"].notna()].rename(columns={"frame": "gframe"})
-        s.pt = score_pt(gt, own, cfg.match_iou, cfg.good_m)
-        ball = di.ball[di.ball["clip"].isin(g.clips)]
-        s.ball = score_ball(ball, gb[gb["clip"].isin(g.clips)])
+        s = score_game(cfg, sh, di, g, params, tc, pool, balls is not None)
         share = sh.labels.frames["clip"].isin(g.clips).sum() / frames_all
         s.seconds = Counter(
             frames=float(sh.labels.frames["clip"].isin(g.clips).sum()),
@@ -636,7 +651,7 @@ def run_arm(
             * float(sh.labels.frames["clip"].isin(g.clips).sum()),
             track=track_s * share,
             teams_features=feat_s * share,
-            assemble=a.seconds,
+            assemble=s.assembly.seconds,
         )
         out[game] = s
     out[POOLED] = pool_scores([out[g] for g in sh.games])

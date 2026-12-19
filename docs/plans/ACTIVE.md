@@ -3701,17 +3701,19 @@ affected: none had been read before the change.
 
 Status: measured on the 17 development windows. The owner approved the label corrections
 below on 2026-12-19. Rule: `docs/possession.md` 7.4, fixed before the measurement.
+Rescored the same day after two further label corrections (last two rows of the table
+below); first reported as 1.84% of 837.4 s.
 
 **Result.** 15.4 s of reference `replay` and `other_view` time is called `main_wide` by the
-shots stage: **1.84% of the 837.4 s of live-view time**, under the 2% threshold. By the
-rule no replay detector is proposed. The margin is 1.4 s, so one more replay like the two
+shots stage: **1.85% of the 833.6 s of live-view time**, under the 2% threshold. By the
+rule no replay detector is proposed. The margin is 1.3 s, so one more replay like the two
 below would cross the threshold.
 
 | | Seconds | Called `main_wide` | Share |
 |---|---|---|---|
 | Reference `replay` | 85.5 | 12.6 | 14.7% |
-| Reference `other_view` | 97.2 | 2.8 | 2.9% |
-| Both | 182.7 | 15.4 | 8.4% |
+| Reference `other_view` | 101.0 | 2.8 | 2.8% |
+| Both | 186.5 | 15.4 | 8.2% |
 
 - Three shots carry 14.8 of the 15.4 s: the replay in Estonia `02505` (6.9 s), the replay
   in Belarus `01954` (5.5 s) and the camera behind the goal in Venezuela `01542` (2.4 s,
@@ -3719,8 +3721,9 @@ below would cross the threshold.
 - Both leaked replays are wide or medium views. The close-up replays of Azerbaijan
   `02214`, Lithuania `02267` and Venezuela `02236` are not called `main_wide`, apart from
   boundary frames.
-- The opposite error: 4.1 s of live time (0.49%) is not `main_wide`, of which 3.4 s is the
-  start of the live shot in Azerbaijan `02214`, called `close`.
+- The opposite error: 0.35 s of live time (0.04%) is not `main_wide`, all in runs of at most
+  0.2 s at boundaries. The 4.1 s first reported were mostly label errors: the shots stage
+  had called the two close-ups below correctly.
 
 **Method.** The shots stage with the frozen engine's settings (configuration of
 `bench_runtime`), on processed frames at 25 fps, each frame weighted by its duration and
@@ -3743,6 +3746,8 @@ closing wipe, labelled `replay` although the current match was back.
 | Lithuania `01563` | 37.1 to 40.7 s is `other_view`, not `live` |
 | Azerbaijan `02214` | 9.9 to 33.8 s is `replay`, 33.8 to 42.3 s `other_view` (they were swapped) |
 | Venezuela `02236` | the replay ends at 58.2 s, then `other_view` |
+| Azerbaijan `02214` (second round) | 42.3 to 45.68 s is `other_view` (a close-up), not `live` |
+| Kazakhstan `01565` (second round) | 2.1 to 2.5 s is `other_view` (a close-up), not `live` |
 
 The corrected rows carry the date in `notes`; the first version is kept beside the file.
 
@@ -3751,17 +3756,18 @@ The corrected rows carry the date in `notes`; the first version is kept beside t
 - The corrections were drafted by Claude from raw frames, after the engine's disagreements
   with the first labels were known, and approved by the owner. All 17 windows were looked
   at, not only those that disagreed, but at one frame every 2 to 2.5 s: a shorter slip can
-  remain. The reference is therefore less independent than section 1 of
-  `docs/possession-annotation.md` intends for a first labelling.
+  remain. Two did, and were found during the review of pass 2. The reference is therefore
+  less independent than section 1 of `docs/possession-annotation.md` intends for a first
+  labelling.
 - Replays occur in five of the 17 windows. The share depends on which windows were drawn.
 - Section 8's replay leakage target (at most 5% of replay and other-view time attributed) is
-  another quantity. The 8.4% above is its upper bound on these windows; the attributed part
+  another quantity. The 8.2% above is its upper bound on these windows; the attributed part
   is known only after pass 2 (condition E).
 - Cuts inside some replays and close-ups are probably missing from the labels (Azerbaijan
   `02214` between 39.4 and 42.3 s, Venezuela `02236` inside the replay). They do not change
   this result. They must be added before cut precision and recall are scored.
 
-**Next.** Pass 2 on the 17 windows (837 s of live time), then condition E (step 2.3 part 2).
+**Next.** Pass 2 on the 17 windows (834 s of live time), then condition E (step 2.3 part 2).
 
 ## 6. Possession definitions (superseded by `docs/possession.md`, approved 2026-12-15)
 
@@ -3839,7 +3845,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation; replay leakage measured first, from pass 1: 1.84% of live-view time (section 5.16) |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E, after annotation; replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16) |
 | 2.3a | `engine/annotations.py`: loader and validator of the owner's possession labels, `python -m bfcv.engine annotations` | synthetic folders, rules broken one at a time; the window list equals the annotation instructions | Done 2026-12-16 (section 5.15): `engine/annotations.py`, `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`; 51 tests (31 slips, each with its own message); the 17 real videos found and registered; playable end 60.0 s on four windows whose headers say 61 to 64 s; seven interpretations approved by the owner |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |
@@ -3872,7 +3878,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 | Team possession share, absolute error | final segment, SoccerTrack 128057 and 132831 (mean of the two) | at most 5 points | Condition G development: mean 4.1, 13.4 on the most one-sided match (118576) |
 | Transition timing error, median | same | at most 1.0 s | |
 | Unknown share | final segment | at most 25% of the reference's live-view time, always reported | |
-| Replay leakage | final segment | at most 5% of reference replay and other-view time attributed (owner 2026-12-15) | Development windows: 8.4% of that time is called main camera, an upper bound (section 5.16) |
+| Replay leakage | final segment | at most 5% of reference replay and other-view time attributed (owner 2026-12-15) | Development windows: 8.2% of that time is called main camera, an upper bound (section 5.16) |
 | Runtime for 10 min, cold and warm; peak memory | M5 Pro, MPS | at most 3 h and 10 min; at most 16 GB | 0.25 s per forward pass. Ten 60 s windows summed (step 1.8): 1 h 28 min cold, 9 s warm, 2.1 GB |
 
 Every phase keeps the set-piece goldens, the firewall and the wheel test green. Expected
@@ -3885,7 +3891,7 @@ its independent check here.
 2. No independent broadcast possession ground truth without owner annotation.
 3. Footage permissions for streams and Wyscout are unverified.
 4. TVCalib: converged wrong fits (low loss on midfield views with too few lines, section 5.8 follow-up; a feature guard is proposed in 5.9), wrong line classes on low cameras (Belarus: out of the supported conditions, 5.9), zoom drift, about 40 min per 10 min of video. The TVCalib wrapper `run_inference.py` is not under version control (5.9).
-5. Replays and close-ups counted as live play: the shots stage calls replays and wipes main camera (Belarus `01954`). Measured on the annotated development windows before a detector is considered (owner, 2026-12-15): 1.84% of live-view time, under the 2% threshold by 1.4 s (section 5.16).
+5. Replays and close-ups counted as live play: the shots stage calls replays and wipes main camera (Belarus `01954`). Measured on the annotated development windows before a detector is considered (owner, 2026-12-15): 1.85% of live-view time, under the 2% threshold by 1.3 s (section 5.16).
 6. Team consistency across shots; S2 has no keeper class.
 7. Detection runtime, about 1 h per 10 min on MPS.
 8. Regressions in the frozen set-piece app through shared modules.

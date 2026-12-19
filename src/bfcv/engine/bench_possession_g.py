@@ -730,15 +730,7 @@ def lomo(
     scores: Mapping[str, Mapping[int, pe.Score]], match_of: Mapping[str, str], tie: float
 ) -> tuple[dict[str, int], int]:
     """Per held-out match, the pick on the other matches' halves; and the pick on all."""
-    matches = sorted(set(match_of.values()))
-    points = sorted(next(iter(scores.values())))
-
-    def pooled(halves: Iterable[str]) -> dict[int, pe.Score]:
-        hs = list(halves)
-        return {i: pe.pool(scores[h][i] for h in hs) for i in points}
-
-    folds = {m: pick(pooled(h for h in scores if match_of[h] != m), tie) for m in matches}
-    return folds, pick(pooled(scores), tie)
+    return pe.leave_one_match_out(scores, match_of, lambda per_point: pick(per_point, tie))
 
 
 # ---------------------------------------------------------------------------------------

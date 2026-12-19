@@ -6,7 +6,8 @@ Phase 1 closed on 2026-12-15 (section 5.9): accepted at its pooled component and
 targets, engine configuration frozen at `f6a8455`. Step 2.1 approved on 2026-12-15
 (section 5.10). Current work: Phase 2. Both annotation passes of the development windows are
 done and the labels are frozen (sections 5.16 and 5.17); the plan for
-condition E (step 2.3 part 2) is approved (section 5.18), its code is next.
+condition E (step 2.3 part 2) is approved and its code is written (section 5.18); the six
+missing engine runs are next.
 
 This is the one active plan. Evidence behind it: `audits/opticalpitch-research-first-audit-2026-12-11.md`.
 The previous plan (commercial set pieces) is archived verbatim at
@@ -4043,6 +4044,40 @@ the numbers more optimistic. The final segment is not touched in either case.
 6. E2: the image fallback in the stage, with tests; one run of P3; its bar.
 7. Error analysis and the recommendation.
 
+**Order of work, step 2 (2026-12-19): code done, no score computed.**
+`engine/possession_windows.py` (labels to a reference per frame, input table, crop sheets),
+`engine/bench_possession_e.py` (arms P0 to P2, selection, metrics), the options in
+`possession_eval.py`, `configs/bench_possession_broadcast.yaml`. One step at a time:
+`python -m bfcv.engine bench bench_possession_broadcast --step runs`, `inputs`, `sheets` or
+`score`. Each refuses to run before what it needs exists: `score` needs the confirmed and
+hashed team mapping, which is still empty, and every step the label hashes of section 5.17.
+
+- Tests on constructed windows only. Of 19 deliberate faults (a match leaking into its own
+  fold, names not mapped, transitions across cuts and others) the first tests missed four;
+  all 19 are caught now.
+- Condition G is unchanged: on half `117092_1st` all 368 stored values and the predictions
+  come out identical.
+- The eleven existing runs hold under the frozen configuration (checked by cache key).
+- The input table, on the ten windows this plan looked at, gives the numbers above. Valid
+  calibration is 70.9%, not 71.0%: the code weights frames by duration, the plan counted them.
+
+Interpretations where this section is silent, fixed before any score and approved by the
+owner on 2026-12-19:
+
+1. Label times are written to the millisecond. A frame less than 1 ms before a boundary
+   belongs to what follows it.
+2. Coverage bands are per window, by its own share of reference live time: valid calibration
+   split at 50% and 90%, ball observed at 80% and 90%.
+3. The mean of the accuracies on A and on B time is taken per match. Pooled, it is the mean
+   over the matches where both exist.
+4. If no grid point is within 10% wrong attribution and two share the lowest value, the
+   earlier one is taken.
+5. Transition timing has no met or missed beside section 8's row (finding 5).
+6. The interval from resampling matches does not repeat the selection inside a draw, so it
+   leaves out the uncertainty of the choice itself.
+7. P0 and P1 decide only on frames the engine calls live, and pick from the same people as
+   the stage (no referees).
+
 **Owner decisions (2026-12-19).** All five approved as recommended.
 
 1. **2.3-5 Selection rule.** Highest all-interval accuracy among points with at most 10% wrong
@@ -4131,7 +4166,7 @@ the configuration at `f6a8455` is the reference baseline for Phase 2.
 |---|---|---|---|
 | 2.1 | `docs/possession.md` | owner review | Done 2026-12-15: approved by the owner (decisions 2.1-1 to 2.1-7, section 5.10); `docs/possession.md`, `docs/possession-annotation.md` |
 | 2.2 | `possession.py` | synthetic scenarios: pass, dribble, duel, clearance, cut, ball gap, airborne | Done 2026-12-15 (section 5.11, PR 233; interpretations approved by the owner): stage `possession` in `engine/possession.py` (spatial mode, arm P2), contract replaced, 36 scenario tests; real footage: invariants only (annotation independence) |
-| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); plan approved 2026-12-19 (section 5.18) |
+| 2.3 | Possession evaluation: SoccerTrack events (ground-truth inputs, then pipeline), annotated windows, three arms | development only, parameters frozen before val and test | Part 1 done 2026-12-15 (section 5.12): condition G on eight SoccerTrack v2 matches (132831 and 128057 held out); every fold picks `r_enter` 2.5, `r_exit` 4.1, `v_rel` 8, `t_enter` 0.12; P2 leave one match out: conditional 0.881, all-interval 0.779, coverage 0.884, wrong 0.105, 11.8 points above P1 on the same frames; PR 234 merged; owner decisions 2.3-1 to 2.3-3 approved as recommended: 132831 held out beside 128057 for step 2.6, point 70 frozen for condition G, D1 reported as an inferred second reference; 2.3-4 approved: section 8's condition G rows read pooled over the two held-out matches, share error the mean of the two. Part 2, condition E: replay leakage measured first, from pass 1: 1.85% of live-view time (section 5.16); pass 2 done and labels frozen 2026-12-19 (section 5.17); plan approved 2026-12-19, code and synthetic tests done, no score yet (section 5.18) |
 | 2.3a | `engine/annotations.py`: loader and validator of the owner's possession labels, `python -m bfcv.engine annotations` | synthetic folders, rules broken one at a time; the window list equals the annotation instructions | Done 2026-12-16 (section 5.15): `engine/annotations.py`, `python -m bfcv.engine annotations [FOLDER] [--final] [--no-video] [--init]`; 51 tests (31 slips, each with its own message); the 17 real videos found and registered; playable end 60.0 s on four windows whose headers say 61 to 64 s; seven interpretations approved by the owner |
 | 2.4 | Exports and quality report | schema tests; durations sum to the segment | Done 2026-12-15 (section 5.13): `engine/exports.py` writes `possession_spans.csv`, `match_stats.json`, `quality_report.json` from `possession` and `ball`; contract table `possession_spans`; 34 new tests; on the 16 condition G development halves (1.12 million frames) the spans and the partition sum to the source duration and the spans give back every frame's value; PR 236 merged; nine interpretations approved by the owner |
 | 2.5 | `render/clip_view.py`: annotated MP4 and HTML viewer with synced top view, timeline and quality strip | visual check; rendered frame equals table frame | Done 2026-12-15 (section 5.14): `render/clip_view.py`, `render/clip_page.py`, `python -m bfcv.engine view`; 40 tests (every MP4 frame decoded back to its table frame); real footage by eye: Venezuela `02930` (full engine plus possession at point 70; six shots) and condition G 118575 1st (600 to 1,200 s); PR 237 merged; eight interpretations approved by the owner |

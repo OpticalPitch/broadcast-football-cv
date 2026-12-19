@@ -1,0 +1,91 @@
+# Step 2.3, part 2 (docs/plans/ACTIVE.md, section 5.18): possession condition E, the frozen
+# engine's own tables on the 17 broadcast development windows against the owner's labels.
+# Grid, selection rule, arms and targets were approved on 2026-12-19 (decisions 2.3-5 to
+# 2.3-9), before any possession value of the engine existed for these windows.
+#
+#   uv run python -m bfcv.engine bench bench_possession_broadcast --step runs     # about 1 h
+#   uv run python -m bfcv.engine bench bench_possession_broadcast --step inputs
+#   uv run python -m bfcv.engine bench bench_possession_broadcast --step sheets
+#   uv run python -m bfcv.engine bench bench_possession_broadcast --step score    # E1
+#
+# Research-only footage (owner decision 4); every window has a registry row. The detector saw
+# frames of all eight matches in training: every number is optimistic (section 5.18).
+engine_bench_possession_e:
+  engine_config: engine_venezuela_01542  # the frozen stages; only the video changes
+  registry_dir: data/registry
+  out_dir: outputs/bench_possession_broadcast
+  results_dir: outputs/eval
+  workers: 8
+  labels:  # frozen on 2026-12-19, section 5.17
+    folder: data/annotations/possession/dev
+    sha256:
+      windows.csv: 7ca8a5b4073cb94c7d088e0a6c582397ea8d7a730f8e50ce181607328cf53445
+      views.csv: 6bcc18045aad199dfa77b560edc0ad0eea7b80890fa4f51217002a8ba3cfe97b
+      possession.csv: 2385bb93b23c9e11e268129ec9faea92158fd827cbea6acd676f7e53217928d0
+  windows:  # run folders; eleven exist (section 5.9), six are run by --step runs
+    azerbaijan_01527: outputs/bench_runtime/runs/azerbaijan__4Bovze2KgYI__01527
+    azerbaijan_02214: outputs/bench_runtime/runs/azerbaijan__4Bovze2KgYI__02214
+    belarus_01348: outputs/bench_runtime/runs/belarus__z7fLsLa-coM__01348
+    belarus_01954: outputs/bench_runtime/runs/belarus__z7fLsLa-coM__01954
+    estonia_01728: outputs/bench_runtime/runs/estonia__qb_Ji_ala7Y__01728
+    estonia_02505: outputs/bench_possession_broadcast/runs/estonia__qb_Ji_ala7Y__02505
+    kazakhstan_01565: outputs/bench_runtime/runs/kazakhstan__5pNlFTLv2aA__01565
+    kazakhstan_02269: outputs/bench_possession_broadcast/runs/kazakhstan__5pNlFTLv2aA__02269
+    lithuania_01563: outputs/bench_runtime/runs/lithuania__p1iFq0OPXHI__01563
+    lithuania_02267: outputs/bench_possession_broadcast/runs/lithuania__p1iFq0OPXHI__02267
+    npl_vic_01825: outputs/bench_runtime/runs/npl_vic__HbeU2pQQuas__01825
+    npl_vic_02647: outputs/bench_possession_broadcast/runs/npl_vic__HbeU2pQQuas__02647
+    npl_vic_03469: outputs/engine/engine_npl_vic_03469
+    serbia2_01609: outputs/bench_runtime/runs/serbia2__CYXJ0G86eXU__01609
+    serbia2_02333: outputs/bench_possession_broadcast/runs/serbia2__CYXJ0G86eXU__02333
+    venezuela_01542: outputs/bench_runtime/runs/venezuela__SKFKw65sr-k__01542
+    venezuela_02236: outputs/bench_possession_broadcast/runs/venezuela__SKFKw65sr-k__02236
+  without_match: belarus  # its camera is outside the supported conditions (section 5.9)
+  team_mapping:  # the labels' team the engine's A is, from kits alone; step 4 of the plan
+    sha256: null  # set once the owner has confirmed engine_a; no score before
+    engine_a: {}
+  sheet: {crops: 12, seed: 42}
+  input_gaps_s: [0.5, 1.0, 2.0]
+  p1:  # the reel's rule, literally: 45 px for 40 processed frames at 1080p
+    radius_px: 45.0
+    frames: 40
+    frame_height_px: 1080.0
+  start:  # docs/possession.md, starting candidates (as bench_possession_soccertrack)
+    r_enter: 1.2
+    r_exit: 2.0
+    r_contest: 1.2
+    v_rel: 3.0
+    t_enter: 0.2
+    t_exit: 0.2
+    t_loose_max: 2.0
+    t_flight_max: 4.0
+    t_gap_max: 0.5
+    v_reject: 40.0
+    t_static: 2.0
+    m_out: 1.0
+    t_out: 0.4
+    v_moving: 1.0
+  grid:  # 120 points, the starting candidates first; r_contest = r_enter; never extended
+    r_enter: [1.2, 1.6, 2.0, 2.5, 3.0]
+    r_exit_margin: [0.8, 1.6]  # r_exit - r_enter
+    v_rel: [3.0, 5.0, 8.0, 12.0]
+    t_enter: [0.2, 0.12, 0.4]
+  selection:
+    max_wrong: 0.10  # section 8's bound
+    tie: 0.005  # all-interval accuracy; then lower wrong attribution, then grid order
+  sensitivity:  # reported after the selection at P2-lomo's points; selects nothing
+    t_loose_max: [1.0, 3.0, 4.0]
+  bands:  # inner edges, on each window's own share of reference live time
+    calib_valid: [0.5, 0.9]
+    ball_observed: [0.8, 0.9]
+  bootstrap: {draws: 10000, seed: 42, level: 0.9}
+  targets:  # section 8, read on these windows as a development result
+    all_interval_accuracy: 0.60
+    wrong_confident: 0.10
+    conditional_accuracy: 0.80
+    p1_margin: 0.10  # on the frames where both decide
+    share_error_abs_mean_pts: 5.0
+    unknown_of_live: 0.25
+    replay_leakage: 0.05
+  boundary_s: 0.2
+  transition_max_s: 3.0

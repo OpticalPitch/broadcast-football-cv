@@ -161,3 +161,132 @@ def test_p1_streak_breaks_on_a_missing_frame_of_the_track() -> None:
     ball = pd.DataFrame({"frame": range(1, 6), "x": [0.0] * 5, "y": [0.0] * 5})
     out = pe.p1_states(range(1, 6), people(rows), ball, radius_px=10, frames_needed=3)
     assert out.tolist() == ["unknown"] * 5
+
+
+# ---------------------------------------------------------------------------------------
+# Options of condition E (``docs/plans/ACTIVE.md``, section 5.18)
+
+
+def test_replays_and_other_views_become_one_non_live_state() -> None:
+    pred = pe.merge_non_live(np.array(["A", "replay", "other_view", "unknown", "stopped"]))
+    assert pred.tolist() == ["A", pe.NON_LIVE, pe.NON_LIVE, "unknown", "stopped"]
+
+
+def test_reference_contested_time_is_in_play_but_not_team_time() -> None:
+    t, d = frames(4)
+    s = pe.score_run(["A", "contested", "contested", "stopped"], ["A"] * 4, d, t)
+    assert s.ref_in_play == pytest.approx(3 / FPS)
+    assert s.ref_ab == pytest.approx(1 / FPS)
+
+
+def test_transitions_are_counted_inside_each_segment_only() -> None:
+    # A to B across two segments is no transition; B to A inside the second is one.
+    ref = ["A"] * 10 + ["non_live"] * 5 + ["B"] * 10 + ["A"] * 10
+    pred = ["A"] * 10 + ["non_live"] * 5 + ["B"] * 12 + ["A"] * 8
+    segment = [0] * 10 + [-1] * 5 + [1] * 20
+    t, d = frames(len(ref))
+    whole = pe.score_run(ref, pred, d, t)
+    assert (whole.n_ref_tr, whole.n_pred_tr) == (2, 2)
+    s = pe.score_run(ref, pred, d, t, segment=segment)
+    assert (s.n_ref_tr, s.n_pred_tr) == (1, 1)
+    assert s.offsets == pytest.approx([2 / FPS])
+
+
+def test_transitions_of_different_segments_never_match() -> None:
+    # The reference changes in the first segment, the prediction in the second, 0.4 s apart.
+    ref = ["A"] * 5 + ["B"] * 5 + ["B"] * 10
+    pred = ["A"] * 10 + ["A"] * 5 + ["B"] * 5
+    segment = [0] * 10 + [1] * 10
+    t, d = frames(20)
+    s = pe.score_run(ref, pred, d, t, segment=segment)
+    assert (s.n_ref_tr, s.n_pred_tr, s.offsets) == (1, 1, [])
+
+
+def test_the_share_error_of_a_match_comes_from_its_summed_seconds() -> None:
+    # Window 1: A all the time, predicted half A; window 2: B all the time, predicted B.
+    t, d = frames(10)
+    one = pe.score_run(["A"] * 10, ["A"] * 5 + ["B"] * 5, d, t)
+    two = pe.score_run(["B"] * 10, ["unknown"] * 5 + ["B"] * 5, d, t)
+    match = pe.share_from_sums(pe.pool([one, two]))
+    # Reference: A 10 of 20. Predicted: A 5 of 15. On the frames both decide: A 10 of 15.
+    assert match.share_errors == pytest.approx([100 * (5 / 15 - 10 / 20)])
+    assert match.share_errors_both == pytest.approx([100 * (5 / 15 - 10 / 15)])
+    assert match.ref_ab == pytest.approx(20 / FPS)
+
+
+def test_share_from_sums_of_one_run_is_that_runs_share_error() -> None:
+    t, d = frames(12)
+    ref = ["A"] * 5 + ["B"] * 5 + ["stopped"] * 2
+    s = pe.score_run(ref, ["A"] * 7 + ["B"] * 3 + ["A"] * 2, d, t)
+    again = pe.share_from_sums(s)
+    assert again.share_errors == pytest.approx(s.share_errors)
+    assert again.share_errors_both == pytest.approx(s.share_errors_both)
+
+
+def test_share_from_sums_is_empty_without_team_time() -> None:
+    t, d = frames(3)
+    s = pe.share_from_sums(pe.score_run(["stopped"] * 3, ["A"] * 3, d, t))
+    assert s.share_errors == [] and s.share_errors_both == []
+
+
+def test_leave_one_match_out_never_shows_a_fold_its_own_match() -> None:
+    def score(acc: float) -> pe.Score:
+        return pe.Score(ref_ab=1.0, both=1.0, match=acc)
+
+    scores = {
+        "m1_a": {0: score(0.9), 1: score(0.0)},
+        "m1_b": {0: score(0.9), 1: score(0.0)},
+        "m2_a": {0: score(0.1), 1: score(0.8)},
+        "m3_a": {0: score(0.1), 1: score(0.8)},
+    }
+    match_of = {k: k[:2] for k in scores}
+    seen = []
+
+    def choose(per_point):  # type: ignore[no-untyped-def]
+        seen.append(per_point[0].ref_ab)
+        return max(per_point, key=lambda i: per_point[i].match)
+
+    folds, final = pe.leave_one_match_out(scores, match_of, choose)
+    assert folds == {"m1": 1, "m2": 0, "m3": 0}
+    assert final == 0  # 0.9 + 0.9 + 0.1 + 0.1 against 1.6
+    assert seen == [2.0, 3.0, 3.0, 4.0]
+
+
+def test_nearest_player_can_measure_in_each_players_own_unit() -> None:
+    ppl = people([(1, 1, "A", 0, 0), (1, 2, "B", 100, 0)]).assign(unit=[50.0, 200.0])
+    ball = pd.DataFrame({"frame": [1], "x": [40.0], "y": [0.0]})
+    # 40 px is 0.8 box heights of A (50 px); 60 px is 0.3 of B (200 px).
+    near = pe.nearest_player(ppl, ball)
+    assert near["team"].tolist() == ["B"] and near["dist"].tolist() == pytest.approx([0.3])
+    assert pe.nearest_player(ppl.drop(columns="unit"), ball)["team"].tolist() == ["A"]
+
+
+def test_bootstrap_of_equal_matches_has_no_width_and_is_seeded() -> None:
+    assert pe.bootstrap_ratio([2, 2, 2], [4, 4, 4], 100, 42, 0.9) == pytest.approx((0.5, 0.5))
+    num, den = [1, 5, 9, 2], [10, 10, 10, 10]
+    a = pe.bootstrap_ratio(num, den, 2000, 42, 0.9)
+    assert a == pe.bootstrap_ratio(num, den, 2000, 42, 0.9)
+    assert a[0] < sum(num) / sum(den) < a[1]
+
+
+def test_bootstrap_resamples_matches_not_seconds() -> None:
+    # One large match at 1.0 and one small at 0.0: the draws are 0, 10/11 or 1.
+    lo, hi = pe.bootstrap_ratio([10, 0], [10, 1], 4000, 42, 0.9)
+    assert (lo, hi) == pytest.approx((0.0, 1.0))
+
+
+def test_bootstrap_without_any_denominator_is_nan() -> None:
+    assert all(math.isnan(v) for v in pe.bootstrap_ratio([0.0, 0.0], [0.0, 0.0], 10, 42, 0.9))
+
+
+def test_wrong_spans_are_maximal_runs_of_one_confusion() -> None:
+    ref = ["A"] * 6 + ["B"] * 4 + ["stopped"] * 2
+    pred = ["A", "B", "B", "B", "unknown", "B", "A", "A", "B", "B", "A", "A"]
+    reason = ["r0", "r1", "r2", "r2", "r3", "r4", "r5", "r5", "r6", "r6", "r7", "r7"]
+    t, d = frames(12)
+    spans = pe.wrong_spans(ref, pred, d, t, reason)
+    got = spans[["ref", "pred", "first", "last", "reason"]].to_numpy().tolist()
+    assert got == [["A", "B", 1, 3, "r2"], ["A", "B", 5, 5, "r4"], ["B", "A", 6, 7, "r5"]]
+    assert spans["seconds"].tolist() == pytest.approx([3 / FPS, 1 / FPS, 2 / FPS])
+    assert spans["start_s"].tolist() == pytest.approx([1 / FPS, 5 / FPS, 6 / FPS])
+    assert pe.wrong_spans(["A"], ["A"], [0.04], [0.0], ["r"]).empty

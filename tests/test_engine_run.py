@@ -8,6 +8,7 @@ import hashlib
 import json
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from bfcv.engine.run import (
     Stage,
     StageContext,
     run_engine,
+    uncached_stages,
 )
 from bfcv.eval.results import Revision
 from bfcv.registry import RegistryError
@@ -548,3 +550,27 @@ def test_a_run_without_ball_writes_no_exports_and_removes_old_ones(
     card = json.loads((result.run_dir / RUN_FILE).read_text())
     assert card["exports"] == {}
     assert not any((result.run_dir / name).exists() for name in exports.FILES)
+
+
+def test_uncached_stages_says_what_a_run_would_compute_and_runs_nothing(
+    ws: dict[str, Path],
+) -> None:
+    def todo(cfg: EngineConfig, stages: Mapping[str, Stage] = STAGES) -> list[str]:
+        return uncached_stages(cfg, ws["workspace"], ws["videos"], stages)
+
+    assert todo(config()) == ["shots", "possession"]
+    run(ws, config())
+    assert todo(config()) == []
+    assert todo(config(stages={"shots": {}, "possession": {"r": 2.0}})) == ["possession"]
+    # A key upstream changes every key below it.
+    assert todo(config(stages={"shots": {"threshold": 0.7}, "possession": {}})) == [
+        "shots",
+        "possession",
+    ]
+    newer = {**STAGES, "shots": replace(SHOTS, version="2")}
+    assert todo(config(), newer) == ["shots", "possession"]
+    (ws["workspace"] / "outputs/engine/test_run/shots/shots.parquet").unlink()
+    assert todo(config()) == ["shots"]
+    assert calls == {"shots": 1, "possession": 1}
+    write_video(ws["videos"] / VIDEO, N_FRAMES + 1)
+    assert todo(config()) == ["shots", "possession"]
